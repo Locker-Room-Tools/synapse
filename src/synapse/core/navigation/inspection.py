@@ -656,12 +656,12 @@ def _inspect_in_session(
         files = FileTable()
         active = [item for item in selected if not item.dropped]
         symbol_entries = [_symbol_entry(item, files) for item in active]
+        continuation_entries = [
+            _continuation_entry(item, files) for item in continuations if not item.dropped
+        ]
         payload: dict[str, object] = {"files": files.paths(), "symbols": symbol_entries}
-        active_continuations = [item for item in continuations if not item.dropped]
-        if active_continuations:
-            payload["continuations"] = [
-                _continuation_entry(item, files) for item in active_continuations
-            ]
+        if continuation_entries:
+            payload["continuations"] = continuation_entries
         if missing:
             payload["missing"] = list(missing)
         if rejected_continuations:

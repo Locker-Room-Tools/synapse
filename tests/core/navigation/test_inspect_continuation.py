@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from synapse.core.index import SymbolIndex, hash_source, symbol_handle
 from synapse.core.models import Symbol
 from synapse.core.navigation import InspectRequest, inspect_symbols
@@ -60,6 +62,32 @@ def _inspect(
     payload = json.loads(result)
     assert isinstance(payload, dict)
     return payload
+
+
+@pytest.mark.parametrize("batch", ["single", "two_files", "mixed"])
+def test_continuation_indexes_address_this_responses_files(tmp_path: Path, batch: str) -> None:
+    index, workspace, _ = _long_symbol_index(tmp_path)
+    other_file = "other.py"
+    other = make_symbol("py:other", "other", other_file, line=1, end_line=90)
+    add_file(index, other_file, [other], content_hash=_write_source(workspace, other_file, 90))
+    first, second = symbol_handle(LONG_ID), symbol_handle(other.id)
+    heads = _inspect(index, workspace, (first, second))["symbols"]
+    tokens = {entry["h"]: entry["src"]["next"] for entry in heads}
+    requests = {
+        "single": (tokens[first],),
+        "two_files": (tokens[second], tokens[first]),
+        "mixed": (tokens[first], second),
+    }
+    payload = _inspect(index, workspace, requests[batch])
+    expected = {first: LONG_FILE}
+    if batch == "two_files":
+        expected[second] = other_file
+    for entry in payload["continuations"]:
+        assert 0 <= entry["f"] < len(payload["files"])
+        assert payload["files"][entry["f"]] == expected.pop(entry["h"])
+    assert not expected
+    if batch == "mixed":
+        assert payload["files"][payload["symbols"][0]["f"]] == other_file
 
 
 def test_windows_walk_the_whole_symbol_without_overlap(tmp_path: Path) -> None:
