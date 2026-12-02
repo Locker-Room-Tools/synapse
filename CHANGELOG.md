@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-02
+
 ### Fixed
 - Parent workspace indexing and watch reconciliation skip nested Git linked worktrees,
   while each linked checkout remains independently indexable. On upgrade, Synapse
