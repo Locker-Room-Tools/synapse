@@ -164,3 +164,41 @@ def test_conditional_functions_resolve_to_their_own_branch(tmp_path: Path) -> No
         handles[symbol["h"]]: symbol["src"]["text"].splitlines()[-1].strip()
         for symbol in inspected["symbols"]
     } == {4: "return native_backend", 9: "return fallback_backend"}
+
+
+def test_conditional_methods_resolve_to_their_class_and_branch(tmp_path: Path) -> None:
+    (tmp_path / "factory.py").write_text(
+        "def make_client():\n"
+        "    class Client:\n"
+        "        if available:\n"
+        "            @classmethod\n"
+        "            async def connect(cls):\n"
+        "                return native_client\n"
+        "        else:\n"
+        "            def connect(self):\n"
+        "                def connect():\n"
+        "                    return private_client\n"
+        "                return fallback_client\n"
+        "    return Client\n",
+        encoding="utf-8",
+    )
+    index_workspace(tmp_path)
+    index = SymbolIndex(db_path(tmp_path))
+    oriented = json.loads(
+        orient_workspace(index, OrientRequest(terms=("connect",)), workspace_root=tmp_path)
+    )
+    matches = [match for match in oriented["matches"] if match["n"] == "connect"]
+    assert sorted((match["k"], match["l"]) for match in matches) == [("method", 5), ("method", 8)]
+    handles = {match["h"]: match["l"] for match in matches}
+    assert len(handles) == 2
+
+    inspected = json.loads(
+        inspect_symbols(index, InspectRequest(symbols=tuple(handles)), workspace_root=tmp_path)
+    )
+    assert {
+        handles[symbol["h"]]: (
+            symbol["parent"]["n"],
+            symbol["src"]["text"].splitlines()[-1].strip(),
+        )
+        for symbol in inspected["symbols"]
+    } == {5: ("Client", "return native_client"), 8: ("Client", "return fallback_client")}
