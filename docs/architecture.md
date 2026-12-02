@@ -137,8 +137,9 @@ package's internal decomposition, not separate import targets.
   default|full`). The default profile is exactly the two-call navigation surface
   (`synapse_orient`, `synapse_inspect`) — both delegate the whole readiness
   decision to `core.lifecycle.ensure_navigation_ready`, which repairs a workspace
-  that has no index, is not ready, is missing grammars, or carries a stale
-  reference fingerprint. The full profile adds `synapse_ensure_workspace`,
+  that has no index, is not ready, or carries a stale reference fingerprint.
+  Navigation uses locally installed grammars for the workspace's source files
+  and reports missing required parsers. The full profile adds `synapse_ensure_workspace`,
   `synapse_index_workspace`, `synapse_search_symbols`, `synapse_get_definition`,
   `synapse_get_file_outline`, `synapse_get_dependencies`,
   `synapse_workspace_stats`, `synapse_project_map`, `synapse_get_file_dependencies`,

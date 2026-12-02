@@ -7,6 +7,7 @@ stale evidence indefinitely. These tests pin the complete decision and its cost.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,7 @@ from synapse.core.lifecycle import (
     navigation_repair_reason,
 )
 from synapse.core.watch.supervisor import WatchAlreadyRunning
+from synapse.core.workspace import db_file_path
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +35,7 @@ def _healthy(
     stale: bool = False,
     writer_reason: str | None = None,
     handle_reason: str | None = None,
+    indexed_languages: tuple[str, ...] = ("python",),
 ) -> None:
     """Pin every readiness probe so a test states exactly one condition."""
     monkeypatch.setattr(
@@ -40,6 +43,9 @@ def _healthy(
     )
     monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": state})
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: missing)
+    monkeypatch.setattr(
+        lifecycle, "read_metadata", lambda root: SimpleNamespace(languages=indexed_languages)
+    )
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale)
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: None)
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: writer_reason)
@@ -64,7 +70,7 @@ def _forbid_repair(monkeypatch: pytest.MonkeyPatch) -> None:
     def _fail(*_: object, **__: object) -> object:
         raise AssertionError("a healthy, current workspace must not be ensured or indexed")
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", _fail)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", _fail)
 
 
 def test_ready_and_current_workspace_is_never_ensured_or_reindexed(
@@ -103,6 +109,8 @@ def test_every_repair_trigger_is_named(
 ) -> None:
     """Each condition that must force a repair reports its own reason id."""
     workspace = _workspace(tmp_path)
+    if kwargs.get("missing"):
+        (workspace / "example.py").write_text("x = 1\n")
     _healthy(monkeypatch, **kwargs)  # type: ignore[arg-type]
 
     assert navigation_repair_reason(workspace) == expected
@@ -123,11 +131,11 @@ def test_stale_fingerprint_on_a_ready_daemon_repairs_before_navigating(
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
 
-    def fake_ensure(root: Path) -> None:
+    def fake_ensure(root: Path, **kwargs: object) -> None:
         ensured.append(root)
         stale["value"] = False
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", fake_ensure)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", fake_ensure)
 
     assert ensure_navigation_ready(workspace) == workspace
     assert ensured == [workspace]
@@ -136,29 +144,29 @@ def test_stale_fingerprint_on_a_ready_daemon_repairs_before_navigating(
     assert ensure_navigation_ready(workspace) == workspace
 
 
-def test_missing_grammar_on_a_ready_daemon_repairs(
+def test_missing_relevant_grammar_reports_explicit_setup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A READY workspace missing a parser cannot answer for that language."""
     workspace = _workspace(tmp_path)
-    missing: dict[str, tuple[str, ...]] = {"value": ("csharp",)}
-    ensured: list[Path] = []
+    (workspace / "example.cs").write_text("class Example {}\n")
+    _healthy(monkeypatch, missing=("csharp",), indexed_languages=("csharp",))
 
-    monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
-    _trusted_writer_and_handles(monkeypatch)
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": "ready"})
-    monkeypatch.setattr(lifecycle, "missing_grammars", lambda: missing["value"])
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: False)
+    with pytest.raises(WorkspaceNotReadyError, match=r"csharp.*synapse grammars install"):
+        ensure_navigation_ready(workspace)
 
-    def fake_ensure(root: Path) -> None:
-        ensured.append(root)
-        missing["value"] = ()
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", fake_ensure)
+def test_irrelevant_missing_grammar_does_not_trigger_repair(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _workspace(tmp_path)
+    (workspace / "example.py").write_text("x = 1\n")
+    _healthy(monkeypatch, missing=("csharp",))
+    _forbid_repair(monkeypatch)
 
+    assert navigation_repair_reason(workspace) is None
     assert ensure_navigation_ready(workspace) == workspace
-    assert ensured == [workspace]
 
 
 def test_degraded_workspace_still_initializes_lazily(
@@ -178,11 +186,11 @@ def test_degraded_workspace_still_initializes_lazily(
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: False)
 
-    def fake_ensure(root: Path) -> None:
+    def fake_ensure(root: Path, **kwargs: object) -> None:
         ensured.append(root)
         state["value"] = "ready"
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", fake_ensure)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", fake_ensure)
 
     assert ensure_navigation_ready(workspace) == workspace
     assert ensured == [workspace]
@@ -202,12 +210,12 @@ def test_lost_repair_race_converges_on_the_winners_fresh_index(
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
 
-    def losing_ensure(root: Path) -> None:
+    def losing_ensure(root: Path, **kwargs: object) -> None:
         # The concurrent winner finishes its atomic rebuild while we are blocked.
         stale["value"] = False
         raise WatchAlreadyRunning(f"watch daemon already running for {root} (pid 1)")
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", losing_ensure)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", losing_ensure)
 
     assert ensure_navigation_ready(workspace) == workspace
 
@@ -223,10 +231,10 @@ def test_lost_repair_race_with_a_still_stale_index_fails_by_name(
     monkeypatch.setattr(lifecycle, "NAVIGATION_REPAIR_TIMEOUT_S", 0.05)
     monkeypatch.setattr(lifecycle, "_NAVIGATION_POLL_INTERVAL_S", 0.01)
 
-    def losing_ensure(root: Path) -> None:
+    def losing_ensure(root: Path, **kwargs: object) -> None:
         raise WatchAlreadyRunning(f"watch daemon already running for {root} (pid 1)")
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", losing_ensure)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", losing_ensure)
 
     with pytest.raises(WorkspaceNotReadyError, match="did not finish"):
         ensure_navigation_ready(workspace)
@@ -239,7 +247,7 @@ def test_repair_that_does_not_restore_freshness_raises(
     """A repair is only believed when the workspace is actually queryable afterwards."""
     workspace = _workspace(tmp_path)
     _healthy(monkeypatch, stale=True)
-    monkeypatch.setattr(lifecycle, "ensure_workspace", lambda root: None)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", lambda root, **kwargs: None)
 
     with pytest.raises(WorkspaceNotReadyError, match="still stale-references"):
         ensure_navigation_ready(workspace)
@@ -284,10 +292,80 @@ def test_concurrent_repair_wait_is_bounded_and_polls_until_ready(
 
     monkeypatch.setattr(lifecycle, "workspace_status_payload", status)
 
-    def losing_ensure(root: Path) -> None:
+    def losing_ensure(root: Path, **kwargs: object) -> None:
         raise WatchAlreadyRunning(f"watch daemon already running for {root} (pid 1)")
 
-    monkeypatch.setattr(lifecycle, "ensure_workspace", losing_ensure)
+    monkeypatch.setattr(lifecycle, "_prepare_workspace", losing_ensure)
 
     assert ensure_navigation_ready(workspace) == workspace
     assert remaining["polls"] == 0
+
+
+def test_cold_navigation_indexes_python_without_installing_other_grammars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from tree_sitter_language_pack import downloaded_languages
+
+    from synapse.mcp.tools import synapse_inspect, synapse_orient
+
+    if "python" not in downloaded_languages():
+        pytest.skip("Python grammar is required for this integration test")
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    (workspace / "example.py").write_text("def offline_example():\n    return 42\n")
+    (workspace / "ignored.cs").write_text("class Ignored {}\n")
+    (workspace / ".synapseignore").write_text("ignored.cs\n")
+    monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ("csharp",))
+
+    def no_install() -> tuple[str, ...]:
+        raise AssertionError("navigation must not download grammars")
+
+    monkeypatch.setattr(lifecycle, "install_grammars", no_install)
+    monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: None)
+    monkeypatch.setattr(
+        lifecycle,
+        "ensure_watch_daemon",
+        lambda root: SimpleNamespace(
+            running=True, degraded=False, backend="test", pid=1, writer_contract_version=1
+        ),
+    )
+    monkeypatch.setattr(
+        lifecycle,
+        "workspace_status_payload",
+        lambda root: {"state": "ready" if db_file_path(root).exists() else "uninitialized"},
+    )
+
+    oriented = json.loads(synapse_orient(["offline_example"], workspace_path=str(workspace)))
+    match = next(item for item in oriented["matches"] if item["n"] == "offline_example")
+    inspected = json.loads(synapse_inspect([match["h"]], workspace_path=str(workspace)))
+    assert inspected["symbols"][0]["n"] == "offline_example"
+
+    # Warm reads see the last indexed snapshot. A failed watcher sweep triggers
+    # a fresh check of the source tree on the next navigation request.
+    (workspace / "added.cs").write_text("class Added {}\n")
+    assert navigation_repair_reason(workspace) is None
+    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": "degraded"})
+    with pytest.raises(WorkspaceNotReadyError, match=r"csharp.*synapse grammars install"):
+        synapse_orient(["Added"], workspace_path=str(workspace))
+
+
+def test_cold_navigation_with_missing_python_reports_setup_without_downloading(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from synapse.mcp.tools import synapse_orient
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    (workspace / "example.py").write_text("value = 42\n")
+    monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ("python",))
+
+    def no_install() -> tuple[str, ...]:
+        raise AssertionError("navigation must not download grammars")
+
+    monkeypatch.setattr(lifecycle, "install_grammars", no_install)
+    with pytest.raises(WorkspaceNotReadyError, match=r"python.*synapse grammars install"):
+        synapse_orient(["value"], workspace_path=str(workspace))

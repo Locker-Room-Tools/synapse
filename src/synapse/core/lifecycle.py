@@ -9,8 +9,15 @@ from time import monotonic, sleep
 from synapse.core.config import IgnoreWriteResult
 from synapse.core.config.ignore_presets import bootstrap_project_ignores
 from synapse.core.index import SymbolIndex, handle_completeness_reason
-from synapse.core.indexing import index_workspace, reference_index_is_stale
-from synapse.core.languages.grammar_install import install_grammars, missing_grammars
+from synapse.core.indexing import index_workspace, iter_source_files, reference_index_is_stale
+from synapse.core.languages import (
+    LANGUAGES,
+    GrammarNotInstalledError,
+    detect_language,
+    install_grammars,
+    missing_grammars,
+    to_treesitter_name,
+)
 from synapse.core.provenance import runtime_provenance
 from synapse.core.watch.daemon import ensure_watch_daemon, wait_for_watch_to_stop
 from synapse.core.watch.state import (
@@ -135,11 +142,38 @@ def navigation_repair_reason(workspace_path: str | Path) -> str | None:
     # on can be trusted is now the decisive question — and it costs one status read.
     if watch_writer_reason(read_watch_status(root)) is not None:
         return "stale-writer"
-    if missing_grammars():
-        return "missing-grammars"
+    missing = missing_grammars()
+    if missing:
+        # The watcher checks new paths asynchronously. Use its indexed language
+        # inventory here so an unrelated missing parser does not require a crawl.
+        metadata = read_metadata(root)
+        if metadata is not None and any(
+            LANGUAGES[language].tree_sitter_name in missing
+            for language in metadata.languages
+            if language in LANGUAGES
+        ):
+            return "missing-grammars"
     if reference_index_is_stale(root):
         return "stale-references"
     return handle_completeness_reason(db_file_path(root))
+
+
+def _require_navigation_grammars(root: Path) -> None:
+    missing = set(missing_grammars())
+    if not missing:
+        return
+    required = {
+        to_treesitter_name(language)
+        for path in iter_source_files(root)
+        if (language := detect_language(path)) is not None
+    }
+    unavailable = required & missing
+    if unavailable:
+        msg = (
+            f"Missing tree-sitter grammars for this workspace: {', '.join(sorted(unavailable))}. "
+            "Run 'synapse grammars install' to install them before navigating."
+        )
+        raise GrammarNotInstalledError(msg)
 
 
 def _await_concurrent_repair(root: Path) -> bool:
@@ -158,8 +192,8 @@ def ensure_navigation_ready(workspace_path: str | Path) -> Path:
 
     This is the complete readiness decision for the navigation tools, so the MCP layer
     stays a delegator. A healthy, current workspace is never re-ensured and never
-    re-indexed. A repair runs through ``ensure_workspace``, which owns grammar
-    installation, the daemon stop, the watch lock, and the atomic rebuild.
+    re-indexed. Repair uses local parsers and shares the workspace preparation path
+    for stopping the daemon, acquiring the watch lock, and rebuilding the index.
 
     Another process may be performing exactly that repair. Losing the lock race is not
     an error as long as the workspace is queryable and current afterwards, so the
@@ -170,7 +204,13 @@ def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     if reason is None:
         return root
     try:
-        ensure_workspace(root)
+        _prepare_workspace(
+            root,
+            force=reason in {"missing-grammars", "no-index"} and read_metadata(root) is not None,
+            navigation=True,
+        )
+    except GrammarNotInstalledError as exc:
+        raise WorkspaceNotReadyError(str(exc)) from exc
     except (WatchAlreadyRunning, WorkspaceNotReadyError, sqlite3.OperationalError) as exc:
         # The winner stops the daemon, rebuilds under the watch lock, and swaps the
         # database atomically, so the workspace reads as not-ready until it finishes.
@@ -200,7 +240,6 @@ def ensure_workspace(
 ) -> EnsureWorkspaceResult:
     """Install parsers, initialize the index, and ensure a healthy daemon."""
     root = require_workspace_path(workspace_path)
-    initialized_before = read_metadata(root) is not None
     missing = missing_grammars()
 
     if missing and offline:
@@ -210,13 +249,30 @@ def ensure_workspace(
         )
         raise ValueError(msg)
 
+    if missing:
+        install_grammars()
+    return _prepare_workspace(root, force=force, reindex=bool(missing))
+
+
+def _prepare_workspace(
+    root: Path,
+    *,
+    force: bool = False,
+    reindex: bool = False,
+    navigation: bool = False,
+) -> EnsureWorkspaceResult:
+    initialized_before = read_metadata(root) is not None
+    bootstrap = None
+    if navigation:
+        # First-run presets must be in effect when deciding which files need parsers.
+        if not initialized_before:
+            bootstrap = bootstrap_project_ignores(root)
+        _require_navigation_grammars(root)
+
     watch_before = read_watch_status(root)
     daemon_alive = watch_before.running and pid_is_running(watch_before.pid)
     writer_reason = watch_writer_reason(watch_before) if daemon_alive else None
     daemon_healthy_before = daemon_alive and not watch_before.degraded and writer_reason is None
-
-    if missing:
-        install_grammars()
 
     # A stale reference fingerprint means the persisted relations were produced by
     # older extraction semantics and must be rebuilt, not incrementally reused.
@@ -227,7 +283,7 @@ def ensure_workspace(
     # is free to reinsert null handles on its next batch.
     untrusted_writes = handle_reason is not None or writer_reason is not None
     force_index = force or fingerprint_stale or untrusted_writes
-    should_index = not initialized_before or force_index or bool(missing)
+    should_index = not initialized_before or force_index or reindex
 
     # A forced rebuild takes the watch lock, so a live daemon must stop first;
     # schema migration also only ever runs on this indexing path. The stop precedes
@@ -239,7 +295,8 @@ def ensure_workspace(
             raise WorkspaceNotReadyError(msg)
 
     # Seed ignore rules before the first crawl, so the initial index already honors them.
-    bootstrap = bootstrap_project_ignores(root) if not initialized_before else None
+    if not initialized_before and not navigation:
+        bootstrap = bootstrap_project_ignores(root)
 
     if should_index:
         indexed = index_workspace(root, force=force_index)
