@@ -202,3 +202,34 @@ def test_conditional_methods_resolve_to_their_class_and_branch(tmp_path: Path) -
         )
         for symbol in inspected["symbols"]
     } == {5: ("Client", "return native_client"), 8: ("Client", "return fallback_client")}
+
+
+def test_conditional_class_fields_resolve_to_their_own_branch(tmp_path: Path) -> None:
+    (tmp_path / "factory.py").write_text(
+        "def factory():\n"
+        "    class Client:\n"
+        "        if available:\n"
+        "            if ready:\n"
+        "                backend = native\n"
+        "        else:\n"
+        "            backend = fallback\n"
+        "        def connect(self):\n"
+        "            if enabled:\n"
+        "                backend = private\n",
+        encoding="utf-8",
+    )
+    index_workspace(tmp_path)
+    index = SymbolIndex(db_path(tmp_path))
+    result = json.loads(
+        orient_workspace(index, OrientRequest(terms=("backend",)), workspace_root=tmp_path)
+    )
+    matches = [match for match in result["matches"] if match["n"] == "backend"]
+    assert sorted((match["k"], match["l"]) for match in matches) == [("field", 5), ("field", 7)]
+    by_handle = {match["h"]: match["l"] for match in matches}
+    inspected = json.loads(
+        inspect_symbols(index, InspectRequest(symbols=tuple(by_handle)), workspace_root=tmp_path)
+    )
+    assert {
+        by_handle[symbol["h"]]: (symbol["parent"]["n"], symbol["src"]["text"].strip())
+        for symbol in inspected["symbols"]
+    } == {5: ("Client", "backend = native"), 7: ("Client", "backend = fallback")}
