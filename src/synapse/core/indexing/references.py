@@ -2,8 +2,7 @@
 
 import hashlib
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from importlib.resources.abc import Traversable
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,20 +16,11 @@ from synapse.core.indexing.parser import (
 )
 from synapse.core.indexing.resolution import ResolutionFacts, build_resolution_facts
 from synapse.core.languages import name_separator
-from synapse.core.languages.queries import QUERY_ROOT
+from synapse.core.languages.queries import PACKAGED_QUERIES
 from synapse.core.models import Symbol
 from synapse.core.workspace import db_path
 
 REFERENCE_FINGERPRINT_KEY = "reference_fingerprint"
-
-
-def _iter_query_files(node: Traversable, prefix: str = "") -> Iterator[tuple[str, bytes]]:
-    for child in sorted(node.iterdir(), key=lambda item: item.name):
-        name = f"{prefix}{child.name}"
-        if child.is_dir():
-            yield from _iter_query_files(child, f"{name}/")
-        elif child.name.endswith(".scm"):
-            yield name, child.read_bytes()
 
 
 def reference_extraction_fingerprint() -> str:
@@ -45,7 +35,7 @@ def reference_extraction_fingerprint() -> str:
     digest.update(f"schema:{SCHEMA_VERSION}\n".encode())
     digest.update(f"writer:{INDEX_WRITER_CONTRACT_VERSION}\n".encode())
     digest.update(f"extractor:{REFERENCE_EXTRACTOR_VERSION}\n".encode())
-    for name, content in _iter_query_files(QUERY_ROOT):
+    for name, content in PACKAGED_QUERIES.items():
         digest.update(f"query:{name}:{len(content)}\n".encode())
         digest.update(content)
     return digest.hexdigest()
