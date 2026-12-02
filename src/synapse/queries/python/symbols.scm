@@ -1,14 +1,9 @@
 (class_definition
   name: (identifier) @name) @definition.class
 
-(module
-  (function_definition
-    name: (identifier) @name) @definition.function)
-
-(module
-  (decorated_definition
-    (function_definition
-      name: (identifier) @name) @definition.function))
+((function_definition
+  name: (identifier) @name) @definition.function
+  (#not-has-ancestor? @definition.function "class_definition" "function_definition"))
 
 (class_definition
   body: (block
