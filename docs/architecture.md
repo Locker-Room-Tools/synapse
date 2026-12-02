@@ -46,8 +46,8 @@ package's internal decomposition, not separate import targets.
 
 - **`core.models`**: the normalized idiomatic symbol model, provenance metadata, and relation types.
 - **`core.languages`**: the language seam. `registry` holds the supported language registry,
-  extension detection, and tree-sitter naming; `grammars` loads only parser binaries already
-  present in the local cache, so implicit downloads are rejected at the core boundary;
+  extension detection, and tree-sitter naming; `grammars` loads C# from the official grammar wheel and
+  other parsers from the local language-pack cache;
   `grammar_install` performs explicit installation; `queries` resolves `.scm` query files by
   language and query name.
 - **`core.indexing`**: the ingest pipeline. `crawler` discovers indexable files and hashes them,
@@ -383,4 +383,4 @@ Planned but **not yet implemented** layers:
   the supported floor is Python 3.12.
 - MCP v2 migration should wait until v2 is stable; dependencies pin `<2` for now.
 - Grammar/core version coupling is mitigated by `tree-sitter-language-pack`; individual
-  grammar packages remain a fallback if the pack lacks a required language.
+  grammar packages can supply required fixes ahead of a compatible pack release.

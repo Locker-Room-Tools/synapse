@@ -25,3 +25,10 @@ def test_get_installed_language_loads_cached_grammar(monkeypatch: pytest.MonkeyP
 
     assert grammars.get_installed_language("python") is sentinel
     grammars.get_installed_language.cache_clear()
+
+
+def test_csharp_loads_with_an_empty_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    grammars.get_installed_language.cache_clear()
+    monkeypatch.setattr(grammars, "downloaded_languages", lambda: [])
+
+    assert grammars.get_installed_language("csharp").name == "c_sharp"
