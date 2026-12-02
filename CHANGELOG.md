@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Python navigation finds module-level names assigned inside control-flow blocks,
+  including alternative assignments in separate branches. On upgrade, Synapse
+  rebuilds existing indexes once and replaces older watch daemons.
+
 ## [0.6.2] - 2026-12-02
 
 ### Fixed
