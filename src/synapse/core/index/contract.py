@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 7 invariants:
+Contract 8 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -21,8 +21,9 @@ Contract 7 invariants:
   - Python module functions and class methods include definitions inside control-flow suites;
   - parsing and fingerprinting use the same process-local snapshot of packaged queries;
   - C# extraction preserves declarations after interpolated verbatim strings ending
-    in an escaped quote.
+    in an escaped quote;
+  - Python class fields include assignments in class-level control-flow suites.
 """
 
 SCHEMA_VERSION = 6
-INDEX_WRITER_CONTRACT_VERSION = 7
+INDEX_WRITER_CONTRACT_VERSION = 8

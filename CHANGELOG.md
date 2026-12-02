@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Python navigation finds class fields assigned inside control-flow blocks. Each
+  branch points to its own assignment and the enclosing class.
 - C# navigation finds methods following interpolated verbatim strings that end in
   an escaped quote. Synapse installs the official C# grammar with the package and
   rebuilds existing indexes once on upgrade.
