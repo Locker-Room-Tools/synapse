@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-03
+
 ### Fixed
 - `synapse_orient` and `synapse_inspect` use locally installed grammars. A workspace can
   start with only the parsers its source files require. Navigation reports any missing
