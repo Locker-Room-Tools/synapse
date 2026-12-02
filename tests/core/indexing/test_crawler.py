@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,53 @@ from synapse.core.config import (
     write_project_ignored_directories,
 )
 from synapse.core.indexing.crawler import hash_file, iter_source_files
+
+
+def test_linked_checkout_is_an_independent_workspace(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init")
+    source = tmp_path / "module.py"
+    source.write_text("pass\n", encoding="utf-8")
+    git("add", "module.py")
+    git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    ordinary = tmp_path / "worktrees"
+    nested = ordinary / "candidate"
+    git("worktree", "add", "--detach", str(nested))
+    helper = ordinary / "helper.py"
+    helper.touch()
+
+    assert set(iter_source_files(tmp_path)) == {source, helper}
+    assert list(iter_source_files(nested)) == [nested / "module.py"]
+
+    git("worktree", "remove", str(nested))
+    nested.mkdir()
+    replacement = nested / "replacement.py"
+    replacement.touch()
+    assert set(iter_source_files(tmp_path)) == {source, helper, replacement}
+
+
+def test_gitfile_without_worktree_metadata_keeps_sources(tmp_path: Path) -> None:
+    directory = tmp_path / "submodule"
+    directory.mkdir()
+    admin = tmp_path / ".git" / "modules" / "submodule"
+    admin.mkdir(parents=True)
+    (directory / ".git").write_text("gitdir: ../.git/modules/submodule\n", encoding="utf-8")
+    source = directory / "entry.py"
+    source.touch()
+
+    assert list(iter_source_files(tmp_path)) == [source]
 
 
 def test_iter_source_files_skips_ignored_directories(tmp_path: Path) -> None:

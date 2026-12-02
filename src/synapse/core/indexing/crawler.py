@@ -12,13 +12,33 @@ from synapse.core.index.source import hash_source as hash_source
 from synapse.core.languages import detect_language
 
 
+def _is_linked_worktree(directory: Path) -> bool:
+    marker = directory / ".git"
+    if not marker.is_file() or marker.is_symlink():
+        return False
+    try:
+        with marker.open("rb") as stream:
+            line = stream.readline(8192)
+        if not line.startswith(b"gitdir: ") or len(line) == 8192:
+            return False
+        admin = directory / os.fsdecode(line[8:].rstrip(b"\r\n"))
+        # Linked worktrees have a common repository and a per-checkout backlink.
+        return (admin / "commondir").is_file() and (admin / "gitdir").is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def iter_source_files(root: Path) -> Iterator[Path]:
     """Yield source files under a workspace root."""
     normalized_root = root.resolve()
     matcher = active_ignore_matcher(normalized_root)
 
     for current_root, dir_names, file_names in os.walk(normalized_root, topdown=True):
-        parent_parts = Path(current_root).relative_to(normalized_root).parts
+        directory = Path(current_root)
+        if ".git" in file_names and directory != normalized_root and _is_linked_worktree(directory):
+            dir_names.clear()
+            continue
+        parent_parts = directory.relative_to(normalized_root).parts
         dir_names[:] = sorted(
             name for name in dir_names if not matcher.ignores_child(parent_parts, name)
         )
