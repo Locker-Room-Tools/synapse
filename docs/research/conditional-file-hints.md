@@ -40,6 +40,28 @@ As a separate retrospective check, every first symptom query in the eight-case S
 
 In the earlier native compound-orientation and additive-compound trials, all 12 first responses delivered paths (2–11 each). Those sessions cover five distinct questions on public Synapse checkouts, with one question reused across trials. Six sessions used the respective baseline and six used the earlier experiments. This is a separate historical denominator; it is not pooled with the eight vocabulary-gap queries or the new matched pairs.
 
+## Follow-up on EFCore.BulkExtensions
+
+Four multi-file questions from documented user scenarios were frozen with twelve accepted C# declarations at commit `725715ba8e6fddff964643a35e80a719e1928c11`. Each fresh session received the project name and one question, with the 0.6.3 MCP schema and no repository evidence. The first call was recorded, then replayed on the archived source with 89 indexed files, 2,112 symbols and zero reported file failures. This measured retrieval without running the remainder of an answer session.
+
+| Scenario | Files in first response | Accepted files present | Accepted primary handles |
+| --- | ---: | ---: | ---: |
+| SQL Server inserts returning generated IDs | 8 | 3 | 1 |
+| Synchronization with an empty list and a deletion filter | 8 | 3 | 2 |
+| Saving tracked parents and children with generated keys | 5 | 1 | 0 |
+| PostgreSQL upserts with custom match columns | 3 | 1 | 2 |
+
+First-call terms in table order, with agent spelling preserved.
+
+- `BulkInsert`, `SetOutputIdentity`, `DbContextBulkTransaction`, `SqlServerAdapter`, `SqlBulkCopy`, `LoadOutputData`, `UpdateEntitiesIdentity`, `MergeTable`
+- `BulkInsertOrUpdateOrDelete`, `InsertOrUpdateOrDelete`, `DbContextBulkTransaction`, `SetSynchronizeFilter`, `SqlQueryBuilder`, `SqlServerAdapter`, `MergeTable`
+- `BulkSaveChanges`, `DbContextBulkTransactionSaveChanges`, `OnSaveChangesSetFK`, `SetOutputIdentity`, `TopologicalSort`, `SetForeignKeys`
+- `PostgreSqlAdapter`, `PostgreSqlQueryBuilder`, `UpdateByProperties`, `CreateUniqueIndex`, `DropUniqueIndex`, `HasUniqueIndex`, `ON CONFLICT`, `CheckHasUniqueConstraint`
+
+The four queries all returned an accepted path. None activated file hints. For the tracked-entity question, the first response lacked an accepted handle in primary and weak matches. A post-hoc batch inspection of the first three primary handles exposed one accepted handle. The experiment did not observe a subsequent agent choice.
+
+Ten of the twelve frozen target declarations had a corresponding indexed symbol at the source location. In the indexed PostgreSQL query-builder file, two methods at lines 357 and 395 had no corresponding symbol despite appearing in the archived source. The indexing summary alone would not reveal this gap. It merits separate C# parser investigation.
+
 ## Follow-up criterion
 
 Collect naturally occurring first requests with empty file tables on unfamiliar public projects. Freeze their original terms and accepted definitions before evaluating any hints. First check whether the budgeted hints contain a relevant path. Run paired agent continuations from the same first request only if multiple distinct tasks pass that check. Keep trigger frequency and effectiveness after exposure as separate measurements.
