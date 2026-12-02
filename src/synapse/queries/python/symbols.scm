@@ -19,10 +19,10 @@
     left: (identifier) @name) @definition.variable)
   (#nearest-ancestor-is? @definition.variable "module" "class_definition" "function_definition"))
 
-(class_definition
-  body: (block
-    (assignment
-      left: (identifier) @name) @definition.field))
+((block
+  (assignment
+    left: (identifier) @name) @definition.field)
+  (#nearest-ancestor-is? @definition.field "class_definition" "function_definition"))
 
 (import_statement
   name: (_) @name) @definition.import
