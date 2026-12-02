@@ -5,7 +5,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
 
 ## Setup
 - Python >=3.12. Use `uv`: `uv venv && uv pip install -e ".[dev]"`.
-- Install parser binaries explicitly with `synapse grammars install`; indexing never
+- The C# parser ships as a package dependency. Install the other parser binaries with `synapse grammars install`; indexing never
   downloads grammars implicitly.
 - Configure an agent once with `synapse install <agent>`; on the adapters that support
   context-injecting hooks (claude-code, qwen, crush) this also registers a suggest-only

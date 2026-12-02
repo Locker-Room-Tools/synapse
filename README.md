@@ -42,7 +42,8 @@ and recommended agent flows.
 Create a virtual environment and install the repository with development dependencies:
 `uv venv && uv pip install -e ".[dev]"`. Then run `synapse grammars install` once.
 
-Indexing, watching, and the default MCP navigation tools use the local grammar cache.
+The C# parser installs with Synapse. Indexing, watching, and the default MCP navigation
+tools load other parsers from the local grammar cache.
 Run `synapse grammars install` while online to populate it. Explicit setup operations,
 including `synapse init` and `synapse install <agent>`, can also download missing grammars.
 
