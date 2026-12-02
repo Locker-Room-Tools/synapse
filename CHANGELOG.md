@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- C# navigation finds methods following interpolated verbatim strings that end in
+  an escaped quote. Synapse installs the official C# grammar with the package and
+  rebuilds existing indexes once on upgrade.
 - Running MCP servers and watchers keep the parsing rules they loaded at startup
   when the installed package is upgraded. Restart the MCP server to use the new rules.
 - Python navigation finds module-level functions and class methods defined in conditional branches and

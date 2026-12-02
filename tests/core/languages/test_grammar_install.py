@@ -7,10 +7,10 @@ import pytest
 from synapse.core.languages import grammar_install, tree_sitter_language_names
 
 
-def test_install_grammars_prefetches_the_supported_registry(
+def test_install_grammars_prefetches_only_pack_grammars(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The network-enabled installer prepares every configured grammar once."""
+    """C# ships with Synapse and every other supported grammar is prefetched once."""
     seen: list[str] = []
     cache_clears: list[bool] = []
     monkeypatch.setattr(grammar_install, "prefetch", lambda names: seen.extend(names))
@@ -23,7 +23,7 @@ def test_install_grammars_prefetches_the_supported_registry(
     installed = grammar_install.install_grammars()
 
     assert installed == tree_sitter_language_names()
-    assert seen == list(installed)
+    assert seen == [name for name in installed if name != "csharp"]
     assert cache_clears == [True]
 
 
@@ -36,7 +36,7 @@ def test_missing_grammars_preserves_supported_registry_order(
 
     missing = grammar_install.missing_grammars()
 
-    assert missing == tuple(name for name in supported if name != supported[1])
+    assert missing == tuple(name for name in supported if name not in {supported[1], "csharp"})
 
 
 def test_missing_grammars_returns_empty_when_cache_is_complete(

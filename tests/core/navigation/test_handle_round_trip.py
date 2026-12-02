@@ -11,6 +11,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
 from synapse.core.navigation import (
@@ -122,6 +124,27 @@ def test_orient_handles_round_trip_through_one_inspection(tmp_path: Path) -> Non
 
     assert _missing(inspected) == []
     assert set(_resolved(inspected)) == set(handles[:8])
+
+
+@pytest.mark.parametrize("prefix", ["$@", "@$"])
+def test_csharp_methods_after_quoted_interpolation_round_trip(tmp_path: Path, prefix: str) -> None:
+    quoted = f'public string Quote(string value) => {prefix}"{{value}}""";'
+    following = "public int ReadCount() => 7;"
+    (tmp_path / "Writer.cs").write_text(
+        f"class Writer\n{{\n    {quoted}\n    {following}\n}}\n", encoding="utf-8"
+    )
+    index_workspace(tmp_path)
+
+    matches = _orient(tmp_path, ["Quote", "ReadCount"])["matches"]
+    assert {(m["n"], m["k"], m["l"]) for m in matches} == {
+        ("Quote", "method", 3),
+        ("ReadCount", "method", 4),
+    }
+    inspected = _inspect(tmp_path, [m["h"] for m in matches])
+    assert {(s["n"], s["parent"]["n"], s["src"]["text"].strip()) for s in inspected["symbols"]} == {
+        ("Writer.Quote", "Writer", quoted),
+        ("Writer.ReadCount", "Writer", following),
+    }
 
 
 def test_handles_round_trip_after_an_incremental_update(tmp_path: Path) -> None:
