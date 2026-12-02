@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-23
+
+### Changed
+- Updated the locked versions of tree-sitter, mypy, pytest, and Ruff. Kept the language
+  pack on 1.14.3 to preserve compatibility with the Zig queries.
+- Updated the setup-uv action to 10.3.3 for CI and release builds.
+
+### Fixed
+- Kept newly created watch locks that are still waiting for a PID when their filesystem
+  timestamp is slightly ahead of the wall clock on Windows.
+
+### Security
+- Raised the cryptography and pydantic-settings minimum versions to pick up OpenSSL
+  and file-secret security fixes.
+
+## [0.6.0] - 2026-11-20
+
+### Added
+- Inspecting a class method can expose other direct methods of its class in `class_peers` when the existing response leaves room. `class_peers_total`
+  gives the number of other direct methods. The original file and reference evidence
+  retains its space in the response.
+
 ## [0.5.5] - 2026-08-17
 
 Agent-integration release: supported adapters grow from 12 to 22 and the pre-shell
