@@ -7,11 +7,18 @@ from typing import cast
 
 import pytest
 
-from synapse.core.index import REPO_MAP_DERIVATION_VERSION, SymbolIndex, load_repo_map
+from synapse.core.index import (
+    INDEX_WRITER_CONTRACT_VERSION,
+    REPO_MAP_DERIVATION_VERSION,
+    SymbolIndex,
+    load_repo_map,
+)
 from synapse.core.indexing import (
     REFERENCE_FINGERPRINT_KEY,
+    crawler,
     index_workspace,
     reference_extraction_fingerprint,
+    references,
 )
 from synapse.core.indexing.crawler import hash_source as calculate_source_hash
 from synapse.core.indexing.parser import ParsedSource
@@ -385,6 +392,39 @@ def test_fingerprint_change_invalidates_stale_relations(
     items = rebuilt_references["items"]
     assert isinstance(items, list)
     assert items[0]["match"] == "heuristic"
+
+
+def test_writer_upgrade_removes_previously_indexed_worktrees(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace = tmp_path / "workspace"
+    checkout = workspace / "checkout"
+    admin = workspace / ".git" / "worktrees" / "checkout"
+    admin.mkdir(parents=True)
+    checkout.mkdir()
+    (checkout / ".git").write_text("gitdir: ../.git/worktrees/checkout\n", encoding="utf-8")
+    (admin / "commondir").write_text("../..\n", encoding="utf-8")
+    (admin / "gitdir").write_text(f"{checkout / '.git'}\n", encoding="utf-8")
+    (workspace / "main.py").write_text("def main(): pass\n", encoding="utf-8")
+    (checkout / "extra.py").write_text("def extra(): pass\n", encoding="utf-8")
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(crawler, "_is_linked_worktree", lambda directory: False)
+        legacy.setattr(
+            references, "INDEX_WRITER_CONTRACT_VERSION", INDEX_WRITER_CONTRACT_VERSION - 1
+        )
+        assert index_workspace(workspace).indexed_files == 2
+
+    assert references.reference_index_is_stale(workspace)
+    rebuilt = index_workspace(workspace)
+    assert (rebuilt.indexed_files, rebuilt.skipped_files) == (1, 0)
+    index = SymbolIndex(db_path(workspace))
+    assert [file.path for file in index.list_indexed_files()] == ["main.py"]
+    assert not references.reference_index_is_stale(workspace)
+    followup = index_workspace(workspace)
+    assert (followup.indexed_files, followup.skipped_files) == (0, 1)
 
 
 def test_index_workspace_stores_repository_map(

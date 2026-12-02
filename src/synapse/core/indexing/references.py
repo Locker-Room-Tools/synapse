@@ -7,7 +7,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from urllib.parse import quote
 
-from synapse.core.index import SCHEMA_VERSION, SymbolIndex
+from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SCHEMA_VERSION, SymbolIndex
 from synapse.core.indexing.parser import (
     REFERENCE_EXTRACTOR_VERSION,
     FileScope,
@@ -38,10 +38,12 @@ def reference_extraction_fingerprint() -> str:
 
     Covers all packaged queries (symbol queries affect enclosing-symbol attribution
     and name resolution, not just reference captures), the Python-side extractor
-    version, and the SQLite schema version.
+    version, the SQLite schema version, and the writer contract that determines
+    which files contribute symbols and references.
     """
     digest = hashlib.sha256()
     digest.update(f"schema:{SCHEMA_VERSION}\n".encode())
+    digest.update(f"writer:{INDEX_WRITER_CONTRACT_VERSION}\n".encode())
     digest.update(f"extractor:{REFERENCE_EXTRACTOR_VERSION}\n".encode())
     for name, content in _iter_query_files(QUERY_ROOT):
         digest.update(f"query:{name}:{len(content)}\n".encode())
