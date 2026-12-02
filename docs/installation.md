@@ -253,14 +253,21 @@ synapse_orient(terms=["..."])
 ```
 
 The MCP server resolves the nearest Git root from its current directory, or uses that
-directory when no Git root exists. When the workspace is uninitialized or degraded, the
-navigation tools install any newly required grammar, create or update the index, and
-start the detached daemon before answering. On `--profile full`,
-`synapse_ensure_workspace` performs the same lifecycle explicitly, and full-profile
-query tools reject uninitialized or degraded workspaces instead of creating an empty
-index.
+directory when no Git root exists. Both navigation tools use the local grammar cache.
+A Python-only workspace can initialize with just the Python grammar installed. If a
+source file included in the index needs a missing grammar, navigation reports its name.
+Run `synapse grammars install` while online, then retry. Navigation creates or updates
+the index and starts the detached daemon as needed.
 
-The same lifecycle is available manually:
+In a running workspace the watcher discovers new files on its next polling sweep.
+Until then, navigation serves the previous index. If a new file requires an
+unavailable parser, the sweep fails and subsequent navigation reports that parser.
+
+On `--profile full`, `synapse_ensure_workspace` explicitly prepares the workspace
+and can download missing supported grammars. Full-profile query tools require an
+initialized, healthy workspace.
+
+To prepare a workspace manually and check its status, run:
 
 ```console
 synapse init --path .
