@@ -3,18 +3,11 @@
 
 ((function_definition
   name: (identifier) @name) @definition.function
-  (#not-has-ancestor? @definition.function "class_definition" "function_definition"))
+  (#nearest-ancestor-is? @definition.function "module" "class_definition" "function_definition"))
 
-(class_definition
-  body: (block
-    (function_definition
-      name: (identifier) @name) @definition.method))
-
-(class_definition
-  body: (block
-    (decorated_definition
-      (function_definition
-        name: (identifier) @name) @definition.method)))
+((function_definition
+  name: (identifier) @name) @definition.method
+  (#nearest-ancestor-is? @definition.method "class_definition" "function_definition"))
 
 (module
   (assignment
@@ -24,7 +17,7 @@
 ((block
   (assignment
     left: (identifier) @name) @definition.variable)
-  (#not-has-ancestor? @definition.variable "class_definition" "function_definition"))
+  (#nearest-ancestor-is? @definition.variable "module" "class_definition" "function_definition"))
 
 (class_definition
   body: (block
