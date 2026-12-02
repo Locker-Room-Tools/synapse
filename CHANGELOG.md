@@ -6,17 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-03
+
 ### Fixed
-- Python navigation finds class fields assigned inside control-flow blocks. Each
-  branch points to its own assignment and the enclosing class.
-- C# navigation finds methods following interpolated verbatim strings that end in
-  an escaped quote. Synapse installs the official C# grammar with the package and
-  rebuilds existing indexes once on upgrade.
-- Running MCP servers and watchers keep the parsing rules they loaded at startup
-  when the installed package is upgraded. Restart the MCP server to use the new rules.
-- Python navigation finds module-level functions and class methods defined in conditional branches and
-  other control-flow blocks. Each implementation has its own inspectable handle.
-  Existing indexes rebuild once on upgrade.
+- Python navigation finds module functions, class methods and class fields declared
+  in control-flow blocks. Each branch has its own inspectable handle.
+- C# navigation preserves methods after interpolated verbatim strings ending in an
+  escaped quote. The official C# grammar installs with Synapse and works offline.
+- MCP servers and watchers started on 0.6.4 keep their parsing rules when a later
+  upgrade replaces the package on disk. Restart MCP servers already running on an
+  earlier version when upgrading to 0.6.4.
+
+Existing indexes rebuild once on upgrade.
 
 ## [0.6.3] - 2026-12-03
 
