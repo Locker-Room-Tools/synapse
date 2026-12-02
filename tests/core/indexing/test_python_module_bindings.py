@@ -124,3 +124,43 @@ def test_same_line_bindings_have_distinct_resolvable_handles(tmp_path: Path) -> 
     assert all(
         "REPEATED = 1; REPEATED = 2" in symbol["src"]["text"] for symbol in inspected["symbols"]
     )
+
+
+def test_conditional_functions_resolve_to_their_own_branch(tmp_path: Path) -> None:
+    (tmp_path / "backend.py").write_text(
+        "if available:\n"
+        "    try:\n"
+        "        @decorate\n"
+        "        async def open_backend():\n"
+        "            return native_backend\n"
+        "    except ImportError:\n"
+        "        pass\n"
+        "else:\n"
+        "    def open_backend():\n"
+        "        return fallback_backend\n"
+        "def wrapper():\n"
+        "    if available:\n"
+        "        def open_backend():\n"
+        "            return private_backend\n",
+        encoding="utf-8",
+    )
+    index_workspace(tmp_path)
+    index = SymbolIndex(db_path(tmp_path))
+    oriented = json.loads(
+        orient_workspace(index, OrientRequest(terms=("open_backend",)), workspace_root=tmp_path)
+    )
+    matches = [match for match in oriented["matches"] if match["n"] == "open_backend"]
+    assert sorted((match["k"], match["l"]) for match in matches) == [
+        ("function", 4),
+        ("function", 9),
+    ]
+    handles = {match["h"]: match["l"] for match in matches}
+    assert len(handles) == 2
+
+    inspected = json.loads(
+        inspect_symbols(index, InspectRequest(symbols=tuple(handles)), workspace_root=tmp_path)
+    )
+    assert {
+        handles[symbol["h"]]: symbol["src"]["text"].splitlines()[-1].strip()
+        for symbol in inspected["symbols"]
+    } == {4: "return native_backend", 9: "return fallback_backend"}
