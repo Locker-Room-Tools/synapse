@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
@@ -327,6 +328,25 @@ def _enclosing_symbol(symbols: Sequence[Symbol], start_byte: int) -> Symbol | No
     return min(candidates, key=lambda symbol: symbol.end_byte - symbol.start_byte)
 
 
+def _symbol_query_predicate(
+    predicate: str,
+    args: list[tuple[str, Literal["capture", "string"]]],
+    pattern_index: int,
+    captures: dict[str, list[Node]],
+) -> bool:
+    if predicate != "not-has-ancestor?":
+        return True
+    capture = args[0][0]
+    excluded_types = {value for value, _ in args[1:]}
+    for node in captures[capture]:
+        ancestor = node.parent
+        while ancestor is not None:
+            if ancestor.type in excluded_types:
+                return False
+            ancestor = ancestor.parent
+    return True
+
+
 def _extract_symbols_from_tree(
     path: Path,
     language: str,
@@ -336,7 +356,7 @@ def _extract_symbols_from_tree(
     workspace_root: Path | None,
 ) -> list[Symbol]:
     query = Query(tree_sitter_language, load_query(language, "symbols"))
-    matches = QueryCursor(query).matches(tree.root_node)
+    matches = QueryCursor(query).matches(tree.root_node, _symbol_query_predicate)
     stored_file_path = _stored_file_path(path, workspace_root)
     separator = name_separator(language)
     uppercase_constants = uses_uppercase_constants(language)
@@ -391,26 +411,32 @@ def _extract_symbols_from_tree(
     for index, _ in enumerate(extracted):
         _qualified_name(extracted, index, separator)
 
-    symbols = [
-        Symbol(
-            id=_symbol_id(item),
-            language=item.language,
-            kind=item.kind,
-            native_kind=item.native_kind,
-            name=item.name,
-            qualified_name=item.qualified_name,
-            file_path=item.file_path,
-            container_id=None,
-            start_line=item.start_line,
-            end_line=item.end_line,
-            start_byte=item.start_byte,
-            end_byte=item.end_byte,
-            signature=item.signature,
-            source="tree-sitter",
-            confidence=Confidence.HIGH,
+    symbols: list[Symbol] = []
+    occurrences: dict[str, int] = {}
+    for item in extracted:
+        base_id = _symbol_id(item)
+        occurrence = occurrences.get(base_id, 0) + 1
+        occurrences[base_id] = occurrence
+        symbol_id = base_id if occurrence == 1 else f"{base_id}@{occurrence}"
+        symbols.append(
+            Symbol(
+                id=symbol_id,
+                language=item.language,
+                kind=item.kind,
+                native_kind=item.native_kind,
+                name=item.name,
+                qualified_name=item.qualified_name,
+                file_path=item.file_path,
+                container_id=None,
+                start_line=item.start_line,
+                end_line=item.end_line,
+                start_byte=item.start_byte,
+                end_byte=item.end_byte,
+                signature=item.signature,
+                source="tree-sitter",
+                confidence=Confidence.HIGH,
+            )
         )
-        for item in extracted
-    ]
     for index, item in enumerate(extracted):
         if item.container_index is None:
             continue
