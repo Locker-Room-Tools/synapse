@@ -25,6 +25,12 @@
   (assignment
     left: (identifier) @name) @definition.variable)
 
+; Control-flow suites share the surrounding scope, even when nested.
+((block
+  (assignment
+    left: (identifier) @name) @definition.variable)
+  (#not-has-ancestor? @definition.variable "class_definition" "function_definition"))
+
 (class_definition
   body: (block
     (assignment
