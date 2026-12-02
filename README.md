@@ -42,8 +42,9 @@ and recommended agent flows.
 Create a virtual environment and install the repository with development dependencies:
 `uv venv && uv pip install -e ".[dev]"`. Then run `synapse grammars install` once.
 
-Grammar installation is an explicit network operation. Indexing, watching, querying, and MCP
-serving only use the local grammar cache and never download parsers implicitly.
+Indexing, watching, and the default MCP navigation tools use the local grammar cache.
+Run `synapse grammars install` while online to populate it. Explicit setup operations,
+including `synapse init` and `synapse install <agent>`, can also download missing grammars.
 
 ## Available MCP tools
 
