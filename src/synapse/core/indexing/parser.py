@@ -334,16 +334,17 @@ def _symbol_query_predicate(
     pattern_index: int,
     captures: dict[str, list[Node]],
 ) -> bool:
-    if predicate != "not-has-ancestor?":
+    if predicate != "nearest-ancestor-is?":
         return True
-    capture = args[0][0]
-    excluded_types = {value for value, _ in args[1:]}
+    # The first type is the required scope. The remaining types are scope boundaries.
+    capture, required_type = args[0][0], args[1][0]
+    scope_types = {value for value, _ in args[1:]}
     for node in captures[capture]:
         ancestor = node.parent
-        while ancestor is not None:
-            if ancestor.type in excluded_types:
-                return False
+        while ancestor is not None and ancestor.type not in scope_types:
             ancestor = ancestor.parent
+        if ancestor is None or ancestor.type != required_type:
+            return False
     return True
 
 

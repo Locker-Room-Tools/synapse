@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Python navigation finds module-level functions defined in conditional branches and
+- Python navigation finds module-level functions and class methods defined in conditional branches and
   other control-flow blocks. Each implementation has its own inspectable handle.
   Existing indexes rebuild once on upgrade.
 
