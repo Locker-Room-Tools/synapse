@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `synapse_orient` and `synapse_inspect` use locally installed grammars. A workspace can
   start with only the parsers its source files require. Navigation reports any missing
   required grammar with the installation command.
+- Python navigation finds module-level names assigned inside control-flow blocks,
+  including alternative assignments in separate branches. On upgrade, Synapse
+  rebuilds existing indexes once and replaces older watch daemons.
 
 ## [0.6.2] - 2026-12-02
 
