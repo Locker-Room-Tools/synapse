@@ -1,6 +1,3 @@
-(SuffixExpr
-  variable_type_function: (IDENTIFIER) @reference
-  (FnCallArguments))
+(call_expression function: (identifier) @reference)
 
-(FieldOrFnCall
-  field_access: (IDENTIFIER) @reference)
+(field_expression member: (identifier) @reference)
