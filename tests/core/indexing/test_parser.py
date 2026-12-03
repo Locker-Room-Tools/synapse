@@ -1808,6 +1808,7 @@ def test_exported_class_span_includes_its_own_decorators(
     assert commands.id == f"{language}:{path.name}:class:Commands:6"
     assert commands.signature == "abstract class Commands {"
     assert (commands.start_line, commands.end_line) == (2, 8)
-    assert source.encode()[commands.start_byte : commands.end_byte].startswith(b"@first\n")
+    span = path.read_bytes()[commands.start_byte : commands.end_byte]
+    assert span.splitlines() == source.encode().splitlines()[1:8]
     assert symbols["run"].container_id == commands.id
     assert (symbols["Before"].end_line, symbols["After"].start_line) == (1, 9)
