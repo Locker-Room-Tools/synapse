@@ -1,5 +1,8 @@
 """Tests for detached watch daemon lifecycle management."""
 
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -374,3 +377,49 @@ def test_post_spawn_degraded_status_is_not_returned(
 
     with pytest.raises(WatchDaemonError, match="did not become healthy"):
         daemon.ensure_watch_daemon(tmp_path, timeout_s=0.2)
+
+
+def test_two_index_upgraders_send_one_stop_to_incumbent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    installed = threading.Event()
+    release_waiters = threading.Event()
+    both_waiting = threading.Barrier(3)
+    waited = threading.local()
+    stops: list[int] = []
+
+    def wait_for_incumbent(_seconds: float) -> None:
+        if not getattr(waited, "once", False):
+            waited.once = True
+            both_waiting.wait(timeout=5)
+        assert release_waiters.wait(timeout=5)
+
+    monkeypatch.setattr(daemon.time, "sleep", wait_for_incumbent)
+    monkeypatch.setattr(
+        daemon,
+        "index_maintenance_reason",
+        lambda _: None if installed.is_set() else "missing-relation-index",
+    )
+    monkeypatch.setattr(daemon, "install_relation_index", lambda _: installed.set())
+    monkeypatch.setattr(
+        daemon, "read_watch_status", lambda root: _status(root, running=True, pid=os.getpid())
+    )
+    monkeypatch.setattr(
+        daemon, "request_watch_stop", lambda root, *, expected_pid: stops.append(expected_pid)
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            with daemon.WatchLock(tmp_path):
+                futures = [
+                    pool.submit(daemon._install_missing_relation_index, tmp_path) for _ in range(2)
+                ]
+                both_waiting.wait(timeout=5)
+        finally:
+            release_waiters.set()
+        for worker in futures:
+            worker.result(timeout=5)
+
+    assert stops == [os.getpid()]
+    assert installed.is_set()

@@ -54,6 +54,13 @@ class WatchLock:
         self.path = watch_lock_path(self.root)
         self._fd: int | None = None
 
+    @classmethod
+    def for_handoff(cls, root: Path) -> WatchLock:
+        """Elect one caller to stop the incumbent before it releases the watch lock."""
+        lock = cls(root)
+        lock.path = lock.path.with_name("watch-handoff.lock")
+        return lock
+
     def acquire(self) -> None:
         """Acquire the workspace watch lock or raise when a live owner exists."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
