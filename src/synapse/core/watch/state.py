@@ -210,8 +210,8 @@ def watch_status_payload(path: str | Path) -> dict[str, object]:
     return payload
 
 
-def pid_is_running(pid: int | None) -> bool:
-    """Return whether a process id appears alive on the local host."""
+def pid_is_running(pid: int | None, *, windows_wait_ms: int = 0) -> bool:
+    """Return whether a process is alive, optionally waiting for exit on Windows."""
     if pid is None or pid <= 0:
         return False
     if sys.platform == "win32":
@@ -229,7 +229,7 @@ def pid_is_running(pid: int | None) -> bool:
                 return False
             raise
         try:
-            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+            return _winapi.WaitForSingleObject(handle, windows_wait_ms) == _winapi.WAIT_TIMEOUT
         finally:
             _winapi.CloseHandle(handle)
     try:
