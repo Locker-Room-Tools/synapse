@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 12 invariants:
+Contract 13 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -28,8 +28,10 @@ Contract 12 invariants:
   - Python class fields include assignments in class-level control-flow suites;
   - exported class spans include leading export decorators while their IDs retain the
     declaration line;
-  - Zig declarations and references use the 1.28 grammar pack's syntax tree.
+  - Zig declarations and references use the 1.28 grammar pack's syntax tree;
+  - JavaScript and TypeScript member calls on external receivers cannot acquire a
+    recursive edge from their enclosing method name.
 """
 
 SCHEMA_VERSION = 6
-INDEX_WRITER_CONTRACT_VERSION = 12
+INDEX_WRITER_CONTRACT_VERSION = 13

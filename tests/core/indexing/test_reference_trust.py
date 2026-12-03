@@ -572,3 +572,39 @@ def test_generated_corpus_indexes_without_capture_explosion(
     assert duplicate_anchors == 0
     assert db_path(workspace).stat().st_size <= max(1, stats.total_symbols) * 8192
     print(f"corpus: {file_count} files, {reference_count} references, {elapsed:.2f}s")
+
+
+@pytest.mark.parametrize(("language", "extension"), TS_JS_LANGUAGES)
+def test_foreign_member_invocation_is_not_recursion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str, extension: str
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / f"search{extension}"
+    target.write_text("export class Search { static findNextMatch() { return 1; } }")
+    (root / f"model{extension}").write_text(
+        "import { Search } from './search';\n"
+        "export class Model {\n"
+        "  findNextMatch() {\n"
+        "    Search.findNextMatch();\n"
+        "    return this.findNextMatch();\n"
+        "  }\n"
+        "}\n"
+    )
+    for expected in ("ambiguous", "unresolved"):
+        index_workspace(root)
+        index = SymbolIndex(db_path(root))
+        method = next(
+            s
+            for s in index.search_symbols("findNextMatch")
+            if s.qualified_name == "Model.findNextMatch" and s.language == language
+        )
+        incoming = [r for r in index.get_references(method.id) if r.usage_kind == "invocation"]
+        assert [(r.start_line, r.from_symbol_id) for r in incoming] == [(5, method.id)]
+        pending = index.get_references_by_name("findNextMatch")
+        assert [(r.start_line, r.to_symbol_id, r.resolution) for r in pending] == [
+            (4, None, expected)
+        ]
+        if target.exists():
+            target.unlink()
