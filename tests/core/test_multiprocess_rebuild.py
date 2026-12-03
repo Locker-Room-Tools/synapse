@@ -8,9 +8,11 @@ cannot reproduce.
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import textwrap
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -247,9 +249,11 @@ def test_concurrent_ensure_calls_rebuild_once_and_leave_a_queryable_index(
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("repair", ["stale-fingerprint", "missing-relation-index"])
 def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    repair: str,
 ) -> None:
     """Two navigation calls racing on a stale index both answer, neither serves stale data.
 
@@ -261,7 +265,16 @@ def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(data_root))
 
     index_workspace(workspace)
-    _stale_the_fingerprint(workspace)
+    database = db_path(workspace)
+    old_pid = None
+    if repair == "missing-relation-index":
+        _run_python(_ENSURE_SCRIPT, workspace=workspace, data_root=data_root)
+        old_pid = read_watch_status(workspace).pid
+        with closing(sqlite3.connect(database)) as connection:
+            connection.execute("DROP INDEX idx_relations_file_id_kind")
+            before = connection.execute("SELECT id, indexed_at FROM files ORDER BY id").fetchall()
+    else:
+        _stale_the_fingerprint(workspace)
 
     script = textwrap.dedent(_NAVIGATE_SCRIPT)
     env = _child_environment(workspace=workspace, data_root=data_root)
@@ -291,6 +304,15 @@ def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
             SymbolIndex(db_path(workspace)).get_meta(REFERENCE_FINGERPRINT_KEY)
             == reference_extraction_fingerprint()
         )
+        if repair == "missing-relation-index":
+            assert read_watch_status(workspace).pid != old_pid
+            with closing(sqlite3.connect(database)) as connection:
+                cols = connection.execute("PRAGMA index_info(idx_relations_file_id_kind)")
+                assert [col[2] for col in cols] == ["file_id", "kind"]
+                assert (
+                    connection.execute("SELECT id, indexed_at FROM files ORDER BY id").fetchall()
+                    == before
+                )
         _assert_no_orphaned_lock(workspace)
     finally:
         _stop_daemon(workspace)

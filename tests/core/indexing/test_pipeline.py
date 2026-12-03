@@ -11,6 +11,7 @@ from synapse.core.index import (
     INDEX_WRITER_CONTRACT_VERSION,
     REPO_MAP_DERIVATION_VERSION,
     SymbolIndex,
+    index_maintenance_reason,
     load_repo_map,
 )
 from synapse.core.indexing import (
@@ -23,6 +24,7 @@ from synapse.core.indexing import (
 from synapse.core.indexing.crawler import hash_source as calculate_source_hash
 from synapse.core.indexing.parser import ParsedSource
 from synapse.core.indexing.parser import parse_source as parse_source_bytes
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import db_path, read_metadata
 
 
@@ -53,6 +55,25 @@ def test_index_workspace_tracks_new_unchanged_changed_and_deleted_files(
     assert metadata is not None
     assert metadata.languages == []
     assert SymbolIndex(db_path(workspace_root)).search_symbols("alpha") == []
+
+
+def test_incremental_index_upgrades_relations_only_when_watch_lock_is_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "one.py").write_text("def one(): pass\n", encoding="utf-8")
+    index_workspace(workspace)
+    database = db_path(workspace)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("DROP INDEX idx_relations_file_id_kind")
+
+    with WatchLock(workspace), pytest.raises(WatchAlreadyRunning):
+        index_workspace(workspace)
+    assert index_maintenance_reason(database) == "missing-relation-index"
+    assert index_workspace(workspace).skipped_files == 1
+    assert index_maintenance_reason(database) is None
 
 
 def test_index_workspace_skips_unreadable_files_and_continues(

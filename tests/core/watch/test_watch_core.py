@@ -1,7 +1,11 @@
 """Tests for watch daemon core components."""
 
 import os
+import subprocess
+import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -534,6 +538,93 @@ def test_watch_lock_replaces_stale_lock_and_blocks_live_owner(
         WatchLock(workspace_root).acquire()
 
 
+def test_concurrent_stale_watch_lock_reclamation_has_one_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    lock_path = watch_lock_path(workspace_root)
+    lock_path.write_text("-1\n", encoding="utf-8")
+    both_saw_stale = threading.Barrier(2)
+    first_inside = threading.Event()
+    second_attempted = threading.Event()
+    thread_state = threading.local()
+    read_owner = WatchLock._read_owner_pid
+    reclaim = WatchLock._reclaim_stale_lock
+
+    def synchronized_read(lock: WatchLock) -> int | None:
+        owner = read_owner(lock)
+        count = getattr(thread_state, "reads", 0) + 1
+        thread_state.reads = count
+        if count == 1:
+            both_saw_stale.wait(timeout=5)
+        elif threading.current_thread().name == "first" and count == 2:
+            first_inside.set()
+            assert second_attempted.wait(timeout=5)
+        return owner
+
+    def synchronized_reclaim(lock: WatchLock) -> None:
+        if threading.current_thread().name == "second":
+            assert first_inside.wait(timeout=5)
+            second_attempted.set()
+        reclaim(lock)
+
+    monkeypatch.setattr(WatchLock, "_read_owner_pid", synchronized_read)
+    monkeypatch.setattr(WatchLock, "_reclaim_stale_lock", synchronized_reclaim)
+
+    def acquire(name: str) -> WatchLock | None:
+        threading.current_thread().name = name
+        lock = WatchLock(workspace_root)
+        try:
+            lock.acquire()
+        except WatchAlreadyRunning:
+            return None
+        return lock
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(acquire, name) for name in ("first", "second")]
+        locks = [future.result(timeout=10) for future in futures]
+    owners = [lock for lock in locks if lock is not None]
+    assert len(owners) == 1
+    assert lock_path.read_text(encoding="utf-8").strip() == str(os.getpid())
+    owners[0].release()
+
+
+def test_stale_reclamation_mutex_is_released_when_process_dies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    watch_lock_path(workspace_root).write_text("-1\n", encoding="utf-8")
+    ready = tmp_path / "ready"
+    script = """
+import sys, time
+from pathlib import Path
+from synapse.core.watch.supervisor import WatchLock
+lock = WatchLock(Path(sys.argv[1]))
+def wait():
+    Path(sys.argv[2]).touch()
+    time.sleep(60)
+    return None
+lock._read_owner_pid = wait
+lock._reclaim_stale_lock()
+"""
+    process = subprocess.Popen([sys.executable, "-c", script, str(workspace_root), str(ready)])
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+
+    with WatchLock(workspace_root):
+        assert watch_lock_path(workspace_root).read_text().strip() == str(os.getpid())
+
+
 @pytest.mark.parametrize("fresh_offset", [-1.0, 1.0])
 def test_watch_lock_preserves_fresh_empty_owner_but_replaces_old_one(
     tmp_path: Path,
@@ -614,8 +705,11 @@ def test_request_watch_stop_signals_live_process_without_marking_stopped(
         lambda pid, sig: seen.update(pid=pid),
     )
 
-    status = request_watch_stop(workspace_root)
+    replacement = request_watch_stop(workspace_root, expected_pid=11111)
+    assert replacement.pid == 12345
+    assert seen == {}
 
+    status = request_watch_stop(workspace_root)
     assert status.running is True
     assert seen == {"pid": 12345}
 

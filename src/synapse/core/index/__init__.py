@@ -5,6 +5,7 @@ from synapse.core.index.handles import HANDLE_LENGTH, HANDLE_PREFIX, is_symbol_h
 from synapse.core.index.integrity import (
     IndexIntegrityError,
     handle_completeness_reason,
+    index_maintenance_reason,
     repair_symbol_handles,
 )
 from synapse.core.index.reads import (
@@ -33,7 +34,7 @@ from synapse.core.index.repo_map import (
     path_segments,
     refresh_repo_map,
 )
-from synapse.core.index.schema import SCHEMA, SCHEMA_VERSION
+from synapse.core.index.schema import SCHEMA, SCHEMA_VERSION, install_relation_index
 from synapse.core.index.source import (
     SourceSlice,
     VerifiedWindow,
@@ -66,6 +67,8 @@ __all__ = [
     "compute_repo_map",
     "handle_completeness_reason",
     "hash_source",
+    "index_maintenance_reason",
+    "install_relation_index",
     "repair_symbol_handles",
     "is_symbol_handle",
     "read_verified_source_window",

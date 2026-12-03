@@ -6,7 +6,12 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from synapse.core.index import SymbolIndex, refresh_repo_map
+from synapse.core.index import (
+    SymbolIndex,
+    index_maintenance_reason,
+    install_relation_index,
+    refresh_repo_map,
+)
 from synapse.core.index.schema import (
     atomic_replace_database,
     cleanup_database_files,
@@ -29,7 +34,7 @@ from synapse.core.indexing.references import (
 )
 from synapse.core.languages import detect_language
 from synapse.core.models import SourceFile
-from synapse.core.workspace import db_path, require_workspace_path, write_metadata
+from synapse.core.workspace import db_file_path, db_path, require_workspace_path, write_metadata
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,12 +100,23 @@ def index_workspace(workspace_path: str | Path = ".", *, force: bool = False) ->
     # A stale reference fingerprint means persisted relations were produced by older
     # extraction semantics; incremental hashing would silently keep them forever.
     force = force or reference_index_is_stale(root)
-    if force:
+    database = db_file_path(root)
+    if force or index_maintenance_reason(database) == "missing-relation-index":
         # Deferred: watch imports this package, so a module-level import would cycle.
-        from synapse.core.watch.supervisor import WatchLock
+        from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 
-        with WatchLock(root):
-            return _index_workspace(root, force=True)
+        if force:
+            with WatchLock(root):
+                return _index_workspace(root, force=True)
+        try:
+            with WatchLock(root):
+                install_relation_index(database)
+        except WatchAlreadyRunning:
+            from synapse.core.watch.daemon import ensure_watch_daemon, watch_is_running
+
+            if not watch_is_running(root):
+                raise
+            ensure_watch_daemon(root)
     return _index_workspace(root, force=False)
 
 

@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.index.contract import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.watch.state import (
     WatchStatus,
@@ -14,8 +15,8 @@ from synapse.core.watch.state import (
     read_watch_status,
     watch_writer_reason,
 )
-from synapse.core.watch.supervisor import request_watch_stop
-from synapse.core.workspace import logs_dir, require_workspace_path
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock, request_watch_stop
+from synapse.core.workspace import db_file_path, logs_dir, require_workspace_path, watch_lock_path
 
 DEFAULT_START_TIMEOUT_S = 5.0
 _POLL_INTERVAL_S = 0.05
@@ -109,6 +110,28 @@ def _stop_incompatible_writer(root: Path, reason: str, *, timeout_s: float) -> N
         raise WatchDaemonError(msg)
 
 
+def _install_missing_relation_index(root: Path) -> None:
+    database = db_file_path(root)
+    deadline = time.monotonic() + 120.0
+    signalled_pid = None
+    while True:
+        try:
+            with WatchLock(root):
+                install_relation_index(database)
+            return
+        except WatchAlreadyRunning:
+            # Read the PID before the schema so a losing opener never stops the replacement.
+            owner = read_watch_status(root)
+            if index_maintenance_reason(database) != "missing-relation-index":
+                return
+            if owner.running and owner.pid != signalled_pid and pid_is_running(owner.pid):
+                request_watch_stop(root, expected_pid=owner.pid)
+                signalled_pid = owner.pid
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
 def ensure_watch_daemon(
     workspace_path: str | Path,
     *,
@@ -117,6 +140,8 @@ def ensure_watch_daemon(
 ) -> WatchStatus:
     """Ensure a healthy detached watcher is running for the workspace."""
     root = require_workspace_path(workspace_path)
+    if index_maintenance_reason(db_file_path(root)) == "missing-relation-index":
+        _install_missing_relation_index(root)
     status = read_watch_status(root)
     if status.running and pid_is_running(status.pid):
         writer_reason = watch_writer_reason(status)
@@ -156,7 +181,7 @@ def ensure_watch_daemon(
                 if not pid_is_running(spawned_pid):
                     spawned_pid = start_detached_watch(root, poll_interval_s=poll_interval_s)
                 continue
-        if not pid_is_running(spawned_pid):
+        if not pid_is_running(spawned_pid) and not watch_lock_path(root).exists():
             break
         time.sleep(_POLL_INTERVAL_S)
 
