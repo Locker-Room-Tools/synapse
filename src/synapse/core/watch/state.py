@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +19,9 @@ from synapse.core.workspace import (
     watch_state_path,
     workspace_id,
 )
+
+ERROR_ACCESS_DENIED = 5
+ERROR_INVALID_PARAMETER = 87
 
 
 def utc_now() -> str:
@@ -210,6 +214,24 @@ def pid_is_running(pid: int | None) -> bool:
     """Return whether a process id appears alive on the local host."""
     if pid is None or pid <= 0:
         return False
+    if sys.platform == "win32":
+        import _winapi
+
+        if pid > 0xFFFFFFFF:
+            return False
+        # A zero signal on Windows is a console control event.
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as exc:
+            if exc.winerror == ERROR_ACCESS_DENIED:
+                return True
+            if exc.winerror == ERROR_INVALID_PARAMETER:
+                return False
+            raise
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+        finally:
+            _winapi.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
