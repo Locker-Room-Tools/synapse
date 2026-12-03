@@ -8,7 +8,7 @@ from time import monotonic, sleep
 
 from synapse.core.config import IgnoreWriteResult
 from synapse.core.config.ignore_presets import bootstrap_project_ignores
-from synapse.core.index import SymbolIndex, handle_completeness_reason
+from synapse.core.index import SymbolIndex, index_maintenance_reason
 from synapse.core.indexing import index_workspace, iter_source_files, reference_index_is_stale
 from synapse.core.languages import (
     LANGUAGES,
@@ -155,7 +155,7 @@ def navigation_repair_reason(workspace_path: str | Path) -> str | None:
             return "missing-grammars"
     if reference_index_is_stale(root):
         return "stale-references"
-    return handle_completeness_reason(db_file_path(root))
+    return index_maintenance_reason(db_file_path(root))
 
 
 def _require_navigation_grammars(root: Path) -> None:
@@ -277,7 +277,9 @@ def _prepare_workspace(
     # A stale reference fingerprint means the persisted relations were produced by
     # older extraction semantics and must be rebuilt, not incrementally reused.
     fingerprint_stale = reference_index_is_stale(root)
-    handle_reason = handle_completeness_reason(db_file_path(root))
+    maintenance_reason = index_maintenance_reason(db_file_path(root))
+    missing_access_index = maintenance_reason == "missing-relation-index"
+    handle_reason = None if missing_access_index else maintenance_reason
     # Anything a writer we cannot identify produced is rebuilt rather than incrementally
     # reused, and an incomplete handle set is not repairable in place while that writer
     # is free to reinsert null handles on its next batch.
@@ -317,7 +319,7 @@ def _prepare_workspace(
 
     if not initialized_before:
         action = "initialized"
-    elif should_index or not daemon_healthy_before:
+    elif should_index or not daemon_healthy_before or missing_access_index:
         action = "repaired"
     else:
         action = "reused"
@@ -338,7 +340,10 @@ def _prepare_workspace(
         ignore_bootstrap=_bootstrap_payload(bootstrap),
         repair=_repair_payload(
             writer_reason=writer_reason,
-            handle_reason=handle_reason,
+            maintenance_reason=maintenance_reason,
+            replaced_for_access_index=missing_access_index
+            and daemon_alive
+            and daemon.pid != watch_before.pid,
             fingerprint_stale=fingerprint_stale,
             rebuilt=should_index,
         ),
@@ -348,7 +353,8 @@ def _prepare_workspace(
 def _repair_payload(
     *,
     writer_reason: str | None,
-    handle_reason: str | None,
+    maintenance_reason: str | None,
+    replaced_for_access_index: bool,
     fingerprint_stale: bool,
     rebuilt: bool,
 ) -> dict[str, object] | None:
@@ -357,14 +363,15 @@ def _repair_payload(
         reason
         for reason in (
             writer_reason,
-            handle_reason,
+            maintenance_reason,
             "stale-references" if fingerprint_stale else None,
         )
         if reason is not None
     ]
     if not reasons:
         return None
-    return {"reasons": reasons, "daemon_stopped": writer_reason, "rebuilt": rebuilt}
+    stopped = writer_reason or (maintenance_reason if replaced_for_access_index else None)
+    return {"reasons": reasons, "daemon_stopped": stopped, "rebuilt": rebuilt}
 
 
 def _bootstrap_payload(result: IgnoreWriteResult | None) -> dict[str, object] | None:

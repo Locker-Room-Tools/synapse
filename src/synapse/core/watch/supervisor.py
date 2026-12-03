@@ -13,6 +13,7 @@ from types import FrameType
 from typing import Any
 
 from synapse.core.config import load_user_config
+from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.watch.backend import PollingWatchBackend
 from synapse.core.watch.reconcile import reconcile_workspace
 from synapse.core.watch.state import (
@@ -25,7 +26,12 @@ from synapse.core.watch.state import (
     utc_now,
     write_watch_status,
 )
-from synapse.core.workspace import require_workspace_path, watch_lock_path, workspace_id
+from synapse.core.workspace import (
+    db_file_path,
+    require_workspace_path,
+    watch_lock_path,
+    workspace_id,
+)
 
 type SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handlers | None
 
@@ -58,10 +64,31 @@ class WatchLock:
                 if owner_pid is None and self._owner_is_initializing():
                     msg = f"watch lock owner is initializing for {self.root}"
                     raise WatchAlreadyRunning(msg) from exc
-                self.path.unlink(missing_ok=True)
+                self._reclaim_stale_lock()
                 continue
             os.write(self._fd, f"{os.getpid()}\n".encode())
             return
+
+    def _reclaim_stale_lock(self) -> None:
+        import sys
+
+        # Keep this file: deleting a mutex file would let contenders lock different inodes.
+        with self.path.with_suffix(".reclaim").open("a+b") as mutex:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(mutex.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(mutex, fcntl.LOCK_EX)
+            if not self.path.exists():
+                return
+            owner_pid = self._read_owner_pid()
+            if not pid_is_running(owner_pid) and not (
+                owner_pid is None and self._owner_is_initializing()
+            ):
+                self.path.unlink(missing_ok=True)
 
     def release(self) -> None:
         """Release the lock file."""
@@ -126,6 +153,9 @@ def run_watch_foreground(
     try:
         lock.acquire()
         acquired = True
+        database = db_file_path(root)
+        if index_maintenance_reason(database) == "missing-relation-index":
+            install_relation_index(database)
         backend.start()
         backend_started = True
         write_watch_status(root, status)
@@ -163,10 +193,14 @@ def run_watch_foreground(
     return status
 
 
-def request_watch_stop(workspace_path: str | Path) -> WatchStatus:
+def request_watch_stop(
+    workspace_path: str | Path, *, expected_pid: int | None = None
+) -> WatchStatus:
     """Ask a foreground/detached watch daemon to stop via SIGTERM when possible."""
     root = require_workspace_path(workspace_path)
     status = read_watch_status(root)
+    if expected_pid is not None and (status.pid != expected_pid or not status.running):
+        return status
     if status.running and pid_is_running(status.pid):
         assert status.pid is not None
         try:

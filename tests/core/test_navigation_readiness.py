@@ -49,14 +49,14 @@ def _healthy(
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale)
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: None)
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: writer_reason)
-    monkeypatch.setattr(lifecycle, "handle_completeness_reason", lambda path: handle_reason)
+    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
 
 
 def _trusted_writer_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the writer and handle probes for tests that state a different condition."""
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: None)
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: None)
-    monkeypatch.setattr(lifecycle, "handle_completeness_reason", lambda path: None)
+    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: None)
 
 
 def _workspace(tmp_path: Path) -> Path:
