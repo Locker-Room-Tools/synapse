@@ -1,7 +1,13 @@
 """Tests for symbol parsing and relation derivation."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
+import pytest
+from tree_sitter import Query, QueryCursor
+
+from synapse.core.indexing import parser
 from synapse.core.indexing.parser import (
     _assign_containers,
     _candidate_symbol_ids,
@@ -13,6 +19,7 @@ from synapse.core.indexing.parser import (
     extract_references,
     parse_file,
 )
+from synapse.core.languages.grammars import get_installed_language
 from synapse.core.models import ResolutionMethod, SymbolKind
 
 
@@ -1714,3 +1721,45 @@ def test_decorated_function_bodies_anchor_references_to_the_function(tmp_path: P
 
     assert anchors["helper"] == "outer"
     assert anchors["other_call"] == "inner"
+
+
+def test_compiled_query_is_specific_to_grammar_and_text() -> None:
+    python = get_installed_language("python")
+    csharp = get_installed_language("csharp")
+    text = "(identifier) @name"
+    query = parser._compiled_query(python, text)
+
+    assert parser._compiled_query(python, text) is query
+    assert parser._compiled_query(csharp, text) is not query
+    assert parser._compiled_query(python, "(identifier) @reference") is not query
+
+
+def test_concurrent_parses_reuse_queries_with_independent_cursors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parser.parse_source(Path("warm.py"), "python", b"def warm(): return setup()")
+    queries: list[Query] = []
+    cursors: list[QueryCursor] = []
+
+    def new_cursor(query: Query) -> QueryCursor:
+        cursor = QueryCursor(query)
+        queries.append(query)
+        cursors.append(cursor)
+        return cursor
+
+    monkeypatch.setattr(parser, "QueryCursor", new_cursor)
+    workers = 4
+    ready = Barrier(workers)
+
+    def parse_file(i: int) -> None:
+        source = f"def worker_{i}(): return dependency_{i}()".encode()
+        ready.wait(timeout=10)
+        parsed = parser.parse_source(Path(f"module_{i}.py"), "python", source)
+        assert [symbol.name for symbol in parsed.symbols] == [f"worker_{i}"]
+        assert [ref.name for ref in parsed.references] == [f"dependency_{i}"]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(parse_file, range(workers)))
+
+    assert len({id(query) for query in queries}) == 2
+    assert len({id(cursor) for cursor in cursors}) == 2 * workers
