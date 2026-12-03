@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.watch import daemon
 from synapse.core.watch.daemon import WatchDaemonError
 from synapse.core.watch.state import WatchStatus
+from synapse.core.watch.supervisor import WatchLock
 from synapse.core.workspace import workspace_id
 
 
@@ -395,7 +397,7 @@ def test_two_index_upgraders_send_one_stop_to_incumbent(
             both_waiting.wait(timeout=5)
         assert release_waiters.wait(timeout=5)
 
-    monkeypatch.setattr(daemon.time, "sleep", wait_for_incumbent)
+    monkeypatch.setattr(time, "sleep", wait_for_incumbent)
     monkeypatch.setattr(
         daemon,
         "index_maintenance_reason",
@@ -411,7 +413,7 @@ def test_two_index_upgraders_send_one_stop_to_incumbent(
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         try:
-            with daemon.WatchLock(tmp_path):
+            with WatchLock(tmp_path):
                 futures = [
                     pool.submit(daemon._install_missing_relation_index, tmp_path) for _ in range(2)
                 ]
