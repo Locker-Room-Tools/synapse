@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 10 invariants:
+Contract 11 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -25,8 +25,10 @@ Contract 10 invariants:
   - parsing and fingerprinting use the same process-local snapshot of packaged queries;
   - C# extraction preserves declarations after interpolated verbatim strings ending
     in an escaped quote;
-  - Python class fields include assignments in class-level control-flow suites.
+  - Python class fields include assignments in class-level control-flow suites;
+  - exported class spans include leading export decorators while their IDs retain the
+    declaration line.
 """
 
 SCHEMA_VERSION = 6
-INDEX_WRITER_CONTRACT_VERSION = 10
+INDEX_WRITER_CONTRACT_VERSION = 11

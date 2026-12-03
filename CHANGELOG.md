@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Inspecting a TypeScript or TSX class with decorators before its export now shows
+  those decorators under the existing handle. Existing indexes rebuild once on upgrade.
+
 ## [0.6.6] - 2026-12-03
 
 ### Fixed

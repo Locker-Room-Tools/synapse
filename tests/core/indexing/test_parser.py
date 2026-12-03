@@ -591,6 +591,7 @@ def test_equal_span_symbols_do_not_become_each_others_containers() -> None:
             native_kind="import_statement",
             name="first",
             file_path="sample.py",
+            declaration_line=1,
             start_line=1,
             end_line=1,
             start_byte=0,
@@ -603,6 +604,7 @@ def test_equal_span_symbols_do_not_become_each_others_containers() -> None:
             native_kind="import_statement",
             name="second",
             file_path="sample.py",
+            declaration_line=1,
             start_line=1,
             end_line=1,
             start_byte=0,
@@ -1780,3 +1782,32 @@ def test_concurrent_parses_reuse_queries_with_independent_cursors(
 
     assert len({id(query) for query in queries}) == 2
     assert len({id(cursor) for cursor in cursors}) == 2 * workers
+
+
+@pytest.mark.parametrize("language, extension", [("typescript", "ts"), ("tsx", "tsx")])
+def test_exported_class_span_includes_its_own_decorators(
+    tmp_path: Path, language: str, extension: str
+) -> None:
+    path = tmp_path / f"commands.{extension}"
+    source = (
+        "export class Before {}\n"
+        "@first\n"
+        "@register(\n"
+        "  Routes.Commands\n"
+        ")\n"
+        "export default abstract class Commands {\n"
+        "  run() {}\n"
+        "}\n"
+        "export class After {}\n"
+    )
+    path.write_text(source, encoding="utf-8")
+    symbols = {
+        symbol.name: symbol for symbol in parse_file(path, language, workspace_root=tmp_path)
+    }
+    commands = symbols["Commands"]
+    assert commands.id == f"{language}:{path.name}:class:Commands:6"
+    assert commands.signature == "abstract class Commands {"
+    assert (commands.start_line, commands.end_line) == (2, 8)
+    assert source.encode()[commands.start_byte : commands.end_byte].startswith(b"@first\n")
+    assert symbols["run"].container_id == commands.id
+    assert (symbols["Before"].end_line, symbols["After"].start_line) == (1, 9)
