@@ -39,6 +39,7 @@ from synapse.core.workspace import (
 type SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handlers | None
 
 _LOCK_OWNER_INITIALIZATION_S = 5.0
+_WINDOWS_STOP_WAIT_MS = 5_000
 
 
 class WatchAlreadyRunning(RuntimeError):
@@ -210,11 +211,14 @@ def request_watch_stop(
         except ProcessLookupError:
             pass
         except OSError as exc:
-            # Windows may report access denied after the process has terminated.
-            if (
-                sys.platform != "win32"
-                or exc.winerror not in {ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER}
-                or pid_is_running(status.pid)
+            if sys.platform != "win32" or exc.winerror not in {
+                ERROR_ACCESS_DENIED,
+                ERROR_INVALID_PARAMETER,
+            }:
+                raise
+            # A competing stop can leave termination pending after access is denied.
+            if exc.winerror == ERROR_ACCESS_DENIED and pid_is_running(
+                status.pid, windows_wait_ms=_WINDOWS_STOP_WAIT_MS
             ):
                 raise
     if expected_pid is not None:
