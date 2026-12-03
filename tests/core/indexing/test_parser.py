@@ -465,7 +465,7 @@ def test_zig_container_declarations_and_member_references(tmp_path: Path) -> Non
         "    fn run(self: Outer) void {\n"
         '        const local = @import("local.zig");\n'
         "        const Local = struct {};\n"
-        "        dep.start(self.value);\n"
+        "        dep.start(self.value, .fast);\n"
         "    }\n"
         "};\n",
         encoding="utf-8",
@@ -480,7 +480,9 @@ def test_zig_container_declarations_and_member_references(tmp_path: Path) -> Non
         ("field", "value"),
     }
     refs = extract_references(file_path, "zig", symbols)
-    assert {"value", "start"} <= {ref.name for ref in refs}
+    names = {ref.name for ref in refs}
+    assert {"value", "start"} <= names
+    assert "fast" not in names
 
 
 def test_parse_file_extracts_vue_symbols(tmp_path: Path) -> None:
