@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Indexing and watch reuse compiled tree-sitter queries across files, reducing
+  the time spent refreshing references after edits.
+
 ### Fixed
 - Indexing and watch now include source packages named `venv`. A directory named
   `venv` containing `pyvenv.cfg` is still skipped by default. Existing indexes
