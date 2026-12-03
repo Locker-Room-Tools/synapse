@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-03
+
 ### Changed
 - Indexing and watch reuse compiled tree-sitter queries across files, reducing
   the time spent refreshing references after edits.
