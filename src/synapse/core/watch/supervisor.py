@@ -39,6 +39,7 @@ from synapse.core.workspace import (
 type SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handlers | None
 
 _LOCK_OWNER_INITIALIZATION_S = 5.0
+_STOP_POLL_INTERVAL_S = 0.2
 _WINDOWS_STOP_WAIT_MS = 5_000
 
 
@@ -146,7 +147,14 @@ def run_watch_foreground(
     interval = poll_interval_s or config.poll_interval_s
     backend = PollingWatchBackend(root)
     local_stop = stop_event or threading.Event()
-    previous_sigterm = _install_signal_handler(local_stop)
+    signal_stop = False
+
+    def handle_sigterm(_signum: int, _frame: FrameType | None) -> None:
+        # A signal can interrupt the same thread while it holds the event's lock.
+        nonlocal signal_stop
+        signal_stop = True
+
+    previous_sigterm = _install_signal_handler(handle_sigterm)
     started_at = utc_now()
     status = _status(
         root,
@@ -169,7 +177,7 @@ def run_watch_foreground(
         backend_started = True
         write_watch_status(root, status)
         _replay_startup_journal(root)
-        while not local_stop.is_set():
+        while not signal_stop and not local_stop.is_set():
             started = utc_now()
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
@@ -189,8 +197,14 @@ def run_watch_foreground(
             write_watch_status(root, status)
             if once:
                 break
-            local_stop.wait(interval)
+            deadline = time.monotonic() + interval
+            while not signal_stop:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or local_stop.wait(min(remaining, _STOP_POLL_INTERVAL_S)):
+                    break
     finally:
+        if signal_stop:
+            local_stop.set()
         if backend_started:
             backend.stop()
         if acquired:
@@ -283,15 +297,12 @@ def _replay_startup_journal(root: Path) -> None:
         truncate_journal(root)
 
 
-def _install_signal_handler(stop_event: threading.Event) -> SignalHandler:
+def _install_signal_handler(handler: Callable[[int, FrameType | None], None]) -> SignalHandler:
     if threading.current_thread() is not threading.main_thread():
         return None
     previous = signal.getsignal(signal.SIGTERM)
 
-    def handle_sigterm(_signum: int, _frame: FrameType | None) -> None:
-        stop_event.set()
-
-    signal.signal(signal.SIGTERM, handle_sigterm)
+    signal.signal(signal.SIGTERM, handler)
     return previous
 
 
