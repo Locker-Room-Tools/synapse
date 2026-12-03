@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from synapse.core.index import SymbolIndex, hash_source
+from synapse.core.index.schema import initialize_schema
 from synapse.core.indexing.parser import build_relations, parse_file
 from synapse.core.models import (
     Confidence,
@@ -182,6 +183,27 @@ def test_search_symbols_survives_schema_migration(tmp_path: Path) -> None:
 
     reopened = SymbolIndex(tmp_path / "index.sqlite")
     assert [item.name for item in reopened.search_symbols("helper")] == ["helper"]
+
+
+def test_open_adds_file_kind_index_to_populated_database(tmp_path: Path) -> None:
+    index, _ = _build_index(tmp_path)
+    with closing(sqlite3.connect(index.db_path)) as connection:
+        connection.execute("DROP INDEX idx_relations_file_id_kind")
+        before = connection.execute("SELECT * FROM relations ORDER BY id").fetchall()
+        assert before
+
+        connection.execute("BEGIN IMMEDIATE")
+        with closing(sqlite3.connect(index.db_path, timeout=0)) as reader:
+            initialize_schema(reader)
+            assert reader.execute("SELECT * FROM relations ORDER BY id").fetchall() == before
+            assert not reader.execute("PRAGMA index_info(idx_relations_file_id_kind)").fetchall()
+
+    SymbolIndex(index.db_path)
+
+    with closing(sqlite3.connect(index.db_path)) as connection:
+        columns = connection.execute("PRAGMA index_info(idx_relations_file_id_kind)")
+        assert [row[2] for row in columns] == ["file_id", "kind"]
+        assert connection.execute("SELECT * FROM relations ORDER BY id").fetchall() == before
 
 
 def test_get_dependencies_returns_outgoing_relations(tmp_path: Path) -> None:

@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Speed up indexing large workspaces by indexing relations by file and kind. Existing
+  databases add the index in place when opened.
+
 ## [0.6.7] - 2026-12-03
 
 ### Fixed
