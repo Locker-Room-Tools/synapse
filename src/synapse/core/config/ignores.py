@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import NoReturn
 
 from pathspec.patterns.gitignore import GitIgnorePatternError
@@ -233,10 +234,14 @@ class IgnoreMatcher:
 
     rules: tuple[IgnoreRule, ...]
 
+    workspace_root: Path | None = None
+
     @classmethod
-    def from_rules(cls, rules: Iterable[IgnoreRule]) -> IgnoreMatcher:
+    def from_rules(
+        cls, rules: Iterable[IgnoreRule], *, workspace_root: Path | None = None
+    ) -> IgnoreMatcher:
         """Build a matcher from rules already in evaluation order."""
-        return cls(rules=tuple(rules))
+        return cls(rules=tuple(rules), workspace_root=workspace_root)
 
     @classmethod
     def from_entries(cls, entries: Iterable[str]) -> IgnoreMatcher:
@@ -292,7 +297,11 @@ class IgnoreMatcher:
         if is_dir and name in _HARD_IGNORED_DIRECTORY_NAMES:
             return True
         decision = self.match(parent_parts, name, is_dir=is_dir)
-        return decision is not None and not decision.negated
+        if decision is not None:
+            return not decision.negated
+        if is_dir and name == "venv" and self.workspace_root is not None:
+            return self.workspace_root.joinpath(*parent_parts, name, "pyvenv.cfg").is_file()
+        return False
 
     def ignores_relative_path(self, parts: tuple[str, ...], *, is_dir: bool = False) -> bool:
         """Return whether a relative path is ignored, deciding it component by component."""

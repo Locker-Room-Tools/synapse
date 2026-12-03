@@ -14,6 +14,7 @@ from synapse.core.config import (
     write_project_ignored_directories,
 )
 from synapse.core.indexing.crawler import hash_file, iter_source_files
+from synapse.core.watch.events import EventNormalizer
 
 
 def test_linked_checkout_is_an_independent_workspace(tmp_path: Path) -> None:
@@ -77,6 +78,26 @@ def test_iter_source_files_skips_ignored_directories(tmp_path: Path) -> None:
     files = list(iter_source_files(tmp_path))
 
     assert files == [tmp_path / "pkg" / "app.py", tmp_path / "pkg" / "lib.cs"]
+
+
+def test_venv_package_and_environment_in_crawl_and_watch(tmp_path: Path) -> None:
+    package = tmp_path / "Lib" / "venv" / "__init__.py"
+    installed = tmp_path / "venv" / "lib" / "installed.py"
+    for source in (package, installed):
+        source.parent.mkdir(parents=True)
+        source.touch()
+    (tmp_path / "venv" / "pyvenv.cfg").touch()
+
+    assert list(iter_source_files(tmp_path)) == [package]
+    watch = EventNormalizer(tmp_path)
+    assert watch.normalize_path(package) == "Lib/venv/__init__.py"
+    assert watch.normalize_path(installed) is None
+
+    (tmp_path / ".synapseignore").write_text("Lib/venv/\n!/venv/\n", encoding="utf-8")
+    assert list(iter_source_files(tmp_path)) == [installed]
+    watch = EventNormalizer(tmp_path)
+    assert watch.normalize_path(package) is None
+    assert watch.normalize_path(installed) == "venv/lib/installed.py"
 
 
 def test_hash_file_returns_stable_sha256_digest(tmp_path: Path) -> None:
