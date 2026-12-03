@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-03
+
 ### Fixed
 - C navigation omits spurious functions named `if` in conditional compilation
   branches. Existing indexes rebuild once on upgrade.
