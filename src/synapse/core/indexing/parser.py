@@ -38,7 +38,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 7
+REFERENCE_EXTRACTOR_VERSION = 8
 
 
 @dataclass(slots=True)
@@ -210,6 +210,7 @@ class RawReference:
     # True only when a `self`/`cls`-spelled receiver is structurally the first
     # parameter of a non-static enclosing callable; spelling alone proves nothing.
     receiver_is_self: bool = False
+    external_member_call: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1017,8 +1018,9 @@ def _extract_references_from_tree(
     syntax = get_reference_syntax(language)
 
     # One usage per source span; the highest-priority matching capture names its kind.
-    anchors: dict[tuple[int, int], tuple[Node, str | None]] = {}
+    anchors: dict[tuple[int, int], tuple[Node, str | None, bool]] = {}
     for _, captures in matches:
+        external_member_call = "dispatch.external" in captures
         for capture_name, nodes in captures.items():
             if capture_name != _REFERENCE_CAPTURE_PREFIX and not capture_name.startswith(
                 f"{_REFERENCE_CAPTURE_PREFIX}."
@@ -1032,11 +1034,11 @@ def _extract_references_from_tree(
                     usage_kind
                 ):
                     continue
-                anchors[span] = (node, usage_kind)
+                anchors[span] = (node, usage_kind, external_member_call)
 
     raw_refs: list[RawReference] = []
     for span in sorted(anchors):
-        node, usage_kind = anchors[span]
+        node, usage_kind, external_member_call = anchors[span]
         # Usages outside any indexed declaration (C# top-level statements) are still
         # real usages; they are anchored to the file rather than dropped.
         from_symbol = _enclosing_symbol(symbols, node.start_byte)
@@ -1063,6 +1065,7 @@ def _extract_references_from_tree(
                 receiver_text=receiver_text,
                 receiver_call=receiver_call,
                 receiver_is_self=receiver_is_self,
+                external_member_call=external_member_call,
             )
         )
     return raw_refs
@@ -1231,7 +1234,9 @@ def build_reference_relations(
                 receiver_call=raw_ref.receiver_call,
                 start_byte=raw_ref.start_byte,
                 enclosing_qualified_name=(
-                    raw_ref.from_symbol.qualified_name if raw_ref.from_symbol else None
+                    raw_ref.from_symbol.qualified_name
+                    if raw_ref.from_symbol and not raw_ref.external_member_call
+                    else None
                 ),
                 facts=facts,
                 namespace=file_scope.namespace_at(raw_ref.start_byte),
@@ -1246,6 +1251,9 @@ def build_reference_relations(
                 receiver_call_bound_locally=receiver_call_bound_locally,
             )
         anchor = raw_ref.from_symbol.id if raw_ref.from_symbol is not None else raw_ref.file_path
+        # A unique name alone cannot establish recursion through an unknown receiver.
+        if raw_ref.external_member_call and resolved.to_symbol_id == anchor:
+            resolved = ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
         target = resolved.to_symbol_id or raw_ref.name
         relations.append(
             Relation(
