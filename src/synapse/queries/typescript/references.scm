@@ -9,7 +9,15 @@
 
 (call_expression
   function: (member_expression
+    object: (this)
     property: (property_identifier) @reference.invocation))
+
+; An external receiver supplies no evidence for narrowing to the enclosing class.
+((call_expression
+  function: (member_expression
+    object: (_) @dispatch.external
+    property: (property_identifier) @reference.invocation))
+  (#not-eq? @dispatch.external "this"))
 
 (new_expression
   constructor: (identifier) @reference.object_creation)
