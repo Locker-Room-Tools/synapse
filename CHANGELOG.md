@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Prevent false recursive caller and callee entries for JavaScript, TypeScript and TSX
+  calls such as `Search.findNextMatch()` inside another class's `findNextMatch`. Existing indexes refresh their reference data
+  on the next workspace setup or navigation.
+
 ## [0.6.9] - 2026-12-03
 
 ### Changed
