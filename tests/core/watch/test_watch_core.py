@@ -518,6 +518,44 @@ def test_run_watch_foreground_once_writes_stopped_status(
     assert SymbolIndex(db_path(workspace_root)).search_symbols("alpha")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires in-process SIGTERM delivery")
+def test_sigterm_while_stop_event_lock_is_held_releases_watch_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    script = """
+import signal
+import sys
+import threading
+from pathlib import Path
+from synapse.core.watch.supervisor import run_watch_foreground
+
+class InterruptibleWaitEvent(threading.Event):
+    def wait(self, timeout: float | None = None) -> bool:
+        with self._cond:
+            signal.raise_signal(signal.SIGTERM)
+        return super().wait(timeout)
+
+stop = InterruptibleWaitEvent()
+status = run_watch_foreground(Path(sys.argv[1]), poll_interval_s=60, stop_event=stop)
+assert stop.is_set()
+assert not status.running
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(workspace_root)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not watch_lock_path(workspace_root).exists()
+    assert not read_watch_status(workspace_root).running
+
+
 def test_watch_lock_replaces_stale_lock_and_blocks_live_owner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

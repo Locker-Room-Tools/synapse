@@ -113,23 +113,34 @@ def _stop_incompatible_writer(root: Path, reason: str, *, timeout_s: float) -> N
 def _install_missing_relation_index(root: Path) -> None:
     database = db_file_path(root)
     deadline = time.monotonic() + 120.0
-    signalled_pid = None
-    while True:
+    while index_maintenance_reason(database) == "missing-relation-index":
+        handoff = WatchLock.for_handoff(root)
         try:
-            with WatchLock(root):
-                install_relation_index(database)
-            return
+            handoff.acquire()
         except WatchAlreadyRunning:
-            # Read the PID before the schema so a losing opener never stops the replacement.
-            owner = read_watch_status(root)
-            if index_maintenance_reason(database) != "missing-relation-index":
-                return
-            if owner.running and owner.pid != signalled_pid and pid_is_running(owner.pid):
-                request_watch_stop(root, expected_pid=owner.pid)
-                signalled_pid = owner.pid
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.2)
+            continue
+        try:
+            signalled_pid = None
+            while index_maintenance_reason(database) == "missing-relation-index":
+                try:
+                    with WatchLock(root):
+                        install_relation_index(database)
+                    return
+                except WatchAlreadyRunning:
+                    owner = read_watch_status(root)
+                    if index_maintenance_reason(database) != "missing-relation-index":
+                        return
+                    if owner.running and owner.pid != signalled_pid and pid_is_running(owner.pid):
+                        request_watch_stop(root, expected_pid=owner.pid)
+                        signalled_pid = owner.pid
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.2)
+        finally:
+            handoff.release()
 
 
 def ensure_watch_daemon(
