@@ -48,6 +48,7 @@ class _ExtractedSymbol:
     native_kind: str
     name: str
     file_path: str
+    declaration_line: int
     start_line: int
     end_line: int
     start_byte: int
@@ -306,7 +307,7 @@ def _qualified_name(items: list[_ExtractedSymbol], index: int, separator: str = 
 
 def _symbol_id(item: _ExtractedSymbol) -> str:
     identity_name = item.qualified_name or item.name
-    return f"{item.language}:{item.file_path}:{item.kind}:{identity_name}:{item.start_line}"
+    return f"{item.language}:{item.file_path}:{item.kind}:{identity_name}:{item.declaration_line}"
 
 
 def _stored_file_path(path: Path, workspace_root: Path | None) -> str:
@@ -393,6 +394,14 @@ def _extract_symbols_from_tree(
         end_node = definition_node
         if definition_node.type in file_scoped_types and definition_node.parent is not None:
             end_node = definition_node.parent
+        start_node = definition_node
+        if kind == SymbolKind.CLASS:
+            wrapper = definition_node.parent
+            if wrapper is not None and wrapper.type == "export_statement":
+                # A decorator before "export" belongs to the wrapper in the TS grammar.
+                decorator = wrapper.child_by_field_name("decorator")
+                if decorator is not None and decorator.end_byte <= definition_node.start_byte:
+                    start_node = decorator
         extracted.append(
             _ExtractedSymbol(
                 language=language,
@@ -400,9 +409,10 @@ def _extract_symbols_from_tree(
                 native_kind=definition_node.type,
                 name=symbol_name,
                 file_path=stored_file_path,
-                start_line=definition_node.start_point[0] + 1,
+                declaration_line=definition_node.start_point[0] + 1,
+                start_line=start_node.start_point[0] + 1,
                 end_line=end_node.end_point[0] + 1,
-                start_byte=definition_node.start_byte,
+                start_byte=start_node.start_byte,
                 end_byte=end_node.end_byte,
                 signature=_signature_for_range(
                     source_bytes,
