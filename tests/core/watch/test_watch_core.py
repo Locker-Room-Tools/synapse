@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +24,7 @@ from synapse.core.watch.state import (
     WatchStatus,
     append_journal_complete,
     append_journal_intent,
+    pid_is_running,
     read_unfinished_journal,
     read_watch_status,
     utc_now,
@@ -689,6 +691,58 @@ def test_request_watch_stop_is_idempotent_for_absent_and_dead_processes(
     assert read_watch_status(workspace_root).running is False
 
 
+@pytest.mark.parametrize("still_running", [False, True])
+def test_request_watch_stop_rechecks_windows_access_denied(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    still_running: bool,
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    write_watch_status(workspace_root, _status(workspace_root, running=True, pid=12345))
+    liveness = iter([True, still_running])
+    monkeypatch.setattr("synapse.core.watch.supervisor.sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr("synapse.core.watch.supervisor.pid_is_running", lambda pid: next(liveness))
+
+    class WindowsAccessDenied(PermissionError):
+        winerror = 5
+
+    def deny_stop(pid: int, signal: int) -> None:
+        raise WindowsAccessDenied("access denied")
+
+    monkeypatch.setattr("synapse.core.watch.supervisor.os.kill", deny_stop)
+
+    if still_running:
+        with pytest.raises(PermissionError, match="access denied"):
+            request_watch_stop(workspace_root)
+        assert read_watch_status(workspace_root).running is True
+    else:
+        assert request_watch_stop(workspace_root).running is False
+        assert read_watch_status(workspace_root).running is False
+
+
+def test_targeted_watch_stop_leaves_replacement_status_intact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace_root = tmp_path / "workspace"
+    workspace_root.mkdir()
+    write_watch_status(workspace_root, _status(workspace_root, running=True, pid=12345))
+    replacement = _status(workspace_root, running=True, pid=54321)
+    monkeypatch.setattr("synapse.core.watch.supervisor.pid_is_running", lambda pid: True)
+
+    def exit_before_stop(pid: int, signal: int) -> None:
+        write_watch_status(workspace_root, replacement)
+        raise ProcessLookupError
+
+    monkeypatch.setattr("synapse.core.watch.supervisor.os.kill", exit_before_stop)
+
+    assert request_watch_stop(workspace_root, expected_pid=12345) == replacement
+    assert read_watch_status(workspace_root) == replacement
+
+
 def test_request_watch_stop_signals_live_process_without_marking_stopped(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -729,6 +783,20 @@ def test_watch_status_payload_marks_dead_running_status_as_stopped(
     assert payload["running"] is False
     assert payload["pending"] == 0
     assert isinstance(payload["staleness_seconds"], int)
+
+
+def test_pid_is_running_checks_live_and_exited_subprocess() -> None:
+    with subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read(); print('complete')"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert pid_is_running(process.pid)
+        output, _ = process.communicate(input="", timeout=10)
+        assert output.strip() == "complete"
+        assert process.returncode == 0
+        assert not pid_is_running(process.pid)
 
 
 def test_watch_worker_refreshes_repository_map_incrementally(
