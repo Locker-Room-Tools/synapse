@@ -1,0 +1,50 @@
+{
+  "readers-first": {
+    "both_orient_verified": 2,
+    "last_caller_observed_s": 20.721,
+    "edit_verified_s": 77.168,
+    "undo_verified_s": 162.892,
+    "untouched_file_timestamps": 16732,
+    "unchanged_inode": true,
+    "watcher_replaced": true,
+    "replacement_errors": 0,
+    "tables": {
+      "files": {
+        "rows": 16733,
+        "sha256": "93a64d1443e33cbb8968037ba5bc3bb65f8de36b9e1e053e53e748dad1f194ee"
+      },
+      "symbols": {
+        "rows": 508239,
+        "sha256": "4e8fcad1cd8a2ba8b0d50b4cbbcdcdf9cd0f924a51cd8b14fe3fb4bc6e397023"
+      },
+      "relations": {
+        "rows": 2499488,
+        "sha256": "3cd3b03b0519392661b9b7d86f68f7b548162dd55e779a636e4c0682bc02cbc1"
+      }
+    }
+  },
+  "writer-first": {
+    "both_orient_verified": 2,
+    "last_caller_observed_s": 139.972,
+    "edit_verified_s": 157.891,
+    "undo_verified_s": 208.295,
+    "untouched_file_timestamps": 16732,
+    "unchanged_inode": true,
+    "watcher_replaced": true,
+    "replacement_errors": 0,
+    "tables": {
+      "files": {
+        "rows": 16733,
+        "sha256": "93a64d1443e33cbb8968037ba5bc3bb65f8de36b9e1e053e53e748dad1f194ee"
+      },
+      "symbols": {
+        "rows": 508239,
+        "sha256": "4e8fcad1cd8a2ba8b0d50b4cbbcdcdf9cd0f924a51cd8b14fe3fb4bc6e397023"
+      },
+      "relations": {
+        "rows": 2499488,
+        "sha256": "3cd3b03b0519392661b9b7d86f68f7b548162dd55e779a636e4c0682bc02cbc1"
+      }
+    }
+  }
+}
