@@ -19,6 +19,7 @@ __all__ = [
     "connection_scope",
     "create_connection",
     "initialize_schema",
+    "install_relation_index",
     "prepare_database_for_replacement",
     "temporary_database_path",
     "transaction_scope",
@@ -53,6 +54,10 @@ CREATE TABLE IF NOT EXISTS symbols (
 """
 
 SYMBOLS_HANDLE_INDEX_SQL = "CREATE UNIQUE INDEX IF NOT EXISTS idx_symbols_handle ON symbols(handle)"
+
+_RELATION_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_relations_file_id_kind ON relations(file_id, kind)"
+)
 
 SCHEMA = f"""
 PRAGMA foreign_keys = ON;
@@ -250,15 +255,16 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         # invalidated every rowid the external-content index referred to.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    try:
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS idx_relations_file_id_kind ON relations(file_id, kind)"
-        )
-    except sqlite3.OperationalError as exc:
-        # A live writer can outlast the busy timeout. Reads can proceed and the
-        # next open retries this optional index.
-        if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
-            raise
+        # This transaction already holds the writer lock. Populated upgrades
+        # wait for exclusive ownership of the workspace watcher.
+        if not connection.execute("SELECT 1 FROM relations LIMIT 1").fetchone():
+            connection.execute(_RELATION_INDEX_SQL)
+
+
+def install_relation_index(database: Path) -> None:
+    """Install on an existing database while the caller owns the workspace watch lock."""
+    with transaction_scope(create_connection(database)) as connection:
+        connection.execute(_RELATION_INDEX_SQL)
 
 
 def temporary_database_path(target_db_path: Path) -> Path:

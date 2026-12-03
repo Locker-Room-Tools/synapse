@@ -5,8 +5,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import cast
 
-from synapse.core.index import SymbolIndex, hash_source
-from synapse.core.index.schema import initialize_schema
+from synapse.core.index import (
+    SymbolIndex,
+    hash_source,
+    index_maintenance_reason,
+    install_relation_index,
+)
 from synapse.core.indexing.parser import build_relations, parse_file
 from synapse.core.models import (
     Confidence,
@@ -185,21 +189,19 @@ def test_search_symbols_survives_schema_migration(tmp_path: Path) -> None:
     assert [item.name for item in reopened.search_symbols("helper")] == ["helper"]
 
 
-def test_open_adds_file_kind_index_to_populated_database(tmp_path: Path) -> None:
+def test_read_open_preserves_missing_access_index_until_exclusive_upgrade(tmp_path: Path) -> None:
     index, _ = _build_index(tmp_path)
-    with closing(sqlite3.connect(index.db_path)) as connection:
-        connection.execute("DROP INDEX idx_relations_file_id_kind")
-        before = connection.execute("SELECT * FROM relations ORDER BY id").fetchall()
+    with closing(sqlite3.connect(index.db_path)) as writer:
+        writer.execute("DROP INDEX idx_relations_file_id_kind")
+        before = writer.execute("SELECT * FROM relations ORDER BY id").fetchall()
         assert before
+        writer.execute("BEGIN IMMEDIATE")
+        reopened = SymbolIndex(index.db_path)
+        assert reopened.get_definition("Example")
+        assert index_maintenance_reason(index.db_path) == "missing-relation-index"
 
-        connection.execute("BEGIN IMMEDIATE")
-        with closing(sqlite3.connect(index.db_path, timeout=0)) as reader:
-            initialize_schema(reader)
-            assert reader.execute("SELECT * FROM relations ORDER BY id").fetchall() == before
-            assert not reader.execute("PRAGMA index_info(idx_relations_file_id_kind)").fetchall()
-
-    SymbolIndex(index.db_path)
-
+    install_relation_index(index.db_path)
+    assert index_maintenance_reason(index.db_path) is None
     with closing(sqlite3.connect(index.db_path)) as connection:
         columns = connection.execute("PRAGMA index_info(idx_relations_file_id_kind)")
         assert [row[2] for row in columns] == ["file_id", "kind"]
