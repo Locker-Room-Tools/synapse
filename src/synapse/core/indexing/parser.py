@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -348,6 +349,12 @@ def _symbol_query_predicate(
     return True
 
 
+@lru_cache(maxsize=128)
+def _compiled_query(language: Language, query_text: str) -> Query:
+    """Share the compiled pattern across extractions; each traversal owns its cursor."""
+    return Query(language, query_text)
+
+
 def _extract_symbols_from_tree(
     path: Path,
     language: str,
@@ -356,7 +363,7 @@ def _extract_symbols_from_tree(
     tree: Tree,
     workspace_root: Path | None,
 ) -> list[Symbol]:
-    query = Query(tree_sitter_language, load_query(language, "symbols"))
+    query = _compiled_query(tree_sitter_language, load_query(language, "symbols"))
     matches = QueryCursor(query).matches(tree.root_node, _symbol_query_predicate)
     stored_file_path = _stored_file_path(path, workspace_root)
     separator = name_separator(language)
@@ -995,7 +1002,7 @@ def _extract_references_from_tree(
     except FileNotFoundError:
         return []
 
-    query = Query(tree_sitter_language, query_text)
+    query = _compiled_query(tree_sitter_language, query_text)
     matches = QueryCursor(query).matches(tree.root_node)
     syntax = get_reference_syntax(language)
 
