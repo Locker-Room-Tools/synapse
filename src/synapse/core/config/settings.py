@@ -253,7 +253,7 @@ class EffectiveConfig:
 
     def matcher(self) -> IgnoreMatcher:
         """Build the ignore matcher for these effective rules."""
-        return IgnoreMatcher.from_rules(self.ignore_rules)
+        return IgnoreMatcher.from_rules(self.ignore_rules, workspace_root=self.workspace_path)
 
 
 def load_user_config() -> UserConfig:
@@ -431,7 +431,7 @@ def active_ignore_matcher(workspace_root: Path) -> IgnoreMatcher:
         rules.extend(load_project_ignore_layer(workspace_root).rules)
     except (OSError, ValueError) as exc:
         warnings.warn(f"Failed to load project config; using defaults: {exc}", stacklevel=2)
-    return IgnoreMatcher.from_rules(rules)
+    return IgnoreMatcher.from_rules(rules, workspace_root=workspace_root)
 
 
 def _read_raw_payload(path: Path) -> dict[str, object]:
