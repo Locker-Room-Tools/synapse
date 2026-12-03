@@ -692,7 +692,7 @@ def test_request_watch_stop_is_idempotent_for_absent_and_dead_processes(
 
 
 @pytest.mark.parametrize("still_running", [False, True])
-def test_request_watch_stop_rechecks_windows_access_denied(
+def test_request_watch_stop_waits_after_windows_access_denied(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     still_running: bool,
@@ -701,9 +701,26 @@ def test_request_watch_stop_rechecks_windows_access_denied(
     workspace_root = tmp_path / "workspace"
     workspace_root.mkdir()
     write_watch_status(workspace_root, _status(workspace_root, running=True, pid=12345))
-    liveness = iter([True, still_running])
-    monkeypatch.setattr("synapse.core.watch.supervisor.sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr("synapse.core.watch.supervisor.pid_is_running", lambda pid: next(liveness))
+    platform = SimpleNamespace(platform="win32")
+    monkeypatch.setattr("synapse.core.watch.state.sys", platform)
+    monkeypatch.setattr("synapse.core.watch.supervisor.sys", platform)
+    waits: list[int] = []
+
+    def wait_for_exit(handle: int, timeout: int) -> int:
+        waits.append(timeout)
+        return 258 if timeout == 0 or still_running else 0
+
+    monkeypatch.setitem(
+        sys.modules,
+        "_winapi",
+        SimpleNamespace(
+            SYNCHRONIZE=0x100000,
+            WAIT_TIMEOUT=258,
+            OpenProcess=lambda access, inherit, pid: 1,
+            WaitForSingleObject=wait_for_exit,
+            CloseHandle=lambda handle: None,
+        ),
+    )
 
     class WindowsAccessDenied(PermissionError):
         winerror = 5
@@ -720,6 +737,7 @@ def test_request_watch_stop_rechecks_windows_access_denied(
     else:
         assert request_watch_stop(workspace_root).running is False
         assert read_watch_status(workspace_root).running is False
+    assert waits == [0, 5_000]
 
 
 def test_targeted_watch_stop_leaves_replacement_status_intact(
