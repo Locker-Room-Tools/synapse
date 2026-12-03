@@ -1031,10 +1031,11 @@ class ReadProjections:
         counts: dict[str, int] = {}
         for batch in _sorted_batches(symbol_ids):
             placeholders = ", ".join("?" for _ in batch)
+            # A kind-first plan scans the reference population again for every batch.
             rows = self.connection.execute(
                 f"""
                 SELECT to_symbol_id, COUNT(*) AS c
-                FROM relations
+                FROM relations INDEXED BY idx_relations_to_symbol_id
                 WHERE kind = ? AND resolution IN (?, ?) AND to_symbol_id IN ({placeholders})
                 GROUP BY to_symbol_id
                 ORDER BY to_symbol_id

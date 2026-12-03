@@ -181,6 +181,15 @@ def test_trusted_incoming_degrees_count_only_exact_and_scoped(tmp_path: Path) ->
     )
     with index.read_session() as reads:
         top = reads.trusted_incoming_degrees(10)
+        ids = ["sym-a1", "sym-b1", "sym-b1", *(f"missing-{i}" for i in range(500))]
+        statements: list[str] = []
+        reads.connection.set_trace_callback(statements.append)
+        assert reads.trusted_incoming_degrees_for_ids(ids) == {"sym-b1": 2}
+        reads.connection.set_trace_callback(None)
+        assert len(statements) == 2
+        for statement in statements:
+            plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statement)
+            assert any("idx_relations_to_symbol_id" in row["detail"] for row in plan)
     # sym-a1's only incoming reference is heuristic and must not count.
     assert [(symbol.id, count) for symbol, count in top] == [("sym-b1", 2)]
 
