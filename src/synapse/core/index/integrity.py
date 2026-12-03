@@ -28,6 +28,13 @@ def handle_completeness_reason(database_path: Path) -> str | None:
     Bounded by construction: one pragma plus one `LIMIT 1` existence probe that seeks
     the null prefix of the unique handle index. It never scans the symbol table.
     """
+    return index_maintenance_reason(database_path, check_relation_index=False)
+
+
+def index_maintenance_reason(
+    database_path: Path, *, check_relation_index: bool = True
+) -> str | None:
+    """Check handle integrity and the optional access index on one read-only connection."""
     if not database_path.exists():
         # A missing index is reported by the caller's own earlier, cheaper check.
         return None
@@ -42,11 +49,21 @@ def handle_completeness_reason(database_path: Path) -> str | None:
             # guaranteed for future writes even when it happens to hold right now.
             return "handles-unenforced"
         row = connection.execute("SELECT 1 FROM symbols WHERE handle IS NULL LIMIT 1").fetchone()
+        if row is not None:
+            return "incomplete-handles"
+        if (
+            check_relation_index
+            and not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                ("idx_relations_file_id_kind",),
+            ).fetchone()
+        ):
+            return "missing-relation-index"
     except sqlite3.Error:
         return "unreadable-index"
     finally:
         connection.close()
-    return "incomplete-handles" if row is not None else None
+    return None
 
 
 def repair_symbol_handles(connection: sqlite3.Connection) -> int:

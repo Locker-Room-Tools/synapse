@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Speed up indexing large workspaces by indexing relations by file and kind. Existing
-  databases add the index in place when opened.
+  databases add the index in place under the watch lock. On first navigation or
+  workspace setup, a running watcher restarts to pick up edits during the upgrade.
 
 ## [0.6.7] - 2026-12-03
 

@@ -462,7 +462,7 @@ def _stale_writer_scenario(
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda path: live)
     monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda path: False)
-    monkeypatch.setattr(lifecycle, "handle_completeness_reason", lambda path: handle_reason)
+    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
 
     def fake_stop(path: Path) -> None:
         calls.append(("stop", path))
@@ -554,7 +554,7 @@ def test_a_matching_daemon_is_reused_without_restart_or_rebuild(
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda path: healthy)
     monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda path: False)
-    monkeypatch.setattr(lifecycle, "handle_completeness_reason", lambda path: None)
+    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: None)
     monkeypatch.setattr(
         lifecycle, "request_watch_stop", lambda path: pytest.fail("stopped a healthy daemon")
     )
