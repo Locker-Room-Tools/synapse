@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Update the grammar pack to 1.28.x and adapt Zig declaration and reference extraction.
+  Run `synapse grammars install` after upgrading. On the next navigation request,
+  Synapse replaces the older watcher and rebuilds indexes with the new queries.
+
+## [0.6.9] - 2026-12-03
+
+### Changed
 - Speed up orientation on indexes where SQLite scans references by kind when ranking
   candidate symbols. The count now uses the existing target-symbol index.
 
