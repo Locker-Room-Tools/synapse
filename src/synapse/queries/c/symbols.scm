@@ -16,9 +16,11 @@
 (enum_specifier
   name: (type_identifier) @name) @definition.enum
 
-(function_definition
+; Recovery around preprocessor branches can parse "else if" as a function named "if".
+((function_definition
   declarator: (function_declarator
     declarator: (identifier) @name)) @definition.function
+  (#not-eq? @name "if"))
 
 (field_declaration
   declarator: (field_identifier) @name) @definition.field
