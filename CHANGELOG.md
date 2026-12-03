@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workspace setup, a running watcher restarts to pick up edits during the upgrade.
 
 ### Fixed
+- Concurrent navigation requests share a single watcher handoff during the upgrade.
+  On POSIX, the watcher can receive a stop signal safely while waiting between sweeps.
 - On Windows, watcher health checks leave running processes undisturbed and
   watcher shutdown tolerates a process that has already exited.
 
