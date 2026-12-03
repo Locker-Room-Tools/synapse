@@ -10,13 +10,14 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 9 invariants:
+Contract 10 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
   - persisted handles are unique across the symbol table;
   - source directories named venv are eligible unless excluded by a rule or marked
     as virtual environments by pyvenv.cfg;
+  - C function symbols exclude parser-recovered declarations named if;
   - a workspace index excludes nested Git linked worktrees;
   - Python module bindings include assignments in control-flow suites, with distinct
     identities for repeated declarations on the same line;
@@ -28,4 +29,4 @@ Contract 9 invariants:
 """
 
 SCHEMA_VERSION = 6
-INDEX_WRITER_CONTRACT_VERSION = 9
+INDEX_WRITER_CONTRACT_VERSION = 10

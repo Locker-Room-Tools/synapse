@@ -821,6 +821,23 @@ def test_parse_file_extracts_c_symbols(tmp_path: Path) -> None:
     assert x.container_id == point.id
 
 
+def test_c_preprocessor_else_if_preserves_only_the_enclosing_function(tmp_path: Path) -> None:
+    path = tmp_path / "conditional.c"
+    path.write_text(
+        "int if_enabled(int x) {\n"
+        "    if (x == 0) { return 1; }\n"
+        "#if EXTRA\n"
+        "    else if (x > 1) { return 2; }\n"
+        "#endif\n"
+        "    else return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    functions = [s.name for s in parse_file(path, "c") if s.kind == "function"]
+    assert functions == ["if_enabled"]
+
+
 def test_parse_file_extracts_cpp_symbols(tmp_path: Path) -> None:
     """The parser extracts C++ namespaces, types, methods, and fields."""
     file_path = tmp_path / "sample.cpp"
