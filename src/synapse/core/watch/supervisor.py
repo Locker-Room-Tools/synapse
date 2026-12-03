@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -17,6 +18,8 @@ from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.watch.backend import PollingWatchBackend
 from synapse.core.watch.reconcile import reconcile_workspace
 from synapse.core.watch.state import (
+    ERROR_ACCESS_DENIED,
+    ERROR_INVALID_PARAMETER,
     WatchStatus,
     current_writer_provenance,
     pid_is_running,
@@ -70,8 +73,6 @@ class WatchLock:
             return
 
     def _reclaim_stale_lock(self) -> None:
-        import sys
-
         # Keep this file: deleting a mutex file would let contenders lock different inodes.
         with self.path.with_suffix(".reclaim").open("a+b") as mutex:
             if sys.platform == "win32":
@@ -208,6 +209,17 @@ def request_watch_stop(
             return status
         except ProcessLookupError:
             pass
+        except OSError as exc:
+            # Windows may report access denied after the process has terminated.
+            if (
+                sys.platform != "win32"
+                or exc.winerror not in {ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER}
+                or pid_is_running(status.pid)
+            ):
+                raise
+    if expected_pid is not None:
+        # A replacement may already own the workspace and be publishing its status.
+        return read_watch_status(root)
     stopped = _replace_status(status, running=False, stopped_at=utc_now(), pending=0)
     write_watch_status(root, stopped)
     return stopped
