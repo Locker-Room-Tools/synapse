@@ -250,6 +250,15 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         # invalidated every rowid the external-content index referred to.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    try:
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_relations_file_id_kind ON relations(file_id, kind)"
+        )
+    except sqlite3.OperationalError as exc:
+        # A live writer can outlast the busy timeout. Reads can proceed and the
+        # next open retries this optional index.
+        if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            raise
 
 
 def temporary_database_path(target_db_path: Path) -> Path:
