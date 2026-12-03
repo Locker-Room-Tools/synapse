@@ -453,6 +453,36 @@ def test_parse_file_extracts_zig_symbols(tmp_path: Path) -> None:
     assert "helper" in reference_names
 
 
+def test_zig_container_declarations_and_member_references(tmp_path: Path) -> None:
+    file_path = tmp_path / "nested.zig"
+    file_path.write_text(
+        "const Outer = struct {\n"
+        '    const dep: type = @import("dep.zig");\n'
+        '    const Alias = @import("dep.zig").types.Alias;\n'
+        '    const Flag = @import("dep.zig").flag orelse false;\n'
+        "    const Inner = struct {};\n"
+        "    value: u8,\n"
+        "    fn run(self: Outer) void {\n"
+        '        const local = @import("local.zig");\n'
+        "        const Local = struct {};\n"
+        "        dep.start(self.value);\n"
+        "    }\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    symbols = parse_file(file_path, "zig", workspace_root=tmp_path)
+    assert {(str(symbol.kind), symbol.name) for symbol in symbols} == {
+        ("struct", "Outer"),
+        ("struct", "Inner"),
+        ("import", "dep"),
+        ("import", "Alias"),
+        ("method", "run"),
+        ("field", "value"),
+    }
+    refs = extract_references(file_path, "zig", symbols)
+    assert {"value", "start"} <= {ref.name for ref in refs}
+
+
 def test_parse_file_extracts_vue_symbols(tmp_path: Path) -> None:
     """The parser extracts conservative Vue module symbols and template refs."""
     file_path = tmp_path / "sample.vue"

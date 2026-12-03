@@ -1,30 +1,47 @@
-((Decl
-  (VarDecl
-    (IDENTIFIER) @name
-    (ErrorUnionExpr
-      (SuffixExpr
-        (BUILTINIDENTIFIER) @builtin
-        (FnCallArguments)))) @definition.import)
-  (#eq? @builtin "@import"))
+([
+  (source_file
+    (variable_declaration
+      ["var" "const"] . (identifier) @name
+      "=" [
+        (builtin_function)
+        (field_expression)
+        (call_expression)
+        (index_expression)
+        (struct_initializer)
+        (null_coercion_expression)
+        (dereference_expression)
+      ] @initializer) @definition.import)
+  (_ ["struct" "union" "enum" "opaque"]
+    (variable_declaration
+      ["var" "const"] . (identifier) @name
+      "=" [
+        (builtin_function)
+        (field_expression)
+        (call_expression)
+        (index_expression)
+        (struct_initializer)
+        (null_coercion_expression)
+        (dereference_expression)
+      ] @initializer) @definition.import)
+]
+  (#match? @initializer "^@import\\b"))
 
-((Decl
-  (VarDecl
-    (IDENTIFIER) @name
-    (ErrorUnionExpr
-      (SuffixExpr
-        (ContainerDecl
-          (ContainerDeclType) @kind)))) @definition.struct)
-  (#eq? @kind "struct"))
+[
+  (source_file
+    (variable_declaration
+      ["var" "const"] . (identifier) @name
+      "=" (struct_declaration)) @definition.struct)
+  (_ ["struct" "union" "enum" "opaque"]
+    (variable_declaration
+      ["var" "const"] . (identifier) @name
+      "=" (struct_declaration)) @definition.struct)
+]
 
-(ContainerField
-  field_member: (IDENTIFIER) @name) @definition.field
+((container_field name: (identifier) @name) @definition.field
+  (#not-eq? @name ""))
 
-(ContainerDecl
-  (Decl
-    (FnProto
-      function: (IDENTIFIER) @name)) @definition.method)
+(_ ["struct" "union" "enum" "opaque"]
+  (function_declaration name: (identifier) @name) @definition.method)
 
 (source_file
-  (Decl
-    (FnProto
-      function: (IDENTIFIER) @name)) @definition.function)
+  (function_declaration name: (identifier) @name) @definition.function)
