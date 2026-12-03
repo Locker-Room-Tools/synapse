@@ -1,0 +1,136 @@
+[
+  {
+    "cpu_s": 4322.048,
+    "database_bytes": 3043897344,
+    "language_pack": "1.14.3",
+    "manifest_sha256": "ead29252218884ff72af04758eea6211909fe4179d0d03460fa9bb785caea6c6",
+    "mode": "baseline",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.4",
+    "sqlite": "3.50.4",
+    "stats": {
+      "failed_files": 0,
+      "indexed_files": 16733,
+      "languages": [
+        "bash",
+        "c",
+        "clojure",
+        "cpp",
+        "csharp",
+        "cuda",
+        "fish",
+        "fsharp",
+        "go",
+        "groovy",
+        "hlsl",
+        "java",
+        "javascript",
+        "julia",
+        "less",
+        "lua",
+        "matlab",
+        "objc",
+        "perl",
+        "php",
+        "powershell",
+        "python",
+        "r",
+        "ruby",
+        "rust",
+        "scss",
+        "sql",
+        "swift",
+        "tsx",
+        "typescript",
+        "zsh"
+      ],
+      "removed_files": 0,
+      "skipped_files": 0,
+      "total_files": 16733,
+      "total_symbols": 508239
+    },
+    "tables": {
+      "files": {
+        "rows": 16733,
+        "sha256": "93a64d1443e33cbb8968037ba5bc3bb65f8de36b9e1e053e53e748dad1f194ee"
+      },
+      "relations": {
+        "rows": 2499488,
+        "sha256": "3cd3b03b0519392661b9b7d86f68f7b548162dd55e779a636e4c0682bc02cbc1"
+      },
+      "symbols": {
+        "rows": 508239,
+        "sha256": "4e8fcad1cd8a2ba8b0d50b4cbbcdcdf9cd0f924a51cd8b14fe3fb4bc6e397023"
+      }
+    },
+    "tree_sitter": "0.27.0",
+    "wall_s": 6616.405
+  },
+  {
+    "cpu_s": 331.241,
+    "database_bytes": 3294228480,
+    "language_pack": "1.14.3",
+    "manifest_sha256": "ead29252218884ff72af04758eea6211909fe4179d0d03460fa9bb785caea6c6",
+    "mode": "candidate",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.4",
+    "sqlite": "3.50.4",
+    "stats": {
+      "failed_files": 0,
+      "indexed_files": 16733,
+      "languages": [
+        "bash",
+        "c",
+        "clojure",
+        "cpp",
+        "csharp",
+        "cuda",
+        "fish",
+        "fsharp",
+        "go",
+        "groovy",
+        "hlsl",
+        "java",
+        "javascript",
+        "julia",
+        "less",
+        "lua",
+        "matlab",
+        "objc",
+        "perl",
+        "php",
+        "powershell",
+        "python",
+        "r",
+        "ruby",
+        "rust",
+        "scss",
+        "sql",
+        "swift",
+        "tsx",
+        "typescript",
+        "zsh"
+      ],
+      "removed_files": 0,
+      "skipped_files": 0,
+      "total_files": 16733,
+      "total_symbols": 508239
+    },
+    "tables": {
+      "files": {
+        "rows": 16733,
+        "sha256": "93a64d1443e33cbb8968037ba5bc3bb65f8de36b9e1e053e53e748dad1f194ee"
+      },
+      "relations": {
+        "rows": 2499488,
+        "sha256": "3cd3b03b0519392661b9b7d86f68f7b548162dd55e779a636e4c0682bc02cbc1"
+      },
+      "symbols": {
+        "rows": 508239,
+        "sha256": "4e8fcad1cd8a2ba8b0d50b4cbbcdcdf9cd0f924a51cd8b14fe3fb4bc6e397023"
+      }
+    },
+    "tree_sitter": "0.27.0",
+    "wall_s": 440.512
+  }
+]
