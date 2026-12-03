@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-03
+
 ### Changed
 - Speed up orientation on indexes where SQLite scans references by kind when ranking
   candidate symbols. The count now uses the existing target-symbol index.
