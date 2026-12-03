@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-03
+
 ### Changed
 - Update the grammar pack to 1.28.x and adapt Zig declaration and reference extraction.
   Run `synapse grammars install` after upgrading. On the next navigation request,
