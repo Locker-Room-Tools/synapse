@@ -17,7 +17,7 @@ from synapse.core.indexing.references import (
     symbol_names,
 )
 from synapse.core.languages import detect_language
-from synapse.core.models import SourceFile
+from synapse.core.models import SourceFile, Symbol
 from synapse.core.watch.state import append_journal_complete, append_journal_intent, utc_now
 from synapse.core.workspace import db_path, require_workspace_path, write_metadata
 
@@ -89,10 +89,12 @@ class WatchWorker:
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
             }
-            for rel_path in sorted(set(remove_paths) | set(reindex_paths)):
-                affected_names.update(
-                    symbol_names(self.index.list_symbols_for_file(rel_path, connection=connection))
-                )
+            old_bindings: dict[str, set[tuple[str, str, str | None, str]]] = {}
+            for path in sorted(set(remove_paths) | set(reindex_paths)):
+                symbols = self.index.list_symbols_for_file(path, connection=connection)
+                affected_names.update(symbol_names(symbols))
+                old_bindings[path] = _binding_keys(symbols)
+            bindings_changed = any(old_bindings[path] for path in remove_paths)
 
             removed_files += self.index.remove_files(remove_paths, connection=connection)
             for rel_path in reindex_paths:
@@ -105,7 +107,13 @@ class WatchWorker:
                 indexed_files += batch_update.indexed_files
                 skipped_files += batch_update.skipped_files
                 removed_files += batch_update.removed_files
-                affected_names.update(batch_update.affected_names)
+                if batch_update.symbols is not None:
+                    affected_names.update(symbol_names(batch_update.symbols))
+                    bindings_changed |= old_bindings[rel_path] != _binding_keys(
+                        batch_update.symbols
+                    )
+                elif batch_update.removed_files:
+                    bindings_changed |= bool(old_bindings[rel_path])
                 if batch_update.raw_references is not None:
                     raw_references_by_file[rel_path] = batch_update.raw_references
                 if batch_update.scope is not None:
@@ -115,7 +123,8 @@ class WatchWorker:
                 self.root,
                 self.index,
                 connection,
-                affected_names=affected_names,
+                # A changed receiver or alias can affect an unchanged declared name.
+                affected_names=affected_names if bindings_changed else (),
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
             )
@@ -143,12 +152,12 @@ class WatchWorker:
         absolute_path = self.root / rel_path
         if not absolute_path.exists() or not absolute_path.is_file():
             removed = self.index.remove_files([rel_path], connection=connection)
-            return _FileUpdate(0, 0, removed, [], None)
+            return _FileUpdate(0, 0, removed, None, None)
 
         language = detect_language(absolute_path)
         if language is None:
             removed = self.index.remove_files([rel_path], connection=connection)
-            return _FileUpdate(0, 0, removed, [], None)
+            return _FileUpdate(0, 0, removed, None, None)
 
         if prepared_source is None:
             source_bytes = absolute_path.read_bytes()
@@ -156,7 +165,7 @@ class WatchWorker:
         else:
             source_bytes, content_hash = prepared_source
         if existing_file is not None and existing_file.content_hash == content_hash:
-            return _FileUpdate(0, 1, 0, [], None)
+            return _FileUpdate(0, 1, 0, None, None)
 
         parsed_source = index_source_file(
             self.index,
@@ -173,10 +182,15 @@ class WatchWorker:
             1,
             0,
             0,
-            sorted(symbol_names(parsed_source.symbols)),
+            parsed_source.symbols,
             parsed_source.references,
             parsed_source.scope,
         )
+
+
+def _binding_keys(symbols: Iterable[Symbol]) -> set[tuple[str, str, str | None, str]]:
+    """Project the fields consumed by workspace-wide reference resolution."""
+    return {(symbol.id, symbol.name, symbol.qualified_name, str(symbol.kind)) for symbol in symbols}
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +198,6 @@ class _FileUpdate:
     indexed_files: int
     skipped_files: int
     removed_files: int
-    affected_names: list[str]
+    symbols: list[Symbol] | None
     raw_references: list[RawReference] | None
     scope: FileScope | None = None
