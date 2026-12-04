@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-04
+
 ### Changed
 - Watch refreshes edited files without reparsing their dependents when the declarations used
   for reference resolution retain the same names, kinds, and symbol IDs.
