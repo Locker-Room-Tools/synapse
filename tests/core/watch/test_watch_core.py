@@ -278,6 +278,15 @@ def test_watch_reference_reconciliation_handles_add_rename_and_delete(
     helper = worker.index.get_definition("helper")[0]
     assert len(worker.index.get_references(helper.id)) == 1
 
+    duplicate = workspace / "other.py"
+    duplicate.write_text("def helper(): pass\n", encoding="utf-8")
+    worker.apply_batch(reindex_paths=["other.py"], remove_paths=[])
+    assert worker.index.get_references(helper.id) == []
+
+    duplicate.unlink()
+    worker.apply_batch(reindex_paths=[], remove_paths=["other.py"])
+    assert len(worker.index.get_references(helper.id)) == 1
+
     target.write_text("def renamed():\n    return 1\n", encoding="utf-8")
     worker.apply_batch(reindex_paths=["target.py"], remove_paths=[])
     assert len(worker.index.get_references_by_name("helper")) == 1
@@ -290,6 +299,47 @@ def test_watch_reference_reconciliation_handles_add_rename_and_delete(
     target.unlink()
     worker.apply_batch(reindex_paths=[], remove_paths=["target.py"])
     assert len(worker.index.get_references_by_name("renamed")) == 1
+
+
+def test_watch_skips_dependents_until_a_binding_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "target.py"
+    target.write_text("def helper():\n    return 1\n", encoding="utf-8")
+    (workspace / "caller.py").write_text("helper()\n", encoding="utf-8")
+    worker = WatchWorker(workspace)
+    worker.apply_batch(reindex_paths=["caller.py", "target.py"], remove_paths=[])
+    original = worker.index.get_definition("helper")[0]
+    assert len(worker.index.get_references(original.id)) == 1
+
+    parsed_dependents: list[str] = []
+
+    def track_parse(
+        path: Path, language: str, source_bytes: bytes, *, workspace_root: Path
+    ) -> ParsedSource:
+        parsed_dependents.append(path.name)
+        return parse_source_bytes(path, language, source_bytes, workspace_root=workspace_root)
+
+    monkeypatch.setattr("synapse.core.indexing.references.parse_source", track_parse)
+    target.write_text("def helper():\n    return len(())\n", encoding="utf-8")
+    reconcile_workspace(workspace)
+
+    assert parsed_dependents == []
+    assert len(worker.index.get_references(original.id)) == 1
+    assert len(worker.index.get_references_by_name("len")) == 1
+
+    target.write_text("\ndef helper():\n    return len(())\n", encoding="utf-8")
+    reconcile_workspace(workspace)
+
+    assert parsed_dependents == ["caller.py"]
+    moved = worker.index.get_definition("helper")[0]
+    assert moved.id != original.id
+    assert worker.index.get_references(original.id) == []
+    assert len(worker.index.get_references(moved.id)) == 1
 
 
 def test_watch_reference_reconciliation_has_no_256_file_cutoff(
