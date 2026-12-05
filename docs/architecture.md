@@ -1,4 +1,18 @@
+---
+title: Synapse Architecture
+doc: Architecture
+doc_order: 3
+description: Learn how Synapse parses repositories with tree-sitter, builds a local SQLite index, and serves code context over MCP.
+---
 # Synapse Architecture
+
+<details class="page-outline" markdown="1">
+<summary>On this page</summary>
+
+* Contents
+{:toc}
+
+</details>
 
 ## Problem and solution summary
 

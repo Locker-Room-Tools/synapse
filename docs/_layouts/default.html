@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page.title | escape }} · {{ site.title | escape }}</title>
+<meta name="description" content="{{ page.description | escape }}">
+{% assign canonical_path = page.url | replace: '/index.html', '/' %}
+<link rel="canonical" href="{{ canonical_path | absolute_url }}">
+<meta property="og:title" content="{{ page.title | escape }} · {{ site.title | escape }}">
+<meta property="og:description" content="{{ page.description | escape }}">
+<meta property="og:url" content="{{ canonical_path | absolute_url }}">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="{{ '/assets/brand/synapse-icon-dark.svg' | relative_url }}">
+<style>
+* { box-sizing: border-box }
+body { margin: auto; max-width: 72rem; padding: 1.5rem; background: #16161a; color: #fafaf7; font: 1.05rem/1.65 system-ui, sans-serif }
+.site-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #41414e; padding-bottom: 1rem }
+.header-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem 1rem }
+.brand img { display: block; width: clamp(9rem, 27vw, 13rem); height: auto }
+a { color: #6e9bff; text-underline-offset: .2em }
+main { max-width: 54rem; margin: 3rem auto; overflow-wrap: anywhere }
+h1 { font-size: clamp(2.4rem, 7vw, 4.4rem); line-height: 1.04; letter-spacing: -.05em }
+h2 { margin-top: 2rem }
+pre, table { display: block; overflow-x: auto }
+pre { background: #202027; padding: 1rem; border-left: 3px solid #6e9bff }
+td, th { padding: .5rem; border-bottom: 1px solid #41414e; text-align: left }
+.docs-shell { display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: start; gap: clamp(1.5rem, 5vw, 4rem); margin-block: 2rem }
+.docs-shell main { width: 100%; margin: 0 }
+.docs-shell h1 { font-size: clamp(2.2rem, 5vw, 3.5rem) }
+.docs-nav { position: sticky; top: 1.5rem }
+.docs-nav strong { display: block; margin-bottom: .5rem }
+.docs-nav ul, #markdown-toc { list-style: none; padding: 0; margin: 0 }
+.docs-nav a { display: block; padding: .45rem .75rem; border-radius: .35rem; text-decoration: none }
+.docs-nav a[aria-current="page"] { color: #fafaf7; background: #202027; box-shadow: inset 3px 0 #6e9bff }
+.docs-nav a:hover { text-decoration: underline }
+.page-outline { margin-block: 1.5rem; padding: .65rem 1rem; border: 1px solid #41414e; border-radius: .45rem }
+.page-outline summary { cursor: pointer; font-weight: 600 }
+#markdown-toc { margin-top: .5rem; columns: 2 15rem }
+#markdown-toc li { break-inside: avoid; margin-bottom: .25rem }
+main:has(.hero) { max-width: none }
+.hero, .guides { display: grid; gap: 1.25rem }
+.hero { grid-template-columns: 1.35fr 1fr; align-items: center; gap: clamp(1.5rem, 5vw, 4rem); padding-block: 1.5rem 2.5rem }
+.hero h1 { margin: 0; max-width: 13ch }
+.hero p { max-width: 48ch }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 1.75rem }
+.button { background: #6e9bff; color: #16161a; padding: .6rem 1rem; border-radius: .45rem; font-weight: 700; text-decoration: none }
+.example, .guides a { background: #202027; border: 1px solid #41414e; border-radius: .75rem; padding: 1.25rem }
+.example p:first-child { margin-top: 0 }
+.label, .example small { color: #babac6; font-size: .85rem }
+.example { box-shadow: .35rem .35rem 0 #2b4e9e }
+.example ol { margin: 0; padding-left: 0; list-style: none }
+.example li { position: relative; padding: .35rem 0 .35rem 1.3rem }
+.example li:not(:last-child)::after {
+  content: ""; position: absolute; top: 1.1rem; left: .25rem;
+  height: 100%; border-left: 2px solid #5a5a66;
+}
+.example li::before {
+  content: ""; position: absolute; z-index: 1; top: .85rem; left: 0;
+  width: .6rem; height: .6rem; border-radius: 50%; background: #fafaf7;
+}
+.example li:first-child::before { background: #6e9bff }
+.example small, .guides span { display: block }
+.guides { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)) }
+.guides a { text-decoration: none }
+.guides a:hover strong, .guides a:focus-visible strong { text-decoration: underline }
+.guides span { color: #fafaf7; margin-top: .35rem }
+@media (max-width: 45rem) {
+  .hero { grid-template-columns: 1fr; padding-top: 0 }
+  .docs-shell { grid-template-columns: minmax(0, 1fr) }
+  .docs-nav { position: static; border-bottom: 1px solid #41414e; padding-bottom: 1rem }
+  .docs-nav ul { display: flex; flex-wrap: wrap; gap: .25rem }
+}
+</style>
+</head>
+<body>
+<nav class="site-header" aria-label="Main">
+  <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/brand/synapse-lockup-dark.svg' | relative_url }}" width="420" height="100" alt="Synapse MCP"></a>
+  <div class="header-links">
+    <a href="{{ '/installation.html' | relative_url }}">Docs</a>
+    <a href="https://github.com/Locker-Room-Tools/synapse">GitHub</a>
+  </div>
+</nav>
+{% if page.doc %}
+<div class="docs-shell">
+  <nav class="docs-nav" aria-label="Documentation">
+    <strong>Documentation</strong>
+    <ul role="list">
+      {% assign sections = site.pages | where_exp: "section", "section.doc" | sort: "doc_order" %}
+      {% for section in sections %}
+      <li><a href="{{ section.url | relative_url }}"{% if page.url == section.url %} aria-current="page"{% endif %}>{{ section.doc | escape }}</a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  <main>{{ content }}</main>
+</div>
+{% else %}
+<main>{{ content }}</main>
+{% endif %}
+</body>
+</html>

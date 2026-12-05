@@ -1,7 +1,21 @@
+---
+title: MCP Tools
+doc: MCP reference
+doc_order: 2
+description: Explore the Synapse MCP tool reference, including repository orientation, symbol inspection, and the full tool profile.
+---
 # MCP Tools
 
 Synapse exposes deterministic structural data from a local AST index. Agents should use these
 tools before broad text search or reading whole files.
+
+<details class="page-outline" markdown="1">
+<summary>On this page</summary>
+
+* Contents
+{:toc}
+
+</details>
 
 ## Tool profiles
 

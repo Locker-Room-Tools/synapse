@@ -1,0 +1,13 @@
+title: Synapse MCP
+url: https://locker-room-tools.github.io
+baseurl: /synapse
+plugins:
+  - jekyll-relative-links
+  - jekyll-sitemap
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+kramdown:
+  toc_levels: 2..2

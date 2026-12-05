@@ -1,7 +1,21 @@
+---
+title: Installation and Lifecycle
+doc: Installation
+doc_order: 1
+description: Install Synapse MCP, connect a supported coding agent, configure ignore rules, and troubleshoot your workspace.
+---
 # Installation and Lifecycle
 
 Synapse is installed once per user and initializes repositories lazily. The normal flow does
 not add configuration or instruction files to repositories.
+
+<details class="page-outline" markdown="1">
+<summary>On this page</summary>
+
+* Contents
+{:toc}
+
+</details>
 
 ## Requirements
 
