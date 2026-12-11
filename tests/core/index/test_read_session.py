@@ -128,6 +128,28 @@ def test_relation_batches_are_deterministic_and_kind_filtered(tmp_path: Path) ->
     assert no_kinds == []
 
 
+def test_inspection_reads_use_endpoint_and_file_indexes(tmp_path: Path) -> None:
+    index = _build_two_file_index(tmp_path)
+    ids = ["sym-a1", "sym-a2", "sym-b1"]
+    kinds = (RelationKind.CONTAINS, RelationKind.REFERENCES)
+    statements: list[str] = []
+    with index.read_session() as reads:
+        reads.connection.set_trace_callback(statements.append)
+        reads.relations_to_symbols(ids, kinds=kinds)
+        reads.relations_from_symbols(ids, kinds=kinds)
+        reads.top_level_symbols_by_paths(["a.py"], per_file_limit=3)
+        reads.connection.set_trace_callback(None)
+        expected = (
+            "idx_relations_to_symbol_id",
+            "idx_relations_from_symbol_id",
+            "idx_symbols_file_id",
+            "idx_symbols_file_id",
+        )
+        for statement, name in zip(statements, expected, strict=True):
+            plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statement)
+            assert any(name in row["detail"] for row in plan), statement
+
+
 def test_relations_batch_over_the_in_clause_limit(tmp_path: Path) -> None:
     index = SymbolIndex(tmp_path / "index.sqlite")
     index.upsert_file(_source_file("a.py"))

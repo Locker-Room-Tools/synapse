@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
 ### Fixed
+- Speed up inspection of multiple symbols in large repositories by looking up
+  relations by endpoint and sibling declarations by file ID.
 - Preserve existing project JSON ignores and concurrent edits when creating the
   first `.synapseignore`. Keep waiting for concurrent index builds that are still
   writing the temporary database.
