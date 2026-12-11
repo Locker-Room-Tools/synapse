@@ -5,12 +5,10 @@ description: Navigate and understand codebases with fresh Synapse structural con
 
 # Synapse Code Context
 
-## Purpose
+Use Synapse before shell exploration. Interpret the structural evidence.
 
-Use Synapse before shell exploration for repository structure.
-Synapse provides structural evidence; you interpret and synthesize it.
+## Default workflow
 
-Default workflow:
 plan → orient → inspect → follow relations → close gaps → synthesize
 
 ## 1. Plan
@@ -32,8 +30,6 @@ architectural layers.
 
 Use `synapse_orient` with 4–8 discriminative terms.
 
-Rules:
-
 - terms come from the request, framework, or previous Synapse results;
 - don't invent repository symbols;
 - don't path-scope prematurely;
@@ -45,7 +41,8 @@ Rules:
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
 
-Use returned source and relations as evidence.
+Read `sites` and `hypotheses` in `site_fields` order. Rows locate uses,
+groups locate declarations. `null` means unknown.
 Prefer production symbols unless tests are relevant.
 
 ## 4. Follow relations
@@ -72,8 +69,6 @@ further facet-scoped attempt first.
 ## 6. Shell fallback
 
 Use shell only when Synapse cannot establish the required evidence.
-
-Allowed examples:
 
 - read beyond a truncated source slice when no continuation token was
   offered;

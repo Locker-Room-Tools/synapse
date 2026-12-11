@@ -159,6 +159,37 @@ One batch inspection of the selected symbols under one read snapshot.
   references whose target is unresolved keep their target name and stored
   resolution instead of a handle.
 
+#### Reading site rows
+
+Each row in `sites` or `hypotheses` follows the single top-level `site_fields`
+header. The header appears only when the response contains at least one row.
+The following excerpt shows a call from `app.py:21` to `run` in `impl.py:10`.
+
+```json
+{
+  "files": ["app.py", "impl.py"],
+  "site_fields": ["f", "l", "res", "conf", "use"],
+  "symbols": [{
+    "n": "main",
+    "callees": [{
+      "n": "run", "f": 1, "l": 10,
+      "sites": [[0, 21, "scoped", "medium", "invocation"]]
+    }]
+  }]
+}
+```
+
+The group's `f` and `l` locate the endpoint declaration. The row's `f` indexes
+`files` for the use, and its `l` is the one-based line of that use. The remaining
+columns hold resolution, confidence and usage kind. Missing values keep their
+position as `null`. For example, `[0,null,null,"low",null]` records a file and
+confidence without a line, resolution or usage kind. A row under `hypotheses`
+is an unresolved name match, even if its usage kind is `invocation`.
+
+Clients migrating from site objects can recover named fields with
+`dict(zip(payload["site_fields"], row, strict=True))` in Python. Omit keys whose
+values are `None` to recover the prior shape.
+
 #### Class peers
 
 When a selected class method has spare response capacity, its entry may also contain
@@ -208,9 +239,7 @@ check against drift, not authentication: no secrets, no persisted token state.
 Rejections are explicit in `continuation_rejected` with reasons
 `invalid | unknown-symbol | stale | out-of-range | source-unavailable`; a
 rejected token never appears in `missing`. `coverage.continuation_requested`
-counts the tokens in the request. Ordinary inspections without tokens are
-byte-identical to the previous contract except for the `next` field on
-already-incomplete sources.
+counts the tokens in the request. A continuation-only response carries no site rows.
 
 #### Call semantics
 

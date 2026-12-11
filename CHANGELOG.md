@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a GitHub Pages project homepage and documentation with section navigation and page outlines.
 
 ### Changed
+- **Breaking:** `synapse_inspect` returns relation `sites` and unresolved `hypotheses`
+  as rows. Read them using the response's `site_fields` header
+  (`f`, `l`, `res`, `conf`, `use`). Missing values are `null`. Endpoint objects
+  and request parameters are unchanged. See [the example](docs/tools.md#reading-site-rows).
 - **Breaking:** Custom Python index writers must pass the same `PythonImportBatch(index,
   connection)` as `python_imports=` to `index_source_file` and
   `reconcile_affected_references` in a transaction. Call its `remove(paths)` before

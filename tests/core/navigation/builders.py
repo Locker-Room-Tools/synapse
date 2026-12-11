@@ -14,6 +14,10 @@ from synapse.core.models import (
 )
 
 
+def decode_site(fields: list[str], row: list[int | str | None]) -> dict[str, int | str | None]:
+    return dict(zip(fields, row, strict=True))
+
+
 def make_symbol(
     symbol_id: str,
     name: str,

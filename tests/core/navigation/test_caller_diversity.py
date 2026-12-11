@@ -86,9 +86,9 @@ def test_mixed_callers_at_direction_cap(tmp_path: Path, first: str, other: str) 
 
 
 def test_mixed_callers_survive_budget_trimming(tmp_path: Path) -> None:
-    result = _inspect(tmp_path, count=10, budget=500)
+    result = _inspect(tmp_path, count=11, budget=500)
     names = [g["n"] for g in result["callers"]]
-    assert 2 <= len(names) < 11
+    assert 2 <= len(names) < 12
     assert names[0] == "caller_0"
     assert names[-1] == "other"
 

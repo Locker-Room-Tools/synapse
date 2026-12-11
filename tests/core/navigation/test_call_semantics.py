@@ -16,6 +16,7 @@ from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
 from synapse.core.navigation import InspectRequest, inspect_symbols
 from synapse.core.workspace import db_path
+from tests.core.navigation.builders import decode_site
 
 
 def _indexed(tmp_path: Path, files: dict[str, str]) -> tuple[Path, SymbolIndex]:
@@ -42,19 +43,19 @@ def _inspect(workspace: Path, index: SymbolIndex, name: str) -> dict[str, Any]:
     entry = payload["symbols"][0]
     assert isinstance(entry, dict)
     entry["_coverage"] = payload["coverage"]
+    entry["_site_fields"] = payload.get("site_fields", [])
     return entry
 
 
 def _uses(entry: dict[str, Any], key: str) -> set[str]:
     """Every stored usage kind projected under one relation key."""
+    return {str(site["use"]) for site in _sites(entry, key) if site["use"] is not None}
+
+
+def _sites(entry: dict[str, Any], key: str) -> list[dict[str, int | str | None]]:
     groups = entry.get(key) or []
     assert isinstance(groups, list)
-    return {
-        str(site["use"])
-        for group in groups
-        for site in group["sites"]
-        if isinstance(site, dict) and "use" in site
-    }
+    return [decode_site(entry["_site_fields"], row) for group in groups for row in group["sites"]]
 
 
 def _names(entry: dict[str, Any], key: str) -> set[str]:
@@ -223,7 +224,7 @@ def test_unresolved_call_keeps_its_name_and_kind_without_inventing_a_target(
     unresolved = [group for group in groups if group.get("n") == "missing_helper"]
     assert len(unresolved) == 1
     assert "h" not in unresolved[0], "an unresolved target must not be given a handle"
-    site = unresolved[0]["sites"][0]
+    site = decode_site(entry["_site_fields"], unresolved[0]["sites"][0])
     assert site["use"] == "invocation"
     assert site["res"] == "unresolved"
 
@@ -264,7 +265,7 @@ def test_stored_resolution_and_confidence_survive_the_call_split(
     workspace, index = python_workspace
     entry = _inspect(workspace, index, "helper")
 
-    sites = [site for group in entry["callers"] for site in group["sites"]]
+    sites = _sites(entry, "callers")
     assert sites
     for site in sites:
         assert site["res"] in {"exact", "scoped", "unique-name", "ambiguous", "unresolved"}
@@ -327,7 +328,7 @@ def test_ts_js_unique_name_call_is_not_promoted(
     workspace, index = _indexed(tmp_path, _ts_js_files(extension))
     entry = _inspect(workspace, index, "streamItems")
 
-    sites = [site for group in entry["callers"] for site in group["sites"]]
+    sites = _sites(entry, "callers")
     assert sites
     for site in sites:
         assert site["res"] == "unique-name"
@@ -356,8 +357,10 @@ def test_ts_js_untyped_member_call_never_fabricates_an_exact_edge(
             InspectRequest(symbols=(symbol_handle(candidate.id),), token_budget=4000),
             workspace_root=workspace,
         )
-        entry = json.loads(result)["symbols"][0]
+        payload = json.loads(result)
+        entry = payload["symbols"][0]
         for key in ("callers", "refs_in"):
             for group in entry.get(key) or []:
-                for site in group["sites"]:
+                for row in group["sites"]:
+                    site = decode_site(payload["site_fields"], row)
                     assert site["res"] not in {"exact", "scoped"}, (key, group.get("n"))

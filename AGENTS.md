@@ -106,7 +106,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   no declarations). `synapse_inspect` resolves 1–8 handles or stable IDs under one
   read snapshot and returns definitions, bounded source slices, parents/children,
   and four relation groups — `callers`, `callees`, `refs_in`, `refs_out` — with
-  stored resolution, confidence, and usage kind verbatim. A truncated source slice
+  stored resolution, confidence, and usage kind verbatim. Decode `sites` and
+  `hypotheses` rows using the top-level `site_fields` header. A row's file and
+  line locate the use. Missing values are `null`. A truncated source slice
   carries `src.next`, a continuation token accepted back as a `symbols` entry for the
   next non-overlapping window (`remaining_lines` gives the exact unreturned count;
   stale tokens land in `continuation_rejected`). Both tools return one

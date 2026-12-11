@@ -189,23 +189,21 @@ def synapse_inspect(
 
     Accepts 1-8 compact handles (s_...) or stable symbol ids; normally 2-3
     facet-diverse anchors, then follow-ups may reuse relation handles. Returns
-    per symbol: the definition
-    with signature and file:line, a bounded source slice (<=40 lines), parent and
-    children, and grouped callers/callees/other references carrying stored
+    each definition with signature and file:line, a bounded source slice
+    (<=40 lines), parent, children, and callers/callees/other references with stored
     resolution (exact|scoped|unique-name|ambiguous|unresolved), confidence, and
-    usage kind verbatim, plus unresolved hypotheses. Totals and omitted counts
-    stay visible; unknown inputs are listed in missing. When src is truncated,
-    src.next is a continuation token: pass it as a symbols entry in a follow-up
+    usage kind verbatim. Decode sites and unresolved hypotheses using site_fields
+    [file index, use line, resolution, confidence, usage kind]. null means unknown.
+    Totals and omissions stay visible. Unknown inputs are listed in missing.
+    For truncated src, pass the src.next continuation token as a symbols entry in a follow-up
     call to get the next bounded window (continuations, never repeating returned
     lines); passing a token alone returns the largest window, mixing it with
     handles may shorten it; stale or invalid tokens are listed in
     continuation_rejected. next is a retrieval option, not a walk
     recommendation: remaining_lines beside it is the exact unreturned count —
     continue only to close a named evidence gap, never to exhaustively walk a
-    large symbol. The
-    response is bounded server-side; treat the returned source as read. A
-    complete payload is not proof the evidence or answer is complete — check
-    coverage.
+    large symbol. The response is bounded server-side. Treat returned source as
+    read. A complete payload is not proof of complete coverage.
     """
     root = _navigation_workspace(workspace_path)
     request = InspectRequest(symbols=tuple(symbols))

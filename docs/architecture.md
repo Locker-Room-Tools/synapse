@@ -119,6 +119,11 @@ package's internal decomposition, not separate import targets.
   at 40 lines and relation groups at 12 per direction with visible totals and
   omitted counts, and surfaces unresolved references as named hypotheses rather
   than resolved matches.
+  Inspection serializes relation sites and unresolved hypotheses as positional
+  rows under one `site_fields` header. Unavailable fields occupy a `null` slot.
+  The renderer includes the header only while a row survives budget trimming.
+  Encoding happens before budget enforcement so additional evidence can fit
+  without changing the existing caps or priority order.
   Call semantics are evidence-based, never inferred from a declaration kind: a
   site is a call only when its stored `usage_kind` is one the language advertises
   in `LanguageSpec.call_usage_kinds` (C#, TypeScript, TSX, and JavaScript:

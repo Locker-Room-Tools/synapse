@@ -125,11 +125,11 @@ def test_probe_against_real_inspection(sample: Sample, tmp_path: Path) -> None:
     record = baseline["symbols"][0]
     target_lines = range(sample.line, sample.line + sample.expression.count("\n") + 1)
     baseline_sites = [
-        (group, site.get("use"))
+        (group, use)
         for group in ("callers", "refs_in")
         for relation in record.get(group, ())
-        for site in relation["sites"]
-        if baseline["files"][site["f"]] == sample.path and site["l"] in target_lines
+        for file_index, line, _, _, use in relation["sites"]
+        if baseline["files"][file_index] == sample.path and line in target_lines
     ]
 
     assert len(baseline_sites) == sample.baseline_sites

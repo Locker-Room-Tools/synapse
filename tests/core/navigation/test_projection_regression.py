@@ -20,6 +20,7 @@ from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
     add_file,
     build_index,
+    decode_site,
     make_reference,
     make_symbol,
     sync_disk_hashes,
@@ -159,14 +160,14 @@ def test_reclassification_moves_groups_without_strengthening(tmp_path: Path) -> 
 
         # `f` is a payload-local file-table index; the stored provenance triple and
         # line are what must be identical across classifications.
-        def _provenance(sites: list[dict[str, object]]) -> list[dict[str, object]]:
-            return [{k: v for k, v in site.items() if k != "f"} for site in sites]
-
-        assert _provenance(neutral_head["sites"]) == _provenance(call_head["sites"])
-        for site in call_head["sites"]:
-            assert site["res"] == "exact"
-            assert site["conf"] == "high"
-            assert site["use"] == "invocation"
+        for neutral_row, call_row in zip(neutral_head["sites"], call_head["sites"], strict=True):
+            neutral_site = decode_site(neutral["site_fields"], neutral_row)
+            call_site = decode_site(call["site_fields"], call_row)
+            del neutral_site["f"], call_site["f"]
+            assert neutral_site == call_site
+            assert call_site["res"] == "exact"
+            assert call_site["conf"] == "high"
+            assert call_site["use"] == "invocation"
 
 
 @pytest.mark.parametrize("language", CLASSIFICATIONS)
