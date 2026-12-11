@@ -2,7 +2,7 @@
 
 These replays run outside the installed package. The runtime now balances callers
 at a tie, follows explicit local Python imports and supports opt-in cold previews.
-Packing relation sites and detecting registration expressions remain offline experiments.
+Inspection uses packed site rows by default. Registration detection remains an offline experiment.
 The default profile still has two tools and the same response budgets.
 
 | Question | Results and limitations |

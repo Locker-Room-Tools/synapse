@@ -65,18 +65,21 @@ structural equality. The original budget metadata is kept for the comparison.
 With caller balancing enabled, the uncompressed totals were 326,869 and 241,391.
 
 A separate reader recovered the nine pilot facts from the packed candidate outputs
-(15,896 tokens including orientation). Keep dictionaries in MCP for compatibility.
-A format change would need evaluation on partial sites, unfamiliar source and
-other agents, including how often positional fields are misread.
+(15,896 tokens including orientation). This initial test used complete sites only.
+See [the production comparison](#production-site-rows) for the format now in use.
 
-## Reproduce
+## Reproduce the original caller comparison
 
 [Prepare the fixed snapshot](../../research/README.md) first. The optional dependency
 and tokenizer vocabulary may require an initial download. They are outside indexing.
 
 ```sh
-PYTHONPATH=.ai/corpus/src uv run --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
-PYTHONPATH=src uv run --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
+mkdir -p .ai/mixed-callers
+git archive a36deec src research/inspect_replay.py | tar -xf - -C .ai/mixed-callers
+for source in .ai/corpus/src .ai/mixed-callers/src
+do
+  PYTHONPATH="$source" uv run --frozen --extra dev --with tiktoken python .ai/mixed-callers/research/inspect_replay.py .ai/corpus
+done
 ```
 
 ## Packing on two larger repositories
@@ -101,4 +104,60 @@ in [the large repository report](large-lookup.md#batch-inspection).
 All 320 responses round-tripped. The smaller savings here depend on the
 sampling method. The Synapse baseline deliberately focused on declarations
 with known callers in both source and tests. The larger samples did not
-require any callers. Maintain the existing MCP site dictionaries for now.
+require any callers. These are offline estimates with identical evidence.
+
+## Production site rows
+
+The [new contract](../tools.md#reading-site-rows) applies to all four relation
+groups and unresolved hypotheses. A missing value occupies a null slot. Packing
+runs before budget enforcement, so inspection can retain evidence that older
+responses dropped. A single short site can cost more because of the header.
+
+We compared `4c82036` with the row renderer using the same index of the
+174-file Synapse snapshot. This index includes the newer Python import
+resolver, giving 232 eligible targets. The last singleton is excluded from
+triples. Each arm ran 232 single-symbol and 77 three-symbol inspections under
+the same 9,600-character limit. The replay checks both encoding directions.
+
+| Evidence or cost | Single, objects | Single, rows | Triple, objects | Triple, rows |
+| --- | ---: | ---: | ---: | ---: |
+| Inspection tokens, o200k_base | 332,880 | 305,189 | 248,429 | 238,464 |
+| Relation sites | 2,911 | 2,911 | 2,690 | 2,834 |
+| Unresolved hypotheses | 42 | 42 | 14 | 23 |
+| Source lines | 3,551 | 3,551 | 2,365 | 2,829 |
+| Batches with both caller categories for every target in two calls | 232 | 232 | 76 | 77 |
+
+Singles used 8.3% fewer tokens. Triples used 4.0% fewer while retaining
+144 additional relation sites and 464 additional source lines in aggregate.
+This compares actual inspection output, including budget metadata. Counts
+exclude prompts, tool descriptions, orientation and model answers.
+
+### Reading check
+
+Two Terra 6.1 readers received four fixed orientation/inspection transcript
+pairs each, with opposite format assignments alternating by task. Neither
+reader saw the arm labels or the other answers. We checked their answers
+against the stored caller, target, file, use line, resolution, confidence and
+usage kind for the orientation wrapper and its minimum-budget test, the query
+loader and missing-file test, the inspection wrapper and public-cap test, and
+the global uninstall and two installation wrappers. Both formats yielded all
+11 requested sites correctly. Across the four tasks the eight tool outputs per
+format used 17,477 tokens with objects and 16,863 with rows. This checks reading
+of fixed evidence. It does not measure autonomous tool choices or other models.
+
+### Reproduce the renderer comparison
+
+Use the current development environment and the same archived `.ai/corpus`
+as above. Index it once in a new data directory using the pre-change renderer.
+The offline tokenizer needs a cached vocabulary.
+
+```sh
+mkdir -p .ai/site-baseline
+git archive 4c82036 src | tar -xf - -C .ai/site-baseline
+export SYNAPSE_DATA_DIR="$PWD/.ai/site-replay-data"
+PYTHONPATH=.ai/site-baseline/src .venv/bin/python -m synapse index .ai/corpus
+for source in .ai/site-baseline/src src
+do
+  PYTHONPATH="$source" uv run --offline --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
+done
+```
