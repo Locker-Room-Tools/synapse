@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from synapse.core.index.handles import is_symbol_handle, symbol_handle
 from synapse.core.index.integrity import IndexIntegrityError
@@ -365,14 +366,17 @@ class ReadProjections:
             rows = self.connection.execute(
                 """
                 SELECT * FROM symbols
-                WHERE file_path = ? AND container_id IS NULL
+                WHERE file_id = (SELECT id FROM files WHERE path = ?) AND container_id IS NULL
                 ORDER BY start_line, id
                 LIMIT ?
                 """,
                 (path, per_file_limit),
             ).fetchall()
             total_row = self.connection.execute(
-                "SELECT COUNT(*) FROM symbols WHERE file_path = ? AND container_id IS NULL",
+                """
+                SELECT COUNT(*) FROM symbols
+                WHERE file_id = (SELECT id FROM files WHERE path = ?) AND container_id IS NULL
+                """,
                 (path,),
             ).fetchone()
             result[path] = ([_map_symbol(row) for row in rows], int(total_row[0]))
@@ -968,7 +972,7 @@ class ReadProjections:
         symbol_ids: Sequence[str],
         *,
         kinds: tuple[RelationKind, ...],
-        column: str,
+        column: Literal["to_symbol_id", "from_symbol_id"],
     ) -> list[Relation]:
         if not kinds:
             return []
@@ -977,9 +981,10 @@ class ReadProjections:
         relations: list[Relation] = []
         for batch in _sorted_batches(symbol_ids):
             placeholders = ", ".join("?" for _ in batch)
+            # For multiple IDs SQLite can otherwise scan every reference of each kind.
             rows = self.connection.execute(
                 f"""
-                SELECT * FROM relations
+                SELECT * FROM relations INDEXED BY idx_relations_{column}
                 WHERE {column} IN ({placeholders}) AND kind IN ({kind_placeholders})
                 ORDER BY {column}, id
                 """,
