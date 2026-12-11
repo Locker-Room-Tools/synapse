@@ -150,7 +150,7 @@ package's internal decomposition, not separate import targets.
   tools to agents through profile-tiered registration (`synapse serve --profile
   default|full`). The default profile is exactly the two-call navigation surface
   (`synapse_orient`, `synapse_inspect`) — both delegate the whole readiness
-  decision to `core.lifecycle.ensure_navigation_ready`, which repairs a workspace
+  decision to `core.lifecycle`, which repairs a workspace
   that has no index, is not ready, or carries a stale reference fingerprint.
   Navigation uses locally installed grammars for the workspace's source files
   and reports missing required parsers. The full profile adds `synapse_ensure_workspace`,
@@ -278,7 +278,16 @@ package's internal decomposition, not separate import targets.
   cheapest-first and strictly read-only — it never constructs a `SymbolIndex`, because
   that migrates the schema and takes a write transaction against a database a daemon or
   a concurrent rebuild may own.
-  `ensure_navigation_ready` repairs through `ensure_workspace` only when a reason
+  Only an explicit `preview=True` on a fresh POSIX workspace can return source
+  before readiness. `preview_if_cold` applies first-run ignores, scans bounded
+  candidates via `core.navigation.preview`, then schedules normal offline readiness.
+  Safe relative file reads reject links and recheck source before projection.
+  A single worker serializes background builds per process. Other navigation
+  calls for that workspace join the build and recheck readiness. Graceful process
+  shutdown can wait for queued work. The watch lock coordinates cross-process
+  builds and the temporary database is swapped atomically. Concurrent callers
+  renew their timeout on progress of the temporary database or its WAL.
+  `ensure_navigation_ready` repairs through `_prepare_workspace` only when a reason
   exists, then re-probes before letting the call proceed. Freshness belongs in
   readiness because schema migration alone can carry relations built under older
   extraction semantics into a workspace that reports READY. Handle completeness belongs
@@ -331,8 +340,8 @@ without a reindex or daemon restart.
 
 `.synapseignore` is meant to be committed, so the whole team indexes the same tree. On first-run
 initialization, `ensure_workspace` creates one from the ecosystems it detects (marker files at the
-root or one level down) before the first crawl. It never touches an existing file, writes nothing
-when no ecosystem is detected, degrades to a warning on any filesystem error, and reports what it
+root or one level down) before the first crawl. It publishes the file only if no competing
+writer has created one. It skips projects with legacy JSON ignores or no detected ecosystem, degrades to a warning on any filesystem error, and reports what it
 wrote in `EnsureWorkspaceResult.ignore_bootstrap`. Opt out with `SYNAPSE_NO_IGNORE_BOOTSTRAP=1` or
 `"auto_ignore_bootstrap": false`. The file is flat — no managed marker block — because it is
 version-controlled, and git already provides the history and conflict handling a managed region

@@ -28,10 +28,11 @@ def _is_linked_worktree(directory: Path) -> bool:
         return False
 
 
-def iter_source_files(root: Path) -> Iterator[Path]:
-    """Yield source files under a workspace root."""
+def iter_source_files(root: Path, *, path_scope: str | None = None) -> Iterator[Path]:
+    """Yield source files, optionally below an exact workspace-relative file or directory."""
     normalized_root = root.resolve()
     matcher = active_ignore_matcher(normalized_root)
+    scope_parts = tuple(path_scope.split("/")) if path_scope else ()
 
     for current_root, dir_names, file_names in os.walk(normalized_root, topdown=True):
         directory = Path(current_root)
@@ -39,6 +40,11 @@ def iter_source_files(root: Path) -> Iterator[Path]:
             dir_names.clear()
             continue
         parent_parts = directory.relative_to(normalized_root).parts
+        depth = len(parent_parts)
+        if depth < len(scope_parts):
+            name = scope_parts[depth]
+            dir_names[:] = [name] if name in dir_names else []
+            file_names = [name] if depth + 1 == len(scope_parts) and name in file_names else []
         dir_names[:] = sorted(
             name for name in dir_names if not matcher.ignores_child(parent_parts, name)
         )

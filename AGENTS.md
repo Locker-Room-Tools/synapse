@@ -32,9 +32,10 @@ This file is the contract for any human or AI agent contributing to THIS reposit
     `contract.py` (`SCHEMA_VERSION` / `INDEX_WRITER_CONTRACT_VERSION`).
   - `core/navigation` — the two-call navigation contract: `orient.py`,
     `inspection.py`, `matching.py`, `traversal.py`, `continuation.py` (stateless
-    source-continuation tokens), `render.py`, `budget.py`.
+    source-continuation tokens), `render.py`, `budget.py`, `preview.py` (partial cold source).
   - `core/indexing` — the pipeline: `crawler.py` → `parser.py` → `pipeline.py` →
     `references.py` → `resolution.py` (conservative structural reference resolution).
+    `python_imports.py` tracks indexed import bindings and watch dependencies.
   - `core/watch` — incremental watch daemon.
   - `core/workspace.py`, `core/lifecycle.py`, `core/provenance.py` — flat: a universal
     leaf, the top-level facade, and running-build provenance.
@@ -125,8 +126,10 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   (`navigation_repair_reason`, `ensure_navigation_ready`): no index, not ready, a watch
   daemon whose writer contract does not match this runtime, a stale
   reference fingerprint, or incomplete persisted handles all force a repair before the
-  call answers. Navigation uses cached parsers and reports any missing grammar required
-  by the workspace. The probe is read-only; `mcp` only delegates.
+  call returns indexed evidence. Opt-in `synapse_orient(preview=True)` on a fresh
+  POSIX workspace may return partial source while the first index builds.
+  `synapse_inspect` waits for the build. Navigation uses cached parsers and reports
+  any missing grammar required by the workspace. The probe is read-only; `mcp` only delegates.
 - Handles round-trip or navigation fails. Orientation renders a handle from the stable
   id while inspection resolves the persisted `symbols.handle`, so completeness is an
   invariant, not a detail: the column is `NOT NULL` and shape-checked in the schema,

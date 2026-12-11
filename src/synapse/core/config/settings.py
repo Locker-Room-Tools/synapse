@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from importlib import resources
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from synapse.core.config.ignores import (
     ConfigScope,
@@ -680,15 +681,24 @@ def write_ignore_file(
     *,
     scope: ConfigScope = ConfigScope.PROJECT,
     header: str = IGNORE_FILE_HEADER,
+    create_only: bool = False,
 ) -> IgnoreWriteResult:
-    """Write a scope's ignore file from scratch, replacing whatever was there."""
+    """Publish a complete ignore file, optionally refusing to replace a concurrent edit."""
     ignore_file, json_path = _ignore_file_for(workspace_root, scope)
     created = not ignore_file.exists()
     lines = tuple(patterns)
-    atomic_write_text(ignore_file, header + "\n" + "".join(f"{line}\n" for line in lines))
-
+    text = header + "\n" + "".join(f"{line}\n" for line in lines)
     entries = tuple(sorted(_read_json_ignored_directories(json_path)))
-    _drop_json_ignored_directories(json_path)
+    if create_only:
+        if entries:
+            raise FileExistsError(json_path)
+        with NamedTemporaryFile(dir=ignore_file.parent, delete_on_close=False) as pending:
+            pending.write(text.encode("utf-8"))
+            pending.close()
+            os.link(pending.name, ignore_file)
+    else:
+        atomic_write_text(ignore_file, text)
+        _drop_json_ignored_directories(json_path)
 
     return IgnoreWriteResult(
         path=ignore_file,

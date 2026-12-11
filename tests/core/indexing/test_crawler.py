@@ -44,6 +44,8 @@ def test_linked_checkout_is_an_independent_workspace(tmp_path: Path) -> None:
 
     assert set(iter_source_files(tmp_path)) == {source, helper}
     assert list(iter_source_files(nested)) == [nested / "module.py"]
+    assert list(iter_source_files(tmp_path, path_scope="worktrees")) == [helper]
+    assert list(iter_source_files(tmp_path, path_scope="worktrees/candidate")) == []
 
     git("worktree", "remove", str(nested))
     nested.mkdir()
@@ -78,6 +80,20 @@ def test_iter_source_files_skips_ignored_directories(tmp_path: Path) -> None:
     files = list(iter_source_files(tmp_path))
 
     assert files == [tmp_path / "pkg" / "app.py", tmp_path / "pkg" / "lib.cs"]
+
+
+def test_scope_prunes_unrelated_and_ignored_paths(tmp_path: Path) -> None:
+    for name in ("pkg", "pkg/ignored", "pkg-extra"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "app.py").touch()
+    (tmp_path / ".synapseignore").write_text("pkg/ignored/\n", encoding="utf-8")
+    (tmp_path / "outside.py").touch()
+
+    expected = [tmp_path / "pkg" / "app.py"]
+    assert list(iter_source_files(tmp_path, path_scope="pkg")) == expected
+    assert list(iter_source_files(tmp_path, path_scope="pkg/app.py")) == expected
+    assert list(iter_source_files(tmp_path, path_scope="pkg/ignored")) == []
+    assert list(iter_source_files(tmp_path, path_scope="../")) == []
 
 
 def test_venv_package_and_environment_in_crawl_and_watch(tmp_path: Path) -> None:
