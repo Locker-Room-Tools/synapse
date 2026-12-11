@@ -13,6 +13,7 @@ from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
     add_file,
     build_index,
+    decode_inspection,
     decode_site,
     make_contains,
     make_reference,
@@ -124,9 +125,7 @@ def _inspect(
         InspectRequest(symbols=symbols, token_budget=token_budget),
         workspace_root=workspace,
     )
-    payload = json.loads(result)
-    assert isinstance(payload, dict)
-    return payload
+    return decode_inspection(result)
 
 
 def test_inspection_returns_definition_relations_and_source_verbatim(tmp_path: Path) -> None:

@@ -17,8 +17,9 @@ Workflow:
 3. Call synapse_inspect with 2-3 initial facet-diverse anchors. It returns
    definitions, bounded source, callers/callees (call-proven sites only) and
    refs_in/refs_out (every other reference), each carrying stored resolution,
-   confidence, and usage kind verbatim. Decode sites and hypotheses using
-   site_fields. Follow 1-2 returned relation handles in a follow-up inspect
+   confidence, and usage kind verbatim. Decode endpoints by group_fields,
+   sites and hypotheses by site_fields. Missing trailing more means zero.
+   Follow 1-2 returned relation handles
    for facets still open.
 4. Synthesize the answer yourself from that evidence. Mark each facet verified,
    partial, or missing; give a partial/missing facet one bounded close attempt (a

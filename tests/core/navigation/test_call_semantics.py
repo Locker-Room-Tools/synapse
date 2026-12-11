@@ -6,7 +6,6 @@ property under test is exactly what the extractor stores in `usage_kind`. The ru
 target; everything else is neutral `refs_in`/`refs_out` with its usage kind verbatim.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +15,7 @@ from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
 from synapse.core.navigation import InspectRequest, inspect_symbols
 from synapse.core.workspace import db_path
-from tests.core.navigation.builders import decode_site
+from tests.core.navigation.builders import decode_inspection, decode_site
 
 
 def _indexed(tmp_path: Path, files: dict[str, str]) -> tuple[Path, SymbolIndex]:
@@ -39,7 +38,7 @@ def _inspect(workspace: Path, index: SymbolIndex, name: str) -> dict[str, Any]:
         InspectRequest(symbols=(handle,), token_budget=4000),
         workspace_root=workspace,
     )
-    payload = json.loads(result)
+    payload = decode_inspection(result)
     entry = payload["symbols"][0]
     assert isinstance(entry, dict)
     entry["_coverage"] = payload["coverage"]
@@ -357,7 +356,7 @@ def test_ts_js_untyped_member_call_never_fabricates_an_exact_edge(
             InspectRequest(symbols=(symbol_handle(candidate.id),), token_budget=4000),
             workspace_root=workspace,
         )
-        payload = json.loads(result)
+        payload = decode_inspection(result)
         entry = payload["symbols"][0]
         for key in ("callers", "refs_in"):
             for group in entry.get(key) or []:

@@ -7,7 +7,6 @@ lead the outgoing order, and the boundary derives from the fixed cap rather than
 budget-shortened window so the drop loop stays a fixed point.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from synapse.core.navigation import InspectRequest, inspect_symbols
 from .builders import (
     add_file,
     build_index,
+    decode_inspection,
     decode_site,
     make_reference,
     make_symbol,
@@ -44,7 +44,8 @@ def _long_function_index(tmp_path: Path, visible_callees: int) -> tuple[SymbolIn
     relations = []
     callees = []
     for i in range(1, visible_callees + 1):
-        callee = make_symbol(f"py:v{i:02d}", f"stage_{i:02d}", "app/stages.py", line=5 * i)
+        name = f"stage_{i:02d}_prepares_the_input_for_the_next_pipeline_step"
+        callee = make_symbol(f"py:v{i:02d}", name, "app/stages.py", line=5 * i)
         callees.append(callee)
         relations.append(
             make_reference(
@@ -86,9 +87,7 @@ def _inspect(
         InspectRequest(symbols=(symbol_handle("py:main"),), token_budget=token_budget),
         workspace_root=workspace,
     )
-    payload = json.loads(result)
-    assert isinstance(payload, dict)
-    return payload
+    return decode_inspection(result)
 
 
 def test_beyond_slice_callee_leads_the_outgoing_order(tmp_path: Path) -> None:
@@ -104,7 +103,7 @@ def test_beyond_slice_callee_leads_the_outgoing_order(tmp_path: Path) -> None:
 
 
 def test_beyond_slice_callee_outlives_visible_callees_under_pressure(tmp_path: Path) -> None:
-    index, workspace = _long_function_index(tmp_path, visible_callees=8)
+    index, workspace = _long_function_index(tmp_path, visible_callees=11)
 
     pressured = None
     for budget in range(500, 2400, 50):
@@ -126,7 +125,7 @@ def test_boundary_uses_the_fixed_cap_not_the_shortened_source(tmp_path: Path) ->
     second = inspect_symbols(index, request, workspace_root=workspace)
     assert first == second
 
-    payload = json.loads(first)
+    payload = decode_inspection(first)
     entry = payload["symbols"][0]
     if entry.get("src", {}).get("shortened"):
         callees = entry.get("callees", [])
@@ -172,5 +171,5 @@ def test_incoming_order_is_unchanged_by_the_boundary_component(tmp_path: Path) -
         InspectRequest(symbols=(symbol_handle("py:target"),), token_budget=2400),
         workspace_root=workspace,
     )
-    callers = json.loads(result)["symbols"][0]["callers"]
+    callers = decode_inspection(result)["symbols"][0]["callers"]
     assert [g["n"] for g in callers] == ["early_caller", "late_caller"]

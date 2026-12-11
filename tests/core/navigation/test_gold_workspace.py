@@ -22,7 +22,7 @@ from synapse.core.navigation import (
 )
 from synapse.core.navigation.budget import estimate_tokens
 from synapse.core.workspace import db_path
-from tests.core.navigation.builders import decode_site
+from tests.core.navigation.builders import decode_inspection, decode_site
 
 _FILES = {
     "app/__init__.py": (
@@ -133,7 +133,7 @@ def test_exact_definition_precision_is_total(
         InspectRequest(symbols=(handles["open_repository"], handles["Repository"])),
         workspace_root=workspace,
     )
-    inspected = json.loads(result)
+    inspected = decode_inspection(result)
     files = inspected["files"]
     symbols = {str(entry["n"]): entry for entry in inspected["symbols"]}
 
@@ -163,7 +163,7 @@ def test_reference_precision_and_trust_calibration_are_total(
         InspectRequest(symbols=(handles["save"], handles["open_repository"])),
         workspace_root=workspace,
     )
-    inspected = json.loads(result)
+    inspected = decode_inspection(result)
     files = inspected["files"]
     symbols = {str(entry["n"]): entry for entry in inspected["symbols"]}
 
@@ -206,7 +206,7 @@ def test_gold_structural_path_is_reachable_in_two_calls(
         ),
         workspace_root=workspace,
     )
-    inspected = json.loads(result)
+    inspected = decode_inspection(result)
     symbols = {str(entry["n"]): entry for entry in inspected["symbols"]}
 
     factory_callers = {str(group["n"]) for group in symbols["open_repository"]["callers"]}
@@ -272,7 +272,7 @@ def test_unresolved_reference_is_reported_never_resolved_by_guess(
     result = inspect_symbols(
         index, InspectRequest(symbols=(handles["broken"],)), workspace_root=workspace
     )
-    inspected = json.loads(result)
+    inspected = decode_inspection(result)
     entry = inspected["symbols"][0]
     unresolved_groups = [
         group for group in entry.get("callees", []) if group.get("n") == "missing_helper"
@@ -294,7 +294,7 @@ def test_heuristic_receiver_call_keeps_its_stored_resolution(
     result = inspect_symbols(
         index, InspectRequest(symbols=(handles["relay"],)), workspace_root=workspace
     )
-    inspected = json.loads(result)
+    inspected = decode_inspection(result)
     entry = inspected["symbols"][0]
     load_groups = [group for group in entry.get("callees", []) if "load" in str(group.get("n", ""))]
     assert load_groups, "the cache.load call must be visible evidence"

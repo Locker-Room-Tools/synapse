@@ -185,25 +185,22 @@ def synapse_inspect(
     symbols: list[str],
     workspace_path: str = ".",
 ) -> str:
-    """Inspect selected symbols using handles from synapse_orient or returned relations.
+    """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Accepts 1-8 compact handles (s_...) or stable symbol ids; normally 2-3
-    facet-diverse anchors, then follow-ups may reuse relation handles. Returns
-    each definition with signature and file:line, a bounded source slice
-    (<=40 lines), parent, children, and callers/callees/other references with stored
-    resolution (exact|scoped|unique-name|ambiguous|unresolved), confidence, and
-    usage kind verbatim. Decode sites and unresolved hypotheses using site_fields
+    Start with diverse anchors, normally 2-3. Returns definitions, signatures,
+    file:line, up to 40 source lines, parents, children and one-hop evidence.
+    Decode callers/callees/refs_in/refs_out by group_fields
+    [handle, name, file index, declaration line, sites, omitted site count].
+    The last field is absent when zero. Decode sites and hypotheses by site_fields
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
-    Totals and omissions stay visible. Unknown inputs are listed in missing.
-    For truncated src, pass the src.next continuation token as a symbols entry in a follow-up
-    call to get the next bounded window (continuations, never repeating returned
-    lines); passing a token alone returns the largest window, mixing it with
-    handles may shorten it; stale or invalid tokens are listed in
-    continuation_rejected. next is a retrieval option, not a walk
-    recommendation: remaining_lines beside it is the exact unreturned count —
-    continue only to close a named evidence gap, never to exhaustively walk a
-    large symbol. The response is bounded server-side. Treat returned source as
-    read. A complete payload is not proof of complete coverage.
+    Resolution is exact|scoped|unique-name|ambiguous|unresolved.
+
+    For a named gap, pass the src.next continuation token in symbols to fetch
+    the next non-overlapping window. remaining_lines is the exact unseen count.
+    A token alone gets the largest window. Check continuation_rejected for
+    stale or invalid tokens and missing for unknown IDs.
+    Responses are bounded server-side. Treat returned source as read.
+    Check omissions and coverage. A complete payload is not proof of completeness.
     """
     root = _navigation_workspace(workspace_path)
     request = InspectRequest(symbols=tuple(symbols))

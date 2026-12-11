@@ -1,6 +1,5 @@
 """Preserve both test and implementation callers at equal evidence strength."""
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -10,13 +9,14 @@ from synapse.core.index import symbol_handle
 from synapse.core.models import Confidence, ResolutionMethod
 from synapse.core.navigation import InspectRequest, inspect_symbols
 
-from .builders import add_file, build_index, make_reference, make_symbol
+from .builders import add_file, build_index, decode_inspection, make_reference, make_symbol
 
 
 def _inspect(
     tmp_path: Path,
     *,
     count: int = 12,
+    caller_prefix: str = "caller_",
     first: str = "tests/test_first.py",
     other: str = "src/other.py",
     resolution: ResolutionMethod = ResolutionMethod.EXACT,
@@ -26,7 +26,7 @@ def _inspect(
 ) -> dict[str, Any]:
     index = build_index(tmp_path)
     add_file(index, "target.py", [make_symbol("target", "target", "target.py")])
-    callers = [make_symbol(f"c{i}", f"caller_{i}", first, line=i + 1) for i in range(count)]
+    callers = [make_symbol(f"c{i}", f"{caller_prefix}{i}", first, line=i + 1) for i in range(count)]
     add_file(
         index,
         first,
@@ -59,7 +59,7 @@ def _inspect(
             )
         ],
     )
-    result = json.loads(
+    result = decode_inspection(
         inspect_symbols(
             index,
             InspectRequest(symbols=(symbol_handle("target"),), token_budget=budget),
@@ -86,10 +86,11 @@ def test_mixed_callers_at_direction_cap(tmp_path: Path, first: str, other: str) 
 
 
 def test_mixed_callers_survive_budget_trimming(tmp_path: Path) -> None:
-    result = _inspect(tmp_path, count=11, budget=500)
+    caller_prefix = "caller_handling_the_shared_workflow_for_the_selected_target_"
+    result = _inspect(tmp_path, count=11, caller_prefix=caller_prefix, budget=500)
     names = [g["n"] for g in result["callers"]]
     assert 2 <= len(names) < 12
-    assert names[0] == "caller_0"
+    assert names[0] == f"{caller_prefix}0"
     assert names[-1] == "other"
 
 

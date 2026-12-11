@@ -6,7 +6,13 @@ from pathlib import Path
 
 from synapse.core.models import Confidence, ResolutionMethod
 from synapse.core.navigation import InspectRequest, inspect_symbols
-from tests.core.navigation.builders import add_file, build_index, make_reference, make_symbol
+from tests.core.navigation.builders import (
+    add_file,
+    build_index,
+    decode_inspection,
+    make_reference,
+    make_symbol,
+)
 
 
 def test_sites_share_one_header_and_keep_missing_values_in_place(tmp_path: Path) -> None:
@@ -35,7 +41,7 @@ def test_sites_share_one_header_and_keep_missing_values_in_place(tmp_path: Path)
     add_file(index, caller.file_path, [caller], [call, legacy])
     request = InspectRequest(symbols=(target.id, caller.id))
     raw = inspect_symbols(index, request, workspace_root=tmp_path)
-    payload = json.loads(raw)
+    payload = decode_inspection(raw)
     assert raw.count('"site_fields"') == 1
     assert payload["site_fields"] == ["f", "l", "res", "conf", "use"]
     source = payload["files"].index(caller.file_path)
@@ -67,6 +73,7 @@ def test_header_tracks_visible_hypotheses_even_without_relations(tmp_path: Path)
     add_file(index, path, [], [loose])
     payload = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))
     assert payload["coverage"]["relations_returned"] == 0
+    assert "group_fields" not in payload
     assert payload["site_fields"] == ["f", "l", "res", "conf", "use"]
     assert payload["symbols"][0]["hypotheses"] == [
         [payload["files"].index(path), 1, "unresolved", "high", loose.usage_kind]

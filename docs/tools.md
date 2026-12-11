@@ -161,34 +161,47 @@ One batch inspection of the selected symbols under one read snapshot.
 
 #### Reading site rows
 
-Each row in `sites` or `hypotheses` follows the single top-level `site_fields`
-header. The header appears only when the response contains at least one row.
-The following excerpt shows a call from `app.py:21` to `run` in `impl.py:10`.
+Read each `callers`, `callees`, `refs_in` or `refs_out` row using `group_fields`.
+Each group contains a list of use sites. Decode those rows and standalone
+`hypotheses` using `site_fields`. A header appears once if its rows are present.
+
+This excerpt shows `main` calling `run` at `app.py:21` and an unresolved
+`lookup` call at `app.py:23`. The declaration of `run` is at `impl.py:10`.
 
 ```json
 {
   "files": ["app.py", "impl.py"],
+  "group_fields": ["h", "n", "f", "l", "sites", "more"],
   "site_fields": ["f", "l", "res", "conf", "use"],
   "symbols": [{
     "n": "main",
-    "callees": [{
-      "n": "run", "f": 1, "l": 10,
-      "sites": [[0, 21, "scoped", "medium", "invocation"]]
-    }]
+    "callees": [
+      ["s_4LY9cJcbF4dqlUAlrKDGdA", "run", 1, 10, [[0, 21, "scoped", "medium", "invocation"]]],
+      [null, "lookup", null, null, [[0, 23, "unresolved", "low", "invocation"]]]
+    ]
   }]
 }
 ```
 
-The group's `f` and `l` locate the endpoint declaration. The row's `f` indexes
-`files` for the use, and its `l` is the one-based line of that use. The remaining
-columns hold resolution, confidence and usage kind. Missing values keep their
-position as `null`. For example, `[0,null,null,"low",null]` records a file and
-confidence without a line, resolution or usage kind. A row under `hypotheses`
-is an unresolved name match, even if its usage kind is `invocation`.
+- A group gives the endpoint handle, name, file index, declaration line, sites
+  and count of further sites in that group. Follow only non-null handles.
+  A five-column row omits only the trailing `more` count, meaning zero.
+  A sixth value of `2` means two additional sites **in this group**. Other groups can
+  still be missing. Check `in_omitted`, `out_omitted` and coverage.
+- Each site gives the file index and line of the use, resolution, confidence
+  and usage kind. Both file indices refer to `files`. Lines are one-based.
+  Missing values occupy a `null` slot. A row under `hypotheses` remains an
+  unresolved name match even if the usage kind is `invocation`.
 
-Clients migrating from site objects can recover named fields with
-`dict(zip(payload["site_fields"], row, strict=True))` in Python. Omit keys whose
-values are `None` to recover the prior shape.
+To recover named fields in Python, pair each row with its own header.
+
+```python
+for row in symbol.get("callees", []):
+    group = dict(zip(payload["group_fields"], row))
+    omitted = group.get("more", 0)
+    for use in group["sites"]:
+        site = dict(zip(payload["site_fields"], use, strict=True))
+```
 
 #### Class peers
 

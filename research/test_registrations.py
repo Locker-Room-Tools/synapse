@@ -19,6 +19,7 @@ from synapse.core.indexing import index_workspace, parse_source
 from synapse.core.models import Symbol
 from synapse.core.navigation import InspectRequest, estimate_tokens, inspect_symbols
 from synapse.core.workspace import db_path
+from tests.core.navigation.builders import decode_inspection
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +122,7 @@ def test_probe_against_real_inspection(sample: Sample, tmp_path: Path) -> None:
         InspectRequest(symbols=(symbol.id,)),
         workspace_root=tmp_path,
     )
-    baseline = json.loads(wire)
+    baseline = decode_inspection(wire)
     record = baseline["symbols"][0]
     target_lines = range(sample.line, sample.line + sample.expression.count("\n") + 1)
     baseline_sites = [
