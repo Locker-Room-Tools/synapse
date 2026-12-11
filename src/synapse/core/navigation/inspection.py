@@ -220,16 +220,19 @@ def _limit_incoming(groups: list[_Group], limit: int) -> list[_Group]:
     return kept
 
 
-def _site_entry(relation: Relation, files: FileTable) -> dict[str, object]:
-    entry: dict[str, object] = {"f": files.index(relation.from_file_path)}
-    if relation.start_line is not None:
-        entry["l"] = relation.start_line
-    if relation.resolution is not None:
-        entry["res"] = str(relation.resolution)
-    entry["conf"] = str(relation.confidence)
-    if relation.usage_kind is not None:
-        entry["use"] = relation.usage_kind
-    return entry
+_SITE_FIELDS = ("f", "l", "res", "conf", "use")
+
+
+def _site_entry(
+    relation: Relation, files: FileTable
+) -> tuple[int, int | None, str | None, str, str | None]:
+    return (
+        files.index(relation.from_file_path),
+        relation.start_line,
+        str(relation.resolution) if relation.resolution is not None else None,
+        str(relation.confidence),
+        relation.usage_kind,
+    )
 
 
 def _group_entry(group: _Group, files: FileTable) -> dict[str, object]:
@@ -683,7 +686,12 @@ def _inspect_in_session(
         continuation_entries = [
             _continuation_entry(item, files) for item in continuations if not item.dropped
         ]
-        payload: dict[str, object] = {"files": files.paths(), "symbols": symbol_entries}
+        relations_returned = sum(_kept_site_count(item) for item in active)
+        hypotheses_returned = sum(len(item.hypotheses) for item in active)
+        payload: dict[str, object] = {"files": files.paths()}
+        if relations_returned or hypotheses_returned:
+            payload["site_fields"] = _SITE_FIELDS
+        payload["symbols"] = symbol_entries
         if continuation_entries:
             payload["continuations"] = continuation_entries
         if missing:
@@ -692,10 +700,8 @@ def _inspect_in_session(
             payload["continuation_rejected"] = [
                 {"token": token, "reason": reason} for token, reason in rejected_continuations
             ]
-        relations_returned = sum(_kept_site_count(item) for item in active)
         relations_total = sum(item.in_total + item.out_total for item in selected)
         hypotheses_total = sum(item.hypotheses_total for item in active)
-        hypotheses_returned = sum(len(item.hypotheses) for item in active)
         coverage: dict[str, object] = {
             "scope": "selected-symbol-one-hop",
             "selected": len(active),

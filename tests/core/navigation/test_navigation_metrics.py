@@ -26,6 +26,7 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.workspace import db_path
+from tests.core.navigation.builders import decode_site
 
 # A production package, a test twin, a lexical decoy, a cross-language caller, an
 # unresolved call, and a short structural path — the shapes navigation must separate.
@@ -133,19 +134,20 @@ def test_call_classification_precision_is_total(
     call_uses: set[str] = set()
     neutral_uses: set[str] = set()
     edges: set[tuple[str, str]] = set()
+    site_fields = inspect_payload["site_fields"]
     for entry in inspect_payload["symbols"]:
         target = str(entry["n"]).split(".")[-1]
         for key in ("callers", "callees"):
             for group in entry.get(key) or []:
-                for site in group["sites"]:
-                    call_uses.add(str(site.get("use")))
+                for row in group["sites"]:
+                    call_uses.add(str(decode_site(site_fields, row)["use"]))
                 source = str(group.get("n", "")).split(".")[-1]
                 if key == "callers":
                     edges.add((source, target))
         for key in ("refs_in", "refs_out"):
             for group in entry.get(key) or []:
-                for site in group["sites"]:
-                    neutral_uses.add(str(site.get("use")))
+                for row in group["sites"]:
+                    neutral_uses.add(str(decode_site(site_fields, row)["use"]))
 
     # Precision: only call-proven kinds ever appear as callers/callees.
     assert call_uses <= {"invocation", "object-creation"}, call_uses
@@ -190,11 +192,11 @@ def test_trust_and_extraction_coverage_are_calibrated(
     assert languages["python"]["call_kinds"] == ["invocation"]
 
     resolutions = {
-        str(site.get("res"))
+        str(decode_site(inspect_payload["site_fields"], row)["res"])
         for entry in inspect_payload["symbols"]
         for key in ("callers", "callees", "refs_in", "refs_out")
         for group in entry.get(key) or []
-        for site in group["sites"]
+        for row in group["sites"]
     }
     # Nothing is upgraded past what the resolver actually proved.
     assert resolutions <= {"exact", "scoped", "unique-name", "ambiguous", "unresolved"}

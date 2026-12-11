@@ -13,6 +13,7 @@ from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
     add_file,
     build_index,
+    decode_site,
     make_contains,
     make_reference,
     make_symbol,
@@ -135,6 +136,7 @@ def test_inspection_returns_definition_relations_and_source_verbatim(tmp_path: P
     symbols = payload["symbols"]
     assert isinstance(symbols, list)
     entry = symbols[0]
+    site_fields = payload["site_fields"]
     assert entry["h"] == symbol_handle("py:method")
     assert entry["n"] == "Service.authenticate"
     assert entry["sig"] == "def authenticate(self, user):"
@@ -147,7 +149,7 @@ def test_inspection_returns_definition_relations_and_source_verbatim(tmp_path: P
     assert len(callers) == 1
     assert callers[0]["n"] == "handle_login"
     assert callers[0]["l"] == 3
-    site = callers[0]["sites"][0]
+    site = decode_site(site_fields, callers[0]["sites"][0])
     assert site["res"] == "exact"
     assert site["conf"] == "high"
     assert site["use"] == "invocation"
@@ -157,14 +159,15 @@ def test_inspection_returns_definition_relations_and_source_verbatim(tmp_path: P
     assert len(callees) == 1
     assert callees[0]["n"] == "hash_password"
     assert callees[0]["l"] == 2
-    assert callees[0]["sites"][0]["res"] == "scoped"
+    assert decode_site(site_fields, callees[0]["sites"][0])["res"] == "scoped"
 
     # A `mention` is not a call kind Python advertises, so it stays neutral evidence
     # even though its far endpoint is a callable declaration.
     refs_in = entry["refs_in"]
     assert len(refs_in) == 1
-    assert refs_in[0]["sites"][0]["use"] == "mention"
-    assert refs_in[0]["sites"][0]["conf"] == "medium"
+    mention = decode_site(site_fields, refs_in[0]["sites"][0])
+    assert mention["use"] == "mention"
+    assert mention["conf"] == "medium"
 
     assert entry["in_total"] == 2
     assert entry["out_total"] == 1
@@ -229,10 +232,13 @@ def test_unresolved_incoming_references_surface_as_hypotheses(tmp_path: Path) ->
     assert isinstance(symbols, list)
     hypotheses = symbols[0]["hypotheses"]
     assert len(hypotheses) == 1
-    assert hypotheses[0]["res"] == "unresolved"
+    hypothesis = decode_site(payload["site_fields"], hypotheses[0])
+    assert hypothesis["res"] == "unresolved"
     files = payload["files"]
     assert isinstance(files, list)
-    assert files[hypotheses[0]["f"]] == "app/loose.py"
+    file_index = hypothesis["f"]
+    assert isinstance(file_index, int)
+    assert files[file_index] == "app/loose.py"
 
 
 def test_unresolved_outgoing_calls_keep_their_target_name(tmp_path: Path) -> None:
@@ -261,7 +267,8 @@ def test_unresolved_outgoing_calls_keep_their_target_name(tmp_path: Path) -> Non
     unresolved = [group for group in callees if group.get("n") == "mystery_call"]
     assert len(unresolved) == 1
     assert "h" not in unresolved[0]
-    assert unresolved[0]["sites"][0]["res"] == "unresolved"
+    site = decode_site(payload["site_fields"], unresolved[0]["sites"][0])
+    assert site["res"] == "unresolved"
 
 
 def test_group_and_site_caps_stay_visible(tmp_path: Path) -> None:

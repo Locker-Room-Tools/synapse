@@ -14,7 +14,14 @@ from typing import Any
 from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.navigation import InspectRequest, inspect_symbols
 
-from .builders import add_file, build_index, make_reference, make_symbol, sync_disk_hashes
+from .builders import (
+    add_file,
+    build_index,
+    decode_site,
+    make_reference,
+    make_symbol,
+    sync_disk_hashes,
+)
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -91,8 +98,9 @@ def test_beyond_slice_callee_leads_the_outgoing_order(tmp_path: Path) -> None:
 
     callees = payload["symbols"][0]["callees"]
     assert callees[0]["n"] == "flush_side_effects"
-    assert callees[0]["sites"][0]["l"] == 55
-    assert [g["sites"][0]["l"] for g in callees[1:]] == [2, 3, 4]
+    site_fields = payload["site_fields"]
+    lines = [decode_site(site_fields, group["sites"][0])["l"] for group in callees]
+    assert lines == [55, 2, 3, 4]
 
 
 def test_beyond_slice_callee_outlives_visible_callees_under_pressure(tmp_path: Path) -> None:

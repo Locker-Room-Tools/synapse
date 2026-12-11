@@ -3,6 +3,14 @@
 Read this reference when coverage, an empty relation group, or a non-exact resolution
 could change the answer.
 
+## Site rows
+
+Decode every `sites` and `hypotheses` row by the response's `site_fields` header
+(`f`, `l`, `res`, `conf`, `use`). For example, `[0,21,"scoped","medium","invocation"]`
+records an invocation at line 21 of `files[0]` with scoped resolution and medium
+confidence. The group's own file and line locate its endpoint. A `null` column is
+unknown. Keep unresolved hypotheses separate from confirmed calls.
+
 ## Resolution
 
 - `exact` and `scoped` are index-local syntactic and structural evidence, not compiler

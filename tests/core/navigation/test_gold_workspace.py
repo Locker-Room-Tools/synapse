@@ -22,6 +22,7 @@ from synapse.core.navigation import (
 )
 from synapse.core.navigation.budget import estimate_tokens
 from synapse.core.workspace import db_path
+from tests.core.navigation.builders import decode_site
 
 _FILES = {
     "app/__init__.py": (
@@ -170,14 +171,16 @@ def test_reference_precision_and_trust_calibration_are_total(
     assert files[save_entry["f"]] == "app/store.py"
     save_callers = {str(group["n"]): group for group in save_entry["callers"]}
     assert "sync_records" in save_callers
-    exact_site = save_callers["sync_records"]["sites"][0]
+    site_fields = inspected["site_fields"]
+    exact_site = decode_site(site_fields, save_callers["sync_records"]["sites"][0])
     assert exact_site["res"] == "exact"
 
     factory_entry = symbols["open_repository"]
     caller_names = {str(group["n"]) for group in factory_entry["callers"]}
     assert {"main", "handle_request", "sync_records"} <= caller_names
     for group in factory_entry["callers"]:
-        for site in group["sites"]:
+        for row in group["sites"]:
+            site = decode_site(site_fields, row)
             assert site["res"] == ("unique-name" if group["n"] == "sync_records" else "scoped")
     caller_files = {str(files[group["f"]]) for group in factory_entry["callers"]}
     assert "main.py" in caller_files
@@ -276,8 +279,8 @@ def test_unresolved_reference_is_reported_never_resolved_by_guess(
     ]
     assert len(unresolved_groups) == 1
     assert "h" not in unresolved_groups[0]
-    site = unresolved_groups[0]["sites"][0]
-    assert site.get("res") in {"unresolved", "ambiguous", None}
+    site = decode_site(inspected["site_fields"], unresolved_groups[0]["sites"][0])
+    assert site["res"] in {"unresolved", "ambiguous", None}
 
 
 def test_heuristic_receiver_call_keeps_its_stored_resolution(
@@ -295,8 +298,8 @@ def test_heuristic_receiver_call_keeps_its_stored_resolution(
     entry = inspected["symbols"][0]
     load_groups = [group for group in entry.get("callees", []) if "load" in str(group.get("n", ""))]
     assert load_groups, "the cache.load call must be visible evidence"
-    site = load_groups[0]["sites"][0]
-    assert site.get("res") not in {"exact", "scoped"}
+    site = decode_site(inspected["site_fields"], load_groups[0]["sites"][0])
+    assert site["res"] not in {"exact", "scoped"}
 
 
 def test_two_call_transcript_is_byte_deterministic(

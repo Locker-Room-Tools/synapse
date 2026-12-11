@@ -385,6 +385,7 @@ def test_tool_docstrings_document_contracts() -> None:
     assert "normally 2-3" in inspect_doc
     assert "relation handles" in inspect_doc
     assert "exact|scoped|unique-name|ambiguous|unresolved" in inspect_doc
+    assert "site_fields" in inspect_doc
     assert "bounded server-side" in inspect_doc
     assert "not proof" in inspect_doc
 
