@@ -150,8 +150,8 @@ def test_reference_precision_and_trust_calibration_are_total(
 ) -> None:
     """Gate: stored resolution classes are reported verbatim, never upgraded.
 
-    The receiver-typed ``open_repository().save`` call resolves exact; plain
-    Python name calls are conservatively ``unique-name`` and must stay that way.
+    The receiver-typed ``open_repository().save`` call resolves exact, explicit
+    import sites are scoped, and the same-file name match remains unique-name.
     """
     workspace, index = gold_workspace
     payload, _ = _orient(workspace, index, ("save", "open_repository"))
@@ -178,7 +178,7 @@ def test_reference_precision_and_trust_calibration_are_total(
     assert {"main", "handle_request", "sync_records"} <= caller_names
     for group in factory_entry["callers"]:
         for site in group["sites"]:
-            assert site["res"] == "unique-name"
+            assert site["res"] == ("unique-name" if group["n"] == "sync_records" else "scoped")
     caller_files = {str(files[group["f"]]) for group in factory_entry["callers"]}
     assert "main.py" in caller_files
     assert "app/service.py" in caller_files

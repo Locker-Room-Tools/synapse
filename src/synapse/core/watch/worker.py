@@ -9,10 +9,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from synapse.core.index import SymbolIndex, refresh_repo_map
-from synapse.core.indexing import index_source_file
-from synapse.core.indexing.crawler import hash_source
-from synapse.core.indexing.parser import FileScope, RawReference
-from synapse.core.indexing.references import (
+from synapse.core.indexing import (
+    FileScope,
+    PythonImportBatch,
+    RawReference,
+    hash_source,
+    index_source_file,
     reconcile_affected_references,
     symbol_names,
 )
@@ -85,6 +87,7 @@ class WatchWorker:
         affected_names: set[str] = set()
 
         with self.index.transaction() as connection:
+            python_imports = PythonImportBatch(self.index, connection)
             existing_files = {
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
@@ -96,6 +99,7 @@ class WatchWorker:
                 old_bindings[path] = _binding_keys(symbols)
             bindings_changed = any(old_bindings[path] for path in remove_paths)
 
+            python_imports.remove(remove_paths)
             removed_files += self.index.remove_files(remove_paths, connection=connection)
             for rel_path in reindex_paths:
                 batch_update = self._reindex_file(
@@ -103,6 +107,7 @@ class WatchWorker:
                     existing_files.get(rel_path),
                     connection=connection,
                     prepared_source=prepared_sources.get(rel_path),
+                    python_imports=python_imports,
                 )
                 indexed_files += batch_update.indexed_files
                 skipped_files += batch_update.skipped_files
@@ -127,6 +132,7 @@ class WatchWorker:
                 affected_names=affected_names if bindings_changed else (),
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
+                python_imports=python_imports,
             )
             refresh_repo_map(connection)
 
@@ -148,9 +154,11 @@ class WatchWorker:
         *,
         connection: sqlite3.Connection,
         prepared_source: tuple[bytes, str] | None,
+        python_imports: PythonImportBatch,
     ) -> _FileUpdate:
         absolute_path = self.root / rel_path
         if not absolute_path.exists() or not absolute_path.is_file():
+            python_imports.remove([rel_path])
             removed = self.index.remove_files([rel_path], connection=connection)
             return _FileUpdate(0, 0, removed, None, None)
 
@@ -177,6 +185,7 @@ class WatchWorker:
             source_bytes=source_bytes,
             content_hash=content_hash,
             indexed_at=utc_now(),
+            python_imports=python_imports,
         )
         return _FileUpdate(
             1,

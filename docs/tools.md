@@ -210,6 +210,15 @@ makes `M` a caller of `Repo`, and a member read (`repo.Total`) is never a call e
 though it shares the member-access syntax with one. Python base lists and bare decorator
 names are likewise neutral.
 
+For Python, `scoped` with medium confidence can follow a local function or class
+through an explicit import, an alias or a simple re-export. For example, a call to
+`run()` after `from pkg import start as run` keeps the spelling `run` and can point
+to the definition of `start`. This assumes ordinary imports in regular packages at
+the workspace root or under `src/`. A shadow, competing module, observed mutation,
+unsupported syntax or import chain beyond 16 hops can prevent the match. The
+ordinary structural and name-based rules still apply. Dynamic imports, custom
+search paths and unindexed changes limit coverage.
+
 If one endpoint carries both call and non-call sites, it is split into two groups; the
 non-call sites are never upgraded to join the call group.
 

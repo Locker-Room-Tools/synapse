@@ -40,7 +40,7 @@ The prototype accepts one explicit source root with regular packages. It follows
 
 The test fixtures cover parameters, later assignments, deletions, captures, exception targets, function-local and conditional imports, star imports, duplicate module paths, unrelated modules, explicit attribute writes, dynamic lookup forms, decorators, and cyclic re-exports. The prototype abstains on those cases when they affect candidate evidence. Nested bodies, comprehensions, lambdas, namespace packages, implicit submodule imports, import hooks, and general monkey patching remain outside the experiment. The assumption is ordinary import behavior within the declared source root.
 
-## Runtime guard
+## Intermediate guard at `5f75811`
 
 The production change removes the incorrect class-scope fallback for bare calls
 in Python method bodies. The same 174 files were force-indexed with the new
@@ -50,8 +50,31 @@ their erroneous recursive targets. No import proposal is promoted automatically.
 Explicit receiver calls and function recursion remain covered by regression tests,
 along with defaults evaluated in the enclosing class.
 
-## Runtime follow-up
+## Indexed import evidence
 
-A production implementation needs import identity and package re-export evidence as part of reference resolution. Explicit import evidence should run before generic scoped name matching for a bare Python call when the binding and destination are established. Otherwise, existing resolution and receiver rules still apply. The experiment does not change relation labels or navigation coverage claims.
+The production resolver now uses explicit local bindings before generic resolution.
+It accepts regular packages under the workspace root or `src/`. It skips import
+proofs for modules over 1,000,000 bytes, unsupported encodings and syntax the
+running Python cannot parse. The ordinary Tree-sitter results remain available.
 
-The current watch path discovers dependent files by changed symbol names and stored reference names. An edit that leaves a re-export alias intact while changing its target can change the caller edge without touching the caller or any symbol with the caller's spelling. Invalidation needs a dependency on each consulted module and export, including absent or conflicting paths that could become valid. Verify parity between full indexing and watch batches for add, retarget, shadow, move, delete, cycles, and same-named alternatives before promoting the resulting edges. Independently audit proposals on fixtures and additional repositories before treating this evidence as trusted by centrality.
+On the same 174-file snapshot, comparing the intermediate guard with the new
+writer preserved all 12,727 invocation locations. The following rows became
+`scoped` with medium confidence.
+
+| Area | Previously unique by name | Previously ambiguous | Previously unresolved |
+| --- | ---: | ---: | ---: |
+| Production | 485 | 25 | 3 |
+| Tests | 1,396 | 78 | 5 |
+
+All 1,881 existing targets in these rows stayed the same. The remaining 111
+gained targets. No previously selected target was replaced or removed in this
+comparison. A separate upgrade from the previous schema verified that all ten
+calls in `symbol_index.py` now point to `index/writes.py`. Counts measure
+changes in stored evidence. They do not establish precision on other projects.
+
+[Parity tests](../../tests/core/indexing/test_python_import_evidence.py) compare
+incremental indexing and watch with a clean rebuild after retargeting a
+re-export, changing an alias, introducing a shadow or competing module, adding
+or removing a mutation, forming a cycle, moving a declaration and changing ignores.
+The dependency records include absent candidates and parent packages. Runtime
+patches and imports outside the indexed roots remain limitations.

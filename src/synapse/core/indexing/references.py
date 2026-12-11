@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SCHEMA_VERSION, SymbolIndex
+from synapse.core.indexing.crawler import hash_source
 from synapse.core.indexing.parser import (
     REFERENCE_EXTRACTOR_VERSION,
     FileScope,
@@ -14,6 +15,7 @@ from synapse.core.indexing.parser import (
     build_reference_relations,
     parse_source,
 )
+from synapse.core.indexing.python_imports import PythonImportBatch
 from synapse.core.indexing.resolution import ResolutionFacts, build_resolution_facts
 from synapse.core.languages import name_separator
 from synapse.core.languages.queries import PACKAGED_QUERIES
@@ -85,6 +87,7 @@ def reconcile_affected_references(
     affected_names: Iterable[str],
     raw_references_by_file: Mapping[str, Sequence[RawReference]],
     scopes_by_file: Mapping[str, FileScope] | None = None,
+    python_imports: PythonImportBatch,
 ) -> None:
     """Rebuild changed and dependent references against the final symbol set."""
     dependent_paths = index.reference_source_files(
@@ -92,6 +95,7 @@ def reconcile_affected_references(
         connection=connection,
     )
     dependent_paths.update(raw_references_by_file)
+    dependent_paths.update(python_imports.dependent_paths())
     current_files = {
         source_file.path: source_file
         for source_file in index.list_indexed_files(connection=connection)
@@ -108,9 +112,12 @@ def reconcile_affected_references(
             continue
         raw_references = raw_references_by_file.get(relative_path)
         scope = known_scopes.get(relative_path)
+        indexed_snapshot = True
         if raw_references is None or scope is None:
             absolute_path = root / relative_path
             source_bytes = absolute_path.read_bytes()
+            if source_file.language == "python":
+                indexed_snapshot = hash_source(source_bytes) == source_file.content_hash
             parsed = parse_source(
                 absolute_path,
                 source_file.language,
@@ -135,6 +142,11 @@ def reconcile_affected_references(
                 name_index,
                 facts=facts,
                 scope=scope,
+                resolved_calls=(
+                    python_imports.resolve(relative_path)
+                    if source_file.language == "python" and indexed_snapshot
+                    else {}
+                ),
             ),
             connection=connection,
         )

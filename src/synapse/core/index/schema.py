@@ -90,6 +90,16 @@ CREATE TABLE IF NOT EXISTS relations (
     FOREIGN KEY(file_id) REFERENCES files(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS python_import_facts (
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (file_id, kind, value)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_python_import_fact_lookup ON python_import_facts(kind, value)
+WHERE kind IN ('dep:path', 'dep:mutated', 'mutation');
+
 CREATE TABLE IF NOT EXISTS index_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -245,15 +255,15 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
     _migrate_columns(connection, "relations", _RELATION_COLUMN_MIGRATIONS)
     _migrate_columns(connection, "symbols", _SYMBOL_COLUMN_MIGRATIONS)
-    if version < SCHEMA_VERSION and _table_exists(connection, "symbols"):
+    if version < 6 and _table_exists(connection, "symbols"):
         # Repair while the constraint does not exist yet, then let the file carry it.
         repair_symbol_handles(connection)
         _rebuild_symbols_table(connection)
     connection.executescript(SCHEMA)
-    if version < SCHEMA_VERSION:
-        # After `executescript` has recreated the triggers, and after the table rebuild
-        # invalidated every rowid the external-content index referred to.
+    if version < 6:
+        # The symbols-table rebuild invalidates FTS rowids.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
+    if version < SCHEMA_VERSION:
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         # This transaction already holds the writer lock. Populated upgrades
         # wait for exclusive ownership of the workspace watcher.

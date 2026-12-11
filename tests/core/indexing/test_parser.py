@@ -824,6 +824,15 @@ def test_parse_file_extracts_dart_symbols(tmp_path: Path) -> None:
     assert greet.container_id == greeter.id
 
 
+def test_dart_new_expressions_capture_constructed_types(tmp_path: Path) -> None:
+    source = (
+        b"void main() { new Foo(); new Map<A, B>(); new pkg.Builder<T>.named();"
+        b" new pkg.Widget.create(); new pkg.A(); new Foo.named(); }"
+    )
+    parsed = parser.parse_source(tmp_path / "main.dart", "dart", source, workspace_root=tmp_path)
+    assert [ref.name for ref in parsed.references] == ["Foo", "Map", "Builder", "Widget"]
+
+
 def test_parse_file_extracts_c_symbols(tmp_path: Path) -> None:
     """The parser extracts C imports, types, fields, functions, and variables."""
     file_path = tmp_path / "sample.c"
