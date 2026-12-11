@@ -59,3 +59,28 @@ def test_packed_measure_handles_partial_sites_and_hypotheses() -> None:
     assert stats["tokens"] == stats["packed_tokens"] == len(packed)
     assert stats["expanded_tokens"] == len(json.dumps(original, separators=(",", ":")))
     assert stats["relation_sites"] == stats["hypotheses"] == 1
+
+
+def test_group_replay_preserves_file_zero_unknown_targets_and_omissions() -> None:
+    raw = json.dumps(
+        {
+            "files": ["src/a.py", "tests/b.py"],
+            "group_fields": ["h", "n", "f", "l", "sites", "more"],
+            "site_fields": ["f", "l", "res", "conf", "use"],
+            "symbols": [
+                {
+                    "callers": [
+                        ["h", "start", 0, 1, [[0, 2, "scoped", "medium", "invocation"]], 2],
+                        [None, None, 1, None, [[1, 3, None, "low", None]]],
+                    ]
+                }
+            ],
+            "budget": {"estimated_tokens": 70},
+        }
+    )
+    first, second = expand_sites(raw)["symbols"][0]["callers"]
+    assert first["f"] == 0 and first["more"] == 2
+    assert second == {"f": 1, "sites": [{"f": 1, "l": 3, "conf": "low"}]}
+    stats = measure([raw], len)
+    assert stats["relation_groups"] == 2
+    assert stats["with_both"] == 1
