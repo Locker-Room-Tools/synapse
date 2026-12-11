@@ -42,3 +42,20 @@ def test_measure_requires_both_paths_on_the_same_symbol() -> None:
     assert stats["with_both"] == 1
     assert stats["with_src"] == stats["with_tests"] == 2
     assert stats["tokens"] == stats["packed_tokens"] == len(raw)
+
+
+def test_packed_measure_handles_partial_sites_and_hypotheses() -> None:
+    partial = {"f": 0, "conf": "low"}
+    original = {
+        "files": ["app.py"],
+        "symbols": [{"refs_out": [{"sites": [partial]}], "hypotheses": [partial]}],
+        "budget": {"estimated_tokens": 40},
+        "coverage": {"relations_returned": 1},
+    }
+    packed = compact_sites(json.dumps(original))
+    assert json.loads(packed)["symbols"][0]["hypotheses"] == [[0, None, None, "low", None]]
+    assert expand_sites(packed) == original
+    stats = measure([packed], len)
+    assert stats["tokens"] == stats["packed_tokens"] == len(packed)
+    assert stats["expanded_tokens"] == len(json.dumps(original, separators=(",", ":")))
+    assert stats["relation_sites"] == stats["hypotheses"] == 1

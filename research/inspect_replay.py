@@ -17,35 +17,39 @@ from synapse.core.workspace import db_path
 _FIELDS = ["f", "l", "res", "conf", "use"]
 
 
-def _groups(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+def _site_lists(payload: dict[str, Any]) -> Iterator[list[Any]]:
     for symbol in payload.get("symbols", []):
         for key in ("callers", "callees", "refs_in", "refs_out"):
-            yield from symbol.get(key, [])
+            for group in symbol.get(key, []):
+                yield group.get("sites", [])
+        yield symbol.get("hypotheses", [])
 
 
 def compact_sites(raw: str) -> str:
-    """Offline wire experiment. Only pack complete sites with the known shape."""
+    """Apply the current wire layout to historical object-shaped responses."""
     payload = json.loads(raw)
     if "site_fields" in payload:
         return raw
-    groups = list(_groups(payload))
-    sites = [site for group in groups for site in group.get("sites", [])]
-    if not sites or any(site.keys() != set(_FIELDS) for site in sites):
+    batches = list(_site_lists(payload))
+    sites = [site for batch in batches for site in batch]
+    if not sites or any(not {"f", "conf"} <= site.keys() <= set(_FIELDS) for site in sites):
         return raw
     payload["site_fields"] = _FIELDS
-    for group in groups:
-        if "sites" in group:
-            group["sites"] = [[site[key] for key in _FIELDS] for site in group["sites"]]
+    for batch in batches:
+        batch[:] = [[site.get(key) for key in _FIELDS] for site in batch]
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
 def expand_sites(raw: str) -> dict[str, Any]:
+    """Recover historical dictionaries, omitting unavailable optional fields."""
     payload: dict[str, Any] = json.loads(raw)
     fields = payload.pop("site_fields", None)
     if fields:
-        for group in _groups(payload):
-            if "sites" in group:
-                group["sites"] = [dict(zip(fields, site, strict=True)) for site in group["sites"]]
+        for batch in _site_lists(payload):
+            batch[:] = [
+                {key: value for key, value in zip(fields, row, strict=True) if value is not None}
+                for row in batch
+            ]
     return payload
 
 
@@ -70,13 +74,24 @@ def _caller_paths(symbol: dict[str, Any], files: list[str]) -> tuple[bool, bool]
 def measure(responses: list[str], count: Callable[[str], int]) -> dict[str, int | float]:
     tokens = []
     packed = []
+    expanded = []
+    relation_sites = hypotheses = 0
     estimates = []
     source_lines = src = tests = both = returned = 0
     for raw in responses:
         payload = json.loads(raw)
-        compact = compact_sites(raw)
-        if expand_sites(compact) != payload:
-            raise ValueError("Site packing changed evidence")
+        if "site_fields" in payload:
+            original = json.dumps(expand_sites(raw), separators=(",", ":"), ensure_ascii=False)
+            compact = raw
+            if json.loads(compact_sites(original)) != payload:
+                raise ValueError("Site expansion changed evidence")
+        else:
+            original = raw
+            compact = compact_sites(raw)
+            if expand_sites(compact) != payload:
+                raise ValueError("Site packing changed evidence")
+        expanded.append(count(original))
+        relation_sites += payload.get("coverage", {}).get("relations_returned", 0)
         tokens.append(count(raw))
         packed.append(count(compact))
         estimates.append(payload["budget"]["estimated_tokens"])
@@ -86,6 +101,7 @@ def measure(responses: list[str], count: Callable[[str], int]) -> dict[str, int 
             tests += test
             both += production and test
             returned += 1
+            hypotheses += len(symbol.get("hypotheses", []))
             source_lines += len(symbol.get("src", {}).get("text", "").splitlines())
     return {
         "requests": len(responses),
@@ -98,6 +114,9 @@ def measure(responses: list[str], count: Callable[[str], int]) -> dict[str, int 
         "median_tokens": median(tokens),
         "tokens": sum(tokens),
         "packed_tokens": sum(packed),
+        "expanded_tokens": sum(expanded),
+        "relation_sites": relation_sites,
+        "hypotheses": hypotheses,
         "above_2400": sum(n > 2400 for n in tokens),
     }
 
