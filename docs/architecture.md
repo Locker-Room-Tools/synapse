@@ -194,6 +194,9 @@ package's internal decomposition, not separate import targets.
   cross-file factory returns, dynamic receivers, shadows introduced by *plain*
   (non-aliased) imports of unindexed names — leaves the member honestly
   `ambiguous`.
+  In Python method bodies, bare calls use lexical lookup. The reference query marks
+  these calls so resolution skips class narrowing and rejects method-only name
+  matches. Defaults evaluated in the class body retain their enclosing scope.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
