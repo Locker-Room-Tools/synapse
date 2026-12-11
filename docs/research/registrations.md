@@ -82,3 +82,14 @@ Measure recall and candidate precision, warm inspection latency at the
 95th percentile, and whether the default budget preserves baseline evidence.
 Keep candidate sites separate from stored relations unless a resolver can
 independently establish the declaration binding.
+
+## VS Code sample
+
+On the [pinned VS Code archive](large-lookup.md), 442 files under `src/**/*.ts`
+contained the literal bytes `registerSingleton(`. We parsed those files and ran
+the probe for each class. Of 616 class selections, 11 were outside its supported
+scope and one exceeded its source limit. Deduplicating by file, line and argument
+byte column gave 320 observed sites across 295 files, including `CommandService`
+at `src/vs/workbench/services/commands/common/commandService.ts:113`.
+This sample excludes alternate spellings and files without a local class.
+Counts measure spelling matches. They cannot establish binding identity or recall.
