@@ -1,6 +1,8 @@
 """Hand-built index scenarios shared by navigation tests."""
 
+import json
 from pathlib import Path
+from typing import Any
 
 from synapse.core.index import SymbolIndex, hash_source
 from synapse.core.models import (
@@ -12,6 +14,26 @@ from synapse.core.models import (
     Symbol,
     SymbolKind,
 )
+
+
+def decode_inspection(raw: str) -> dict[str, Any]:
+    """Decode endpoint groups by their wire header, leaving nested site rows intact."""
+    payload = json.loads(raw)
+    assert isinstance(payload, dict)
+    for entry in payload.get("symbols", []):
+        for key in ("callers", "callees", "refs_in", "refs_out"):
+            if entry.get(key):
+                entry[key] = [
+                    {
+                        field: value
+                        for field, value in zip(
+                            payload["group_fields"][: len(row)], row, strict=True
+                        )
+                        if value is not None
+                    }
+                    for row in entry[key]
+                ]
+    return payload
 
 
 def decode_site(fields: list[str], row: list[int | str | None]) -> dict[str, int | str | None]:

@@ -16,6 +16,7 @@ from synapse.core.lifecycle import WorkspaceNotReadyError
 from synapse.core.navigation import OrientRequest
 from synapse.core.workspace import db_file_path
 from synapse.mcp.tools import synapse_inspect, synapse_orient
+from tests.core.navigation.builders import decode_inspection
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires POSIX no-follow reads")
 
@@ -73,7 +74,7 @@ def test_preview_is_usable_while_one_build_runs_and_inspect_joins_it(
             assert not pending.done()
         finally:
             release.set()
-        symbol = json.loads(pending.result(timeout=10))["symbols"][0]
+        symbol = decode_inspection(pending.result(timeout=10))["symbols"][0]
         assert symbol["h"] == match["h"]
         assert symbol["callees"][0]["n"] == "helper"
     warm = json.loads(synapse_orient(["entry"], workspace_path=path, preview=True))

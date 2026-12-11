@@ -220,38 +220,35 @@ def _limit_incoming(groups: list[_Group], limit: int) -> list[_Group]:
     return kept
 
 
+_GROUP_FIELDS = ("h", "n", "f", "l", "sites", "more")
 _SITE_FIELDS = ("f", "l", "res", "conf", "use")
+type _SiteRow = tuple[int, int | None, str | None, str, str | None]
 
 
-def _site_entry(
-    relation: Relation, files: FileTable
-) -> tuple[int, int | None, str | None, str, str | None]:
+def _site_entry(relation: Relation, files: FileTable) -> _SiteRow:
     return (
         files.index(relation.from_file_path),
         relation.start_line,
-        str(relation.resolution) if relation.resolution is not None else None,
-        str(relation.confidence),
+        relation.resolution,
+        relation.confidence,
         relation.usage_kind,
     )
 
 
-def _group_entry(group: _Group, files: FileTable) -> dict[str, object]:
-    entry: dict[str, object] = {}
-    if group.endpoint is not None:
-        entry["h"] = symbol_handle(group.endpoint.id)
-        entry["n"] = group.endpoint.name
-        entry["f"] = files.index(group.endpoint.file_path)
-        entry["l"] = group.endpoint.start_line
-    else:
-        if group.endpoint_name is not None:
-            entry["n"] = group.endpoint_name
-        if group.endpoint_file is not None:
-            entry["f"] = files.index(group.endpoint_file)
+def _group_entry(group: _Group, files: FileTable) -> list[object]:
+    endpoint = group.endpoint
+    path = endpoint.file_path if endpoint is not None else group.endpoint_file
     kept = group.sites[:MAX_SITES_PER_GROUP]
-    entry["sites"] = [_site_entry(site, files) for site in kept]
+    row: list[object] = [
+        symbol_handle(endpoint.id) if endpoint is not None else None,
+        endpoint.name if endpoint is not None else group.endpoint_name,
+        files.index(path) if path is not None else None,
+        endpoint.start_line if endpoint is not None else None,
+        [_site_entry(site, files) for site in kept],
+    ]
     if group.total_sites > len(kept):
-        entry["more"] = group.total_sites - len(kept)
-    return entry
+        row.append(group.total_sites - len(kept))
+    return row
 
 
 def _src_truncated(item: _Selected) -> bool:
@@ -689,6 +686,8 @@ def _inspect_in_session(
         relations_returned = sum(_kept_site_count(item) for item in active)
         hypotheses_returned = sum(len(item.hypotheses) for item in active)
         payload: dict[str, object] = {"files": files.paths()}
+        if relations_returned:
+            payload["group_fields"] = _GROUP_FIELDS
         if relations_returned or hypotheses_returned:
             payload["site_fields"] = _SITE_FIELDS
         payload["symbols"] = symbol_entries
@@ -798,8 +797,11 @@ def _add_class_peers(
     def handles(value: object) -> set[str]:
         if isinstance(value, dict):
             result = {value["h"]} if isinstance(value.get("h"), str) else set()
-            for child in value.values():
-                result.update(handles(child))
+            for key, child in value.items():
+                if key in ("callers", "callees", "refs_in", "refs_out"):
+                    result.update(row[0] for row in child if row[0] is not None)
+                else:
+                    result.update(handles(child))
             return result
         if isinstance(value, list):
             list_result: set[str] = set()

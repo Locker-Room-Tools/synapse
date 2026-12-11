@@ -20,6 +20,7 @@ from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
     add_file,
     build_index,
+    decode_inspection,
     decode_site,
     make_reference,
     make_symbol,
@@ -144,8 +145,8 @@ def test_reclassification_moves_groups_without_strengthening(tmp_path: Path) -> 
     neutral_index, neutral_ws = _pressured_index(tmp_path / "neutral", language="go")
     call_index, call_ws = _pressured_index(tmp_path / "call", language="python")
 
-    neutral = json.loads(_inspect_wire(neutral_index, neutral_ws, _anchor_handles()))
-    call = json.loads(_inspect_wire(call_index, call_ws, _anchor_handles()))
+    neutral = decode_inspection(_inspect_wire(neutral_index, neutral_ws, _anchor_handles()))
+    call = decode_inspection(_inspect_wire(call_index, call_ws, _anchor_handles()))
 
     for neutral_entry, call_entry in zip(neutral["symbols"], call["symbols"], strict=True):
         assert not neutral_entry.get("callers")
@@ -188,7 +189,7 @@ def test_a_relation_handle_round_trips_in_both_classifications(
 ) -> None:
     """At least one usable relation handle survives and works as follow-up input."""
     index, workspace = _pressured_index(tmp_path, language=language)
-    payload = json.loads(_inspect_wire(index, workspace, _anchor_handles()))
+    payload = decode_inspection(_inspect_wire(index, workspace, _anchor_handles()))
 
     relation_key = "callers" if language == "python" else "refs_in"
     groups = payload["symbols"][0][relation_key]

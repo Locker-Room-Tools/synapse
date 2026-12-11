@@ -26,7 +26,7 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.workspace import db_path
-from tests.core.navigation.builders import decode_site
+from tests.core.navigation.builders import decode_inspection, decode_site
 
 # A production package, a test twin, a lexical decoy, a cross-language caller, an
 # unresolved call, and a short structural path — the shapes navigation must separate.
@@ -103,7 +103,7 @@ def _two_call_transcript(
     inspect_wire = inspect_symbols(
         index, InspectRequest(symbols=selected), workspace_root=workspace
     )
-    return orient_payload, orient_wire, json.loads(inspect_wire), inspect_wire
+    return orient_payload, orient_wire, decode_inspection(inspect_wire), inspect_wire
 
 
 def test_gold_evidence_is_reached_in_exactly_two_calls(

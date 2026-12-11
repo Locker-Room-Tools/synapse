@@ -119,9 +119,10 @@ package's internal decomposition, not separate import targets.
   at 40 lines and relation groups at 12 per direction with visible totals and
   omitted counts, and surfaces unresolved references as named hypotheses rather
   than resolved matches.
-  Inspection serializes relation sites and unresolved hypotheses as positional
-  rows under one `site_fields` header. Unavailable fields occupy a `null` slot.
-  The renderer includes the header only while a row survives budget trimming.
+  Inspection renders each relation group as an endpoint row under `group_fields`.
+  Nested sites and standalone hypotheses use `site_fields`. Each header appears
+  only while a corresponding row survives budget trimming. Missing fields occupy
+  a `null` slot. Only the trailing `more` count is omitted when zero.
   Encoding happens before budget enforcement so additional evidence can fit
   without changing the existing caps or priority order.
   Call semantics are evidence-based, never inferred from a declaration kind: a

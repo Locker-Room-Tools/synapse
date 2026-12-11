@@ -41,8 +41,8 @@ Use `synapse_orient` with 4–8 discriminative terms.
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
 
-Read `sites` and `hypotheses` in `site_fields` order. Rows locate uses,
-groups locate declarations. `null` means unknown.
+Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
+Sites locate uses. `null` means unknown.
 Prefer production symbols unless tests are relevant.
 
 ## 4. Follow relations
