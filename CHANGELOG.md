@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a GitHub Pages project homepage and documentation with section navigation and page outlines.
 
 ### Changed
+- When inspection trims equally reliable callers, it keeps an example from both test and
+  non-test paths when possible. The first caller and the shared relation cap stay unchanged.
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
 ## [0.6.11] - 2026-12-04

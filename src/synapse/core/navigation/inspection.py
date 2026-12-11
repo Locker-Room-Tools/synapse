@@ -11,6 +11,7 @@ from synapse.core.index import (
     SourceSlice,
     SymbolIndex,
     is_symbol_handle,
+    is_test_path,
     read_verified_source_window,
     symbol_handle,
 )
@@ -195,6 +196,28 @@ def _build_groups(
         group.sites.sort(key=edge_sort_key)
     groups.sort(key=partial(_group_sort_key, visible_last_line=visible_last_line))
     return groups
+
+
+def _limit_incoming(groups: list[_Group], limit: int) -> list[_Group]:
+    """Keep a test and a non-test caller when a tie at the cutoff permits it."""
+    if len(groups) <= limit:
+        return groups
+    kept = groups[:limit]
+    callers = [i for i, group in enumerate(kept) if group.is_call]
+    if len(callers) < 2:
+        return kept
+    paths = {is_test_path(kept[i].sites[0].from_file_path) for i in callers}
+    if len(paths) == 1:
+        last = kept[callers[-1]].sites[0]
+        for i in range(limit, len(groups)):
+            group = groups[i]
+            site = group.sites[0]
+            if site.resolution != last.resolution or site.confidence != last.confidence:
+                break
+            if group.is_call and is_test_path(site.from_file_path) not in paths:
+                kept[callers[-1]] = group
+                break
+    return kept
 
 
 def _site_entry(relation: Relation, files: FileTable) -> dict[str, object]:
@@ -423,12 +446,13 @@ def _build_selected(
         item.children = children
         # The cap stays 12 groups per direction; call and non-call groups share it,
         # so the split never doubles the projected evidence.
-        kept_incoming = _build_groups(
+        incoming_groups = _build_groups(
             in_references,
             endpoint_side="from",
             symbols_by_id=endpoints,
             is_call_site=_is_call_site,
-        )[:MAX_GROUPS_PER_DIRECTION]
+        )
+        kept_incoming = _limit_incoming(incoming_groups, MAX_GROUPS_PER_DIRECTION)
         item.callers = [group for group in kept_incoming if group.is_call]
         item.refs_in = [group for group in kept_incoming if not group.is_call]
         kept_outgoing = _build_groups(
@@ -863,7 +887,7 @@ def _pop_callee_group(item: _Selected, floor: int) -> bool:
 
 def _pop_caller_group(item: _Selected, floor: int) -> bool:
     if len(item.callers) > floor:
-        item.callers.pop()
+        item.callers = _limit_incoming(item.callers, len(item.callers) - 1)
         return True
     return False
 
