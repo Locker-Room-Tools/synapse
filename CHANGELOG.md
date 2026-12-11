@@ -10,11 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a GitHub Pages project homepage and documentation with section navigation and page outlines.
 
 ### Changed
+- **Breaking:** Custom Python index writers must pass the same `PythonImportBatch(index,
+  connection)` as `python_imports=` to `index_source_file` and
+  `reconcile_affected_references` in a transaction. Call its `remove(paths)` before
+  deleting files. The CLI and MCP manage this automatically.
+- Resolve Python calls through explicit local imports, aliases and simple package
+  re-exports when the indexed bindings agree. Watch tracks changes to those bindings.
+  Existing workspaces rebuild once on the next setup, index or navigation (schema 7).
 - When inspection trims equally reliable callers, it keeps an example from both test and
   non-test paths when possible. The first caller and the shared relation cap stay unchanged.
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
 ### Fixed
+- Fix a Dart reference query that could stop indexing an entire mixed-language workspace.
 - Prevent bare Python calls inside methods from resolving through the enclosing class.
   This removes false recursive links when an imported function shares a method name.
   Existing workspaces refresh their indexes on the next setup or navigation.

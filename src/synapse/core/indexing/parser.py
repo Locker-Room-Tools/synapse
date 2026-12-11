@@ -1186,6 +1186,7 @@ def build_reference_relations(
     *,
     facts: ResolutionFacts | None = None,
     scope: FileScope | None = None,
+    resolved_calls: Mapping[tuple[int, int, str], ResolvedReference] | None = None,
 ) -> list[Relation]:
     """Resolve raw references into deterministic reference relations.
 
@@ -1194,11 +1195,19 @@ def build_reference_relations(
     """
     relations: list[Relation] = []
     file_scope = scope if scope is not None else FileScope()
+    call_overrides = resolved_calls or {}
     for raw_ref in raw_refs:
         skip_enclosing = raw_ref.external_member_call or raw_ref.lexical_method_call
-        if facts is None:
+        resolved = (
+            call_overrides.get(
+                (raw_ref.start_line, raw_ref.start_byte_col, raw_ref.qualified_text or raw_ref.name)
+            )
+            if raw_ref.usage_kind == "invocation"
+            else None
+        )
+        if resolved is None and facts is None:
             resolved = _unique_name_resolution(raw_ref, name_to_symbol_ids)
-        else:
+        elif resolved is None and facts is not None:
             separator = name_separator(raw_ref.language)
             declared_type_of: dict[str, tuple[str, bool]] = {}
             receiver_bound_locally = False
@@ -1262,6 +1271,7 @@ def build_reference_relations(
                 receiver_bound_locally=receiver_bound_locally,
                 receiver_call_bound_locally=receiver_call_bound_locally,
             )
+        assert resolved is not None
         anchor = raw_ref.from_symbol.id if raw_ref.from_symbol is not None else raw_ref.file_path
         # Neither an external receiver nor a bare lexical lookup implies recursion.
         if (skip_enclosing and resolved.to_symbol_id == anchor) or (

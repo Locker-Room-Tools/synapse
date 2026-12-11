@@ -197,11 +197,21 @@ package's internal decomposition, not separate import targets.
   In Python method bodies, bare calls use lexical lookup. The reference query marks
   these calls so resolution skips class narrowing and rejects method-only name
   matches. Defaults evaluated in the class body retain their enclosing scope.
+  For Python, `core.indexing.python_imports` matches invocation coordinates against
+  the standard library AST and symbol table before generic resolution. It reads
+  only indexed local modules under the workspace root or `src/`, follows up to 16
+  explicit imports through regular packages, and requires a unique indexed
+  declaration at the resulting path and line. It never imports workspace modules.
+  Schema 7 stores bindings, eligible calls, observed mutations and consulted paths
+  in `python_import_facts`. Writer contract 15 requires both full indexing and watch
+  to update these in the symbol transaction. Even an absent or conflicting module
+  path can change resolution when added or removed. An alias retarget can therefore
+  refresh callers whose names did not change.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
   carries its source line, byte column, usage kind, and the dotted name written at the
-  site. The resolver itself is language-agnostic: every syntax-specific fact it consults
+  site. The generic resolver is language-agnostic. Its syntax metadata
   arrives via `LanguageSpec.reference_syntax`, so a language without that metadata falls
   back to unique-name resolution. `synapse_find_references` keeps confirmed and ambiguous
   matches in separate collections, pages both with the same window, and reports

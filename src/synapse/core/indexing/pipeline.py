@@ -25,6 +25,7 @@ from synapse.core.indexing.parser import (
     build_relations,
     parse_source,
 )
+from synapse.core.indexing.python_imports import PythonImportBatch
 from synapse.core.indexing.references import (
     REFERENCE_FINGERPRINT_KEY,
     reconcile_affected_references,
@@ -66,6 +67,7 @@ def index_source_file(
     source_bytes: bytes,
     content_hash: str,
     indexed_at: str,
+    python_imports: PythonImportBatch,
 ) -> ParsedSource:
     """Parse one source file and upsert its file row, symbols, and relations."""
     parsed_source = parse_source(
@@ -91,6 +93,10 @@ def index_source_file(
         build_relations(parsed_source.symbols),
         connection=connection,
     )
+    if language == "python":
+        python_imports.record(
+            relative_path, source_bytes if absolute_path.resolve() == absolute_path else None
+        )
     return parsed_source
 
 
@@ -135,6 +141,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
     try:
         index = SymbolIndex(active_db_path)
         with index.transaction() as connection:
+            python_imports = PythonImportBatch(index, connection)
             existing_files = (
                 {}
                 if force
@@ -175,6 +182,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                         source_bytes=source_bytes,
                         content_hash=content_hash,
                         indexed_at=_utc_now(),
+                        python_imports=python_imports,
                     )
                 except OSError as exc:
                     warnings.warn(
@@ -200,6 +208,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                         )
                     )
                 )
+            python_imports.remove(removed_paths)
             removed_files = (
                 0
                 if force
@@ -215,6 +224,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 affected_names=affected_names,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
+                python_imports=python_imports,
             )
             index.set_meta(
                 REFERENCE_FINGERPRINT_KEY,

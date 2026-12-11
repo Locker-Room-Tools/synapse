@@ -1,0 +1,483 @@
+"""Bounded, syntax-only Python import evidence and incremental dependencies."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import sqlite3
+import symtable
+import tokenize
+import warnings
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import PurePosixPath
+from typing import NamedTuple, TypedDict, cast
+
+from synapse.core.index import SymbolIndex
+from synapse.core.indexing.resolution import ResolvedReference
+from synapse.core.models import Confidence, ResolutionMethod, SymbolKind
+
+_MAX_SOURCE_BYTES = 1_000_000
+_MAX_IMPORT_HOPS = 16
+_DECLARATIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_SCOPED_EXPRESSIONS = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+_REFLECTIVE_NAMES = {
+    "__import__",
+    "eval",
+    "exec",
+    "globals",
+    "locals",
+    "vars",
+    "setattr",
+    "delattr",
+    "import_module",
+}
+_REFLECTIVE_ATTRIBUTES = _REFLECTIVE_NAMES | {"__dict__", "__path__"}
+
+type Import = ast.Import | ast.ImportFrom
+type Declaration = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+type ModuleName = tuple[str, ...]
+type CallSite = tuple[int, int, str]
+
+
+class _Imported(NamedTuple):
+    module: str
+    level: int
+    name: str
+    prefix: str
+
+
+class _Bindings(TypedDict):
+    declarations: dict[str, tuple[int, str]]
+    imports: dict[str, _Imported]
+    names: list[str]
+    blocked: bool
+
+
+class _Module(NamedTuple):
+    path: str
+    name: ModuleName
+    package: bool
+    root: str
+    bindings: _Bindings
+
+
+def _scope_nodes(roots: Sequence[ast.AST], *, binding_headers: bool = False) -> Iterator[ast.AST]:
+    stack = list(reversed(roots))
+    while stack:
+        node = stack.pop()
+        yield node
+        children = list(ast.iter_child_nodes(node))
+        if isinstance(node, _DECLARATIONS):
+            body = set(node.body) if binding_headers else set()
+            children = [child for child in children if child not in body] if binding_headers else []
+        elif isinstance(node, _SCOPED_EXPRESSIONS) and not binding_headers:
+            children = []
+        elif isinstance(node, ast.Lambda):
+            children = [node.args]
+        stack.extend(reversed(children))
+
+
+def _alias_name(node: Import, alias: ast.alias) -> str:
+    return alias.asname or (
+        alias.name.split(".", 1)[0] if isinstance(node, ast.Import) else alias.name
+    )
+
+
+def _dotted(node: ast.expr) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join((node.id, *reversed(parts))) if isinstance(node, ast.Name) else ""
+
+
+def _child_scope(parent: symtable.SymbolTable, node: Declaration) -> symtable.SymbolTable | None:
+    matches = [
+        child
+        for child in parent.get_children()
+        if child.get_name() == node.name and child.get_lineno() == node.lineno
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _import_sites(
+    tree: ast.Module, table: symtable.SymbolTable, imports: dict[str, Import]
+) -> list[CallSite]:
+    calls: list[CallSite] = []
+    scopes: list[tuple[list[ast.stmt], symtable.SymbolTable | None]] = [(tree.body, None)]
+    for node in tree.body:
+        if (
+            isinstance(node, _FUNCTIONS)
+            and not node.type_params
+            and (scope := _child_scope(table, node)) is not None
+        ):
+            scopes.append((node.body, scope))
+        if (
+            isinstance(node, ast.ClassDef)
+            and not node.type_params
+            and (class_table := _child_scope(table, node)) is not None
+        ):
+            for member in node.body:
+                if (
+                    isinstance(member, _FUNCTIONS)
+                    and not member.type_params
+                    and (scope := _child_scope(class_table, member)) is not None
+                ):
+                    scopes.append((member.body, scope))
+
+    for statements, scope in scopes:
+        for call in _scope_nodes(statements):
+            if not isinstance(call, ast.Call) or not (dotted := _dotted(call.func)):
+                continue
+            root = dotted.split(".", 1)[0]
+            site = imports.get(root)
+            if site is None:
+                continue
+            if scope is None:
+                if (site.lineno, site.col_offset) >= (call.func.lineno, call.func.col_offset):
+                    continue
+            elif root not in scope.get_identifiers() or not scope.lookup(root).is_global():
+                continue
+            if isinstance(call.func, ast.Attribute):
+                assert call.func.end_lineno is not None and call.func.end_col_offset is not None
+                column = call.func.end_col_offset - len(call.func.attr.encode("utf-8")) + 1
+                calls.append((call.func.end_lineno, column, dotted))
+            else:
+                calls.append((call.func.lineno, call.func.col_offset + 1, dotted))
+    return sorted(calls)
+
+
+def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite], set[str]]:
+    blocked_module = _Bindings(declarations={}, imports={}, names=[], blocked=True)
+    # shortcut: large modules receive ordinary resolution, revisit after measuring parser costs.
+    if source is None or len(source) > _MAX_SOURCE_BYTES:
+        return blocked_module, [], set()
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+        # CPython reports UTF-8 byte columns. Other encodings can shift those positions.
+        if encoding not in ("utf-8", "utf-8-sig"):
+            return blocked_module, [], set()
+        decoded = source.decode(encoding)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(decoded)
+            table = symtable.symtable(decoded, "<indexed Python>", "exec")
+    except (SyntaxError, UnicodeError, ValueError, RecursionError):
+        return blocked_module, [], set()
+
+    bindings: dict[str, list[ast.AST]] = defaultdict(list)
+    for node in _scope_nodes(tree.body, binding_headers=True):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                name = _alias_name(node, alias)
+                bindings[name].append(node)
+        elif isinstance(node, _DECLARATIONS):
+            bindings[node.name].append(node)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bindings[node.id].append(node)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            bindings[node.name].append(node)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bindings[node.rest].append(node)
+
+    blocked = "*" in bindings
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Global):
+            for name in node.names:
+                bindings[name].append(node)
+        elif isinstance(node, ast.Name) and node.id in _REFLECTIVE_NAMES:
+            blocked = True
+        elif isinstance(node, ast.Attribute):
+            if node.attr in _REFLECTIVE_ATTRIBUTES or (
+                node.attr == "modules"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "sys"
+            ):
+                blocked = True
+            if isinstance(node.ctx, (ast.Store, ast.Del)) and (chain := _dotted(node)):
+                bindings[chain.split(".", 1)[0]].append(node)
+
+    declarations: dict[str, tuple[int, str]] = {}
+    imports: dict[str, _Imported] = {}
+    import_nodes: dict[str, Import] = {}
+    mutations: set[str] = set()
+    top_level = set(tree.body)
+    for name, sites in bindings.items():
+        if any(isinstance(site, ast.Attribute) for site in sites):
+            for site in sites:
+                if not isinstance(site, (ast.Import, ast.ImportFrom)):
+                    continue
+                for alias in site.names:
+                    if _alias_name(site, alias) != name:
+                        continue
+                    if isinstance(site, ast.Import):
+                        parts = tuple(alias.name.split("."))
+                        mutations.update(".".join(parts[:end]) for end in range(1, len(parts) + 1))
+                    else:
+                        imported = tuple(site.module.split(".")) if site.module else ()
+                        if site.level == 0:
+                            mutations.add(".".join((*imported, alias.name)))
+                            continue
+                        for relative_path in {path, path.removeprefix("src/")}:
+                            package = PurePosixPath(relative_path).parts[:-1]
+                            if len(package) >= site.level:
+                                base = package[: len(package) - site.level + 1]
+                                mutations.add(".".join((*base, *imported, alias.name)))
+        if len(sites) != 1 or sites[0] not in top_level:
+            continue
+        candidate = sites[0]
+        if isinstance(candidate, _DECLARATIONS) and not candidate.decorator_list:
+            kind = SymbolKind.CLASS if isinstance(candidate, ast.ClassDef) else SymbolKind.FUNCTION
+            declarations[name] = (candidate.lineno, str(kind))
+        if isinstance(candidate, (ast.Import, ast.ImportFrom)):
+            alias = next(
+                alias for alias in candidate.names if _alias_name(candidate, alias) == name
+            )
+            if isinstance(candidate, ast.Import):
+                prefix = "" if alias.asname else alias.name.partition(".")[2]
+                imports[name] = _Imported(alias.name, 0, "", prefix)
+            else:
+                imports[name] = _Imported(candidate.module or "", candidate.level, alias.name, "")
+            import_nodes[name] = candidate
+
+    facts = _Bindings(
+        declarations=declarations, imports=imports, names=sorted(bindings), blocked=blocked
+    )
+    return (
+        facts,
+        [] if blocked or not import_nodes else _import_sites(tree, table, import_nodes),
+        mutations,
+    )
+
+
+class PythonImportBatch:
+    """Maintain Python import proof and its inputs in the index write transaction."""
+
+    def __init__(self, index: SymbolIndex, connection: sqlite3.Connection) -> None:
+        self.index = index
+        self.connection = connection
+        self.changed: set[tuple[str, str]] = set()
+        self._modules: dict[str, _Bindings | None] = {}
+        self._targets: dict[str, dict[tuple[int, str, str], list[str]]] = {}
+        self._mutated: dict[str, bool] = {}
+
+    def _values(self, path: str, kind: str) -> set[str]:
+        return {
+            str(row[0])
+            for row in self.connection.execute(
+                "SELECT value FROM python_import_facts WHERE file_id = ? AND kind = ?", (path, kind)
+            )
+        }
+
+    def _store(self, path: str, kind: str, values: set[str]) -> None:
+        self.connection.execute(
+            "DELETE FROM python_import_facts WHERE file_id = ? AND kind = ?", (path, kind)
+        )
+        self.connection.executemany(
+            "INSERT INTO python_import_facts (file_id, kind, value) VALUES (?, ?, ?)",
+            ((path, kind, value) for value in sorted(values)),
+        )
+
+    def record(self, path: str, source: bytes | None) -> None:
+        bindings, import_calls, mutations = _extract(path, source)
+        facts = {json.dumps(bindings, sort_keys=True, separators=(",", ":"))}
+        if self._values(path, "bindings") != facts:
+            self.changed.add(("path", path))
+            self._store(path, "bindings", facts)
+        old_mutations = self._values(path, "mutation")
+        if old_mutations != mutations:
+            self.changed.update(("mutated", name) for name in old_mutations ^ mutations)
+            self._store(path, "mutation", mutations)
+        calls = {json.dumps(import_calls, separators=(",", ":"))} if import_calls else set()
+        self._store(path, "calls", calls)
+
+    def remove(self, paths: Iterable[str]) -> None:
+        for path in paths:
+            if path.endswith(".py"):
+                self.changed.add(("path", path))
+                self.changed.update(("mutated", name) for name in self._values(path, "mutation"))
+
+    def dependent_paths(self) -> set[str]:
+        paths: set[str] = set()
+        for kind, value in sorted(self.changed):
+            paths.update(
+                str(row[0])
+                for row in self.connection.execute(
+                    "SELECT file_id FROM python_import_facts WHERE kind = ? AND value = ? "
+                    "AND kind IN ('dep:path', 'dep:mutated', 'mutation')",
+                    (f"dep:{kind}", value),
+                )
+            )
+        return paths
+
+    def _bindings(self, path: str) -> _Bindings | None:
+        if path not in self._modules:
+            stored = self._values(path, "bindings")
+            self._modules[path] = (
+                cast(_Bindings, json.loads(next(iter(stored)))) if stored else None
+            )
+        return self._modules[path]
+
+    def _candidates(
+        self,
+        stem: str,
+        dependencies: set[tuple[str, str]],
+    ) -> list[tuple[str, _Bindings, bool]]:
+        paths = ((f"{stem}.py", False), (f"{stem}/__init__.py", True))
+        dependencies.update(("path", path) for path, _ in paths)
+        return [
+            (path, bindings, package)
+            for path, package in paths
+            if (bindings := self._bindings(path)) is not None
+        ]
+
+    def _resolve_module(
+        self, name: ModuleName, roots: tuple[str, ...], dependencies: set[tuple[str, str]]
+    ) -> _Module | None:
+        candidates = [
+            (root, path, bindings, package)
+            for root in roots
+            for path, bindings, package in self._candidates(root + name[0], dependencies)
+        ]
+        if len(candidates) != 1:
+            return None
+        root, path, bindings, package = candidates[0]
+        for depth in range(1, len(name)):
+            if (
+                not package
+                or bindings["blocked"]
+                or name[depth] in bindings["names"]
+                or self._is_mutated(name[:depth], dependencies)
+            ):
+                return None
+            children = self._candidates(root + "/".join(name[: depth + 1]), dependencies)
+            if len(children) != 1:
+                return None
+            path, bindings, package = children[0]
+        return _Module(path, name, package, root, bindings)
+
+    def _is_mutated(self, name: ModuleName, dependencies: set[tuple[str, str]]) -> bool:
+        module = ".".join(name)
+        dependencies.add(("mutated", module))
+        if module not in self._mutated:
+            self._mutated[module] = (
+                self.connection.execute(
+                    "SELECT 1 FROM python_import_facts WHERE kind = 'mutation' AND value = ? "
+                    "AND kind IN ('dep:path', 'dep:mutated', 'mutation') LIMIT 1",
+                    (module,),
+                ).fetchone()
+                is not None
+            )
+        return self._mutated[module]
+
+    def _follow(
+        self,
+        owner: _Module,
+        binding: _Imported,
+        suffix: ModuleName,
+        dependencies: set[tuple[str, str]],
+        seen: frozenset[str],
+    ) -> tuple[str, int, str, str] | None:
+        prefix = tuple(binding.prefix.split(".")) if binding.prefix else ()
+        if suffix[: len(prefix)] != prefix or len(seen) == _MAX_IMPORT_HOPS:
+            return None
+        chain = ((binding.name,) if binding.name else ()) + suffix[len(prefix) :]
+        if not chain:
+            return None
+        name = tuple(binding.module.split(".")) if binding.module else ()
+        roots: tuple[str, ...] = ("", "src/")
+        if binding.level:
+            package = owner.name if owner.package else owner.name[:-1]
+            if len(package) < binding.level:
+                return None
+            roots = (owner.root,)
+            caller_package = self._resolve_module(package, roots, dependencies)
+            if (
+                caller_package is None
+                or not caller_package.package
+                or caller_package.bindings["blocked"]
+            ):
+                return None
+            name = package[: len(package) - binding.level + 1] + name
+        target = self._resolve_module(name, roots, dependencies)
+        if (
+            target is None
+            or target.path == owner.path
+            or target.path in seen
+            or target.bindings["blocked"]
+            or self._is_mutated(target.name, dependencies)
+        ):
+            return None
+        first = chain[0]
+        if target.package:
+            parent = target.path.removesuffix("/__init__.py")
+            if self._candidates(f"{parent}/{first}", dependencies):
+                return None
+        if (
+            len(chain) == 1
+            and (declaration := target.bindings["declarations"].get(first)) is not None
+        ):
+            line, kind = declaration
+            return target.path, line, first, kind
+        if (next_binding := target.bindings["imports"].get(first)) is not None:
+            return self._follow(
+                target, _Imported(*next_binding), chain[1:], dependencies, seen | {owner.path}
+            )
+        return None
+
+    def _symbol_id(self, target: tuple[str, int, str, str]) -> str | None:
+        file_path, line, name, kind = target
+        if file_path not in self._targets:
+            declarations: dict[tuple[int, str, str], list[str]] = defaultdict(list)
+            for symbol in self.index.list_symbols_for_file(file_path, connection=self.connection):
+                if symbol.container_id is None and symbol.kind in (
+                    SymbolKind.FUNCTION,
+                    SymbolKind.CLASS,
+                ):
+                    declarations[(symbol.start_line, symbol.name, str(symbol.kind))].append(
+                        symbol.id
+                    )
+            self._targets[file_path] = declarations
+        candidates = self._targets[file_path].get((line, name, kind), [])
+        return candidates[0] if len(candidates) == 1 else None
+
+    def resolve(self, path: str) -> dict[CallSite, ResolvedReference]:
+        calls = self._values(path, "calls")
+        dependencies: set[tuple[str, str]] = set()
+        resolutions: dict[CallSite, ResolvedReference] = {}
+        if calls:
+            sites = cast(list[CallSite], json.loads(next(iter(calls))))
+            bindings = self._bindings(path)
+            assert bindings is not None
+            root = ""
+            if path.startswith("src/"):
+                dependencies.add(("path", "src/__init__.py"))
+                if self._bindings("src/__init__.py") is None:
+                    root = "src/"
+            local = PurePosixPath(path.removeprefix(root))
+            package = local.stem == "__init__"
+            name = local.parts[:-1] if package else (*local.parts[:-1], local.stem)
+            owner = _Module(path, name, package, root, bindings)
+            for line, column, dotted in sites:
+                first, *suffix = dotted.split(".")
+                target = self._follow(
+                    owner,
+                    _Imported(*bindings["imports"][first]),
+                    tuple(suffix),
+                    dependencies,
+                    frozenset(),
+                )
+                if target is not None and (symbol_id := self._symbol_id(target)) is not None:
+                    resolutions[(line, column, dotted)] = ResolvedReference(
+                        symbol_id, Confidence.MEDIUM, ResolutionMethod.SCOPED
+                    )
+        for kind in ("path", "mutated"):
+            self._store(
+                path,
+                f"dep:{kind}",
+                {value for dep_kind, value in dependencies if dep_kind == kind},
+            )
+        return resolutions

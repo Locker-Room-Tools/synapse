@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 14 invariants:
+Contract 15 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -32,8 +32,11 @@ Contract 14 invariants:
   - JavaScript and TypeScript member calls on external receivers cannot acquire a
     recursive edge from their enclosing method name;
   - bare Python calls in methods cannot use the enclosing class for scope narrowing
-    or acquire a recursive edge solely from the enclosing method name.
+    or acquire a recursive edge solely from the enclosing method name;
+  - Python import proofs track consulted modules, including absent paths, in the same
+    transaction as symbol and reference updates;
+  - Dart new expressions use the grammar's type_identifier node.
 """
 
-SCHEMA_VERSION = 6
-INDEX_WRITER_CONTRACT_VERSION = 14
+SCHEMA_VERSION = 7
+INDEX_WRITER_CONTRACT_VERSION = 15
