@@ -135,6 +135,10 @@ One batch inspection of the selected symbols under one read snapshot.
   (`exact|scoped|unique-name|ambiguous|unresolved`), confidence, usage kind, and
   location verbatim — plus unresolved incoming `hypotheses` by name with
   `hyp_total`. `in_total`, `out_total`, and omitted counts stay visible.
+- When trimming incoming groups would leave two or more callers from only test paths
+  or only non-test paths, inspection can replace the last retained caller with the first
+  omitted caller from the other category at the same resolution and confidence. This
+  path heuristic leaves the leading caller and neutral references in place.
 - Unknown handles or IDs are listed in `missing`, never guessed. Outgoing
   references whose target is unresolved keep their target name and stored
   resolution instead of a handle.
