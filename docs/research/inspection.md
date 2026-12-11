@@ -145,18 +145,64 @@ the global uninstall and two installation wrappers. Both formats yielded all
 format used 17,477 tokens with objects and 16,863 with rows. This checks reading
 of fixed evidence. It does not measure autonomous tool choices or other models.
 
-### Reproduce the renderer comparison
+## Production relation groups
+
+We compared the site-only renderer (`2354a96`) with [packed relation groups](../tools.md#reading-site-rows)
+on the same index and batches. Both renderers use the same 9,600-character limit.
+Token counts cover inspection responses only and use `o200k_base`.
+
+| Evidence or cost | Single, site rows | Single, both | Triple, site rows | Triple, both |
+| --- | ---: | ---: | ---: | ---: |
+| Inspection tokens | 305,189 | 291,133 | 238,464 | 231,846 |
+| Relation groups | 2,413 | 2,413 | 2,344 | 2,381 |
+| Relation sites | 2,911 | 2,911 | 2,834 | 2,873 |
+| Unresolved hypotheses | 42 | 42 | 23 | 33 |
+| Source lines | 3,551 | 3,551 | 2,829 | 3,158 |
+| Batches with both caller categories for every target in two calls | 232 | 232 | 77 | 77 |
+
+All 232 singles retained identical evidence after decoding, at 4.6% lower cost.
+Triples used 2.8% fewer tokens overall, gaining 329 lines and 39 use sites across
+77 requests. Every previously visible site and source prefix survived. Individual
+responses can grow as more evidence fits. Twenty triples grew by up to 147 tokens.
+
+The shared header also costs tokens in sparse responses. We sampled 120 methods,
+functions and classes from the same index by stable ID with `random.Random(42).sample`,
+without filtering for callers. Singles fell from 124,693 to 122,593 tokens (1.7%),
+but 32 grew by up to 20 tokens each. All 11 singles with just one group grew.
+The 40 consecutive triples fell from 109,334 to 107,229 tokens (1.9%).
+
+Keeping a sixth column even when `more` was zero cost 295,832 tokens for the 232
+singles and 235,166 for the 77 triples. Omitting that trailing zero also left room
+for 40 more source lines in triples. Unknown endpoint fields still occupy their
+positions as `null`.
+
+### Reading check for groups
+
+Two Terra 6.1 readers each saw six fixed inspections with opposite format
+assignments alternating by task. The prompt explained that absent `more` means
+zero. Tasks covered `PathSpec`, `resolve_user_path`, `WatchAlreadyRunning`,
+`run_watch_foreground`, `tool` and `adapter_choices`. Both formats scored 6/6
+on requested locations, handles, resolution, use kinds and omissions, including
+an anonymous caller and unresolved targets. The six responses used 6,422 tokens
+with endpoint objects and 6,214 with group rows. This small reading check does
+not measure autonomous navigation.
+
+## Reproduce the renderer comparisons
 
 Use the current development environment and the same archived `.ai/corpus`
 as above. Index it once in a new data directory using the pre-change renderer.
-The offline tokenizer needs a cached vocabulary.
+The offline tokenizer needs a cached vocabulary. Compare the first two runs for
+site rows and the last two for group rows. Use `tokens` for actual responses.
+The `packed_tokens` and `expanded_tokens` fields re-encode the same evidence
+with site rows only and with all named fields, respectively.
 
 ```sh
-mkdir -p .ai/site-baseline
+mkdir -p .ai/site-baseline .ai/group-baseline
+git archive 2354a96 src | tar -xf - -C .ai/group-baseline
 git archive 4c82036 src | tar -xf - -C .ai/site-baseline
 export SYNAPSE_DATA_DIR="$PWD/.ai/site-replay-data"
 PYTHONPATH=.ai/site-baseline/src .venv/bin/python -m synapse index .ai/corpus
-for source in .ai/site-baseline/src src
+for source in .ai/site-baseline/src .ai/group-baseline/src src
 do
   PYTHONPATH="$source" uv run --offline --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
 done
