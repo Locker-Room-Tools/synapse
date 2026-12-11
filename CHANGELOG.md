@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-test paths when possible. The first caller and the shared relation cap stay unchanged.
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
+### Fixed
+- Prevent bare Python calls inside methods from resolving through the enclosing class.
+  This removes false recursive links when an imported function shares a method name.
+  Existing workspaces refresh their indexes on the next setup or navigation.
+
 ## [0.6.11] - 2026-12-04
 
 ### Changed

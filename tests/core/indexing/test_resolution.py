@@ -808,3 +808,67 @@ def test_python_functools_wraps_decorated_method_still_resolves_self(tmp_path: P
     relation = _relation_named(relations, "helper")
     assert relation.resolution is ResolutionMethod.EXACT
     assert "Holder.helper" in (relation.to_symbol_id or "")
+
+
+def test_python_bare_import_call_does_not_bind_to_enclosing_method(tmp_path: Path) -> None:
+    relations = _resolve_python_usage(
+        tmp_path,
+        "from writes import store\n"
+        "class Index:\n"
+        "    def store(self, item):\n"
+        "        return store(item)\n"
+        "    def update(self, item):\n"
+        "        return store(item)\n",
+        {"writes.py": "def store(item): return item\n"},
+    )
+    calls = [r for r in relations if r.to_name == "store"]
+    assert len(calls) == 2
+    assert all(r.to_symbol_id is None and r.resolution is ResolutionMethod.AMBIGUOUS for r in calls)
+
+
+def test_python_bare_method_name_is_not_recursion_without_a_receiver(tmp_path: Path) -> None:
+    relations = _resolve_python_usage(
+        tmp_path,
+        "class Index:\n    def store(self, store):\n        return store()\n",
+    )
+    call = _relation_named(relations, "store")
+    assert call.to_symbol_id is None
+    assert call.resolution is ResolutionMethod.UNRESOLVED
+
+
+def test_python_explicit_method_and_module_recursion_are_preserved(tmp_path: Path) -> None:
+    relations = _resolve_python_usage(
+        tmp_path,
+        "def visit(): return visit()\nclass Index:\n    def restart(self): return self.restart()\n",
+    )
+    for name in ("visit", "restart"):
+        call = _relation_named(relations, name)
+        assert call.to_symbol_id is not None
+        assert call.to_symbol_id == call.from_symbol_id
+
+
+def test_python_method_defaults_use_class_scope_but_body_does_not(tmp_path: Path) -> None:
+    relations = _resolve_python_usage(
+        tmp_path,
+        "class A:\n"
+        "    def factory(): return 1\n"
+        "    def run(self, value=factory()):\n"
+        "        return factory()\n"
+        "class B:\n"
+        "    def factory(): return 2\n",
+    )
+    default, body = [r for r in relations if r.to_name == "factory"]
+    assert default.resolution is ResolutionMethod.SCOPED
+    assert "A.factory" in (default.to_symbol_id or "")
+    assert body.resolution is ResolutionMethod.AMBIGUOUS
+    assert body.to_symbol_id is None
+
+
+def test_python_bare_call_does_not_pick_a_unique_sibling_method(tmp_path: Path) -> None:
+    relations = _resolve_python_usage(
+        tmp_path,
+        "class Index:\n    def run(self): return helper()\n    def helper(self): pass\n",
+    )
+    call = _relation_named(relations, "helper")
+    assert call.to_symbol_id is None
+    assert call.resolution is ResolutionMethod.UNRESOLVED
