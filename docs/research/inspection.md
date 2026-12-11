@@ -78,3 +78,27 @@ and tokenizer vocabulary may require an initial download. They are outside index
 PYTHONPATH=.ai/corpus/src uv run --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
 PYTHONPATH=src uv run --frozen --extra dev --with tiktoken python research/inspect_replay.py .ai/corpus
 ```
+
+## Packing on two larger repositories
+
+Using the [pinned archives and reference indexes](large-lookup.md), we repeated
+the comparison on 120 declarations per repository. We selected symbols with
+`kind IN ('method','function','class')` and `file_path LIKE 'src/vs/%.ts'` for
+VS Code or `file_path LIKE 'Lib/%.py'` for CPython, ordered by stable ID. A fresh
+`random.Random(42).sample(handles, 120)` per repository chose the handles.
+The sample includes tests. We inspected them individually and in consecutive
+triples, then ran `measure` with `o200k_base` on the serialized responses.
+The reference code used the endpoint and file lookup optimization described
+in [the large repository report](large-lookup.md#batch-inspection).
+
+| Corpus | Batch size | Requests | Original tokens | Packed tokens | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| VS Code | 1 | 120 | 136,940 | 132,530 | 3.2% |
+| VS Code | 3 | 40 | 114,549 | 109,397 | 4.5% |
+| CPython | 1 | 120 | 132,465 | 127,497 | 3.8% |
+| CPython | 3 | 40 | 112,572 | 106,834 | 5.1% |
+
+All 320 responses round-tripped. The smaller savings here depend on the
+sampling method. The Synapse baseline deliberately focused on declarations
+with known callers in both source and tests. The larger samples did not
+require any callers. Maintain the existing MCP site dictionaries for now.

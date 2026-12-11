@@ -4,6 +4,8 @@ On the 174-file Synapse snapshot at `b6ee279`, the offline probe returned a firs
 
 The earlier `origin/research/vscode-lazy-class-lookup` experiment prioritized exact, case-folded filename stems. It found `MainThreadCommands` early, found four of eight `Range` declarations, and missed `DisposableStore`. This [research probe](../../research/lazy_lookup.py) retains the filename priority, then uses a case-sensitive UTF-8 byte match across other source files to select candidates. Synapse's parser must verify an exact declaration name before source can be returned. Comments, call sites, and imports can consume candidate work without producing a match.
 
+For the indexed handoff and results on CPython and VS Code, see [large repositories](large-lookup.md).
+
 ## Measured comparisons
 
 These are medians from three fresh Python 3.14.4 processes on macOS arm64 with filesystem caches left intact. Each process searched the names in the order shown, then built a fresh eager index in a temporary data directory. Lookup timing includes full repository discovery, candidate scanning, parsing, and digest-checked source retrieval. Eager timing includes the forced index build, definition lookup, and the first digest-checked source window. Both timings exclude Python startup, JSON serialization, and the parity assertions. The earlier probes warm parser and filesystem caches for the eager build. The queries are selected examples from a single snapshot.
