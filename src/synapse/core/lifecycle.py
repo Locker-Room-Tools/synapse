@@ -1,9 +1,13 @@
 """Per-workspace initialization and readiness lifecycle."""
 
+import os
 import sqlite3
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
+from threading import Lock
 from time import monotonic, sleep
 
 from synapse.core.config import IgnoreWriteResult
@@ -18,6 +22,7 @@ from synapse.core.languages import (
     missing_grammars,
     to_treesitter_name,
 )
+from synapse.core.navigation import OrientRequest, preview_orientation
 from synapse.core.provenance import runtime_provenance
 from synapse.core.watch.daemon import ensure_watch_daemon, wait_for_watch_to_stop
 from synapse.core.watch.state import (
@@ -176,18 +181,85 @@ def _require_navigation_grammars(root: Path) -> None:
         raise GrammarNotInstalledError(msg)
 
 
+def _build_progress(root: Path) -> int:
+    """Track writes to the temporary database and WAL during an atomic rebuild."""
+    database = db_file_path(root)
+    latest = 0
+    for path in database.parent.glob(f".{database.stem}.*.tmp*"):
+        try:
+            latest = max(latest, path.stat().st_mtime_ns)
+        except FileNotFoundError:
+            continue
+    return latest
+
+
 def _await_concurrent_repair(root: Path) -> bool:
     """Wait out another process's repair, reporting whether the workspace became ready."""
+    progress = _build_progress(root)
     deadline = monotonic() + NAVIGATION_REPAIR_TIMEOUT_S
     while True:
         if navigation_repair_reason(root) is None:
             return True
         if monotonic() >= deadline:
-            return False
+            updated = _build_progress(root)
+            if updated <= progress:
+                return False
+            progress = updated
+            deadline = monotonic() + NAVIGATION_REPAIR_TIMEOUT_S
         sleep(_NAVIGATION_POLL_INTERVAL_S)
 
 
+# Only an explicit preview starts work in the background. Keep at most one cold
+# build per server process, and use the normal watch lock across processes.
+_preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="synapse-preview")
+_preview_lock = Lock()
+_preview_builds: dict[Path, Future[Path]] = {}
+
+
+def _build_preview_index(root: Path) -> Path:
+    ready = _ensure_navigation_ready(root)
+    # Keep failures for the next caller to observe, release successful builds immediately.
+    with _preview_lock:
+        del _preview_builds[root]
+    return ready
+
+
+def _join_preview(root: Path, *, wait: bool) -> None:
+    with _preview_lock:
+        future = _preview_builds.get(root)
+    if future is None or (not wait and not future.done()):
+        return
+    try:
+        future.result()
+    finally:
+        with _preview_lock:
+            if _preview_builds.get(root) is future:
+                del _preview_builds[root]
+
+
+def preview_if_cold(root: Path, request: OrientRequest) -> str | None:
+    """Optionally return bounded source while a new workspace builds its first index."""
+    if os.name != "posix" or not any(term.strip() for term in request.terms):
+        return None
+    _join_preview(root, wait=False)
+    if db_file_path(root).exists() or read_metadata(root) is not None:
+        return None
+    bootstrap_project_ignores(root)
+    result = preview_orientation(root, request)
+    with _preview_lock:
+        if root not in _preview_builds and not db_file_path(root).exists():
+            _preview_builds[root] = _preview_pool.submit(_build_preview_index, root)
+    return result
+
+
 def ensure_navigation_ready(workspace_path: str | Path) -> Path:
+    """Join a preview build for this workspace, then recheck its readiness."""
+    root = require_workspace_path(workspace_path)
+    _join_preview(root, wait=True)
+    return _ensure_navigation_ready(root)
+
+
+def _ensure_navigation_ready(root: Path) -> Path:
     """Return a workspace that is queryable and current, repairing it only when needed.
 
     This is the complete readiness decision for the navigation tools, so the MCP layer
@@ -199,14 +271,14 @@ def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     an error as long as the workspace is queryable and current afterwards, so the
     reason is probed once more before failing.
     """
-    root = require_workspace_path(workspace_path)
     reason = navigation_repair_reason(root)
     if reason is None:
         return root
     try:
         _prepare_workspace(
             root,
-            force=reason in {"missing-grammars", "no-index"} and read_metadata(root) is not None,
+            force=reason == "no-index"
+            or (reason == "missing-grammars" and read_metadata(root) is not None),
             navigation=True,
         )
     except GrammarNotInstalledError as exc:
@@ -217,7 +289,7 @@ def ensure_navigation_ready(workspace_path: str | Path) -> Path:
         if not _await_concurrent_repair(root):
             msg = (
                 f"Synapse workspace is {reason} and a concurrent repair did not finish "
-                f"within {NAVIGATION_REPAIR_TIMEOUT_S:.0f}s ({exc}). "
+                f"after {NAVIGATION_REPAIR_TIMEOUT_S:.0f}s without progress ({exc}). "
                 "Retry, or call synapse_ensure_workspace."
             )
             raise WorkspaceNotReadyError(msg) from exc
@@ -240,6 +312,9 @@ def ensure_workspace(
 ) -> EnsureWorkspaceResult:
     """Install parsers, initialize the index, and ensure a healthy daemon."""
     root = require_workspace_path(workspace_path)
+    # Explicit setup can install parsers that offline navigation could not use.
+    with suppress(WorkspaceNotReadyError):
+        _join_preview(root, wait=True)
     missing = missing_grammars()
 
     if missing and offline:

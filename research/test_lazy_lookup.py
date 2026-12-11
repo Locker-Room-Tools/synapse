@@ -3,9 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from research.lazy_lookup import MAX_FILE_BYTES, assert_parity, lookup, read_preview
+from research.lazy_lookup import assert_parity, lookup, read_preview
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
+from synapse.core.navigation.preview import MAX_FILE_BYTES
 from synapse.core.workspace import db_file_path
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="requires POSIX no-follow reads")

@@ -33,12 +33,12 @@ Synapse supplies compact structural evidence; the agent supplies semantic interp
 query expansion, investigation planning, and synthesis. Neither tool accepts a
 natural-language question: the agent first translates the task into likely repository
 vocabulary (identifiers, file names, path fragments), and core evaluates those terms
-literally. Both tools check readiness first and repair the workspace automatically when
+literally. By default both tools check readiness first and repair the workspace automatically when
 needed — see [Workspace readiness](#workspace-readiness) for exactly what "ready" means.
 
 Every response distinguishes `payload_complete` (whether the serialized projection fit
 its caps and budget) from evidence coverage: `coverage.scope` names the bounded scope
-(`ranked-orientation` or `selected-symbol-one-hop`), and discovered/returned/omitted
+(`ranked-orientation`, `cold-preview` or `selected-symbol-one-hop`), and discovered/returned/omitted
 counts, fixed caps, missing handles, source state, and per-language extraction
 completeness stay visible. Synapse never emits task completeness — a complete payload is
 not a claim that the evidence or the final answer is complete.
@@ -55,9 +55,25 @@ The first call for any code question: ranked, production-first orientation.
 
 - Parameters: `terms=None` (4–8 discriminative repository terms normally, 12 maximum;
   empty explicitly requests repository-map orientation), `path_scope=None` (restrict
-  to a workspace-relative path prefix), `workspace_path="."`. The response is bounded
+  to a workspace-relative path prefix), `workspace_path="."`, `preview=False`. The response is bounded
   at the server default of 800 estimated tokens; the MCP surface exposes no budget
   override (`OrientRequest.token_budget` remains configurable for core callers).
+- Set `preview=True` to see source early on a large, uninitialized POSIX workspace.
+  With nonempty terms and no index or metadata, the first call can return
+  `coverage.scope="cold-preview"`, `partial=true` and `relations="pending"`.
+  Each match includes a small `src` window (up to six lines and 600 characters).
+  The full build starts in the background. Call `synapse_inspect` on a returned
+  handle or omit `preview` to wait for readiness and surface build errors.
+  If a declaration moves in the meantime, repeat indexed orientation. Maps,
+  existing indexes and other platforms follow normal readiness.
+- Preview checks literal names and paths, prioritizes likely declaration files
+  and verifies matches with the parser. It considers up to 32,768 candidate
+  files, scans up to 8,192 of them (64 MiB total, 256 KiB per file) and parses
+  up to 24. Check `coverage.stop`, skipped files and unavailable grammars. A hit
+  can be a different declaration with the same name. Narrow `path_scope` to a
+  known directory or file, for example
+  `synapse_orient(terms=["put"], path_scope="Lib/queue.py", preview=True)`.
+  Indexed ranking signals apply only after the build.
 - Ranking signals: exact-name, name-prefix/substring (at word starts, snake and
   camel), literal path (exact, `/`-suffix, and — for path-shaped terms — substring),
   trusted centrality (exact/scoped incoming references, bucketed), entrypoint and
@@ -283,14 +299,14 @@ block reports.
 ## Workspace readiness
 
 Ready means **queryable and semantically current**, not merely "a daemon is running".
-Before answering, a navigation call repairs the workspace when any of these holds:
+Before returning indexed evidence, a navigation call repairs the workspace when any of these holds:
 
 | reason | meaning |
 |---|---|
-| `no-index` | metadata exists but the SQLite index does not |
+| `no-index` | the SQLite index is absent, including on first use |
 | `not-ready` | uninitialized, initializing, or a degraded/dead daemon |
 | `stale-writer` | a live daemon whose index-writer contract this runtime cannot verify |
-| `missing-grammars` | a supported parser is not installed locally |
+| `missing-grammars` | a parser required by the workspace is not installed locally |
 | `stale-references` | stored relations were produced under older extraction semantics |
 | `incomplete-handles` / `handles-unenforced` / `unreadable-index` | persisted rows lack a usable compact handle (or the uniqueness guarantee), so rendered handles could never resolve |
 

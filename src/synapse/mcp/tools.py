@@ -17,6 +17,7 @@ from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import (
     ensure_navigation_ready,
     ensure_workspace,
+    preview_if_cold,
     require_workspace_ready,
 )
 from synapse.core.navigation import (
@@ -153,6 +154,8 @@ def synapse_orient(
     terms: list[str] | None = None,
     path_scope: str | None = None,
     workspace_path: str = ".",
+    *,
+    preview: bool = False,
 ) -> str:
     """Start here for any code question: ranked matches for literal repository terms.
 
@@ -165,9 +168,15 @@ def synapse_orient(
     automatically. The response is bounded server-side; unmatched terms are a
     reason to refine terms once, not to start searching. Empty results are never
     proof of absence — check coverage and unmatched_terms.
+    On a large new POSIX workspace, preview=true can return partial source while
+    indexing. Inspect or omit preview to wait for the full index.
     """
-    root = _navigation_workspace(workspace_path)
     request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope)
+    if preview:
+        result = preview_if_cold(_workspace_root(workspace_path), request)
+        if result is not None:
+            return result
+    root = _navigation_workspace(workspace_path)
     return orient_workspace(SymbolIndex(db_path(root)), request, workspace_root=root)
 
 

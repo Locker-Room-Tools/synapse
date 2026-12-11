@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,9 +20,9 @@ from synapse.core.index import (
 from synapse.core.indexing import index_workspace, iter_source_files, parse_source
 from synapse.core.languages import GrammarNotInstalledError, detect_language
 from synapse.core.models import Symbol, SymbolKind
+from synapse.core.navigation.preview import MAX_FILE_BYTES, read_bounded_source
 from synapse.core.workspace import db_file_path
 
-MAX_FILE_BYTES = 256 * 1024
 MAX_SOURCE_LINES = 6
 MAX_SOURCE_CHARS = 1200
 MAX_MATCHES = 8
@@ -60,29 +59,10 @@ class Lookup:
     entries: list[tuple[Entry, Preview]] = field(default_factory=list)
 
 
-def _read_bounded(root: Path, path: Path) -> bytes:
-    if path.is_absolute() or ".." in path.parts or not path.parts:
-        raise OSError("lookup requires a workspace-relative source path")
-    flags = os.O_RDONLY | os.O_NOFOLLOW
-    directory = os.open(root, flags | os.O_DIRECTORY)
-    try:
-        for part in path.parts[:-1]:
-            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
-            os.close(directory)
-            directory = child
-        descriptor = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=directory)
-    finally:
-        os.close(directory)
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise OSError("lookup requires a regular source file")
-        return stream.read(MAX_FILE_BYTES + 1)
-
-
 def read_preview(root: Path, entry: Entry) -> Preview:
     symbol = entry.symbol
     try:
-        data = _read_bounded(root, Path(symbol.file_path))
+        data = read_bounded_source(root, Path(symbol.file_path))
     except OSError:
         return Preview("unavailable")
     if len(data) > MAX_FILE_BYTES or hash_source(data) != entry.digest:
@@ -120,7 +100,7 @@ def lookup(root: Path, name: str, *, scan_limit: int = 512, parse_limit: int = 2
     for path in candidates[:scan_limit]:
         report.scanned_files += 1
         try:
-            data = _read_bounded(root, path.relative_to(root))
+            data = read_bounded_source(root, path.relative_to(root))
         except OSError:
             report.unavailable_files += 1
             continue

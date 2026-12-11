@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Request `synapse_orient(terms=[...], preview=True)` on a new POSIX workspace
+  to open a partial source window while the full index builds in the background.
+  Inspecting the returned handles waits for the indexed graph.
 - Added a GitHub Pages project homepage and documentation with section navigation and page outlines.
 
 ### Changed
@@ -22,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
 ### Fixed
+- Preserve existing project JSON ignores and concurrent edits when creating the
+  first `.synapseignore`. Keep waiting for concurrent index builds that are still
+  writing the temporary database.
 - Fix a Dart reference query that could stop indexing an entire mixed-language workspace.
 - Prevent bare Python calls inside methods from resolving through the enclosing class.
   This removes false recursive links when an imported function shares a method name.

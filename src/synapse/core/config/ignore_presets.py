@@ -147,7 +147,11 @@ def bootstrap_project_ignores(workspace_root: Path) -> IgnoreWriteResult | None:
         if not presets:
             return None
         header, lines = render_preset_file(presets, origin=_BOOTSTRAP_ORIGIN)
-        return write_ignore_file(workspace_root, lines, scope=ConfigScope.PROJECT, header=header)
+        return write_ignore_file(
+            workspace_root, lines, scope=ConfigScope.PROJECT, header=header, create_only=True
+        )
+    except FileExistsError:
+        return None
     except OSError as exc:
         warnings.warn(f"Could not create {synapseignore_path(workspace_root)}: {exc}", stacklevel=2)
         return None
