@@ -9,7 +9,7 @@ assert on the statements that ran, not just on the rows that came back.
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -173,40 +173,36 @@ def test_page_total_stays_the_like_semantic_total(indexed: SymbolIndex) -> None:
     assert page["total"] == 3
 
 
-def test_fts_helper_tolerates_a_malformed_query(tmp_path: Path) -> None:
+@pytest.fixture
+def fts_connection() -> Iterator[sqlite3.Connection]:
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT);
+            CREATE VIRTUAL TABLE symbols_fts USING fts5(name, content='symbols',
+                                                        content_rowid='rowid');
+            """
+        )
+        yield connection
+
+
+def test_fts_helper_tolerates_a_malformed_query(fts_connection: sqlite3.Connection) -> None:
     """A query FTS5 rejects degrades to the fallback; that path stays supported."""
-    connection = sqlite3.connect(":memory:")
-    connection.executescript(
-        """
-        CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT);
-        CREATE VIRTUAL TABLE symbols_fts USING fts5(name, content='symbols',
-                                                    content_rowid='rowid');
-        """
-    )
-
     assert (
-        _fts_rows(connection, "SELECT * FROM symbols_fts WHERE symbols_fts MATCH ?", ("AND",)) == []
+        _fts_rows(fts_connection, "SELECT * FROM symbols_fts WHERE symbols_fts MATCH ?", ("AND",))
+        == []
     )
 
 
-def test_fts_helper_reraises_a_statement_error(tmp_path: Path) -> None:
+def test_fts_helper_reraises_a_statement_error(fts_connection: sqlite3.Connection) -> None:
     """An ambiguous or missing column is this module's bug and must not be hidden.
 
     This is the exact failure that left the FTS branch dead: swallowing it made a broken
     statement indistinguishable from a query that legitimately matched nothing.
     """
-    connection = sqlite3.connect(":memory:")
-    connection.executescript(
-        """
-        CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT);
-        CREATE VIRTUAL TABLE symbols_fts USING fts5(name, content='symbols',
-                                                    content_rowid='rowid');
-        """
-    )
-
     with pytest.raises(sqlite3.OperationalError, match="ambiguous column name"):
         _fts_rows(
-            connection,
+            fts_connection,
             "SELECT symbols.* FROM symbols_fts JOIN symbols ON symbols.rowid = "
             "symbols_fts.rowid WHERE symbols_fts MATCH ? ORDER BY CASE WHEN name = ? "
             "THEN 0 ELSE 1 END",

@@ -21,6 +21,7 @@ from synapse.core.index import (
     repair_symbol_handles,
     symbol_handle,
 )
+from synapse.core.index.reads import ReadProjections
 from synapse.core.indexing import reference_extraction_fingerprint
 from tests.core.index.legacy_databases import (
     CURRENT_SYMBOL_INSERT,
@@ -161,9 +162,10 @@ def test_duplicate_persisted_handles_raise_instead_of_choosing(tmp_path: Path) -
         )
         connection.execute("UPDATE symbols SET handle = ?", (collision,))
 
-    reads = _read_projections(database_path)
-    with pytest.raises(IndexIntegrityError, match="multiple declarations"):
-        reads.get_symbols_by_handles([collision])
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        with pytest.raises(IndexIntegrityError, match="multiple declarations"):
+            ReadProjections(connection).get_symbols_by_handles([collision])
 
 
 def test_malformed_persisted_handle_raises(tmp_path: Path) -> None:
@@ -179,9 +181,10 @@ def test_malformed_persisted_handle_raises(tmp_path: Path) -> None:
     with closing(sqlite3.connect(database_path)) as connection, connection:
         connection.execute("UPDATE symbols SET handle = 'not-a-handle'")
 
-    reads = _read_projections(database_path)
-    with pytest.raises(IndexIntegrityError, match="malformed"):
-        reads.get_symbols_by_handles(["not-a-handle"])
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        with pytest.raises(IndexIntegrityError, match="malformed"):
+            ReadProjections(connection).get_symbols_by_handles(["not-a-handle"])
 
 
 def test_current_schema_rejects_a_duplicate_handle(tmp_path: Path) -> None:
@@ -225,15 +228,6 @@ def test_current_schema_rejects_a_write_without_a_handle(tmp_path: Path) -> None
             LEGACY_SYMBOL_INSERT,
             legacy_symbol_row("py:one", "alpha", file_path="a.py"),
         )
-
-
-def _read_projections(database_path: Path):  # type: ignore[no-untyped-def]
-    """Read through a raw connection: `SymbolIndex` would migrate the fixture away."""
-    from synapse.core.index.reads import ReadProjections
-
-    connection = sqlite3.connect(database_path)
-    connection.row_factory = sqlite3.Row
-    return ReadProjections(connection)
 
 
 @pytest.mark.parametrize(
