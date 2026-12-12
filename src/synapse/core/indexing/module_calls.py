@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 from tree_sitter import Language, Node, Query, QueryCursor, Tree
 
@@ -138,6 +139,23 @@ def module_bindings(
     return ModuleBindings(functions, exports, imports, _unshadowed_calls(captures, source))
 
 
+_COMPETITORS = (".tsx", ".d.ts", ".js", ".jsx")
+
+
+def competing_module_exists(root: Path, target: str) -> bool:
+    """Veto a pending or ignored sibling without using it as binding evidence."""
+    stem = target.removesuffix(".ts")
+    for suffix in _COMPETITORS:
+        try:
+            (root / (stem + suffix)).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        return True
+    return False
+
+
 def import_target(path: str, spec: str, files: Collection[str]) -> str | None:
     if any(char in spec for char in "\\%?#:") or "/../" in spec.lstrip("./"):
         return None
@@ -147,7 +165,7 @@ def import_target(path: str, spec: str, files: Collection[str]) -> str | None:
         stem.startswith("../")
         or target.endswith(".d.ts")
         or target not in files
-        or any(stem + suffix in files for suffix in (".tsx", ".d.ts", ".js", ".jsx"))
+        or any(stem + suffix in files for suffix in _COMPETITORS)
     ):
         return None
     return target

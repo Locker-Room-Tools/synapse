@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from synapse.core.indexing import index_workspace
+from synapse.core.indexing import ParsedSource, index_workspace, parse_source, references
 from synapse.core.watch import WatchWorker, reconcile_workspace
 from synapse.core.workspace import db_path
 
@@ -186,4 +186,76 @@ def test_watch_does_not_promote_unindexed_caller_bytes(tmp_path: Path) -> None:
     worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
     assert not _trusted(tmp_path)
     worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_function_edit_does_not_reparse_unrelated_method_users(
+    tmp_path: Path, writer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "lib.ts"
+    initial = "export class API { unrelated() {} }"
+    target.write_text(initial)
+    (tmp_path / "main.ts").write_text("import {run} from './lib.js'; function go(){run()}")
+    (tmp_path / "client.ts").write_text("function other(api: API) { api.unrelated() }")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+    def checked(
+        path: Path, language: str, source_bytes: bytes, workspace_root: Path | None = None
+    ) -> ParsedSource:
+        assert path.name != "client.ts"
+        return parse_source(path, language, source_bytes, workspace_root)
+
+    monkeypatch.setattr(references, "parse_source", checked)
+    for added in (True, False):
+        target.write_text(initial + ("\nexport function run(){}" if added else ""))
+        if writer == "index":
+            index_workspace(tmp_path)
+        else:
+            WatchWorker(tmp_path).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+        assert _trusted(tmp_path) == ([("run", "lib.ts")] if added else [])
+
+
+@pytest.mark.parametrize("linked", ["main.ts", "lib.ts"])
+def test_symlinked_modules_do_not_supply_import_proofs(tmp_path: Path, linked: str) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    for name, source in (
+        ("main.ts", "import {run} from './lib.js'; function go(){run()}"),
+        ("lib.ts", "export function run(){}"),
+    ):
+        if name == linked:
+            (tmp_path / name).write_text(source)
+            try:
+                (root / name).symlink_to(tmp_path / name)
+            except OSError as exc:
+                pytest.skip(f"file symlinks unavailable: {exc}")
+        else:
+            (root / name).write_text(source)
+    index_workspace(root)
+    assert not _trusted(root)
+    with (root / "main.ts").open("a") as stream:
+        stream.write("\n")
+    index_workspace(root)
+    assert not _trusted(root)
+
+
+def test_pending_sibling_blocks_import_proof_before_its_watch_event(tmp_path: Path) -> None:
+    caller = tmp_path / "main.ts"
+    caller.write_text("import {run} from './lib.js'; function go(){run()}")
+    (tmp_path / "lib.ts").write_text("export function run(){}")
+    index_workspace(tmp_path)
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+
+    competitor = tmp_path / "lib.js"
+    competitor.write_text("export function run(){}")
+    caller.write_text("import {run} from './lib.js'; function go(){return run()}")
+    worker = WatchWorker(tmp_path)
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert not _trusted(tmp_path)
+    worker.apply_batch(reindex_paths=["lib.js"], remove_paths=[])
+    assert not _trusted(tmp_path)
+    competitor.unlink()
+    worker.apply_batch(reindex_paths=[], remove_paths=["lib.js"])
     assert _trusted(tmp_path) == [("run", "lib.ts")]

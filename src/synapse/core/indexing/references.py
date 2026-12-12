@@ -8,7 +8,11 @@ from urllib.parse import quote
 
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SCHEMA_VERSION, SymbolIndex
 from synapse.core.indexing.crawler import hash_source
-from synapse.core.indexing.module_calls import ModuleBindings, import_target
+from synapse.core.indexing.module_calls import (
+    ModuleBindings,
+    competing_module_exists,
+    import_target,
+)
 from synapse.core.indexing.parser import (
     REFERENCE_EXTRACTOR_VERSION,
     FileScope,
@@ -74,9 +78,26 @@ def reference_index_is_stale(root: Path) -> bool:
     return row is None or str(row[0]) != reference_extraction_fingerprint()
 
 
-def binding_keys(symbols: Iterable[Symbol]) -> set[tuple[str, str, str | None, str]]:
-    """Project the fields consumed by workspace-wide reference resolution."""
-    return {(symbol.id, symbol.name, symbol.qualified_name, str(symbol.kind)) for symbol in symbols}
+def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> set[str]:
+    """Invalidate changed module functions, widening to the file for scope changes."""
+
+    def bindings(
+        symbols: Sequence[Symbol],
+    ) -> dict[tuple[str, str, str | None, SymbolKind], Symbol]:
+        return {(s.id, s.name, s.qualified_name, s.kind): s for s in symbols}
+
+    old, new = bindings(before), bindings(after)
+    names: set[str] = set()
+    for key in old.keys() ^ new.keys():
+        symbol = old[key] if key in old else new[key]
+        if (
+            symbol.language != "typescript"
+            or symbol.kind != SymbolKind.FUNCTION
+            or symbol.container_id is not None
+        ):
+            return symbol_names(before) | symbol_names(after)
+        names.add(symbol.name)
+    return names
 
 
 def symbol_names(symbols: Iterable[Symbol]) -> set[str]:
@@ -134,16 +155,24 @@ def reconcile_affected_references(
         path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
     }
 
+    competing: dict[str, bool] = {}
+
     def exported_function(path: str, spec: str, name: str) -> str | None:
         target = import_target(path, spec, current_files)
         if target is None:
+            return None
+        if target not in competing:
+            competing[target] = competing_module_exists(root, target)
+        if competing[target]:
             return None
         if target not in modules:
             modules[target] = None
             absolute = root / target
             try:
+                if absolute.resolve() != absolute:
+                    return None
                 source = absolute.read_bytes()
-            except OSError:
+            except (OSError, RuntimeError):
                 return None
             if hash_source(source) == current_files[target].content_hash:
                 modules[target] = parse_source(

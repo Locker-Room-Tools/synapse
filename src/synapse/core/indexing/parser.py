@@ -1115,7 +1115,9 @@ def parse_source(
         references=references,
         scope=replace(
             _build_file_scope(language, source_bytes, tree),
-            module=module_bindings(language, tree_sitter_language, tree, source_bytes, symbols),
+            module=None
+            if language == "typescript" and path.is_symlink()
+            else module_bindings(language, tree_sitter_language, tree, source_bytes, symbols),
         ),
     )
 

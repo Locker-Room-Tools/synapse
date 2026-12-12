@@ -13,7 +13,7 @@ from synapse.core.indexing import (
     FileScope,
     PythonImportBatch,
     RawReference,
-    binding_keys,
+    changed_binding_names,
     hash_source,
     index_source_file,
     reconcile_affected_references,
@@ -93,12 +93,12 @@ class WatchWorker:
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
             }
-            old_bindings: dict[str, set[tuple[str, str, str | None, str]]] = {}
-            for path in sorted(set(remove_paths) | set(reindex_paths)):
-                symbols = self.index.list_symbols_for_file(path, connection=connection)
-                affected_names.update(symbol_names(symbols))
-                old_bindings[path] = binding_keys(symbols)
-            bindings_changed = any(old_bindings[path] for path in remove_paths)
+            old_symbols = {
+                path: self.index.list_symbols_for_file(path, connection=connection)
+                for path in set(remove_paths) | set(reindex_paths)
+            }
+            for path in remove_paths:
+                affected_names.update(symbol_names(old_symbols[path]))
 
             removed_paths = set(remove_paths)
             python_imports.remove(remove_paths)
@@ -115,11 +115,12 @@ class WatchWorker:
                 skipped_files += batch_update.skipped_files
                 removed_files += batch_update.removed_files
                 if batch_update.symbols is not None:
-                    affected_names.update(symbol_names(batch_update.symbols))
-                    bindings_changed |= old_bindings[rel_path] != binding_keys(batch_update.symbols)
+                    affected_names.update(
+                        changed_binding_names(old_symbols[rel_path], batch_update.symbols)
+                    )
                 elif batch_update.removed_files:
                     removed_paths.add(rel_path)
-                    bindings_changed |= bool(old_bindings[rel_path])
+                    affected_names.update(symbol_names(old_symbols[rel_path]))
                 if batch_update.raw_references is not None:
                     raw_references_by_file[rel_path] = batch_update.raw_references
                 if batch_update.scope is not None:
@@ -130,7 +131,7 @@ class WatchWorker:
                 self.index,
                 connection,
                 # A changed receiver or alias can affect an unchanged declared name.
-                affected_names=affected_names if bindings_changed else (),
+                affected_names=affected_names,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
                 removed_paths=removed_paths,

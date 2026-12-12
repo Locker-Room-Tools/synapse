@@ -16,7 +16,7 @@ from synapse.core.indexing.pipeline import IndexStats, index_source_file, index_
 from synapse.core.indexing.python_imports import PythonImportBatch
 from synapse.core.indexing.references import (
     REFERENCE_FINGERPRINT_KEY,
-    binding_keys,
+    changed_binding_names,
     reconcile_affected_references,
     reference_extraction_fingerprint,
     reference_index_is_stale,
@@ -39,7 +39,7 @@ __all__ = [
     "ResolutionFacts",
     "ResolvedReference",
     "TypeBinding",
-    "binding_keys",
+    "changed_binding_names",
     "build_reference_relations",
     "build_resolution_facts",
     "build_relations",
