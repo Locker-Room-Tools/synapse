@@ -8,7 +8,7 @@ from typing import Any
 
 from synapse.core.index import SymbolIndex, hash_source, read_verified_source_window, symbol_handle
 from synapse.core.models import Symbol
-from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.navigation import InspectFocus, InspectRequest, inspect_symbols
 from tests.core.navigation.builders import add_file, build_index, make_symbol
 
 WIRE_LIMIT = 9_600
@@ -57,7 +57,12 @@ def open_direct(workspace: Path, symbol: Symbol, content_hash: str, target: int)
 
 
 def open_sequential(
-    index: SymbolIndex, workspace: Path, symbol: Symbol, target: int
+    index: SymbolIndex,
+    workspace: Path,
+    symbol: Symbol,
+    target: int,
+    *,
+    focus: InspectFocus = "default",
 ) -> Measurement:
     check_target(symbol, target)
     handle = symbol_handle(symbol.id)
@@ -65,7 +70,8 @@ def open_sequential(
     next_start = symbol.start_line
     response_chars = 0
     for requests in range(1, MAX_REQUESTS + 1):
-        wire = inspect_symbols(index, InspectRequest(symbols=(token,)), workspace_root=workspace)
+        request = InspectRequest(symbols=(token,), focus=focus if requests == 1 else "default")
+        wire = inspect_symbols(index, request, workspace_root=workspace)
         response_chars += len(wire)
         payload: dict[str, Any] = json.loads(wire)
         entries = payload.get("symbols" if requests == 1 else "continuations", [])

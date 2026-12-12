@@ -34,6 +34,7 @@ def compare(index: SymbolIndex, root: Path, symbol_id: str, line: int) -> dict[s
     expected = source.split("\n")[line - 1]
     handle = symbol_handle(symbol.id)
     previous = open_sequential(index, root, symbol, line)
+    focused = open_sequential(index, root, symbol, line, focus="source")
     direct = inspect_symbols(
         index, InspectRequest(symbols=(handle,), line=line), workspace_root=root
     )
@@ -48,6 +49,7 @@ def compare(index: SymbolIndex, root: Path, symbol_id: str, line: int) -> dict[s
         or window["omitted_after"] != symbol.end_line - end
         or window["text"].split("\n")[line - start] != expected
         or previous.line != expected
+        or focused.line != expected
     ):
         raise ValueError(f"Evidence mismatch at {symbol.file_path}:{line}")
     return {
@@ -56,6 +58,8 @@ def compare(index: SymbolIndex, root: Path, symbol_id: str, line: int) -> dict[s
         "line": line,
         "sequential_requests": previous.requests,
         "sequential_chars": previous.response_chars,
+        "source_requests": focused.requests,
+        "source_chars": focused.response_chars,
         "direct_requests": 1,
         "direct_chars": len(direct),
     }
