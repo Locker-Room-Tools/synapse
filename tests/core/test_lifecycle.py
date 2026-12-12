@@ -10,6 +10,7 @@ from synapse.core.config import ignore_presets
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.indexing import IndexStats
 from synapse.core.lifecycle import WorkspaceNotReadyError, WorkspaceState
+from synapse.core.watch import WatchDaemonError
 from synapse.core.watch.state import WatchStatus
 from synapse.core.workspace import workspace_id
 
@@ -283,7 +284,8 @@ def test_ensure_workspace_forces_reindex_on_stale_fingerprint(
     monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: True)
 
-    def fake_request_stop(path: Path) -> None:
+    def fake_request_stop(path: Path, *, expected_pid: int) -> None:
+        assert expected_pid == 1234
         calls.append("stop-daemon")
 
     def fake_wait_stop(path: Path) -> bool:
@@ -464,7 +466,8 @@ def _stale_writer_scenario(
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda path: False)
     monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
 
-    def fake_stop(path: Path) -> None:
+    def fake_stop(path: Path, *, expected_pid: int) -> None:
+        assert expected_pid == 1234
         calls.append(("stop", path))
 
     def fake_wait(path: Path) -> bool:
@@ -589,3 +592,21 @@ def test_a_stale_daemon_that_will_not_stop_fails_instead_of_reporting_ready(
         lifecycle.ensure_workspace(tmp_path)
 
     assert calls == [("stop", tmp_path)]
+
+
+@pytest.mark.parametrize("operation", ["navigate", "ensure", "wait"])
+def test_older_process_leaves_newer_writer_and_index_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    newer = INDEX_WRITER_CONTRACT_VERSION + 1
+    calls = _stale_writer_scenario(tmp_path, monkeypatch, writer_contract_version=newer)
+    monkeypatch.setattr(lifecycle, "navigation_repair_reason", lambda _: "stale-writer")
+    monkeypatch.setattr(lifecycle, "sleep", lambda _: pytest.fail("waited for a newer writer"))
+    with pytest.raises(WatchDaemonError, match=rf"newer writer contract {newer}.*Restart the MCP"):
+        if operation == "navigate":
+            lifecycle.ensure_navigation_ready(tmp_path)
+        elif operation == "ensure":
+            lifecycle.ensure_workspace(tmp_path, force=True)
+        else:
+            lifecycle._await_concurrent_repair(tmp_path)
+    assert calls == []

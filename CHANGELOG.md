@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its size limit before the token estimate is filled in. The response format and
   evidence priorities stay the same.
 
+### Fixed
+- An older MCP process now leaves a live daemon with a newer writer contract
+  running and asks the client to restart with the updated Synapse installation.
+
 ## [0.7.0] - 2026-12-12
 
 **Breaking changes for pre-1.0 clients.** After upgrading, run

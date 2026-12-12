@@ -352,7 +352,11 @@ Before returning indexed evidence, a navigation call repairs the workspace when 
 | `stale-references` | stored relations were produced under older extraction semantics |
 | `incomplete-handles` / `handles-unenforced` / `unreadable-index` | persisted rows lack a usable compact handle (or the uniqueness guarantee), so rendered handles could never resolve |
 
-The last one is why daemon health alone is insufficient: the reference fingerprint covers
+If a live daemon has a newer writer contract, automatic repair leaves it running.
+Restart the MCP server with the updated Synapse installation or use the matching
+CLI. Older daemons and those with unknown provenance can still be replaced.
+
+The `stale-references` check is why daemon health alone is insufficient: the reference fingerprint covers
 the schema version, the extractor version, and every packaged `.scm` query, so a
 workspace can migrate its SQLite schema — which happens on any index construction — while
 keeping relations built by an older extractor. Without this check it would serve that

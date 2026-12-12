@@ -130,7 +130,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   callers or callees at all — `coverage.extraction[].call_kinds` says so.
 - Navigation readiness lives entirely in `core.lifecycle`
   (`navigation_repair_reason`, `ensure_navigation_ready`): no index, not ready, a watch
-  daemon whose writer contract does not match this runtime, a stale
+  daemon with an older or unknown writer contract, a stale
   reference fingerprint, or incomplete persisted handles all force a repair before the
   call returns indexed evidence. Opt-in `synapse_orient(preview=True)` on a fresh
   POSIX workspace may return partial source while the first index builds.
@@ -140,8 +140,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   id while inspection resolves the persisted `symbols.handle`, so completeness is an
   invariant, not a detail: the column is `NOT NULL` and shape-checked in the schema,
   `INDEX_WRITER_CONTRACT_VERSION` (`core/index/contract.py`) identifies the persistence
-  contract a watch daemon implements, and a daemon with missing or mismatched
-  provenance is stopped before any repair touches the database. Bump the writer
+  contract a watch daemon implements. Stop older or unknown writers before repair.
+  Leave a newer live writer in place and ask the client to restart with an
+  updated installation. Bump the writer
   contract whenever symbol-write invariants change — the package version is not enough,
   since two development builds share one version.
 

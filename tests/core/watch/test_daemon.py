@@ -320,8 +320,10 @@ def test_a_writer_that_wins_the_post_spawn_race_is_never_returned(
     _scripted_statuses(monkeypatch, [stopped, racer, ours])
     monkeypatch.setattr(daemon, "start_detached_watch", lambda path, **kwargs: 222)
     monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid in {222, 999})
-    stops: list[Path] = []
-    monkeypatch.setattr(daemon, "request_watch_stop", lambda path: stops.append(path))
+    stops: list[int] = []
+    monkeypatch.setattr(
+        daemon, "request_watch_stop", lambda path, *, expected_pid: stops.append(expected_pid)
+    )
     monkeypatch.setattr(daemon, "wait_for_watch_to_stop", lambda path, **kwargs: True)
 
     result = daemon.ensure_watch_daemon(tmp_path, timeout_s=1)
@@ -329,7 +331,7 @@ def test_a_writer_that_wins_the_post_spawn_race_is_never_returned(
     assert result is ours
     assert result.pid == 222
     # The racing daemon was stopped through the supported lifecycle path, not ignored.
-    assert stops == [tmp_path]
+    assert stops == [999]
 
 
 def test_a_persistent_competing_runtime_fails_explicitly(
@@ -350,8 +352,10 @@ def test_a_persistent_competing_runtime_fails_explicitly(
     monkeypatch.setattr(daemon, "start_detached_watch", spawn)
     # Our child loses the watch lock to the competitor and exits immediately.
     monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid == 999)
-    stops: list[Path] = []
-    monkeypatch.setattr(daemon, "request_watch_stop", lambda path: stops.append(path))
+    stops: list[int] = []
+    monkeypatch.setattr(
+        daemon, "request_watch_stop", lambda path, *, expected_pid: stops.append(expected_pid)
+    )
     monkeypatch.setattr(daemon, "wait_for_watch_to_stop", lambda path, **kwargs: True)
 
     with pytest.raises(WatchDaemonError, match="keeps claiming the watch daemon"):
@@ -425,3 +429,35 @@ def test_two_index_upgraders_send_one_stop_to_incumbent(
 
     assert stops == [os.getpid()]
     assert installed.is_set()
+
+
+@pytest.mark.parametrize("phase", ["initial", "post-spawn", "index-handoff"])
+def test_newer_writer_is_never_stopped_by_automatic_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    newer = _status(
+        tmp_path, running=True, pid=999, writer_contract_version=INDEX_WRITER_CONTRACT_VERSION + 1
+    )
+    statuses = [_status(tmp_path, running=False), newer] if phase == "post-spawn" else [newer]
+    _scripted_statuses(monkeypatch, statuses)
+    monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid == 999)
+    monkeypatch.setattr(daemon, "request_watch_stop", lambda *a, **kw: pytest.fail("sent stop"))
+    spawns: list[Path] = []
+
+    def spawn(root: Path, **_: object) -> int:
+        spawns.append(root)
+        return 222
+
+    monkeypatch.setattr(daemon, "start_detached_watch", spawn)
+    with pytest.raises(WatchDaemonError, match="newer writer contract.*Restart the MCP"):
+        if phase == "index-handoff":
+            monkeypatch.setattr(
+                daemon, "index_maintenance_reason", lambda _: "missing-relation-index"
+            )
+            monkeypatch.setattr(daemon, "pid_is_running", lambda _: True)
+            with WatchLock(tmp_path):
+                daemon.ensure_watch_daemon(tmp_path)
+        else:
+            daemon.ensure_watch_daemon(tmp_path)
+    assert spawns == ([tmp_path] if phase == "post-spawn" else [])

@@ -24,7 +24,11 @@ from synapse.core.languages import (
 )
 from synapse.core.navigation import OrientRequest, preview_orientation
 from synapse.core.provenance import runtime_provenance
-from synapse.core.watch.daemon import ensure_watch_daemon, wait_for_watch_to_stop
+from synapse.core.watch.daemon import (
+    ensure_watch_daemon,
+    reject_newer_writer,
+    wait_for_watch_to_stop,
+)
 from synapse.core.watch.state import (
     pid_is_running,
     read_watch_status,
@@ -198,8 +202,13 @@ def _await_concurrent_repair(root: Path) -> bool:
     progress = _build_progress(root)
     deadline = monotonic() + NAVIGATION_REPAIR_TIMEOUT_S
     while True:
-        if navigation_repair_reason(root) is None:
+        reason = navigation_repair_reason(root)
+        if reason is None:
             return True
+        if reason == "stale-writer":
+            owner = read_watch_status(root)
+            if owner.running and pid_is_running(owner.pid):
+                reject_newer_writer(owner)
         if monotonic() >= deadline:
             updated = _build_progress(root)
             if updated <= progress:
@@ -346,6 +355,8 @@ def _prepare_workspace(
 
     watch_before = read_watch_status(root)
     daemon_alive = watch_before.running and pid_is_running(watch_before.pid)
+    if daemon_alive:
+        reject_newer_writer(watch_before)
     writer_reason = watch_writer_reason(watch_before) if daemon_alive else None
     daemon_healthy_before = daemon_alive and not watch_before.degraded and writer_reason is None
 
@@ -366,7 +377,7 @@ def _prepare_workspace(
     # schema migration also only ever runs on this indexing path. The stop precedes
     # every write, so a stale writer cannot reintroduce what the rebuild repairs.
     if daemon_alive and (force_index or watch_before.degraded or writer_reason is not None):
-        request_watch_stop(root)
+        request_watch_stop(root, expected_pid=watch_before.pid)
         if not wait_for_watch_to_stop(root):
             msg = f"Watch daemon did not stop for {root} ({writer_reason or 'repair'})."
             raise WorkspaceNotReadyError(msg)

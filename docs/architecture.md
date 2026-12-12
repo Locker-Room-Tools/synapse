@@ -284,6 +284,9 @@ package's internal decomposition, not separate import targets.
   cheapest-first and strictly read-only — it never constructs a `SymbolIndex`, because
   that migrates the schema and takes a write transaction against a database a daemon or
   a concurrent rebuild may own.
+  Automatic repair targets the observed PID of an older or unknown writer.
+  A live daemon with a newer writer contract interrupts repair and directs
+  the client to restart with the updated installation.
   Only an explicit `preview=True` on a fresh POSIX workspace can return source
   before readiness. `preview_if_cold` applies first-run ignores, scans bounded
   candidates via `core.navigation.preview`, then schedules normal offline readiness.
