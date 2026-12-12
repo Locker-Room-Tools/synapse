@@ -1,6 +1,6 @@
 """Structural evidence for direct TypeScript singleton registrations."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tree_sitter import Language, Node, Parser, QueryCursor
 
@@ -20,11 +20,12 @@ class RegistrationSite:
 class RegistrationModule:
     imports: dict[str, str]
     functions: set[str]
-    exports: set[str]
-    classes: dict[str, Symbol]
-    services: dict[str, Symbol]
-    interfaces: set[str]
-    sites: list[RegistrationSite]
+    exports: set[str] = field(default_factory=set)
+    classes: dict[str, Symbol] = field(default_factory=dict)
+    services: dict[str, Symbol] = field(default_factory=dict)
+    refinements: dict[str, str] = field(default_factory=dict)
+    interfaces: set[str] = field(default_factory=set)
+    sites: list[RegistrationSite] = field(default_factory=list)
 
 
 def _arguments(call: Node) -> list[Node]:
@@ -55,7 +56,8 @@ def registration_module(
         for raw in _names(binding, data):
             seen.setdefault(raw, set()).add(binding.start_byte)
     by_start = {s.start_byte: s for s in symbols if s.container_id is None}
-    result = RegistrationModule(dict(module.imports), set(module.exports), set(), {}, {}, set(), [])
+    result = RegistrationModule(dict(module.imports), set(module.exports))
+    literal_keys: set[bytes] = set()
     for statement in tree.root_node.named_children:
         declaration = statement.child_by_field_name("declaration")
         exported = statement.type == "export_statement" and declaration is not None
@@ -127,23 +129,41 @@ def registration_module(
                     or data[name.start_byte : name.end_byte] != symbol.name.encode()
                     or seen.get(symbol.name.encode()) != {name.start_byte}
                     or not value
-                    or value.type != "call_expression"
                 ):
+                    continue
+                if value.type == "string":
+                    literal_keys.add(symbol.name.encode())
+                    continue
+                if value.type != "call_expression":
                     continue
                 factory = value.child_by_field_name("function")
                 args = _arguments(value)
-                if (
-                    factory
-                    and factory.text == b"createDecorator"
-                    and len(args) == 1
-                    and args[0].type == "string"
-                ):
-                    result.services[symbol.name] = symbol
-                    types = value.child_by_field_name("type_arguments")
-                    if types and types.named_child_count == 1:
-                        arg = types.named_children[0]
-                        if arg.type == "type_identifier" and arg.text == symbol.name.encode():
-                            result.interfaces.add(symbol.name)
-                    if exported:
-                        result.exports.add(symbol.name)
+                if not factory or factory.type != "identifier" or len(args) != 1:
+                    continue
+                arg = args[0]
+                if factory.text == b"createDecorator":
+                    if arg.type != "string" and not (
+                        arg.type == "identifier" and arg.text in literal_keys
+                    ):
+                        continue
+                    arity = 1
+                elif factory.text == b"refineServiceDecorator" and arg.type == "identifier":
+                    base = data[arg.start_byte : arg.end_byte].decode()
+                    if base not in result.services and base not in result.imports:
+                        continue
+                    result.refinements[symbol.name] = base
+                    arity = 2
+                else:
+                    continue
+                result.services[symbol.name] = symbol
+                types = value.child_by_field_name("type_arguments")
+                if types and types.named_child_count == arity:
+                    service_type = types.named_children[-1]
+                    if (
+                        service_type.type == "type_identifier"
+                        and service_type.text == symbol.name.encode()
+                    ):
+                        result.interfaces.add(symbol.name)
+                if exported:
+                    result.exports.add(symbol.name)
     return result

@@ -255,3 +255,78 @@ def test_property_writes_on_imported_descriptor_and_class(workspace: Path) -> No
     (candidate,) = _inspect(workspace)["candidates"]
     assert candidate["declaration"] == ["remote.ts", 1]
     assert candidate["wrapper"] == "SyncDescriptor"
+
+
+def _refinement_files(root: Path) -> None:
+    common = root / "instantiation/common"
+    api = common / "instantiation.ts"
+    api.write_text(api.read_text() + "\nexport function refineServiceDecorator(t:any) {return t}")
+    (root / "base.ts").write_text(
+        "import {createDecorator} from './instantiation/common/instantiation.js';\n"
+        "const KEY = 'key';\nexport const Base = createDecorator<Base>(KEY);"
+    )
+    (root / "token.ts").write_text(
+        "import {refineServiceDecorator} from './instantiation/common/instantiation.js';\n"
+        "import {Base} from './base.js';\n"
+        "const Middle = refineServiceDecorator<Base, Middle>(Base);\n"
+        "export const IService = refineServiceDecorator<Middle, IService>(Middle);\n"
+        "export interface IService {}"
+    )
+
+
+def test_two_refinements_follow_the_same_service_api(workspace: Path) -> None:
+    _refinement_files(workspace)
+    index_workspace(workspace)
+    for symbol in SymbolIndex(db_path(workspace)).get_definition("IService"):
+        assert _inspect(workspace, symbol.id)["candidates"][0]["implementation"] == "Local"
+
+    base = workspace / "base.ts"
+    base.write_text(base.read_text().replace("const KEY", "let KEY"))
+    stale = _inspect(workspace)
+    assert stale["coverage"]["skipped"] == {"stale": 1}
+    assert not stale["candidates"]
+    WatchWorker(workspace).apply_batch(reindex_paths=["base.ts"], remove_paths=[])
+    assert not _inspect(workspace)["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("target", "before", "after"),
+    [
+        ("base", "const KEY", "let KEY"),
+        ("base", "'key'", "getKey()"),
+        ("base", "'key';", "'key'; KEY = 'other';"),
+        ("base", "export const Base", "const Base"),
+        ("base", "createDecorator<Base>(KEY)", "createDecorator<Base>(LATE); const LATE = 'x'"),
+        ("token", "import {Base}", "import type {Base}"),
+        ("token", "import {refineServiceDecorator}", "import type {refineServiceDecorator}"),
+        ("token", "(Base);", "(IService);"),
+        ("token", "const Middle =", "const Extra = refineServiceDecorator(Base); const Middle ="),
+        ("token", "import {Base} from './base.js'", "import {Base} from './token.js'"),
+        ("token", "refineServiceDecorator<Middle", "other<Middle"),
+    ],
+)
+def test_unproven_service_chain(workspace: Path, target: str, before: str, after: str) -> None:
+    _refinement_files(workspace)
+    path = workspace / f"{target}.ts"
+    source = path.read_text()
+    assert before in source
+    if "const Extra" in after:
+        source = source.replace(
+            "refineServiceDecorator<Base, Middle>(Base)", "refineServiceDecorator(Extra)"
+        )
+    path.write_text(source.replace(before, after))
+    index_workspace(workspace)
+    assert not _inspect(workspace)["candidates"]
+
+
+def test_refinement_cannot_mix_platforms(workspace: Path) -> None:
+    _refinement_files(workspace)
+    other = workspace / "other/instantiation/common"
+    other.mkdir(parents=True)
+    (other / "instantiation.ts").write_text(
+        (workspace / "instantiation/common/instantiation.ts").read_text()
+    )
+    token = workspace / "token.ts"
+    token.write_text(token.read_text().replace("./instantiation/", "./other/instantiation/"))
+    index_workspace(workspace)
+    assert not _inspect(workspace)["candidates"]

@@ -83,6 +83,36 @@ class _Probe:
             return None
         return target
 
+    def _service_factory(self, path: str, module: RegistrationModule, name: str) -> str | None:
+        """Follow at most two refinements to a direct token from the same API."""
+        platform = None
+        for depth in range(3):
+            base = module.refinements.get(name)
+            factory = "refineServiceDecorator" if base else "createDecorator"
+            target = self.imported(path, module, factory)
+            if not target or not ("/" + target).endswith("/instantiation/common/instantiation.ts"):
+                return None
+            if platform is not None and target != platform:
+                return None
+            platform = target
+            api = self.load(platform)
+            if not api or factory not in api.functions:
+                return None
+            if not base:
+                return platform
+            if depth == 2:
+                return None
+            if base not in module.services:
+                imported = self.imported(path, module, base)
+                if not imported:
+                    return None
+                remote = self.load(imported)
+                if not remote or base not in remote.exports or base not in remote.services:
+                    return None
+                path, module = imported, remote
+            name = base
+        return None
+
     def probe(self, anchor: Symbol) -> tuple[str, list[dict[str, object]]]:
         source = self.load(anchor.file_path)
         name = anchor.name
@@ -93,11 +123,8 @@ class _Probe:
         service = source.services[name]
         if anchor.kind != SymbolKind.INTERFACE and anchor.id != service.id:
             return "unsupported-token", []
-        factory = self.imported(anchor.file_path, source, "createDecorator")
-        if not factory or not ("/" + factory).endswith("/instantiation/common/instantiation.ts"):
-            return "unsupported-factory", []
-        api = self.load(factory)
-        if not api or "createDecorator" not in api.functions:
+        factory = self._service_factory(anchor.file_path, source, name)
+        if not factory:
             return "unsupported-factory", []
         registrar = posixpath.join(posixpath.dirname(factory), "extensions.ts")
         registration = self.load(registrar)
