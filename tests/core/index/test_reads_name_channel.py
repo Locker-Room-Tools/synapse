@@ -113,18 +113,49 @@ def test_unresolved_references_by_name_bounds_rows_and_keeps_an_exact_total(
             for i in range(12)
         ],
     )
+    add_file(
+        index,
+        "app/another.py",
+        [make_symbol("py:another", "another", "app/another.py")],
+        [
+            make_reference(
+                "r-late",
+                from_symbol_id="py:another",
+                to_symbol_id=None,
+                from_file_path="app/another.py",
+                to_name="target",
+                resolution=ResolutionMethod.UNRESOLVED,
+            ),
+            make_reference(
+                "r-resolved",
+                from_symbol_id="py:another",
+                to_symbol_id="py:target",
+                from_file_path="app/another.py",
+                to_name="target",
+                resolution=ResolutionMethod.EXACT,
+            ),
+        ],
+    )
 
     with index.read_session() as reads:
+        statements: list[str] = []
+        reads.connection.set_trace_callback(statements.append)
         bounded, total = reads.unresolved_references_by_name("target", limit=5)
+        reads.connection.set_trace_callback(None)
+        assert len(statements) == 2
+        for statement in statements:
+            plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statement)
+            details = [row["detail"] for row in plan]
+            assert any("idx_unresolved_references" in detail for detail in details)
+            assert all("TEMP B-TREE" not in detail for detail in details)
         everything, exact = reads.unresolved_references_by_name("target")
         legacy = reads.get_references_by_name("target")
 
-    assert len(bounded) == 5
-    assert total == 12
-    assert len(everything) == 12
-    assert exact == 12
-    # The unbounded accessor other callers use is unchanged.
-    assert len(legacy) == 12
+    expected_ids = ["r-late", *(f"r-{i:02d}" for i in range(12))]
+    assert [relation.id for relation in bounded] == expected_ids[:5]
+    assert [relation.id for relation in everything] == expected_ids
+    assert total == exact == len(expected_ids)
+    assert legacy == everything
 
 
 def test_unresolved_references_total_is_exact_when_the_bound_is_not_reached(

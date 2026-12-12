@@ -60,8 +60,13 @@ SYMBOLS_HANDLE_INDEX_SQL = "CREATE UNIQUE INDEX IF NOT EXISTS idx_symbols_handle
 _RELATION_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_relations_file_id_kind ON relations(file_id, kind)"
 )
+_UNRESOLVED_REFERENCE_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_unresolved_references "
+    "ON relations(to_name, kind, to_symbol_id, from_file_path, id) "
+    "WHERE kind = 'references' AND to_symbol_id IS NULL"
+)
 
-_SECONDARY_INDEX_STATEMENTS = (
+_EAGER_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)",
     "CREATE INDEX IF NOT EXISTS idx_symbols_qualified_name ON symbols(qualified_name)",
     "CREATE INDEX IF NOT EXISTS idx_symbols_kind ON symbols(kind)",
@@ -72,6 +77,8 @@ _SECONDARY_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_relations_to_name ON relations(to_name)",
     "CREATE INDEX IF NOT EXISTS idx_relations_from_file_path ON relations(from_file_path)",
 )
+
+_SECONDARY_INDEX_STATEMENTS = (*_EAGER_INDEX_STATEMENTS, _UNRESOLVED_REFERENCE_INDEX_SQL)
 
 _BASE_SCHEMA = f"""
 PRAGMA foreign_keys = ON;
@@ -145,7 +152,7 @@ CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols BE
     VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
 END;
 """
-SCHEMA = _BASE_SCHEMA + ";\n".join(_SECONDARY_INDEX_STATEMENTS) + ";\n"
+SCHEMA = _BASE_SCHEMA + ";\n".join(_EAGER_INDEX_STATEMENTS) + ";\n"
 
 
 def create_connection(db_path: Path) -> sqlite3.Connection:
@@ -281,6 +288,8 @@ def initialize_schema(
         # wait for exclusive ownership of the workspace watcher.
         if not connection.execute("SELECT 1 FROM relations LIMIT 1").fetchone():
             connection.execute(_RELATION_INDEX_SQL)
+            if not defer_secondary_indexes:
+                connection.execute(_UNRESOLVED_REFERENCE_INDEX_SQL)
 
 
 def create_secondary_indexes(connection: sqlite3.Connection) -> None:
@@ -290,9 +299,10 @@ def create_secondary_indexes(connection: sqlite3.Connection) -> None:
 
 
 def install_relation_index(database: Path) -> None:
-    """Install on an existing database while the caller owns the workspace watch lock."""
+    """Install relation access indexes while the caller owns the workspace watch lock."""
     with transaction_scope(create_connection(database)) as connection:
         connection.execute(_RELATION_INDEX_SQL)
+        connection.execute(_UNRESOLVED_REFERENCE_INDEX_SQL)
 
 
 def temporary_database_path(target_db_path: Path) -> Path:

@@ -192,10 +192,22 @@ def test_search_symbols_survives_schema_migration(tmp_path: Path) -> None:
     assert [item.name for item in reopened.search_symbols("helper")] == ["helper"]
 
 
-def test_read_open_preserves_missing_access_index_until_exclusive_upgrade(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("index_name", "index_columns"),
+    [
+        ("idx_relations_file_id_kind", ["file_id", "kind"]),
+        (
+            "idx_unresolved_references",
+            ["to_name", "kind", "to_symbol_id", "from_file_path", "id"],
+        ),
+    ],
+)
+def test_read_open_preserves_missing_access_index_until_exclusive_upgrade(
+    tmp_path: Path, index_name: str, index_columns: list[str]
+) -> None:
     index, _ = _build_index(tmp_path)
     with closing(sqlite3.connect(index.db_path)) as writer:
-        writer.execute("DROP INDEX idx_relations_file_id_kind")
+        writer.execute(f"DROP INDEX {index_name}")
         before = writer.execute("SELECT * FROM relations ORDER BY id").fetchall()
         assert before
         writer.execute("BEGIN IMMEDIATE")
@@ -206,8 +218,8 @@ def test_read_open_preserves_missing_access_index_until_exclusive_upgrade(tmp_pa
     install_relation_index(index.db_path)
     assert index_maintenance_reason(index.db_path) is None
     with closing(sqlite3.connect(index.db_path)) as connection:
-        columns = connection.execute("PRAGMA index_info(idx_relations_file_id_kind)")
-        assert [row[2] for row in columns] == ["file_id", "kind"]
+        columns = connection.execute(f"PRAGMA index_info({index_name})")
+        assert [row[2] for row in columns] == index_columns
         assert connection.execute("SELECT * FROM relations ORDER BY id").fetchall() == before
 
 

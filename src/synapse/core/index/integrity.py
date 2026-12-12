@@ -34,7 +34,7 @@ def handle_completeness_reason(database_path: Path) -> str | None:
 def index_maintenance_reason(
     database_path: Path, *, check_relation_index: bool = True
 ) -> str | None:
-    """Check handle integrity and the optional access index on one read-only connection."""
+    """Check handle integrity and optional access indexes on one read-only connection."""
     if not database_path.exists():
         # A missing index is reported by the caller's own earlier, cheaper check.
         return None
@@ -53,10 +53,11 @@ def index_maintenance_reason(
             return "incomplete-handles"
         if (
             check_relation_index
-            and not connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-                ("idx_relations_file_id_kind",),
-            ).fetchone()
+            and connection.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN (?, ?)",
+                ("idx_relations_file_id_kind", "idx_unresolved_references"),
+            ).fetchone()[0]
+            != 2
         ):
             return "missing-relation-index"
     except sqlite3.Error:

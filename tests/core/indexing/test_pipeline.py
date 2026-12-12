@@ -60,8 +60,9 @@ def test_index_workspace_tracks_new_unchanged_changed_and_deleted_files(
     assert SymbolIndex(db_path(workspace_root)).search_symbols("alpha") == []
 
 
+@pytest.mark.parametrize("index_name", ["idx_relations_file_id_kind", "idx_unresolved_references"])
 def test_incremental_index_upgrades_relations_only_when_watch_lock_is_free(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_name: str
 ) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
     workspace = tmp_path / "workspace"
@@ -70,7 +71,7 @@ def test_incremental_index_upgrades_relations_only_when_watch_lock_is_free(
     index_workspace(workspace)
     database = db_path(workspace)
     with closing(sqlite3.connect(database)) as connection:
-        connection.execute("DROP INDEX idx_relations_file_id_kind")
+        connection.execute(f"DROP INDEX {index_name}")
 
     with WatchLock(workspace), pytest.raises(WatchAlreadyRunning):
         index_workspace(workspace)
@@ -181,7 +182,9 @@ def test_only_forced_rebuild_defers_secondary_indexes(
             "SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH 'example'"
         ).fetchone()
         assert connection.execute("SELECT 1 FROM relations").fetchone()
-        assert len(eager.keys() - retained.keys()) == 9
+        deferred = eager.keys() - retained.keys()
+        assert len(deferred) == 10
+        assert "idx_unresolved_references" in deferred
         schema.create_secondary_indexes(connection)
         assert connection.in_transaction
 
