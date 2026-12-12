@@ -36,7 +36,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   - `core/indexing` — the pipeline: `crawler.py` → `parser.py` → `pipeline.py` →
     `references.py` → `resolution.py` (conservative structural reference resolution).
     `python_imports.py` tracks indexed Python bindings and watch dependencies.
-    `module_calls.py` checks TypeScript module functions and relative named imports.
+    `module_calls.py` checks TypeScript module functions, lexical helpers and named imports.
   - `core/watch` — incremental watch daemon.
   - `core/workspace.py`, `core/lifecycle.py`, `core/provenance.py` — flat: a universal
     leaf, the top-level facade, and running-build provenance.
@@ -125,7 +125,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
   position. If the position is unknown, use the ordinary line window.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
-  references), or structure. Omit it with line, continuation and mode requests.
+  references), or structure. Omit it with line, continuation and snippet requests.
+  With `mode="path"`, only `focus="source"` adds caller excerpts on POSIX.
+  Read `src[hop.src]`, checking `coverage.source_omitted` and `source_rejected`.
   Both tools return one compact JSON string so the budget binds the exact wire payload (orient: 800
   estimated tokens, inspect: 2400), always report `payload_complete` and bounded
   `coverage`, and never claim task completeness. The MCP tools expose no

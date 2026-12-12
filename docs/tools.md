@@ -162,8 +162,8 @@ One batch inspection of the selected symbols under one read snapshot.
 
 #### Following a call path
 
-Pass two handles or stable IDs in caller-to-callee order. Omit `line`, `column`,
-`focus` and continuation tokens.
+Pass two handles or stable IDs in caller-to-callee order. Omit `line`, `column`
+and continuation tokens. Leave out `focus` for the shortest response.
 
 ```json
 {"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w","s_4LY9cJcbF4dqlUAlrKDGdA"],"mode":"path"}
@@ -173,7 +173,18 @@ With `status="found"`, read the ordered `nodes` array for declarations
 (handle, name, file, line). Each `hops[i]` connects `nodes[i]` to
 `nodes[i+1]`. Its `file` and `line` locate the use. The stored usage
 kind (`use`), resolution (`res`) and confidence (`conf`) describe that site.
-To see its source, inspect the **caller** handle with the use line.
+When arguments or surrounding conditions matter, add `"focus":"source"`
+to the same request. This is the only supported non-default path focus.
+On POSIX, read `src[hops[i].src]` for the excerpt at hop `i`. Each excerpt
+contains `text` and inclusive one-based `lines`. The hop carries a one-based
+UTF-8 byte `column` and an `omitted` pair counting caller lines before and
+after its requested window. Overlapping windows in a file share an excerpt.
+Each window includes up to five lines on either side within the caller.
+
+Check `coverage.source_omitted`, per-hop `source_rejected` and
+`payload_complete`. Excerpts can be dropped to preserve the route under
+budget pressure. A missing guard can lie outside the returned window.
+For more context, inspect the **caller** handle with the use line.
 
 This search follows only references whose recorded usage proves a call in
 the indexed language and whose resolution is `exact` or `scoped`. It

@@ -125,7 +125,10 @@ package's internal decomposition, not separate import targets.
   read snapshot and output budget. Call-path traversal reads a bounded
   adjacency prefix from the caller or callee index. Both searches share
   the node and depth limits. Reverse reads verify each site against the
-  caller's file, language and declaration span before joining paths. Python snippets parse a bounded
+  caller's file, language and declaration span before joining paths.
+  Source-focused paths use a bounded POSIX read per caller file, validate
+  its indexed hash and site spelling, merge overlapping windows and drop
+  excerpts before sacrificing the path. Python snippets parse a bounded
   hash-verified file using a locally installed grammar. Optional one-based
   UTF-8 byte columns distinguish callee identifiers on the same line.
   Inspection renders each relation group as an endpoint row under `group_fields`.
@@ -226,16 +229,24 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 17 and extractor 11 add lexical evidence for direct
+  For TypeScript, writer 18 and extractor 12 track lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
-  tree. Parameter scopes block shadowed calls. Competing paths, symlinked
+  tree. Direct nested helpers use the nearest containing statement block.
+  A conflicting local declaration blocks an outer target. A bare call
+  cannot use implicit class scope. Parameter scopes block shadowed calls.
+  Competing paths, symlinked
   files, observed writes, unsupported imports and parse errors cannot add
   evidence through this rule. Bindings exist only within a batch. For unchanged
   targets, the resolver checks source against the indexed content hash and
   parses each requested module at most once for export lookup. Both writers
   revisit users of affected module function names on export or sibling changes.
   The reference fingerprint forces a rebuild without changing schema 7.
+  Resolution streams symbol facts once and skips the fallback name index.
+  For one existing file, watch compares its persisted symbols and relations
+  in the same transaction. It can reuse a valid map when these rows match
+  and no dependent file rewrote references. Larger batches, removals and
+  changed graphs refresh the map.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge

@@ -211,14 +211,12 @@ def synapse_inspect(
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with diverse anchors, normally 2-3. Returns definitions, source and
-    one-hop evidence. focus sets priority. impact favors callers and refs_in.
-    Omit focus with line or src.next.
-    mode=path takes [start,end] for a bounded exact/scoped call path.
-    Add focus=source for caller excerpts on POSIX. hop.src indexes src.
-    column counts UTF-8 bytes from 1. omitted counts caller lines before and
-    after the window. Check source_rejected and coverage.source_omitted.
+    Start with 2-3 diverse anchors for definitions, source and one-hop evidence.
+    focus sets priority. impact favors callers and refs_in. Omit with line or src.next.
+    mode=path takes [start,end] for a bounded exact/scoped chain.
     Check limits_hit. A miss cannot rule out a path.
+    Add focus=source for POSIX caller excerpts via src[hop.src].
+    Check source_rejected and coverage.source_omitted.
     Decode callers/callees/refs_in/refs_out by group_fields
     [handle, name, file index, declaration line, sites, omitted site count].
     Last field absent if zero. Decode sites and hypotheses by site_fields

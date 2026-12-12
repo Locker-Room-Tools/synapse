@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Combine `mode="path"` and `focus="source"` to read verified caller excerpts
+  along the route on POSIX. Overlapping windows share source text.
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded
   chain of indexed calls with evidence at each site. Search can start from
   both ends while retaining the direction of every call.
@@ -22,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Track TypeScript helper calls in nested blocks and reject shadowed targets.
+  TypeScript and TSX member lookup excludes nested functions as method targets.
+- Speed up single-file watch updates by reusing the repository map when
+  the graph stays unchanged. Stream resolution facts during indexing.
 - Follow direct TypeScript calls to module functions and unaliased named
   imports from relative `.js` paths with matching `.ts` exports. A bare call
   inside a method no longer gains class scope solely from its location.
