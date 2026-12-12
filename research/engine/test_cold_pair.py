@@ -22,7 +22,13 @@ def test_pair_orders_and_medians_of_whole_passes(
         slow = pair == (0 if root == left else 1)
         cpu = (10 if slow else 2) * (2 if src == base else 1)
         return dict(
-            files=2, graph=root.name, repo_map="map", search="search", cpu=cpu, wall=cpu + 1
+            inputs="a",
+            files=2,
+            graph=root.name,
+            repo_map="map",
+            search="search",
+            cpu=cpu,
+            wall=cpu + 1,
         )
 
     monkeypatch.setattr(cold_pair, "build", build)
@@ -45,7 +51,7 @@ def test_pair_orders_and_medians_of_whole_passes(
     }
 
 
-@pytest.mark.parametrize("key", ["graph", "files", "repo_map", "search"])
+@pytest.mark.parametrize("key", ["inputs", "graph", "files", "repo_map", "search"])
 def test_pair_detects_drift_between_rounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
@@ -56,7 +62,9 @@ def test_pair_detects_drift_between_rounds(
     def build(src: Path, root: Path) -> dict[str, Any]:
         nonlocal count
         count += 1
-        row: dict[str, Any] = dict(files=1, graph="g", repo_map="map", search="s", cpu=1, wall=1)
+        row: dict[str, Any] = dict(
+            inputs="a", files=1, graph="g", repo_map="map", search="s", cpu=1, wall=1
+        )
         if count > 2:
             row[key] = 2
         return row
@@ -72,3 +80,32 @@ def test_pair_rejects_an_unexpected_runtime(
     monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: b'{"source":"other"}')
     with pytest.raises(ValueError, match="imported"):
         cold_pair.build(tmp_path, tmp_path)
+
+
+def test_cross_version_keeps_inputs_fixed_and_checks_each_arm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = tmp_path / "old"
+    old.mkdir()
+    calls = 0
+    drift = ""
+
+    def build(src: Path, root: Path) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        row: dict[str, Any] = dict(
+            inputs="same", files=3, graph=src.name, repo_map="map", search="s", cpu=1, wall=1
+        )
+        if calls == 3 and drift:
+            row[drift] = "changed"
+        return row
+
+    monkeypatch.setattr(cold_pair, "build", build)
+    with pytest.raises(ValueError, match="differs in graph"):
+        list(cold_pair.compare(old, tmp_path, [tmp_path]))
+    *_, summary = cold_pair.compare(old, tmp_path, [tmp_path], cross_version=True)
+    assert summary["files"] == 3
+    for drift in ("graph", "repo_map", "search", "inputs"):
+        calls = 0
+        with pytest.raises(ValueError, match=f"differs in {drift}"):
+            list(cold_pair.compare(old, tmp_path, [tmp_path], cross_version=True))

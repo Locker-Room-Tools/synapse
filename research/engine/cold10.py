@@ -18,6 +18,15 @@ from synapse.core.indexing import index_workspace
 from synapse.core.workspace import db_path
 
 
+def input_digest(database: Path) -> str:
+    """Check that each build indexed the same paths, languages and bytes."""
+    digest = hashlib.sha256()
+    with closing(sqlite3.connect(database)) as conn:
+        for row in conn.execute("SELECT path, language, content_hash FROM files ORDER BY path"):
+            digest.update(repr(row).encode())
+    return digest.hexdigest()
+
+
 def search_digest(database: Path) -> str:
     """Check all postings against external content, then sample ranked searches."""
     digest = hashlib.sha256()
@@ -55,6 +64,7 @@ def measure(root: Path) -> None:
                     rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                     phases_us=costs,
                     size=database.stat().st_size,
+                    inputs=input_digest(database),
                     graph=graph(database),
                     repo_map=map_digest(database),
                     search=search_digest(database),
