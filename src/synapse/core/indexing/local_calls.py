@@ -11,6 +11,10 @@ from tree_sitter import Node
 from synapse.core.models import Symbol, SymbolKind
 
 
+def _binding_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name.removeprefix("r#"))
+
+
 def local_function_targets(
     symbols: Sequence[Symbol],
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
@@ -33,8 +37,22 @@ def local_function_targets(
         if symbol.kind == SymbolKind.FUNCTION:
             functions[symbol.container_id, symbol.name].append(symbol)
 
+    # A shadow only matters if a bare call could reach a function in this file.
+    if not functions:
+        return {}
+    names = {name for _, name in functions}
+    calls = [
+        (node, name)
+        for _, match in captures
+        for node in match.get("dispatch.local_function", ())
+        if (name := (node.text or b"").decode("utf8", "replace")) in names
+    ]
+    if not calls:
+        return {}
+    bindings = {_binding_name(name) for _, name in calls}
+
     shadows: dict[str | None, set[str]] = defaultdict(set)
-    barriers: set[str | None] = set()
+    barriers: set[str] = set()
     indirect: set[int] = set()
     attributed: set[int] = set()
 
@@ -53,35 +71,32 @@ def local_function_targets(
             indirect.add(node.id)
         for node in match.get("attributed", ()):
             attributed.add(node.start_byte)
-        for key in ("shadow", "barrier"):
-            for node in match.get(key, ()):
+        for node in match.get("barrier", ()):
+            owner = enclosing(node)
+            if owner is None:
+                return {}
+            barriers.add(owner.id)
+        for node in match.get("shadow", ()):
+            # Destructuring can introduce several bindings in one pattern.
+            pattern = (node.text or b"").decode("utf8", "replace")
+            relevant = bindings.intersection(
+                re.findall(r"[\w\u0080-\U0010ffff]+", unicodedata.normalize("NFC", pattern))
+            )
+            if relevant:
                 owner = enclosing(node)
-                frame = owner.id if owner else None
-                if key == "barrier":
-                    barriers.add(frame)
-                else:
-                    # A pattern can introduce several names. Over-blocking a whole
-                    # function is safer than assuming a destructuring form is inert.
-                    pattern = (node.text or b"").decode("utf8", "replace")
-                    shadows[frame].update(
-                        re.findall(r"[\w\u0080-\U0010ffff]+", unicodedata.normalize("NFC", pattern))
-                    )
+                shadows[owner.id if owner else None].update(relevant)
 
     targets: dict[int, str] = {}
-    if None in barriers:
-        return targets
-    for _, match in captures:
-        for node in match.get("dispatch.local_function", ()):
-            caller = enclosing(node, call=True)
-            if caller is None or caller.id in barriers or caller.start_byte in attributed:
-                continue
-            name = (node.text or b"").decode("utf8", "replace")
-            binding = unicodedata.normalize("NFC", name.removeprefix("r#"))
-            if binding in shadows[None] or binding in shadows[caller.id]:
-                continue
-            candidates = functions.get((caller.container_id, name), ())
-            if len(candidates) == 1 and candidates[0].start_byte not in attributed:
-                targets[node.start_byte] = candidates[0].id
+    for node, name in calls:
+        caller = enclosing(node, call=True)
+        if caller is None or caller.id in barriers or caller.start_byte in attributed:
+            continue
+        binding = _binding_name(name)
+        if binding in shadows[None] or binding in shadows[caller.id]:
+            continue
+        candidates = functions.get((caller.container_id, name), ())
+        if len(candidates) == 1 and candidates[0].start_byte not in attributed:
+            targets[node.start_byte] = candidates[0].id
     return targets
 
 

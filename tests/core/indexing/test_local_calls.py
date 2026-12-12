@@ -375,3 +375,37 @@ def test_rust_inline_hints_do_not_mask_other_attributes(
     (site,) = [r for r in parsed.references if r.name == "sink"]
     assert site.usage_kind == ("invocation" if proven else None)
     assert (site.local_target_id is not None) == proven
+
+
+def test_rust_shadow_filter_preserves_independent_targets_and_normalized_names(
+    tmp_path: Path,
+) -> None:
+    source = """fn café() {}
+fn send() {}
+fn first() {
+    let (other, cafe\u0301) = pair();
+    café();
+    send();
+}
+fn second() {
+    let r#send = other;
+    café();
+    send();
+}
+"""
+    parsed = parse_source(tmp_path / "main.rs", "rust", source.encode())
+    assert [(ref.name, ref.usage_kind) for ref in parsed.references] == [
+        ("pair", None),
+        ("café", None),
+        ("send", "invocation"),
+        ("café", "invocation"),
+        ("send", None),
+    ]
+
+
+def test_go_calls_without_a_local_candidate_remain_visible(tmp_path: Path) -> None:
+    source = b"package p\nfunc (s Server) Run() { external() }\n"
+    parsed = parse_source(tmp_path / "main.go", "go", source)
+    assert [(ref.name, ref.usage_kind, ref.local_target_id) for ref in parsed.references] == [
+        ("external", None, None)
+    ]
