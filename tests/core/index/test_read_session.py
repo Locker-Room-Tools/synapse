@@ -1,5 +1,6 @@
 """Tests for batched read helpers and the consistent read session."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from synapse.core.index import SymbolIndex
@@ -148,6 +149,30 @@ def test_inspection_reads_use_endpoint_and_file_indexes(tmp_path: Path) -> None:
         for statement, name in zip(statements, expected, strict=True):
             plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statement)
             assert any(name in row["detail"] for row in plan), statement
+
+
+def test_class_peer_total_and_page_use_the_file_index(tmp_path: Path) -> None:
+    index = SymbolIndex(tmp_path / "index.sqlite")
+    index.upsert_file(_source_file("a.py"))
+    methods = [
+        replace(
+            _symbol(name, name, "a.py", start_byte=i * 10), kind=SymbolKind.METHOD, container_id="C"
+        )
+        for i, name in enumerate(("first", "second", "third"))
+    ]
+    index.replace_symbols_for_file(
+        "a.py", [replace(_symbol("C", "C", "a.py"), kind=SymbolKind.CLASS), *methods], []
+    )
+    statements: list[str] = []
+    with index.read_session() as reads:
+        reads.connection.set_trace_callback(statements.append)
+        page, total = reads.class_method_peers(methods[0], limit=1)
+        reads.connection.set_trace_callback(None)
+        assert total == 2 and [name for _, name, _ in page] == ["second"]
+        assert len(statements) == 2
+        for statement in statements:
+            plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statement)
+            assert any("idx_symbols_file_id" in row["detail"] for row in plan)
 
 
 def test_relations_batch_over_the_in_clause_limit(tmp_path: Path) -> None:
