@@ -42,9 +42,9 @@ From the engine branch with dependencies and Python grammar available, use an
 empty local scratch directory under .ai and the worktree environment.
 
 ```sh
-source .ai/env.sh
+export SYNAPSE_DATA_DIR="$PWD/.ai/workspaces-data"
 mkdir -p .ai/baseline .ai/pinned-synapse
-git archive c82a8ab src | tar -xf - -C .ai/baseline
+git archive v0.7.0 src | tar -xf - -C .ai/baseline
 git archive b6ee279 | tar -xf - -C .ai/pinned-synapse
 .venv/bin/python -m synapse index .ai/pinned-synapse
 PYTHONPATH="$PWD/.ai/baseline/src:$PWD" .venv/bin/python research/engine/replay.py .ai/pinned-synapse --iterations 3 > .ai/baseline.json
@@ -86,6 +86,31 @@ total wall time fell from 4,849 to 4,466 ms and CPU time from 4,742 to 4,365 ms.
 These totals depend on the batch mix. Single-symbol median time was essentially
 flat and the median triple was slightly slower. The one wide input is a stress
 case, with median wall time of 37.1 ms before and 26.9 ms after.
+
+### Reproduce the integration checks
+
+Use the same archive, index and environment as above. Run the two replay
+commands with `--iterations 4` in order A, B, B, A, keeping four distinct JSON
+files. For each arm, pool the eight samples per case. Group by the prefix of
+`case` before the colon. Use the median and the nearest-rank 95th percentile
+(sorted sample at one-based rank `ceil(0.95 * n)`) of `wall_ns`. For overall
+CPU and wall times sum every sample, including the wide case, then divide by
+1,000,000 to convert nanoseconds to milliseconds.
+
+The additional byte comparison was a local diagnostic. Recreate the inputs
+with the same database and one Python 3.14 `random.Random(822)` instance.
+
+1. Select `handle, name` from `symbols` for `kind IN ('method','function','class')`
+   ordered by `id`. For each size in 1, 3, 8, take 32 consecutive
+   `rng.sample(rows, size)` draws without resetting the generator.
+2. Within each size, number batches from zero. Orient using the sampled names
+   with alternating budgets `ORIENT_MIN_TOKEN_BUDGET` and 800. Inspect the
+   sampled handles with budgets cycling through `INSPECT_MIN_TOKEN_BUDGET`,
+   1871 and 2400. Use the core APIs to specify budgets.
+3. For each inspection, follow only the first available `src.next` in symbol
+   order, alone, at the default budget. Write each raw response followed by
+   a newline. Compare the two files with `cmp`. This yielded 96 orientations,
+   96 inspections and 32 continuations on the pinned corpus.
 
 Retain the change in integration. Next investigate repeated assembly and
 large-repository reads under E1/E3. The measurements do not establish the

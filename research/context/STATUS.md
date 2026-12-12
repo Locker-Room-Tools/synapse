@@ -107,7 +107,7 @@ export SYNAPSE_DATA_DIR="$PWD/.ai/workspaces-data"
 mkdir -p .ai
 mkdir .ai/pinned-synapse
 git archive b6ee279 | tar -xf - -C .ai/pinned-synapse
-PYTHONPATH=.ai/pinned-synapse/src .venv/bin/python -m synapse index .ai/pinned-synapse
+PYTHONPATH=src .venv/bin/python -m synapse index .ai/pinned-synapse
 ```
 
 Run the replay with the current renderer. The JSON includes per-probe results.
