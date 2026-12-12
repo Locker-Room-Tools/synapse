@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and inspect candidate classes.
 - Resolve explicit TypeScript `super.method()` calls to eligible, unambiguous
   direct bases in the same file or via relative named `.js` imports of
-  exported TypeScript classes. Existing indexes rebuild once on upgrade.
+  exported TypeScript classes. Direct `Object` and `Reflect` mutations of a
+  base can prevent resolution. Existing indexes rebuild once on upgrade.
 - Combine `mode="path"` and `focus="source"` to read verified caller excerpts
   along the route on POSIX. Overlapping windows share source text.
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded

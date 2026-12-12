@@ -49,3 +49,15 @@
 (call_expression function: (member_expression
   object: (super) property: (property_identifier) @super_call))
 (unary_expression operator: "delete" argument: (_) @deleted)
+
+; These built-ins can replace a method or change its lookup through the first argument.
+((call_expression
+  function: (member_expression object: (identifier) @_object property: (property_identifier) @_object_method)
+  arguments: (arguments) @mutation_arguments)
+ (#eq? @_object "Object")
+ (#any-of? @_object_method "assign" "defineProperty" "defineProperties" "setPrototypeOf"))
+((call_expression
+  function: (member_expression object: (identifier) @_reflect property: (property_identifier) @_reflect_method)
+  arguments: (arguments) @mutation_arguments)
+ (#eq? @_reflect "Reflect")
+ (#any-of? @_reflect_method "defineProperty" "deleteProperty" "set" "setPrototypeOf"))

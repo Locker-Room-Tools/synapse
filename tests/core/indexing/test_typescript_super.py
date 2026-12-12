@@ -120,6 +120,53 @@ def test_no_proven_base(tmp_path: Path, source: str) -> None:
     assert _calls(tmp_path) == []
 
 
+@pytest.mark.parametrize("placement", ["local", "exporter", "importer"])
+@pytest.mark.parametrize(
+    ("mutation", "static"),
+    [
+        ("Object.assign(/* target */ Base.prototype, {run() {}})", ""),
+        ("Object.defineProperty(Base.prototype, 'run', {value: other})", ""),
+        ("Object.defineProperties(Base, {run: {value: other}})", "static "),
+        ("Object.setPrototypeOf(Base.prototype, other)", ""),
+        ("Reflect.defineProperty(Base, 'run', {value: other})", "static "),
+        ("Reflect.deleteProperty(Base.prototype, 'run')", ""),
+        ("Reflect.set(Base, 'run', other)", "static "),
+        ("Reflect.setPrototypeOf(Base.prototype, other)", ""),
+    ],
+)
+def test_direct_base_mutations_veto_super(
+    tmp_path: Path, placement: str, mutation: str, static: str
+) -> None:
+    base = f"class Base {{ {static}run() {{}} }};"
+    caller = f"class Child extends Base {{ {static}run() {{ super.run() }} }}"
+    if placement == "local":
+        main = f"{base} {mutation}; {caller}"
+    else:
+        library = f"export {base}"
+        main = "import { Base } from './lib.js';"
+        if placement == "exporter":
+            library += f" {mutation};"
+        else:
+            main += f" {mutation};"
+        (tmp_path / "lib.ts").write_text(library)
+        main += f" {caller}"
+    (tmp_path / "main.ts").write_text(main)
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+
+
+def test_nontarget_base_references_keep_super_proof(tmp_path: Path) -> None:
+    (tmp_path / "main.ts").write_text(
+        "class Base { run() {} }\n"
+        "Object.assign(other, Base.prototype);\n"
+        "Object.getOwnPropertyDescriptor(Base.prototype, 'run');\n"
+        "Reflect.get(Base.prototype, 'run');\n"
+        "class Child extends Base { run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [(5, "Base.run", 1)]
+
+
 @pytest.mark.parametrize(
     "child",
     [
@@ -248,6 +295,7 @@ def test_imported_super_rechecks_unchanged_ids_and_competing_paths(
         exported.replace("run", "private run"),
         exported.replace("run", "static run"),
         exported + " Base.prototype.run = replacement",
+        exported + " Object.assign(Base.prototype, {run() {}})",
         None,
     ):
         update(target, edited)
