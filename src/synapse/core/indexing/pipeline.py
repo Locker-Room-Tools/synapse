@@ -39,7 +39,13 @@ from synapse.core.indexing.references import (
 )
 from synapse.core.languages import detect_language
 from synapse.core.models import SourceFile
-from synapse.core.workspace import db_file_path, db_path, require_workspace_path, write_metadata
+from synapse.core.workspace import (
+    db_file_path,
+    db_path,
+    record_workspace_use,
+    require_workspace_path,
+    write_metadata,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +260,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
             atomic_replace_database(temporary_db_path, target_db_path)
 
         write_metadata(root, last_indexed_at=_utc_now(), languages=languages)
+        record_workspace_use(root)
         return IndexStats(
             workspace_path=str(root),
             indexed_files=indexed_files,

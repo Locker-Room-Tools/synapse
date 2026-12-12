@@ -22,6 +22,7 @@ from synapse.cli.adapters import (
     resolve_instruction_path,
     resolve_project_skill_path,
 )
+from synapse.cli.cache import add_cache_parser
 from synapse.cli.config import build_config_parser
 from synapse.cli.doctor import format_report, has_failures, report_to_json, run_doctor
 from synapse.cli.grammars import LanguagePackError, install_grammars, missing_grammars
@@ -625,6 +626,8 @@ def build_parser() -> ArgumentParser:
     parser = ArgumentParser(prog="synapse")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
+
+    add_cache_parser(subparsers.add_parser("cache", help="List or prune workspace indexes"))
 
     index_parser = subparsers.add_parser("index", help="Index a workspace")
     index_parser.add_argument("path", nargs="?", default=".")

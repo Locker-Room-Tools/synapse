@@ -31,6 +31,7 @@ from synapse.core.watch.state import (
 )
 from synapse.core.workspace import (
     db_file_path,
+    normalize_workspace_path,
     require_workspace_path,
     retry_windows_sharing_violation,
     watch_lock_path,
@@ -51,8 +52,10 @@ class WatchAlreadyRunning(RuntimeError):
 class WatchLock:
     """Advisory singleton lock backed by an exclusive lock file."""
 
-    def __init__(self, workspace_path: str | Path) -> None:
-        self.root = require_workspace_path(workspace_path)
+    def __init__(self, workspace_path: str | Path, *, allow_missing: bool = False) -> None:
+        self.root = (normalize_workspace_path if allow_missing else require_workspace_path)(
+            workspace_path
+        )
         self.path = watch_lock_path(self.root)
         self._fd: int | None = None
 

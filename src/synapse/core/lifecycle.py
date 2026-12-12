@@ -40,6 +40,7 @@ from synapse.core.workspace import (
     db_file_path,
     db_path,
     read_metadata,
+    record_workspace_use,
     require_workspace_path,
 )
 
@@ -112,6 +113,7 @@ def require_workspace_ready(workspace_path: str | Path) -> Path:
             "automatically) before using query tools."
         )
         raise WorkspaceNotReadyError(msg)
+    record_workspace_use(root)
     return root
 
 
@@ -265,7 +267,9 @@ def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     """Join a preview build for this workspace, then recheck its readiness."""
     root = require_workspace_path(workspace_path)
     _join_preview(root, wait=True)
-    return _ensure_navigation_ready(root)
+    ready = _ensure_navigation_ready(root)
+    record_workspace_use(ready)
+    return ready
 
 
 def _ensure_navigation_ready(root: Path) -> Path:

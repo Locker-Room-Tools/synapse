@@ -65,9 +65,29 @@ def _data_root() -> Path:
     return Path.home() / ".local" / "share" / "synapse"
 
 
+def workspaces_dir() -> Path:
+    """Return the index storage root without creating it."""
+    return _data_root() / "workspaces"
+
+
 def data_dir_path(path: Path | str) -> Path:
     """Return the per-workspace data directory path without creating it."""
-    return _data_root() / "workspaces" / workspace_id(path)
+    return workspaces_dir() / workspace_id(path)
+
+
+def record_workspace_use(path: Path) -> None:
+    """Track foreground use at most hourly, independently of watch sweeps."""
+    marker = data_dir_path(path) / "last-used"
+    try:
+        try:
+            age = time.time() - marker.lstat().st_mtime
+        except FileNotFoundError:
+            marker.touch(exist_ok=False)
+        else:
+            if age >= 3600:
+                os.utime(marker, follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass  # Cache bookkeeping must never block navigation.
 
 
 def data_dir(path: Path | str) -> Path:
@@ -164,10 +184,14 @@ def read_metadata(path: Path | str) -> WorkspaceMetadata | None:
     initialized" so the ensure path rewrites it instead of crashing every status,
     ensure, and watch probe that asks whether the workspace is initialized.
     """
-    file_path = metadata_file_path(path)
+    return read_metadata_file(metadata_file_path(path))
+
+
+def read_metadata_file(file_path: Path) -> WorkspaceMetadata | None:
+    """Load metadata when only the data directory is known."""
     try:
         payload = json.loads(file_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     if not isinstance(payload, dict):
         return None
