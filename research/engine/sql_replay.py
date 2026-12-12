@@ -1,4 +1,4 @@
-"""Replay warm inspection with and without a proposed SQLite index on disposable backups."""
+"""Replay warm inspection with and without the unresolved-name index on disposable backups."""
 
 import argparse
 import json
@@ -88,7 +88,14 @@ class ReplayPass:
     total_ns: int
 
 
-class CountingIndex(SymbolIndex):
+class SnapshotIndex(SymbolIndex):
+    """Use a prepared scratch schema verbatim. Initialization would recreate the control index."""
+
+    def __init__(self, path: Path) -> None:
+        self.db_path = path
+
+
+class CountingIndex(SnapshotIndex):
     def __init__(self, path: Path) -> None:
         self.statements = 0
         super().__init__(path)
@@ -173,10 +180,7 @@ def replay(root: Path, scratch: Path, sql_counts: bool) -> dict[str, object]:
         closing(sqlite3.connect(candidate)) as modified,
     ):
         source.backup(original)
-        if original.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?", (INDEX_NAME,)
-        ).fetchone():
-            raise ValueError(f"Source already contains {INDEX_NAME}")
+        original.execute(f"DROP INDEX IF EXISTS {INDEX_NAME}")
         original.backup(modified)
         cases = select_cases(original)
         started = perf_counter_ns()
@@ -187,7 +191,7 @@ def replay(root: Path, scratch: Path, sql_counts: bool) -> dict[str, object]:
     databases = {"A": baseline, "B": candidate}
     sizes = {arm: database.stat().st_size for arm, database in databases.items()}
     plans = {arm: explain(database) for arm, database in databases.items()}
-    indexes = {arm: SymbolIndex(database) for arm, database in databases.items()}
+    indexes = {arm: SnapshotIndex(database) for arm, database in databases.items()}
     expected = wire_bytes(run_pass(indexes["A"], root, cases))
     verify_parity(expected, run_pass(indexes["B"], root, cases), cases, "B")
 
