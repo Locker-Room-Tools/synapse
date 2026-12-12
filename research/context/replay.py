@@ -97,9 +97,12 @@ def inspect_arm(index: SymbolIndex, root: Path, handles: tuple[str, ...], arm: A
     relation_ids: dict[str, set[str]] = {}
 
     def build(
-        reads: ReadProjections, request_keys: tuple[str, ...], workspace_root: Path
+        reads: ReadProjections,
+        request_keys: tuple[str, ...],
+        workspace_root: Path,
+        focus: inspection.InspectFocus = "default",
     ) -> inspection._Evidence:
-        evidence = _BUILD_SELECTED(reads, request_keys, workspace_root)
+        evidence = _BUILD_SELECTED(reads, request_keys, workspace_root, focus)
         for item in evidence.selected:
             endpoints = {
                 group.endpoint.id

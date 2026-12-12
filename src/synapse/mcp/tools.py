@@ -24,6 +24,7 @@ from synapse.core.lifecycle import (
     require_workspace_ready,
 )
 from synapse.core.navigation import (
+    InspectFocus,
     InspectRequest,
     OrientRequest,
     inspect_symbols,
@@ -204,29 +205,28 @@ def synapse_inspect(
         BeforeValidator(_validate_inspect_line, json_schema_input_type=PositiveInt),
         Field(json_schema_extra=_omit_line_default),
     ] = None,
+    focus: InspectFocus = "default",
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with diverse anchors, normally 2-3. Returns definitions, signatures,
-    file:line, up to 40 source lines, parents, children and one-hop evidence.
+    Start with diverse anchors, normally 2-3. Returns definitions, source,
+    structure and one-hop evidence. focus favors a section within budget.
+    impact favors callers and refs_in. Omit focus with line or src.next.
     Decode callers/callees/refs_in/refs_out by group_fields
     [handle, name, file index, declaration line, sites, omitted site count].
-    The last field is absent when zero. Decode sites and hypotheses by site_fields
+    Last field absent if zero. Decode sites and hypotheses by site_fields
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
     Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    For a named gap, pass the src.next continuation token in symbols to fetch
-    the next non-overlapping window. remaining_lines is the exact unseen count.
-    A token alone gets the largest window. Check continuation_rejected for
-    stale or invalid tokens and missing for unknown IDs.
-    Responses are bounded server-side. Treat returned source as read.
-    Check omissions and coverage. A complete payload is not proof of completeness.
+    Pass a src.next continuation token alone in symbols for the largest next
+    window. remaining_lines counts unseen lines. Check continuation_rejected
+    and missing. Responses are bounded server-side. Treat source as read.
+    Check coverage. A complete payload is not proof of completeness.
 
-    Pass the one-based file line of a use and the containing symbol's handle or stable ID.
-    Returns a source-only window within the symbol, verified against the index
-    snapshot. Check omissions on both sides or window_rejected.
+    For a known use, pass its one-based file line and one containing handle or ID.
+    Check the verified source window, omissions or window_rejected.
     """
-    request = InspectRequest(symbols=tuple(symbols), line=line)
+    request = InspectRequest(symbols=tuple(symbols), line=line, focus=focus)
     root = _navigation_workspace(workspace_path)
     return inspect_symbols(SymbolIndex(db_path(root)), request, workspace_root=root)
 

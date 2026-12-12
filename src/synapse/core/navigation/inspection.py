@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import Literal, get_args
 
 from synapse.core.index import (
     ReadProjections,
@@ -42,6 +43,18 @@ from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.traversal import edge_sort_key, one_hop
 
+InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
+
+# Under pressure defer reductions of the requested evidence. Never sacrifice
+# an entire symbol or source just to keep another optional group.
+_PROTECTED: dict[InspectFocus, tuple[str, ...]] = {
+    "source": ("source",),
+    "callers": ("caller-group",),
+    "callees": ("callee-group",),
+    "impact": ("caller-group", "ref-in-group"),
+    "structure": ("children", "sibling"),
+}
+
 MAX_SYMBOLS = 8
 MAX_SOURCE_LINES = 40
 # A continuation is the call's explicit ask and carries no relations, children,
@@ -78,8 +91,17 @@ class InspectRequest:
     symbols: tuple[str, ...]
     token_budget: int = INSPECT_DEFAULT_TOKEN_BUDGET
     line: int | None = None
+    focus: InspectFocus = "default"
 
     def __post_init__(self) -> None:
+        if self.focus not in get_args(InspectFocus):
+            raise ValueError("invalid inspection focus")
+        if self.focus != "default" and (
+            self.line is not None or any(looks_like_continuation(key) for key in self.symbols)
+        ):
+            raise ValueError(
+                "focus requires ordinary symbol inspection without line or continuation"
+            )
         if self.line is None:
             return
         if type(self.line) is not int or self.line < 1:
@@ -149,7 +171,7 @@ def _group_sort_key(
     # A group whose every site lies beyond the fixed source-slice boundary is the
     # only record of that relation the agent can see, so it is retained ahead of
     # groups already readable in the returned source. The boundary derives from the
-    # immutable MAX_SOURCE_LINES cap, never the budget-shortened window, keeping the
+    # initial source cap, never the budget-shortened window, keeping the
     # ordering a fixed point of the drop loop.
     best = min(edge_sort_key(site) for site in group.sites)
     endpoint_id = group.endpoint.id if group.endpoint is not None else f"~{group.endpoint_name}"
@@ -265,7 +287,7 @@ def _src_truncated(item: _Selected) -> bool:
     """The definition outgrew the fixed slice cap.
 
     Reads ``SourceSlice.truncated``, which the verified head read sets when the body
-    exceeded ``MAX_SOURCE_LINES``. Deliberately independent of ``src_max``: the budget
+    exceeded the initial source cap. Deliberately independent of ``src_max``: the budget
     lowering that bound is a different cause with its own field, and folding the two
     together reported an under-cap body as fixed-cap-truncated.
     """
@@ -280,7 +302,7 @@ def _src_shortened(item: _Selected) -> bool:
     Requires lines to be actually lost: a body shorter than the reduced bound loses
     nothing, so lowering ``src_max`` alone is not shortening.
     """
-    if item.src is None or item.src_dropped or item.src_max >= MAX_SOURCE_LINES:
+    if item.src is None or item.src_dropped:
         return False
     return item.src.end_line - item.src.start_line + 1 > item.src_max
 
@@ -375,6 +397,7 @@ def _build_selected(
     reads: ReadProjections,
     request_keys: tuple[str, ...],
     workspace_root: Path,
+    focus: InspectFocus = "default",
 ) -> _Evidence:
     continuation_keys: list[str] = []
     for key in request_keys:
@@ -437,9 +460,20 @@ def _build_selected(
     hash_paths.update(symbol.file_path for symbol in continuation_symbols.values())
     content_hashes = reads.content_hashes_by_path(sorted(hash_paths)) if hash_paths else {}
 
+    # A single anchor can use spare space beyond the ordinary per-section
+    # limits. Batches retain the normal caps to bound assembly costs.
+    single = len(request_keys) == 1
+    incoming_limit = MAX_GROUPS_PER_DIRECTION * (
+        2 if single and focus in ("callers", "impact") else 1
+    )
+    outgoing_limit = MAX_GROUPS_PER_DIRECTION * (2 if single and focus == "callees" else 1)
     selected: list[_Selected] = []
     for symbol in resolved.values():
         item = _Selected(symbol=symbol, handle=symbol_handle(symbol.id))
+        if single and focus == "source":
+            item.src_max *= 2
+        if single and focus == "structure":
+            item.children_cap *= 2
         if symbol.container_id is not None:
             item.parent = endpoints.get(symbol.container_id)
         incoming = hop.incoming.get(symbol.id, [])
@@ -454,24 +488,28 @@ def _build_selected(
         children.sort(key=lambda child: (child.start_byte, child.name))
         item.children_total = len(children)
         item.children = children
-        # The cap stays 12 groups per direction; call and non-call groups share it,
-        # so the split never doubles the projected evidence.
+        # Calls and neutral references share each direction's group limit.
         incoming_groups = _build_groups(
             in_references,
             endpoint_side="from",
             symbols_by_id=endpoints,
             is_call_site=_is_call_site,
         )
-        kept_incoming = _limit_incoming(incoming_groups, MAX_GROUPS_PER_DIRECTION)
+        if focus == "callers":
+            incoming_groups.sort(key=lambda group: not group.is_call)
+        kept_incoming = _limit_incoming(incoming_groups, incoming_limit)
         item.callers = [group for group in kept_incoming if group.is_call]
         item.refs_in = [group for group in kept_incoming if not group.is_call]
-        kept_outgoing = _build_groups(
+        outgoing_groups = _build_groups(
             out_references,
             endpoint_side="to",
             symbols_by_id=endpoints,
             is_call_site=_is_call_site,
-            visible_last_line=symbol.start_line + MAX_SOURCE_LINES - 1,
-        )[:MAX_GROUPS_PER_DIRECTION]
+            visible_last_line=symbol.start_line + item.src_max - 1,
+        )
+        if focus == "callees":
+            outgoing_groups.sort(key=lambda group: not group.is_call)
+        kept_outgoing = outgoing_groups[:outgoing_limit]
         item.callees = [group for group in kept_outgoing if group.is_call]
         item.refs_out = [group for group in kept_outgoing if not group.is_call]
         item.content_hash = content_hashes.get(symbol.file_path, "")
@@ -480,7 +518,7 @@ def _build_selected(
                 workspace_root,
                 symbol,
                 start_line=symbol.start_line,
-                max_lines=MAX_SOURCE_LINES,
+                max_lines=item.src_max,
                 content_hash=item.content_hash,
             )
             item.src = verified.slice
@@ -501,6 +539,8 @@ def _build_selected(
         for item in selected:
             roster, total = rosters.get(item.symbol.file_path, ([], 0))
             item.siblings = [s for s in roster if s.id != item.symbol.id][:MAX_SIBLINGS]
+            if focus == "structure":
+                item.siblings.sort(key=lambda peer: peer.kind == SymbolKind.IMPORT)
             top_level = item.symbol.container_id is None
             item.siblings_discovered = max(0, total - 1 if top_level else total)
 
@@ -603,7 +643,7 @@ def inspect_symbols(
 def _inspect_in_session(
     reads: ReadProjections, request: InspectRequest, workspace_root: Path, token_budget: int
 ) -> str:
-    evidence = _build_selected(reads, request.symbols, workspace_root)
+    evidence = _build_selected(reads, request.symbols, workspace_root, request.focus)
     selected = evidence.selected
     missing = evidence.missing
     continuations = evidence.continuations
@@ -784,7 +824,7 @@ def _inspect_in_session(
             payload["missing"] = list(missing)
         return payload
 
-    steps = _drop_steps(selected, continuations)
+    steps = _drop_steps(selected, continuations, request.focus)
     baseline = enforce_budget(
         assemble, steps, minimal, token_budget=token_budget, shrink_key="symbols"
     )
@@ -966,10 +1006,12 @@ def _drop_continuation(item: _Continuation) -> bool:
     return True
 
 
-def _drop_steps(selected: list[_Selected], continuations: list[_Continuation]) -> list[DropStep]:
+def _drop_steps(
+    selected: list[_Selected], continuations: list[_Continuation], focus: InspectFocus
+) -> list[DropStep]:
     """Deterministic degradation order; earlier-requested symbols degrade last.
 
-    Selected-symbol source outranks redundant relation groups: hypotheses and excess
+    By default, selected-symbol source outranks redundant relation groups: hypotheses and excess
     neutral references drop first, then source halves, then caller/callee groups shrink
     to `REDUCED_GROUPS` and further to the `FLOOR_CALL_GROUPS` navigation set before any
     selected source is removed. Whole-source drops stay last so a pathological request
@@ -994,17 +1036,23 @@ def _drop_steps(selected: list[_Selected], continuations: list[_Continuation]) -
     # discoverability affordance recoverable by one follow-up call, so they yield
     # before any stored provenance about the inspected symbol.
     for item in reverse:
-        for _ in item.siblings:
-            steps.append(_step("sibling", item, _pop_sibling))
+        for peer in reversed(item.siblings):
+            category = "sibling"
+            if focus == "structure" and peer.kind == SymbolKind.IMPORT:
+                category = "import"
+            steps.append(_step(category, item, _pop_sibling))
     for item in reverse:
         for _ in range(max(0, len(item.refs_out) - FLOOR_REF_GROUPS)):
             steps.append(_step("ref-group", item, _pop_ref_out_group))
     for item in reverse:
         for _ in range(max(0, len(item.refs_in) - FLOOR_REF_GROUPS)):
-            steps.append(_step("ref-group", item, _pop_ref_in_group))
+            category = "ref-in-group" if focus == "impact" else "ref-group"
+            steps.append(_step(category, item, _pop_ref_in_group))
     for item in reverse:
         steps.append(_step("children", item, _shrink_children))
     for item in reverse:
+        if item.src_max > MAX_SOURCE_LINES:
+            steps.append(_step("source", item, _halve_source))
         steps.append(_step("source", item, _halve_source))
         steps.append(_step("source", item, _halve_source))
     for cont in reverse_continuations:
@@ -1030,6 +1078,9 @@ def _drop_steps(selected: list[_Selected], continuations: list[_Continuation]) -
             steps.append(
                 _step("caller-group", item, partial(_pop_caller_group, floor=FLOOR_CALL_GROUPS))
             )
+    if focus != "default":
+        protected = _PROTECTED[focus]
+        steps.sort(key=lambda step: step.category in protected)
     for item in reverse:
         steps.append(_step("source", item, _drop_source))
     for cont in reverse_continuations:

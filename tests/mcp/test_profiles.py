@@ -94,7 +94,7 @@ def test_navigation_results_have_single_wire_representation(
     assert getattr(blocks[0], "text", "") == '{"matches":[],"coverage":{}}'
 
 
-def test_inspect_line_validation_on_the_mcp_request_handler(
+def test_inspect_options_on_the_mcp_request_handler(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult
@@ -103,10 +103,10 @@ def test_inspect_line_validation_on_the_mcp_request_handler(
     from synapse.core.navigation import InspectRequest
     from synapse.mcp import tools
 
-    passed: list[int | None] = []
+    passed: list[tuple[int | None, str]] = []
 
     def inspect(index: SymbolIndex, request: InspectRequest, *, workspace_root: Path) -> str:
-        passed.append(request.line)
+        passed.append((request.line, request.focus))
         return "{}"
 
     monkeypatch.setattr(tools, "_navigation_workspace", lambda path=".": tmp_path)
@@ -131,4 +131,10 @@ def test_inspect_line_validation_on_the_mcp_request_handler(
     assert not passed
     assert anyio.run(call, {"line": 6}).isError is False
     assert anyio.run(call, {}).isError is False
-    assert passed == [6, None]
+    for focus in ("source", "callers", "callees", "structure", "impact"):
+        assert not anyio.run(call, {"focus": focus}).isError
+        assert passed[-1] == (None, focus)
+    assert passed[:2] == [(6, "default"), (None, "default")]
+    for invalid_args in ({"focus": "arbitrary"}, {"focus": None}, {"focus": "callers", "line": 2}):
+        assert anyio.run(call, invalid_args).isError
+    assert len(passed) == 7

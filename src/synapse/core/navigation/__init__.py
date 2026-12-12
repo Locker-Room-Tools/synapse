@@ -11,7 +11,7 @@ from synapse.core.navigation.budget import (
     PUBLIC_MAX_TOKEN_BUDGET,
     estimate_tokens,
 )
-from synapse.core.navigation.inspection import InspectRequest, inspect_symbols
+from synapse.core.navigation.inspection import InspectFocus, InspectRequest, inspect_symbols
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
 
@@ -19,6 +19,7 @@ __all__ = [
     "INSPECT_DEFAULT_TOKEN_BUDGET",
     "ORIENT_DEFAULT_TOKEN_BUDGET",
     "PUBLIC_MAX_TOKEN_BUDGET",
+    "InspectFocus",
     "InspectRequest",
     "OrientRequest",
     "estimate_tokens",
