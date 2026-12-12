@@ -144,3 +144,32 @@ relation sites and hypotheses with multiplicity and preserve source prefixes.
 Report response tokens including follow-ups, keeping exact-name recovery
 separate from the bounded import-line search. Only the former can recover a
 handle. Neither measures autonomous task completion.
+
+### How much import evidence does the line search recover?
+
+The [bounded search](#bounded-fallback-for-import-lines) still found all four
+labeled import locations for 302 tokens across four calls. Three statements
+fit on one line. The result for `pipeline.py:21` ended with an opening
+parenthesis and omitted the five names on lines 22–26.
+
+To test a wider sample, run that same command once per Python file with at
+least one top-level import under the pinned checkout's `src/`. Use Python
+3.14.4's `ast.parse` and count direct `ast.Import` and `ast.ImportFrom` nodes
+in the module body. Each node counts once regardless of how many names it
+binds. Match each numbered output line to its exact source text. A header
+requires the node's `lineno`, a complete statement requires every line
+through `end_lineno`. Count raw stdout with `o200k_base` separately per call.
+The alias subset includes nodes with any nonempty `asname`. Subsets overlap.
+
+| Statements | Files | Total | Headers found | Complete statements | Response tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All | 74 | 474 | 423 | 366 | 4,496 |
+| In files with over ten imports | 13 | 181 | 130 | 109 | 1,327 |
+| Multiline | 33 | 69 | 57 | 0 | 2,562 |
+| With aliases | 4 | 7 | 6 | 5 | 368 |
+
+The ten-match cap skipped all 51 missing headers. For example, the tenth
+import in `parser.py` starts at line 23 and hides its alias on the next line.
+The eleventh at line 26 is missing entirely. This sweep measures file
+contents independently of the 12 probes. Its 74 calls are separate from
+the per-probe recovery costs.
