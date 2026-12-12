@@ -160,6 +160,33 @@ One batch inspection of the selected symbols under one read snapshot.
   references whose target is unresolved keep their target name and stored
   resolution instead of a handle.
 
+#### Choosing an inspection focus
+
+Use `focus` when you know which evidence matters most. For example, to find
+where a definition is called, pass a single handle.
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w"],"focus":"callers"}
+```
+
+| Focus | Priority | Single-symbol ceiling |
+| --- | --- | --- |
+| `default` or omitted | Balanced inspection | Ordinary limits above |
+| `source` | Definition body | 80 head lines |
+| `callers` | Incoming calls before other incoming references | 24 incoming groups |
+| `callees` | Outgoing calls before other outgoing references | 24 outgoing groups |
+| `impact` | Incoming calls and neutral references kept in separate fields | 24 incoming groups |
+| `structure` | Children and same-file declarations, placing imports last | 24 children, 10 siblings |
+
+Batches keep the ordinary section ceilings. The selected priority applies
+to all anchors. Focus changes which evidence is kept under pressure and may
+displace other sections. The overall limit remains 9,600 characters.
+Check the returned counts, coverage and `src.next`. Impact covers one
+hop only. It cannot establish runtime reachability or transitive effects.
+
+Omit `focus` when passing `line` or a continuation token. Combining either
+with a non-default focus returns an argument error.
+
 #### Reading site rows
 
 Read each `callers`, `callees`, `refs_in` or `refs_out` row using `group_fields`.
@@ -273,7 +300,7 @@ after what was *actually* returned, so shortened windows chain without overlap
 or gaps. Mixing a token with fresh handles shares the budget and may shorten or
 omit the continuation (counted in `coverage.continuation_omitted`); the token is
 stateless and stays valid — resend it alone for the largest window. Ordinary
-head slices remain capped at 40 lines.
+head slices default to 40 lines (80 for one symbol with `focus="source"`).
 
 Tokens are validated, never trusted. The 64-bit fingerprint binds each token to
 the symbol's stored span, the **exact window start line**, and the file's stored
@@ -336,7 +363,7 @@ nothing about that language.
   coverage. Evidence-producing languages omit the key, so a normal payload is unchanged.
 - `hypotheses_total` / `hypotheses_omitted` — exact, not a truncated list
 - source state, one cause per field and never conflated:
-  - `source_truncated` — the definition outgrew the fixed 40-line slice cap
+  - `source_truncated` — the definition outgrew the initial 40- or 80-line slice
   - `source_shortened` — the wire budget removed lines the fixed slice would have held
   - `source_omitted` — the budget removed the slice entirely
   - `source_stale` — the file changed on disk after indexing; the head slice is

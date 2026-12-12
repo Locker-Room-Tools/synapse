@@ -116,9 +116,11 @@ package's internal decomposition, not separate import targets.
   thing budget pressure removes. Inspection resolves 1–8 compact handles or
   stable IDs, retrieves one hop of incoming/outgoing relations in batched reads,
   groups references by far endpoint **and** call evidence, bounds source slices
-  at 40 lines and relation groups at 12 per direction with visible totals and
-  omitted counts, and surfaces unresolved references as named hypotheses rather
-  than resolved matches.
+  by default at 40 lines and relation groups at 12 per direction with visible
+  totals and omitted counts. Unresolved incoming references remain hypotheses.
+  An optional focus changes projection order and defers reductions to selected
+  sections. A single anchor can double the relevant section cap under the
+  same wire budget. See [inspection focus](tools.md#choosing-an-inspection-focus).
   Inspection renders each relation group as an endpoint row under `group_fields`.
   Nested sites and standalone hypotheses use `site_fields`. Each header appears
   only while a corresponding row survives budget trimming. Missing fields occupy

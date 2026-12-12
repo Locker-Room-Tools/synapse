@@ -20,6 +20,7 @@ Canonical flow:
    (`exact|scoped|unique-name|ambiguous|unresolved`), confidence, and usage kind
    verbatim, plus unresolved hypotheses. Read endpoint rows by `group_fields`.
    Read nested `sites` and `hypotheses` by `site_fields` for locations of uses.
+   Set `focus` to prioritize source, callers, callees, impact or structure.
    For a known use outside visible source, inspect its containing symbol alone
    with `line` set to the one-based use line.
 4. Synthesize the answer from that evidence. Mark each facet verified, partial, or

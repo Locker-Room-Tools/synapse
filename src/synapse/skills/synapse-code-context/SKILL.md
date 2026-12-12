@@ -1,6 +1,6 @@
 ---
 name: synapse-code-context
-description: Navigate and understand codebases with fresh Synapse structural context. Use for code exploration, architecture questions, execution flows, impact analysis, symbol lookup, definitions, and references before falling back to grep or whole-file reads.
+description: Use Synapse for code navigation, architecture, flows, impact, definitions and references before grep or file reads.
 ---
 
 # Synapse Code Context
@@ -38,6 +38,8 @@ Use `synapse_orient` with 4–8 discriminative terms.
 ## 3. Inspect
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
+For a specific gap, set `focus` to `source`, `callers`, `callees`, `impact`
+(incoming uses) or `structure`. Omit it with line or continuation requests.
 
 Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
 Sites locate uses. `null` means unknown.

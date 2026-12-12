@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Choose `focus` on ordinary `synapse_inspect` requests to prioritize `source`,
+  `callers`, `callees`, `impact` or `structure` within the existing response
+  budget. The default projection stays the same.
 - Open source around a known use with `synapse_inspect(symbols=[handle], line=42)`.
   Use the containing symbol and a one-based file line. The window reports
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Batch relation inserts during indexing, respecting SQLite's parameter limit.
+  This keeps the same schema and writer contract.
 - Skip a redundant JSON serialization when a navigation response already exceeds
   its size limit before the token estimate is filled in. The response format and
   evidence priorities stay the same.
