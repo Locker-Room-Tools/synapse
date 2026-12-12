@@ -37,7 +37,12 @@ from synapse.core.indexing.references import (
     reference_index_is_stale,
     symbol_names,
 )
-from synapse.core.indexing.worktrees import certify_build, seed_worktree
+from synapse.core.indexing.worktrees import (
+    certify_build,
+    prepare_seed_stamp,
+    publish_seed_stamp,
+    seed_worktree,
+)
 from synapse.core.languages import detect_language
 from synapse.core.models import SourceFile
 from synapse.core.workspace import (
@@ -240,11 +245,13 @@ def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> I
                     connection=connection,
                 )
             )
+            touched = set(removed_paths) if not staged else None
             reconcile_affected_references(
                 root,
                 index,
                 connection,
                 affected_names=affected_names,
+                touched=touched,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
                 removed_paths=removed_paths,
@@ -274,12 +281,18 @@ def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> I
             total_symbols = workspace_stats["symbols"]
             assert isinstance(total_files, int)
             assert isinstance(total_symbols, int)
+            pending = (
+                prepare_seed_stamp(root, connection, touched, languages)
+                if touched and not failed_files
+                else None
+            )
 
         if temporary_db_path is not None:
             if rebuild and not failed_files:
                 certify_build(root, temporary_db_path, languages)
             atomic_replace_database(temporary_db_path, target_db_path)
 
+        publish_seed_stamp(root, pending)
         write_metadata(root, last_indexed_at=_utc_now(), languages=languages)
         record_workspace_use(root)
         return IndexStats(

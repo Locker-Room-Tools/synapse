@@ -215,6 +215,7 @@ def reconcile_affected_references(
     scopes_by_file: Mapping[str, FileScope] | None = None,
     python_imports: PythonImportBatch,
     removed_paths: Iterable[str] = (),
+    touched: set[str] | None = None,
 ) -> bool:
     """Reconcile references and report any changes outside the edited files."""
     current_files = {
@@ -254,6 +255,8 @@ def reconcile_affected_references(
             dependent_paths.add(caller)
     if not dependent_paths:
         return False
+    if touched is not None:
+        touched.update(raw_references_by_file)
     dependents_changed = False
     # One facts table per language separator, shared by every file in the batch.
     facts_by_separator: dict[str, ResolutionFacts] = {}
@@ -361,6 +364,8 @@ def reconcile_affected_references(
         signatures: set[str] = set()
         if indexed_snapshot and source_file.language == "python":
             resolved_calls = python_imports.resolve(relative_path)
+            if touched is not None:
+                touched.add(relative_path)
         elif indexed_snapshot and scope.module is not None:
             module = scope.module
             modules[relative_path] = module
@@ -388,12 +393,12 @@ def reconcile_affected_references(
                     )
         if source_file.language == "typescript":
             if indexed_snapshot:
-                imports.store(relative_path, "dep:path", dependencies)
+                imports.store(relative_path, "dep:path", dependencies, touched=touched)
             # Only cache a complete set. A pending caller keeps its old paths
             # for later invalidation but cannot attest to their current bindings.
             if len(signatures) != len(dependencies):
                 signatures.clear()
-            imports.store(relative_path, "ts:super", signatures)
+            imports.store(relative_path, "ts:super", signatures, touched=touched)
         rewritten = index.add_relations_for_file(
             relative_path,
             build_reference_relations(
@@ -408,4 +413,6 @@ def reconcile_affected_references(
         )
         if rewritten and relative_path not in raw_references_by_file:
             dependents_changed = True
+            if touched is not None:
+                touched.add(relative_path)
     return dependents_changed

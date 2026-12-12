@@ -30,6 +30,7 @@ from synapse.core.indexing.resolution import (
     build_resolution_facts,
     resolve_reference,
 )
+from synapse.core.indexing.worktrees import prepare_seed_stamp, publish_seed_stamp
 
 __all__ = [
     "REFERENCE_FINGERPRINT_KEY",
@@ -56,6 +57,8 @@ __all__ = [
     "iter_source_files",
     "parse_file",
     "parse_source",
+    "prepare_seed_stamp",
+    "publish_seed_stamp",
     "reconcile_affected_references",
     "reference_extraction_fingerprint",
     "reference_index_is_stale",

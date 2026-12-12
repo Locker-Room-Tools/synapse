@@ -16,6 +16,11 @@ from synapse.core.indexing.references import (
     REFERENCE_FINGERPRINT_KEY,
     reference_extraction_fingerprint,
 )
+from synapse.core.indexing.seed_checksum import (
+    copy_verified_rows,
+    initial_checksum,
+    update_checksum,
+)
 from synapse.core.languages import grammar_fingerprint
 from synapse.core.workspace import (
     atomic_write_text,
@@ -70,18 +75,63 @@ def _digest(database: Path) -> str:
     return digest.hexdigest()
 
 
+def _compatibility(root: Path, languages: list[str]) -> dict[str, str]:
+    return {
+        "workspace": workspace_id(root),
+        "extraction": reference_extraction_fingerprint(),
+        "grammars": grammar_fingerprint(languages),
+    }
+
+
+def _read_stamp(root: Path, languages: list[str]) -> dict[str, str] | None:
+    path = data_dir_path(root) / _STAMP
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return None
+    stamp = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(stamp, dict) or not all(isinstance(v, str) for v in stamp.values()):
+        return None
+    for key, value in _compatibility(root, languages).items():
+        if stamp.get(key) != value:
+            return None
+    return stamp
+
+
 def certify_build(root: Path, database: Path, languages: list[str]) -> None:
     """Only a successful private build from scratch may establish a donor checksum."""
     if not languages or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0" or not (root / ".git").is_dir():
         return
     with suppress(OSError, ValueError, RuntimeError):
-        stamp = {
-            "workspace": workspace_id(root),
-            "extraction": reference_extraction_fingerprint(),
-            "grammars": grammar_fingerprint(languages),
-            "sha256": _digest(database),
-        }
-        atomic_write_text(data_dir_path(root) / _STAMP, json.dumps(stamp) + "\n")
+        stamp = _compatibility(root, languages)
+        stamp["sha256"] = _digest(database)
+        with suppress(sqlite3.Error):
+            stamp["logical"] = initial_checksum(database)
+        publish_seed_stamp(root, stamp)
+
+
+def publish_seed_stamp(root: Path, stamp: dict[str, str] | None) -> None:
+    """Publish only after a successful commit. Missing or stale evidence is a cache miss."""
+    if stamp is not None:
+        with suppress(OSError):
+            atomic_write_text(data_dir_path(root) / _STAMP, json.dumps(stamp) + "\n")
+
+
+def prepare_seed_stamp(
+    root: Path, writer: sqlite3.Connection, paths: set[str], languages: list[str]
+) -> dict[str, str] | None:
+    """Advance an existing clean-build checksum under the writer transaction."""
+    if not paths or not writer.in_transaction or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0":
+        return None
+    with suppress(OSError, ValueError, RuntimeError, sqlite3.Error):
+        if not (root / ".git").is_dir():
+            return None
+        stamp = _read_stamp(root, languages)
+        if stamp is None or "logical" not in stamp:
+            return None
+        stamp["logical"] = update_checksum(db_file_path(root), writer, paths, stamp["logical"])
+        stamp.pop("sha256", None)
+        return stamp
+    return None
 
 
 def _worth_copying(donor: sqlite3.Connection, root: Path) -> bool:
@@ -126,7 +176,7 @@ def _backup(source: Path, target: Path, root: Path) -> None:
 
 
 def seed_worktree(root: Path, staging: Path) -> bool:
-    """Copy only a known clean main checkout. Never write the live target database."""
+    """Import a verified main-checkout snapshot into the private staging file."""
     if os.getenv("SYNAPSE_WORKTREE_REUSE") == "0" or not (root / ".git").is_file():
         return False
     try:
@@ -136,7 +186,7 @@ def seed_worktree(root: Path, staging: Path) -> bool:
         for path in (directory.parent, directory):
             if path.is_symlink() or path.is_junction():
                 return False
-        for path in (source, directory / _STAMP, directory / "metadata.json"):
+        for path in (source, directory / "metadata.json"):
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 return False
@@ -149,16 +199,22 @@ def seed_worktree(root: Path, staging: Path) -> bool:
         metadata = read_metadata(main)
         if not metadata or metadata.path != str(main) or metadata.workspace_id != directory.name:
             return False
-        stamp = json.loads((directory / _STAMP).read_text(encoding="utf-8"))
-        if (
-            not isinstance(stamp, dict)
-            or stamp.get("workspace") != directory.name
-            or stamp.get("extraction") != reference_extraction_fingerprint()
-            or stamp.get("grammars") != grammar_fingerprint(metadata.languages)
-        ):
+        stamp = _read_stamp(main, metadata.languages)
+        if stamp is None:
             return False
-        _backup(source, staging, root)
-        if _digest(staging) != stamp.get("sha256") or _main_checkout(root) != main:
+        if "sha256" in stamp:
+            _backup(source, staging, root)
+            if _digest(staging) != stamp["sha256"]:
+                raise ValueError("Unverified snapshot")
+        elif "logical" in stamp:
+            with closing(sqlite3.connect(staging.as_uri(), uri=True, timeout=0)) as copy:
+                copy.execute("ATTACH DATABASE ? AS donor", (source.as_uri() + "?mode=ro",))
+                if not _worth_copying(copy, root):
+                    return False
+                copy_verified_rows(copy, stamp["logical"])
+        else:
+            return False
+        if _main_checkout(root) != main:
             raise ValueError("Unverified snapshot")
         return True
     except (OSError, sqlite3.Error, ValueError, RuntimeError):

@@ -19,7 +19,13 @@ class ImportFacts:
             )
         }
 
-    def store(self, path: str, kind: str, values: set[str]) -> None:
+    def store(
+        self, path: str, kind: str, values: set[str], *, touched: set[str] | None = None
+    ) -> None:
+        if touched is not None and path not in touched:
+            if self.values(path, kind) == values:
+                return
+            touched.add(path)
         self.connection.execute(
             "DELETE FROM python_import_facts WHERE file_id = ? AND kind = ?", (path, kind)
         )

@@ -1,7 +1,7 @@
 """Offline-only access to installed tree-sitter grammars."""
 
 import hashlib
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 import tree_sitter_c_sharp
@@ -31,6 +31,13 @@ def get_installed_language(name: str) -> Language:
     return get_language(name)
 
 
+@lru_cache(maxsize=128)
+def _binary_digest(path: Path, identity: tuple[int, ...]) -> bytes:
+    """Reuse a digest until the binary changes or is replaced."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
 def grammar_fingerprint(languages: list[str]) -> str:
     """Identify local parser binaries without invoking the grammar downloader."""
     digest = hashlib.sha256()
@@ -49,6 +56,7 @@ def grammar_fingerprint(languages: list[str]) -> str:
         if len(binaries) != 1:
             raise ValueError("Cannot identify the installed grammar")
         digest.update(name.encode())
-        with binaries[0].open("rb") as stream:
-            digest.update(hashlib.file_digest(stream, "sha256").digest())
+        info = binaries[0].stat()
+        identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        digest.update(_binary_digest(binaries[0], identity))
     return digest.hexdigest()

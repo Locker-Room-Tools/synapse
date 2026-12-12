@@ -22,6 +22,8 @@ from synapse.core.indexing import (
     changed_binding_names,
     hash_source,
     index_source_file,
+    prepare_seed_stamp,
+    publish_seed_stamp,
     reconcile_affected_references,
     symbol_names,
 )
@@ -143,12 +145,14 @@ class WatchWorker:
                 if batch_update.scope is not None:
                     scopes_by_file[rel_path] = batch_update.scope
 
+            touched = set(removed_paths)
             dependents_changed = reconcile_affected_references(
                 self.root,
                 self.index,
                 connection,
                 # A changed receiver or alias can affect an unchanged declared name.
                 affected_names=affected_names,
+                touched=touched,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
                 removed_paths=removed_paths,
@@ -177,6 +181,8 @@ class WatchWorker:
 
             current_files_list = self.index.list_indexed_files(connection=connection)
             languages = sorted({source_file.language for source_file in current_files_list})
+            pending = prepare_seed_stamp(self.root, connection, touched, languages)
+        publish_seed_stamp(self.root, pending)
         write_metadata(self.root, last_indexed_at=utc_now(), languages=languages)
         return WatchBatchResult(
             indexed_files=indexed_files,
