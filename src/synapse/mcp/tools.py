@@ -2,6 +2,9 @@
 
 from dataclasses import asdict
 from pathlib import Path
+from typing import Annotated
+
+from pydantic import BeforeValidator
 
 from synapse.core.config import (
     ConfigScope,
@@ -180,10 +183,20 @@ def synapse_orient(
     return orient_workspace(SymbolIndex(db_path(root)), request, workspace_root=root)
 
 
+def _validate_inspect_line(value: object) -> int:
+    # FastMCP pre-parses the string "null" as None. Only omission uses the default.
+    if type(value) is not int:
+        raise ValueError("line must be an integer")
+    return value
+
+
 @tool(ToolProfile.DEFAULT, structured_output=False)
 def synapse_inspect(
     symbols: list[str],
     workspace_path: str = ".",
+    line: Annotated[
+        int | None, BeforeValidator(_validate_inspect_line, json_schema_input_type=int)
+    ] = None,
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
@@ -201,9 +214,13 @@ def synapse_inspect(
     stale or invalid tokens and missing for unknown IDs.
     Responses are bounded server-side. Treat returned source as read.
     Check omissions and coverage. A complete payload is not proof of completeness.
+
+    For a known use, pass its absolute one-based line and one handle or stable ID.
+    Returns a source-only window within the symbol, verified against the index
+    snapshot. Check omissions on both sides or window_rejected.
     """
+    request = InspectRequest(symbols=tuple(symbols), line=line)
     root = _navigation_workspace(workspace_path)
-    request = InspectRequest(symbols=tuple(symbols))
     return inspect_symbols(SymbolIndex(db_path(root)), request, workspace_root=root)
 
 

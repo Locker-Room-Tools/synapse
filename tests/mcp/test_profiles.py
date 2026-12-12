@@ -1,5 +1,6 @@
 """Tests for profile-based MCP tool exposure."""
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import anyio
@@ -91,3 +92,43 @@ def test_navigation_results_have_single_wire_representation(
     blocks = anyio.run(call)
     assert len(blocks) == 1
     assert getattr(blocks[0], "text", "") == '{"matches":[],"coverage":{}}'
+
+
+def test_inspect_line_validation_on_the_mcp_request_handler(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult
+
+    from synapse.core.index import SymbolIndex
+    from synapse.core.navigation import InspectRequest
+    from synapse.mcp import tools
+
+    passed: list[int | None] = []
+
+    def inspect(index: SymbolIndex, request: InspectRequest, *, workspace_root: Path) -> str:
+        passed.append(request.line)
+        return "{}"
+
+    monkeypatch.setattr(tools, "_navigation_workspace", lambda path=".": tmp_path)
+    monkeypatch.setattr(tools, "inspect_symbols", inspect)
+    server = FastMCP("synapse-test")
+    register_tools(server, ToolProfile.DEFAULT)
+    handler = server._mcp_server.request_handlers[CallToolRequest]
+
+    async def call(extra_arguments: Mapping[str, object]) -> CallToolResult:
+        result = await handler(
+            CallToolRequest(
+                params=CallToolRequestParams(
+                    name="synapse_inspect", arguments={"symbols": ["py:caller"], **extra_arguments}
+                )
+            )
+        )
+        assert isinstance(result.root, CallToolResult)
+        return result.root
+
+    for invalid in (True, False, 6.0, 6.5, "6", "null", [6], None, 0):
+        assert anyio.run(call, {"line": invalid}).isError is True, repr(invalid)
+    assert not passed
+    assert anyio.run(call, {"line": 6}).isError is False
+    assert anyio.run(call, {}).isError is False
+    assert passed == [6, None]

@@ -22,7 +22,7 @@ tools before broad text search or reading whole files.
 The advertised tool surface is selected at server start: `synapse serve --profile default`
 (the default) exposes exactly the two navigation tools — `synapse_orient` and
 `synapse_inspect` — which keeps the static `tools/list` schema cost minimal (measured at
-roughly 700 estimated tokens for the whole surface, gated at 800). `--profile full`
+roughly 730 estimated tokens for the whole surface, gated at 800). `--profile full`
 additionally exposes `synapse_ensure_workspace` and the administrative, configuration,
 and primitive projection tools documented below (19 tools total). `synapse doctor`
 validates the default surface exactly.
@@ -135,15 +135,16 @@ The first call for any code question: ranked, production-first orientation.
 
 One batch inspection of the selected symbols under one read snapshot.
 
-- Parameters: `symbols` (1–8 compact handles or internal stable IDs; normally 2–3
-  initial facet-diverse anchors, with follow-ups reusing relation handles),
-  `workspace_path="."`. The response is bounded
-  at the server default of 2400 estimated tokens; the MCP surface exposes no budget
-  override (`InspectRequest.token_budget` remains configurable for core callers).
-- Per selected symbol: the definition (qualified name, kind, `file` index,
-  `lines`, signature), a bounded source slice (`src`, at most 40 lines, with
-  `truncated` and `shortened` flags), `parent`, `children` (capped at 12 with
-  `children_total`), `siblings` (up to 10 same-file peers as `{h, n, l}`, with
+- Pass 1–8 compact handles or stable IDs in `symbols`. Start with 2–3 diverse
+  anchors and reuse relation handles for follow-ups. The default `workspace_path`
+  is `"."`. The optional `line` opens [a source window](#opening-a-known-line)
+  within one symbol. The server caps responses at 2400 estimated tokens.
+  Only core callers can override `InspectRequest.token_budget`.
+- In ordinary inspection, each selected symbol includes the definition
+  (qualified name, kind, `file` index, `lines`, signature), a bounded source
+  slice (`src`, at most 40 lines, with `truncated` and `shortened` flags),
+  `parent`, `children` (capped at 12 with `children_total`), `siblings`
+  (up to 10 same-file peers as `{h, n, l}`, with
   `siblings_omitted` counting the rest), and four relation groups — `callers`, `callees`, `refs_in`,
   `refs_out` — at most 12 incoming and 12 outgoing groups (call and non-call
   groups share that bound), each group carrying its endpoint definition and up to
@@ -174,7 +175,7 @@ This excerpt shows `main` calling `run` at `app.py:21` and an unresolved
   "group_fields": ["h", "n", "f", "l", "sites", "more"],
   "site_fields": ["f", "l", "res", "conf", "use"],
   "symbols": [{
-    "n": "main",
+    "h": "s_5yT8g5c5QpbdGgEr4q2J5w", "n": "main",
     "callees": [
       ["s_4LY9cJcbF4dqlUAlrKDGdA", "run", 1, 10, [[0, 21, "scoped", "medium", "invocation"]]],
       [null, "lookup", null, null, [[0, 23, "unresolved", "low", "invocation"]]]
@@ -211,6 +212,39 @@ with the count of all other direct methods. These handles expose class membershi
 Inspection keeps the existing file and reference evidence and adds up to three new
 handles per selected method and six per response. Absence of this optional field
 does not establish that a class has no other methods.
+
+#### Opening a known line
+
+When a site gives you a use line, pass the handle of the symbol **containing**
+that use. In the example above, the call to `run` is in `main` at `app.py:21`.
+To read it, call `synapse_inspect` with these arguments.
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w"],"line":21}
+```
+
+Supply exactly one handle or stable ID and a positive integer `line`. Omit
+`line` for ordinary inspection. MCP rejects an explicit `null`. Lines
+are one-based absolute file coordinates in the current index snapshot. The
+request rejects continuation tokens. After a reindex, the same coordinate
+may refer to different code. Inspect the relation again if you need to verify
+that the earlier use still exists.
+
+The server checks the file bytes against the indexed hash before returning
+`window`. It includes the handle `h`, file path `file`, full symbol span
+`symbol_lines`, requested `line`, returned span `lines` and source `text`.
+Both spans are inclusive. The window includes up to four lines on either
+side, clipped to the symbol. It can shrink to the requested line under budget
+pressure. `omitted_before` and `omitted_after` count the unreturned lines of
+the symbol on each side. A complete payload may still omit symbol lines.
+Request another line to see omitted context. Windows can overlap or split
+a block.
+
+Coverage has scope `selected-symbol-source-window`. This mode returns source
+only and makes no claims about relations. If `coverage.window_returned` is
+false, check `window_rejected` for `unknown-symbol`, `out-of-range`, `stale`,
+`source-unavailable` or `source-over-budget`. The last reason means that
+even the target line and its metadata could not fit.
 
 #### Source continuation
 

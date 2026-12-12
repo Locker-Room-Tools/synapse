@@ -38,6 +38,7 @@ from synapse.core.navigation.continuation import (
     parse_continuation,
     source_fingerprint,
 )
+from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.traversal import edge_sort_key, one_hop
 
@@ -76,6 +77,15 @@ class InspectRequest:
 
     symbols: tuple[str, ...]
     token_budget: int = INSPECT_DEFAULT_TOKEN_BUDGET
+    line: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.line is None:
+            return
+        if type(self.line) is not int or self.line < 1:
+            raise ValueError("line must be a positive integer")
+        if len(self.symbols) != 1 or looks_like_continuation(self.symbols[0]):
+            raise ValueError("line requires exactly one symbol handle or stable ID")
 
 
 @dataclass(slots=True)
@@ -583,6 +593,10 @@ def inspect_symbols(
     token_budget = clamp(request.token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
 
     with index.read_session() as reads:
+        if request.line is not None:
+            return inspect_line_window(
+                reads, workspace_root, request.symbols[0], request.line, token_budget
+            )
         return _inspect_in_session(reads, request, workspace_root, token_budget)
 
 
