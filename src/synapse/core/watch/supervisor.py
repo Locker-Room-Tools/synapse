@@ -32,6 +32,7 @@ from synapse.core.watch.state import (
 from synapse.core.workspace import (
     db_file_path,
     require_workspace_path,
+    retry_windows_sharing_violation,
     watch_lock_path,
     workspace_id,
 )
@@ -98,14 +99,14 @@ class WatchLock:
             if not pid_is_running(owner_pid) and not (
                 owner_pid is None and self._owner_is_initializing()
             ):
-                self.path.unlink(missing_ok=True)
+                retry_windows_sharing_violation(lambda: self.path.unlink(missing_ok=True))
 
     def release(self) -> None:
         """Release the lock file."""
         if self._fd is not None:
             os.close(self._fd)
             self._fd = None
-        self.path.unlink(missing_ok=True)
+        retry_windows_sharing_violation(lambda: self.path.unlink(missing_ok=True))
 
     def _read_owner_pid(self) -> int | None:
         try:
