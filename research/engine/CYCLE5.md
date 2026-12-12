@@ -111,3 +111,97 @@ other files. Require parity with a fresh rebuild after body changes,
 renames, imports and deletions. The existing watch test here adds and
 removes a declaration. It cannot establish that narrower invalidation
 is safe.
+
+## Parse experiments
+
+[parse_reuse.py](parse_reuse.py) ran the production forced build with
+two alternative ways to supply parse results. These are exploratory
+single passes, plain then cache then pool, while the full archive run
+was active. Load varied considerably. All 15 build digests agreed
+with the corresponding unmodified or edited graph from the comparison
+above.
+
+### Bounded reuse across copies
+
+The first build fills a process-local LRU of 1,024 parsed sources.
+The second build uses a different root and data key, with the same
+one-file change as above. The lookup key is relative path, language
+and exact bytes. The process uses fixed parser code, grammars and
+queries. Both builds resolve references and write SQLite independently.
+
+| Corpus | First plain / cached s | Second plain / cached s | Second hits / files | Peak RSS after second MB |
+| --- | ---: | ---: | ---: | ---: |
+| Synapse | 1.633 / 1.576 | 1.614 / 1.012 | 173 / 174 | 69.4 → 72.6 |
+| Base | 2.876 / 3.447 | 2.774 / 2.184 | 519 / 520 | 95.6 → 106.9 |
+| Base + editor | 12.059 / 14.385 | 12.521 / 11.802 | 0 / 1,447 | 185.3 → 215.5 |
+
+The first two copies reused every unchanged parse. The third sequential
+scan evicted entries before reaching them. Its timing difference cannot
+be attributed to reuse. Entry count also leaves retained bytes unbounded.
+Keep this offline. Test a byte budget and eviction resistant to sequential
+scans. Any persistent cache must check parser, query and grammar versions
+and verify invalidation across renames and edits.
+
+### Process prefetch
+
+Three spawned workers parse batches of 32 files in advance. The parent
+rereads source, checks for exact byte equality, consumes results in
+discovery order and remains the only writer. Startup, transfers and
+shutdown count toward elapsed time. CPU sums parent and terminated
+children. The largest child RSS does not measure concurrent memory.
+
+| Corpus | Plain / pool wall s | Plain / pool CPU s | Pool parent / largest child MB |
+| --- | ---: | ---: | ---: |
+| Synapse | 1.633 / 1.509 | 1.555 / 2.518 | 62.8 / 48.1 |
+| Base | 2.876 / 3.176 | 2.733 / 5.404 | 87.7 / 54.5 |
+| Base + editor | 12.059 / 12.095 | 10.736 / 12.705 | 171.6 / 58.3 |
+
+CPU rose on all three inputs. Keep the sequential writer and parser.
+Measure transport and batch stalls before trying more workers.
+
+## SQLite endpoint keys
+
+[integer_keys.py](integer_keys.py) projects ordered stable symbol IDs
+into a node table and each relation into its ID and two nullable
+endpoints, with both directional indexes. The control stores text IDs.
+The candidate stores local integers, retains the stable ID map, looks
+up the requested target and joins back to return source IDs. All
+ordered endpoint triples and query results matched, including nulls.
+
+Each row gives two ABBA observations per arm, control then candidate
+within a cell. In each process the four scratch builds read the same
+local index. After one warm pass, time eight passes over the 64 highest
+and 64 lowest nonzero fan-in targets. Each statement fetches up to ten
+incoming rows ordered by relation ID, for 1,024 timed queries per build.
+
+| Corpus | Projection MB | Build ms | Query p50 µs | Query p95 µs |
+| --- | ---: | ---: | ---: | ---: |
+| Synapse | 9.82 → 6.10 | 49, 43 → 39, 36 | 23, 24 → 18, 19 | 118, 118 → 84, 81 |
+| Base | 29.60 → 20.96 | 196, 173 → 155, 159 | 23, 25 → 22, 22 | 263, 254 → 217, 187 |
+
+The projections shrank 38% and 29%. These figures apply only to the
+projected tables. The probe omits file data, other relation columns,
+FTS, migration, update churn and writer compatibility. Next measure
+the complete schema with explicit durable integer keys and test
+delete/reinsert, rollback and old-reader behavior before considering
+a migration. Do not expose local keys as public symbol identities.
+
+### Reproduce the probes
+
+Use each root and edit from the loop above for the parse experiments.
+For the SQLite probe use Synapse and base with an isolated scratch
+data directory and their locally built indexes.
+
+```sh
+export PYTHONPATH="$d/B/src"
+export SYNAPSE_DATA_DIR="$d/data"
+for arm in plain cache pool
+do
+  python -m research.engine.parse_reuse "$root" "$arm" "$edit"
+done
+for root in "$d/syn" "$d/vscode/src/vs/base"
+do
+  python -m synapse index "$root"
+  python -m research.engine.integer_keys "$root"
+done
+```
