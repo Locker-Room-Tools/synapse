@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Eighteenth cycle · 2026-12-12
+
+[Per-file binding lookup and scope collection](engine/CYCLE18.md)
+reduced median forced-build CPU by 20.7% across four C# projects and
+17.2% across two Python roots. CPython peak RSS rose by 7 MB. All
+56 builds retained the graph, map and search results. The changed stages
+also improved on the repeated Scriban edit. Whole-worker results varied
+with process order. TypeScript remains a control.
+
 ## Seventeenth cycle · 2026-12-12
 
 [Cross-language build replay](engine/CYCLE17.md) compared cycles 15 and
