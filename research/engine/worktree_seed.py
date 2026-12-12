@@ -88,6 +88,8 @@ def change_branch(source: Path, target: Path) -> None:
         ".py": b"\n\ndef seedprobe() -> int:\n    return 23\n",
         ".go": b"\nfunc seedprobe() int { return 23 }\n",
         ".rs": b"\nfn seedprobe() -> usize { 23 }\n",
+        ".cs": b"\ninternal class Seedprobe {}\n",
+        ".ts": b"\nexport function seedprobe(): number { return 23 }\n",
     }[edited.suffix]
     new = moved.with_name("seedprobe_moved" + moved.suffix)
     assert not new.exists()
@@ -98,7 +100,9 @@ def change_branch(source: Path, target: Path) -> None:
     git(target, "commit", "-qm", "Move a source and extend another")
 
 
-def compare(project: str, donor: Path, target: Path, files: int, changed: bool) -> None:
+def compare(
+    project: str, donor: Path, target: Path, files: int, changed: bool, *, production: bool
+) -> None:
     expected = None
     for run, first in enumerate((False, True, True, False)):
         for reuse in (first, not first):
@@ -106,8 +110,11 @@ def compare(project: str, donor: Path, target: Path, files: int, changed: bool) 
                 tempfile.TemporaryDirectory(dir=target.parent) as data,
                 patch.dict(os.environ, SYNAPSE_DATA_DIR=data),
             ):
+                if production:
+                    destination = Path(data) / "workspaces" / donor.parent.name
+                    shutil.copytree(donor.parent, destination)
                 start = perf_counter()
-                if reuse:
+                if reuse and not production:
                     seed(donor, target)
                 ready = perf_counter()
                 stats = index_workspace(target, force=not reuse)
@@ -125,7 +132,8 @@ def compare(project: str, donor: Path, target: Path, files: int, changed: bool) 
                     "run": run,
                     "reuse": reuse,
                     "seconds": elapsed,
-                    "backup": ready - start if reuse else 0,
+                    "backup": ready - start if reuse and not production else 0,
+                    "production": production,
                     "files": files,
                     "symbols": stats.total_symbols,
                     "bytes": db_path(target).stat().st_size,
@@ -134,7 +142,7 @@ def compare(project: str, donor: Path, target: Path, files: int, changed: bool) 
                 print(json.dumps(row), flush=True)
 
 
-def benchmark(snapshot: Path) -> None:
+def benchmark(snapshot: Path, *, production: bool = False) -> None:
     if any(p.is_symlink() for p in snapshot.rglob("*")):
         raise ValueError("Use regular-file snapshots only")
     with tempfile.TemporaryDirectory() as tmp:
@@ -152,12 +160,21 @@ def benchmark(snapshot: Path) -> None:
             for changed in (False, True):
                 if changed:
                     change_branch(source, target)
-                compare(snapshot.name, db_path(source), target, donor.total_files, changed)
+                compare(
+                    snapshot.name,
+                    db_path(source),
+                    target,
+                    donor.total_files,
+                    changed,
+                    production=production,
+                )
             assert verify(source) == original
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshots", type=Path, nargs="+")
-    for root in parser.parse_args().snapshots:
-        benchmark(root)
+    parser.add_argument("--production", action="store_true")
+    args = parser.parse_args()
+    for root in args.snapshots:
+        benchmark(root, production=args.production)

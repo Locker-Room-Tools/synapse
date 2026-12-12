@@ -4,6 +4,20 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-fourth cycle · Verified SQLite reuse
+
+- [Production worktree measurements and failure cases](engine/CYCLE24.md).
+  A first index can reuse the main checkout after a verified clean build.
+  Each checkout publishes its own database. Explicit rebuilds remain independent.
+- Measure the hit rate after ordinary edits on the main checkout before
+  considering a new trust mechanism. The first incremental write can
+  invalidate the full-build checksum. Avoid hashing the entire database
+  on every edit. Explore storing independent evidence for changed partitions.
+- Repeat on a quiet host, especially edited checkouts, and measure disk
+  pressure and temporary file use across many simultaneous checkouts.
+  The separate [branch-switch study](#research-backlog--branch-switches-in-one-workspace)
+  remains open.
+
 ## Twenty-third cycle · Background maintenance and worktree reuse
 
 - [Index retention and idle watch](../docs/installation.md#automatic-index-cleanup).
