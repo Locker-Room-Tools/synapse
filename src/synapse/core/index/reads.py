@@ -359,15 +359,17 @@ class ReadProjections:
         paths: Sequence[str],
         *,
         per_file_limit: int,
+        imports_last: bool = False,
     ) -> dict[str, tuple[list[Symbol], int]]:
         """Bounded top-level declarations per file, plus the exact per-file total."""
         result: dict[str, tuple[list[Symbol], int]] = {}
+        order = "kind = 'import', start_line, id" if imports_last else "start_line, id"
         for path in sorted(set(paths)):
             rows = self.connection.execute(
-                """
+                f"""
                 SELECT * FROM symbols
                 WHERE file_id = (SELECT id FROM files WHERE path = ?) AND container_id IS NULL
-                ORDER BY start_line, id
+                ORDER BY {order}
                 LIMIT ?
                 """,
                 (path, per_file_limit),

@@ -535,12 +535,11 @@ def _build_selected(
         rosters = reads.top_level_symbols_by_paths(
             sorted({item.symbol.file_path for item in selected}),
             per_file_limit=MAX_SIBLINGS + 1,
+            imports_last=focus == "structure",
         )
         for item in selected:
             roster, total = rosters.get(item.symbol.file_path, ([], 0))
             item.siblings = [s for s in roster if s.id != item.symbol.id][:MAX_SIBLINGS]
-            if focus == "structure":
-                item.siblings.sort(key=lambda peer: peer.kind == SymbolKind.IMPORT)
             top_level = item.symbol.container_id is None
             item.siblings_discovered = max(0, total - 1 if top_level else total)
 

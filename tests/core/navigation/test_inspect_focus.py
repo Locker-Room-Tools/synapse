@@ -105,3 +105,22 @@ def test_reject_invalid_or_conflicting_focus() -> None:
         InspectRequest(("main",), focus="callers", line=4)
     with pytest.raises(ValueError, match="focus"):
         InspectRequest(("main", "c_invalid@2"), focus="source")
+
+
+def test_structure_finds_declarations_beyond_an_import_heavy_head(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    path = "app.py"
+    imports = [
+        make_symbol(f"i{i}", f"name{i}", path, kind=SymbolKind.IMPORT, line=i + 1)
+        for i in range(20)
+    ]
+    functions = [make_symbol(f"f{i}", f"fn{i}", path, line=i + 21) for i in range(12)]
+    add_file(index, path, [*imports, *functions])
+    cases: dict[InspectFocus, str] = {"default": "name", "structure": "fn"}
+    for focus, prefix in cases.items():
+        request = InspectRequest(("f1",), focus=focus)
+        payload = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))
+        item = payload["symbols"][0]
+        assert item["siblings_omitted"] == 21
+        assert len(item["siblings"]) == 10
+        assert all(peer["n"].startswith(prefix) and peer["n"] != "fn1" for peer in item["siblings"])
