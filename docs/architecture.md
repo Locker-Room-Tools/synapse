@@ -589,6 +589,24 @@ rebuilds changed full-text search data to avoid carrying obsolete terms.
 No lock, watcher state or usage marker is copied. A sample can rule out
 reuse early but cannot exempt any file from verification.
 
+### Polling and upgrades
+
+A polling supervisor owns one in-memory table of POSIX file identities.
+The key is the relative path. Reuse requires the same device, inode,
+size, nanosecond mtime and ctime, and the same content hash in SQLite.
+The crawl reads ignore rules on each pass and evicts missing entries.
+The supervisor discards hints on branch transitions and when HEAD moves
+during a scan. Startup, wake, branch reconciliation and periodic checks
+read source bytes. On Windows ctime can indicate creation time, so the
+supervisor always reads content. The explicit reconciliation API still
+computes its full result. The daemon skips summary queries.
+
+Between completed sweeps an automatic watcher compares the installed
+distribution version with its loaded version. On a confirmed change it
+takes the idle shutdown path, including the readiness barrier on wake.
+The check is local and requires no PID enumeration. Writer contract
+checks still govern whether another client can reuse a live daemon.
+
 ### Branch snapshots in a running watcher
 
 The supervisor reads the symbolic Git HEAD before and after each sweep.

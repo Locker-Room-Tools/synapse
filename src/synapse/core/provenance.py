@@ -22,6 +22,15 @@ from synapse.core.indexing.parser import REFERENCE_EXTRACTOR_VERSION
 DISTRIBUTION_NAME = "locker-room-tools-synapse-mcp"
 
 
+def installation_changed() -> bool:
+    """A running process may outlive an in-place package upgrade."""
+    try:
+        version = metadata.version(DISTRIBUTION_NAME)
+    except (metadata.PackageNotFoundError, OSError, ValueError):
+        return False
+    return bool(version) and version != synapse.__version__
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeProvenance:
     """Identity of the running Synapse installation."""

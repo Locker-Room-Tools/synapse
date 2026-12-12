@@ -17,6 +17,7 @@ from synapse.core.watch import (
     supervisor,
     wait_for_watch_to_stop,
 )
+from synapse.core.watch.reconcile import PollingSweep
 from synapse.core.watch.state import pid_is_running
 from synapse.core.workspace import (
     data_dir_path,
@@ -48,7 +49,7 @@ def test_manual_opted_out_and_active_watches_keep_polling(
     os.utime(marker, (1, 1))
     sweeps = 0
 
-    def reconcile(root: Path) -> None:
+    def reconcile(_sweep: object, root: Path) -> None:
         nonlocal sweeps
         sweeps += 1
         if hours == "0.5":
@@ -56,7 +57,7 @@ def test_manual_opted_out_and_active_watches_keep_polling(
         if sweeps == 2:
             stop.set()
 
-    monkeypatch.setattr(supervisor, "reconcile_workspace", reconcile)
+    monkeypatch.setattr(PollingSweep, "poll", reconcile)
     monkeypatch.setattr(stop, "wait", lambda timeout: True)
     supervisor.run_watch_foreground(tmp_path, stop_event=stop)
     assert sweeps == 2
@@ -70,11 +71,11 @@ def test_failed_wake_cannot_publish_readiness(
     root.mkdir()
     index_workspace(root)
 
-    def fail_sweep(path: Path) -> None:
+    def fail_sweep(_sweep: object, path: Path) -> None:
         assert workspace_status_payload(path)["state"] == WorkspaceState.INITIALIZING
         raise OSError("sweep failed")
 
-    monkeypatch.setattr(supervisor, "reconcile_workspace", fail_sweep)
+    monkeypatch.setattr(PollingSweep, "poll", fail_sweep)
     with pytest.raises(OSError, match="sweep failed"):
         supervisor.run_watch_foreground(root, once=True)
     assert read_watch_status(root).needs_reconcile
@@ -120,3 +121,27 @@ def test_idle_daemon_releases_lock_and_first_request_sees_offline_edits(
     finally:
         supervisor.request_watch_stop(root)
         assert wait_for_watch_to_stop(root, timeout_s=10)
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_installation_change_retires_only_automatic_watch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, automatic: bool
+) -> None:
+    monkeypatch.setenv(supervisor.AUTO_WATCH_ENV, "1" if automatic else "0")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "0")
+    monkeypatch.setattr(supervisor, "installation_changed", lambda: True)
+    stop = threading.Event()
+    calls = 0
+
+    def poll(_sweep: object, _root: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stop.set()
+
+    monkeypatch.setattr(PollingSweep, "poll", poll)
+    monkeypatch.setattr(stop, "wait", lambda timeout: True)
+    status = supervisor.run_watch_foreground(tmp_path, stop_event=stop)
+    assert calls == (1 if automatic else 2)
+    assert not status.running and not watch_lock_path(tmp_path).exists()
+    assert read_watch_status(tmp_path).needs_reconcile is automatic

@@ -156,6 +156,20 @@ within about an hour plus the polling interval. A watcher started directly
 with `synapse watch start` keeps running. Use `synapse watch restart` to
 replace an existing automatic watcher with a manual one.
 
+An automatic watcher also exits between sweeps when it detects that its
+installed package version has changed, even with idle expiry disabled.
+Restart the MCP client after updating. Watchers started by older releases
+lack this check. Use `synapse watch status --workspace PATH` to inspect
+one and `synapse watch stop --workspace PATH` to stop it explicitly.
+
+On POSIX, the watcher can reuse hashes for unchanged files. Each poll
+still discovers new, removed and ignored files. When a filesystem hides
+a content change behind identical file metadata, detection can wait for
+the periodic content check (600 seconds by default, plus polling and
+scan time). Set `watch.reconcile_interval_s` to 1 in the global JSON
+configuration and restart the watcher to hash on every poll. Windows
+continues to hash on every poll.
+
 ### Automatic index cleanup
 
 Cleanup is off by default. Interactive installation and setup offer a

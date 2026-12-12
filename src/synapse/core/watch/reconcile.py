@@ -1,7 +1,9 @@
 """Workspace reconciliation sweeps for watch mode."""
 
 import json
+import os
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +12,7 @@ from synapse.core.index import SymbolIndex
 from synapse.core.indexing.branches import IdleBranch, try_branch_switch
 from synapse.core.indexing.crawler import hash_source, iter_source_files
 from synapse.core.watch.debounce import WatchBatch
-from synapse.core.watch.worker import WatchWorker
+from synapse.core.watch.worker import WatchBatchResult, WatchWorker
 from synapse.core.workspace import db_path, require_workspace_path
 
 
@@ -27,8 +29,13 @@ class ReconcileResult:
     languages: list[str]
 
 
+type FileStamps = dict[str, tuple[int, int, int, int, int, str]]
+
+
 def build_reconcile_batch(
     workspace_path: str | Path,
+    *,
+    stamps: FileStamps | None = None,
 ) -> tuple[WatchBatch, int, dict[str, tuple[bytes, str]]]:
     """Crawl the workspace and return changed/deleted paths plus skipped count."""
     root = require_workspace_path(workspace_path)
@@ -42,15 +49,26 @@ def build_reconcile_batch(
     for source_path in iter_source_files(root):
         relative_path = source_path.relative_to(root).as_posix()
         seen_paths.add(relative_path)
+        existing = existing_files.get(relative_path)
+        if stamps is not None:
+            info = source_path.stat()
+            stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if existing and stamps.get(relative_path) == (*stamp, existing.content_hash):
+                skipped_files += 1
+                continue
         source_bytes = source_path.read_bytes()
         content_hash = hash_source(source_bytes)
-        existing = existing_files.get(relative_path)
+        if stamps is not None:
+            stamps[relative_path] = (*stamp, content_hash)
         if existing is not None and existing.content_hash == content_hash:
             skipped_files += 1
             continue
         reindex_paths.append(relative_path)
         prepared_sources[relative_path] = (source_bytes, content_hash)
 
+    if stamps is not None:
+        for missing in stamps.keys() - seen_paths:
+            del stamps[missing]
     remove_paths = sorted(set(existing_files) - seen_paths)
     return (
         WatchBatch(reindex_paths=sorted(reindex_paths), remove_paths=remove_paths),
@@ -108,17 +126,42 @@ def reconcile_branch_change(root: Path, previous: str | IdleBranch, current: str
     return False
 
 
+class PollingSweep:
+    """One watcher's transient hints. Every poll still checks membership and indexed hashes."""
+
+    def __init__(self, full_interval_s: int) -> None:
+        self.full_interval_s = full_interval_s
+        self.deadline = 0.0
+        # Windows ctime records creation, not edits with a restored mtime.
+        self.stamps: FileStamps | None = {} if os.name == "posix" else None
+
+    def poll(self, root: Path) -> None:
+        now = time.monotonic()
+        if self.stamps is not None and now >= self.deadline:
+            self.stamps.clear()
+            self.deadline = now + self.full_interval_s
+        batch, _, prepared = build_reconcile_batch(root, stamps=self.stamps)
+        if batch.reindex_paths or batch.remove_paths:
+            _apply_batch(root, batch, prepared)
+
+
+def _apply_batch(
+    root: Path, batch: WatchBatch, prepared_sources: dict[str, tuple[bytes, str]]
+) -> WatchBatchResult:
+    return WatchWorker(root).apply_batch(
+        reindex_paths=batch.reindex_paths,
+        remove_paths=batch.remove_paths,
+        prepared_sources=prepared_sources,
+    )
+
+
 def _apply_sweep(
     root: Path,
     batch: WatchBatch,
     skipped_files: int,
     prepared_sources: dict[str, tuple[bytes, str]],
 ) -> ReconcileResult:
-    batch_result = WatchWorker(root).apply_batch(
-        reindex_paths=batch.reindex_paths,
-        remove_paths=batch.remove_paths,
-        prepared_sources=prepared_sources,
-    )
+    batch_result = _apply_batch(root, batch, prepared_sources)
     index = SymbolIndex(db_path(root))
     current_files = index.list_indexed_files()
     languages = sorted({source_file.language for source_file in current_files})

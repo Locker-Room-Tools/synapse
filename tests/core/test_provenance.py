@@ -1,6 +1,7 @@
 """Tests for runtime provenance reporting."""
 
 import json
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -89,3 +90,15 @@ def test_unreadable_origin_record_reports_unknown_rather_than_failing(
 
     assert payload["editable"] is None
     assert payload["source_url"] is None
+
+
+def test_installation_change_requires_version_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    assert not provenance_module.installation_changed()
+    monkeypatch.setattr(metadata, "version", lambda _: synapse.__version__)
+    assert not provenance_module.installation_changed()
+    monkeypatch.setattr(metadata, "version", lambda _: "999.0.0")
+    assert provenance_module.installation_changed()

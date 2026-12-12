@@ -20,7 +20,7 @@ from synapse.core.indexing.parser import ParsedSource
 from synapse.core.indexing.parser import parse_source as parse_source_bytes
 from synapse.core.watch.debounce import CoalescingBuffer
 from synapse.core.watch.events import ChangeEvent, ChangeKind, EventNormalizer
-from synapse.core.watch.reconcile import reconcile_workspace
+from synapse.core.watch.reconcile import PollingSweep, reconcile_workspace
 from synapse.core.watch.state import (
     WatchStatus,
     append_journal_complete,
@@ -640,11 +640,11 @@ def test_removal_during_reconcile_does_not_recreate_local_cache(
     root.mkdir()
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(root / "cache"))
 
-    def remove_workspace(path: Path) -> None:
+    def remove_workspace(_sweep: object, path: Path) -> None:
         path.rename(tmp_path / "removed")
         raise FileNotFoundError("source removed during reconcile")
 
-    monkeypatch.setattr("synapse.core.watch.supervisor.reconcile_workspace", remove_workspace)
+    monkeypatch.setattr("synapse.core.watch.supervisor.PollingSweep.poll", remove_workspace)
     status = run_watch_foreground(root, once=True)
     assert not status.running and status.errors_count == 0
     assert not root.exists()
@@ -654,10 +654,10 @@ def test_watch_does_not_hide_directory_errors_in_existing_workspace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fail(_root: Path) -> None:
+    def fail(_sweep: object, _root: Path) -> None:
         raise NotADirectoryError("bad child path")
 
-    monkeypatch.setattr("synapse.core.watch.supervisor.reconcile_workspace", fail)
+    monkeypatch.setattr("synapse.core.watch.supervisor.PollingSweep.poll", fail)
     with pytest.raises(NotADirectoryError, match="bad child path"):
         run_watch_foreground(tmp_path, once=True)
     assert read_watch_status(tmp_path).errors_count == 1
@@ -1263,3 +1263,71 @@ def test_watch_status_retries_windows_open_during_replacement(
     monkeypatch.setattr(Path, "read_text", read)
     assert read_watch_status(tmp_path).running
     assert attempts == 2
+
+
+def test_poll_rechecks_membership_hash_and_replaced_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "example.py"
+    source.write_text("def alpha(): pass\n")
+    sweep = PollingSweep(600)
+    reads = 0
+
+    def count(data: bytes) -> str:
+        nonlocal reads
+        reads += 1
+        return calculate_source_hash(data)
+
+    monkeypatch.setattr("synapse.core.watch.reconcile.hash_source", count)
+    sweep.poll(root)
+    sweep.poll(root)
+    assert reads == (1 if os.name == "posix" else 2)
+    index = SymbolIndex(db_path(root))
+    assert index.search_symbols("alpha")
+    stamp = source.stat().st_mtime_ns
+    replacement = root / "replacement"
+    replacement.write_text("def bravo(): pass\n")
+    os.utime(replacement, ns=(stamp, stamp))
+    replacement.replace(source)
+    sweep.poll(root)
+    assert index.search_symbols("bravo") and not index.search_symbols("alpha")
+    (root / ".synapseignore").write_text("example.py\n")
+    sweep.poll(root)
+    assert not index.list_indexed_files() and not sweep.stamps
+    (root / ".synapseignore").unlink()
+    sweep.poll(root)
+    assert index.search_symbols("bravo")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file stamps only")
+def test_periodic_hash_corrects_invisible_edit_and_index_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "example.py"
+    source.write_text("def alpha(): pass\n")
+    sweep = PollingSweep(600)
+    sweep.poll(root)
+    index = SymbolIndex(db_path(root))
+    original = source.stat()
+    stat = Path.stat
+
+    def frozen(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        return original if path == source else stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", frozen)
+    source.write_text("def bravo(): pass\n")
+    sweep.poll(root)
+    assert index.search_symbols("alpha")
+    sweep.deadline = 0
+    sweep.poll(root)
+    assert index.search_symbols("bravo") and not index.search_symbols("alpha")
+    source.write_text("def alpha(): pass\n")
+    reconcile_workspace(root)
+    assert index.search_symbols("alpha")
+    source.write_text("def bravo(): pass\n")
+    sweep.poll(root)
+    assert index.search_symbols("bravo") and not index.search_symbols("alpha")

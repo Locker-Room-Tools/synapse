@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Reduce watch CPU by skipping unused index summaries and reusing file
+  hashes on POSIX between periodic content checks. Set the global
+  `watch.reconcile_interval_s` to 1 to rehash at each poll.
+- Automatically started watchers now release their lock after detecting
+  a change in the installed package version. Manual watchers stay running.
+
 ## [0.8.0rc2] - 2026-12-13
 
 **Release candidate.** Install with

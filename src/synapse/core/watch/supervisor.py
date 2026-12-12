@@ -17,8 +17,9 @@ from typing import Any, Literal
 from synapse.core.config import load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.indexing.branches import IdleBranch, branch_ref, idle_hint
+from synapse.core.provenance import installation_changed
 from synapse.core.watch.backend import PollingWatchBackend
-from synapse.core.watch.reconcile import reconcile_branch_change, reconcile_workspace
+from synapse.core.watch.reconcile import PollingSweep, reconcile_branch_change, reconcile_workspace
 from synapse.core.watch.state import (
     ERROR_ACCESS_DENIED,
     ERROR_INVALID_PARAMETER,
@@ -231,11 +232,19 @@ def run_watch_foreground(
         previous_branch: str | IdleBranch | None = _resume_hint(root, status)
         write_watch_status(root, status)
         _replay_startup_journal(root)
+        sweep = PollingSweep(config.reconcile_interval_s)
         retries = 0
         while not signal_stop and not local_stop.is_set():
             if _workspace_gone(root):
                 break
-            if idle_timeout and status.last_full_sweep_ts and _idle(root, started_s, idle_timeout):
+            if (
+                automatic
+                and status.last_full_sweep_ts
+                and (
+                    installation_changed()
+                    or (idle_timeout and _idle(root, started_s, idle_timeout))
+                )
+            ):
                 hint = (
                     idle_hint(root, previous_branch) if isinstance(previous_branch, str) else None
                 )
@@ -246,12 +255,15 @@ def run_watch_foreground(
             write_watch_status(root, status)
             try:
                 current_branch = branch_ref(root)
+                if previous_branch != current_branch:
+                    sweep = PollingSweep(config.reconcile_interval_s)
                 if previous_branch and current_branch and previous_branch != current_branch:
                     reconcile_branch_change(root, previous_branch, current_branch)
                 else:
-                    reconcile_workspace(root)
+                    sweep.poll(root)
                 retries = 0
                 if current_branch != branch_ref(root):
+                    sweep = PollingSweep(config.reconcile_interval_s)
                     previous_branch = None
                     status = _replace_status(status, needs_reconcile=True)
                     continue
