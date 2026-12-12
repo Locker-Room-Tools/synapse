@@ -5,7 +5,11 @@ from synapse.core.languages.grammar_install import (
     install_grammars,
     missing_grammars,
 )
-from synapse.core.languages.grammars import GrammarNotInstalledError, get_installed_language
+from synapse.core.languages.grammars import (
+    GrammarNotInstalledError,
+    get_installed_language,
+    grammar_fingerprint,
+)
 from synapse.core.languages.queries import load_query
 from synapse.core.languages.registry import (
     LANGUAGES,
@@ -38,6 +42,7 @@ __all__ = [
     "detect_language",
     "file_scoped_container_types",
     "get_installed_language",
+    "grammar_fingerprint",
     "install_grammars",
     "is_call_usage",
     "load_query",

@@ -292,8 +292,8 @@ def _ensure_navigation_ready(root: Path) -> Path:
     try:
         _prepare_workspace(
             root,
-            force=reason == "no-index"
-            or (reason == "missing-grammars" and read_metadata(root) is not None),
+            force=reason == "missing-grammars" and read_metadata(root) is not None,
+            reindex=reason == "no-index",
             navigation=True,
         )
     except GrammarNotInstalledError as exc:
@@ -395,7 +395,12 @@ def _prepare_workspace(
     # reused, and an incomplete handle set is not repairable in place while that writer
     # is free to reinsert null handles on its next batch.
     untrusted_writes = handle_reason is not None or writer_reason is not None
-    force_index = force or fingerprint_stale or untrusted_writes
+    force_index = (
+        force
+        or fingerprint_stale
+        or untrusted_writes
+        or (reindex and daemon_alive and not db_file_path(root).exists())
+    )
     should_index = not initialized_before or force_index or reindex
 
     # A forced rebuild takes the watch lock, so a live daemon must stop first;

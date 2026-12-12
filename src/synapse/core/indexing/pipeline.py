@@ -37,6 +37,7 @@ from synapse.core.indexing.references import (
     reference_index_is_stale,
     symbol_names,
 )
+from synapse.core.indexing.worktrees import certify_build, seed_worktree
 from synapse.core.languages import detect_language
 from synapse.core.models import SourceFile
 from synapse.core.workspace import (
@@ -117,13 +118,17 @@ def index_workspace(workspace_path: str | Path = ".", *, force: bool = False) ->
     # extraction semantics; incremental hashing would silently keep them forever.
     force = force or reference_index_is_stale(root)
     database = db_file_path(root)
-    if force or index_maintenance_reason(database) == "missing-relation-index":
+    cold = not database.exists()
+    if force or cold or index_maintenance_reason(database) == "missing-relation-index":
         # Deferred: watch imports this package, so a module-level import would cycle.
         from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 
-        if force:
+        if force or cold:
             with WatchLock(root):
-                return _index_workspace(root, force=True)
+                # Another initializer may have published while we acquired ownership.
+                return _index_workspace(
+                    root, staged=force or not database.exists(), allow_seed=not force
+                )
         try:
             with WatchLock(root):
                 install_relation_index(database)
@@ -133,12 +138,12 @@ def index_workspace(workspace_path: str | Path = ".", *, force: bool = False) ->
             if not watch_is_running(root):
                 raise
             ensure_watch_daemon(root)
-    return _index_workspace(root, force=False)
+    return _index_workspace(root, staged=False)
 
 
-def _index_workspace(root: Path, *, force: bool) -> IndexStats:
+def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> IndexStats:
     target_db_path = db_path(root)
-    temporary_db_path = temporary_database_path(target_db_path) if force else None
+    temporary_db_path = temporary_database_path(target_db_path) if staged else None
     active_db_path = temporary_db_path or target_db_path
     seen_paths: set[str] = set()
     raw_references_by_file: dict[str, list[RawReference]] = {}
@@ -149,12 +154,19 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
     failed_files = 0
 
     try:
-        index = SymbolIndex(active_db_path, defer_secondary_indexes=temporary_db_path is not None)
+        seeded = (
+            allow_seed and temporary_db_path is not None and seed_worktree(root, temporary_db_path)
+        )
+        rebuild = staged and not seeded
+        index = SymbolIndex(active_db_path, defer_secondary_indexes=rebuild)
         with index.transaction() as connection:
+            if seeded:
+                connection.execute("PRAGMA secure_delete=ON")
+                connection.execute("UPDATE files SET project_root=?", (str(root),))
             python_imports = PythonImportBatch(index, connection)
             existing_files = (
                 {}
-                if force
+                if rebuild
                 else {
                     source_file.path: source_file
                     for source_file in index.list_indexed_files(connection=connection)
@@ -169,7 +181,11 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                     source_bytes = source_path.read_bytes()
                     content_hash = hash_source(source_bytes)
                     existing = existing_files.get(relative_path)
-                    if not force and existing is not None and existing.content_hash == content_hash:
+                    if (
+                        existing is not None
+                        and existing.content_hash == content_hash
+                        and existing.language == language
+                    ):
                         seen_paths.add(relative_path)
                         skipped_files += 1
                         continue
@@ -218,7 +234,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
             python_imports.remove(removed_paths)
             removed_files = (
                 0
-                if force
+                if rebuild
                 else index.remove_files(
                     removed_paths,
                     connection=connection,
@@ -239,10 +255,13 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 reference_extraction_fingerprint(),
                 connection=connection,
             )
-            if temporary_db_path is not None:
+            if rebuild:
                 create_secondary_indexes(connection)
+            elif seeded and (indexed_files or removed_files):
+                # FTS delete markers retain terms until a segment merge.
+                connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
             if (
-                force
+                rebuild
                 or indexed_files
                 or removed_files
                 or load_repo_map(ReadProjections(connection)) is None
@@ -257,6 +276,8 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
             assert isinstance(total_symbols, int)
 
         if temporary_db_path is not None:
+            if rebuild and not failed_files:
+                certify_build(root, temporary_db_path, languages)
             atomic_replace_database(temporary_db_path, target_db_path)
 
         write_metadata(root, last_indexed_at=_utc_now(), languages=languages)
@@ -271,7 +292,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
             total_symbols=total_symbols,
             languages=languages,
         )
-    except Exception:
+    except BaseException:
         if temporary_db_path is not None:
             cleanup_database_files(temporary_db_path)
         raise
