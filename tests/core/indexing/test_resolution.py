@@ -9,7 +9,11 @@ from synapse.core.indexing.parser import (
     extract_references,
     parse_source,
 )
-from synapse.core.indexing.resolution import build_resolution_facts
+from synapse.core.indexing.resolution import (
+    ResolvedReference,
+    build_resolution_facts,
+    resolve_name_only,
+)
 from synapse.core.models import Confidence, Relation, ResolutionMethod, Symbol
 
 # Three unrelated types each declaring `Servers`, mirroring the shape that makes
@@ -912,3 +916,15 @@ def test_external_name_resolution_preserves_scope_and_qualification() -> None:
         assert scoped[0].to_symbol_id == "one"
         assert scoped[0].resolution == ResolutionMethod.SCOPED
         assert scoped[1:] == unscoped[1:]
+
+
+def test_name_only_outcomes_keep_ambiguity_separate_from_missing_targets() -> None:
+    missing = resolve_name_only(())
+    multiple = resolve_name_only(("one", "two"))
+    assert missing == ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
+    assert multiple == ResolvedReference(None, Confidence.LOW, ResolutionMethod.AMBIGUOUS)
+    assert resolve_name_only(("one",)) == ResolvedReference(
+        "one", Confidence.MEDIUM, ResolutionMethod.UNIQUE_NAME
+    )
+    assert resolve_name_only(("other", "third")) is multiple
+    assert resolve_name_only([]) is missing

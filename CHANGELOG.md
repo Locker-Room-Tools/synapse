@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Reduce temporary allocations when resolving missing or ambiguous references
+  during indexing and watch updates.
 - Collect TypeScript module bindings alongside declarations and references
   in one tree traversal. Reuse repeated import paths within each caller
   while reconciling its references.

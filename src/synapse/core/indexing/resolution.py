@@ -77,6 +77,11 @@ class ResolvedReference:
     resolution: ResolutionMethod
 
 
+# Negative outcomes carry no site or workspace data and are immutable.
+_UNRESOLVED = ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
+_AMBIGUOUS = ResolvedReference(None, Confidence.LOW, ResolutionMethod.AMBIGUOUS)
+
+
 def build_resolution_facts(
     *,
     kinds: Mapping[str, str],
@@ -311,8 +316,7 @@ def resolve_name_only(candidates: Sequence[str]) -> ResolvedReference:
     if unique_id is not None:
         return ResolvedReference(unique_id, Confidence.MEDIUM, ResolutionMethod.UNIQUE_NAME)
 
-    resolution = ResolutionMethod.AMBIGUOUS if candidates else ResolutionMethod.UNRESOLVED
-    return ResolvedReference(None, Confidence.LOW, resolution)
+    return _AMBIGUOUS if candidates else _UNRESOLVED
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,5 +417,4 @@ def resolve_method_call(
     ):
         return _scoped(method_id) if own or call.base else _exact(method_id)
     candidates = facts.targets_for(name)
-    resolution = ResolutionMethod.AMBIGUOUS if len(candidates) > 1 else ResolutionMethod.UNRESOLVED
-    return ResolvedReference(None, Confidence.LOW, resolution)
+    return _AMBIGUOUS if len(candidates) > 1 else _UNRESOLVED
