@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from synapse.core.config import load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
-from synapse.core.indexing.branches import branch_ref
+from synapse.core.indexing.branches import IdleBranch, branch_ref, idle_hint
 from synapse.core.watch.backend import PollingWatchBackend
 from synapse.core.watch.reconcile import reconcile_branch_change, reconcile_workspace
 from synapse.core.watch.state import (
@@ -167,6 +167,23 @@ def _idle(root: Path, started: float, timeout: float) -> bool:
     return time.time() - last_used >= timeout
 
 
+def _resume_hint(root: Path, status: WatchStatus) -> IdleBranch | None:
+    try:
+        prior = read_watch_status(root)
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        return None
+    if (
+        not prior.running
+        and prior.needs_reconcile
+        and prior.stopped_at
+        and prior.workspace_id == status.workspace_id
+        and prior.workspace_path == str(root)
+        and prior.writer_contract_version == status.writer_contract_version
+    ):
+        return IdleBranch.parse(prior.idle_branch)
+    return None
+
+
 def run_watch_foreground(
     workspace_path: str | Path = ".",
     *,
@@ -211,15 +228,18 @@ def run_watch_foreground(
             install_relation_index(database)
         backend.start()
         backend_started = True
+        previous_branch: str | IdleBranch | None = _resume_hint(root, status)
         write_watch_status(root, status)
         _replay_startup_journal(root)
-        previous_branch: str | None = None
         retries = 0
         while not signal_stop and not local_stop.is_set():
             if _workspace_gone(root):
                 break
             if idle_timeout and status.last_full_sweep_ts and _idle(root, started_s, idle_timeout):
-                status = _replace_status(status, needs_reconcile=True)
+                hint = (
+                    idle_hint(root, previous_branch) if isinstance(previous_branch, str) else None
+                )
+                status = _replace_status(status, needs_reconcile=True, idle_branch=hint)
                 break
             started = utc_now()
             status = _replace_status(status, last_reconcile_started_at=started)

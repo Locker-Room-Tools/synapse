@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Reuse branch snapshots after automatic idle shutdown, skip small independent
+  changes and try copy-on-write restoration on supported macOS and Linux
+  filesystems. The cache budget continues to count logical file sizes.
 - Choose a fresh index for a new linked Git worktree when the main checkout
   has been edited and moved or deleted files would likely require extensive
   reference updates. Each checkout still owns its index.
@@ -39,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--apply` to delete eligible SQLite indexes.
 
 ### Fixed
+- Preserve verified branch reuse when switching between revisions that
+  add or remove a programming language.
 - Retry opening SQLite by path when an atomic index replacement temporarily
   prevents concurrent navigation from entering WAL mode.
 - Start detached watchers without importing the MCP server and diagnostic

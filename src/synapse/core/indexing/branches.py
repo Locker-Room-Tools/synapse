@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from synapse.core.index.schema import (
 from synapse.core.indexing import worktrees
 from synapse.core.indexing.crawler import hash_file, iter_source_files
 from synapse.core.indexing.seed_checksum import copy_verified_rows
+from synapse.core.languages import detect_language
 from synapse.core.workspace import data_dir_path, db_file_path, read_metadata
 
 _MAX_BYTES = 128 * 1024**2
@@ -84,12 +86,76 @@ def _label(ref: str) -> str:
     return hashlib.sha256(ref.encode()).hexdigest()[:16]
 
 
+@dataclass(frozen=True, slots=True)
+class IdleBranch:
+    """A one-shot hint for a settled checkout. Never pass persisted text to Git."""
+
+    label: str
+    tree: str
+    logical: str
+
+    @classmethod
+    def parse(cls, token: str | None) -> "IdleBranch | None":
+        if token and re.fullmatch(r"[0-9a-f]{16}:([0-9a-f]{40}|[0-9a-f]{64}):[0-9a-f]{64}", token):
+            label, tree, logical = token.split(":")
+            return cls(label, tree, logical)
+        return None
+
+    def matches(self, ref: str) -> bool:
+        return self.label == _label(ref)
+
+
+def idle_hint(root: Path, ref: str | None) -> str | None:
+    if ref:
+        with suppress(*_CACHE_ERRORS):
+            metadata = read_metadata(root)
+            if (
+                metadata
+                and metadata.path == str(root)
+                and db_file_path(root).stat().st_size <= _MAX_BYTES
+            ):
+                stamp = worktrees._read_stamp(root, metadata.languages)
+                if stamp and re.fullmatch("[0-9a-f]{64}", stamp.get("logical", "")):
+                    return f"{_label(ref)}:{_tree(root, ref)}:{stamp['logical']}"
+    return None
+
+
 def _digest(path: Path, tree: str, stamp: dict[str, str]) -> str:
     digest = hashlib.sha256(json.dumps([tree, stamp], sort_keys=True).encode())
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def clone_snapshot(source: Path, destination: Path) -> bool:
+    """Try copy-on-write into a private, already allocated staging path."""
+    try:
+        if sys.platform == "darwin":
+            import ctypes
+
+            clone = ctypes.CDLL(None).clonefile
+            clone.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int)
+            clone.restype = ctypes.c_int
+            # clonefile requires a new name. Keep the staging reservation until success.
+            sibling = destination.with_suffix(".clone")
+            if clone(os.fsencode(source), os.fsencode(sibling), 0):
+                return False
+            try:
+                os.replace(sibling, destination)
+            finally:
+                sibling.unlink(missing_ok=True)
+            return True
+        if sys.platform == "linux":
+            import fcntl
+
+            if hasattr(fcntl, "FICLONE"):
+                with source.open("rb") as reader, destination.open("r+b") as writer:
+                    fcntl.ioctl(writer.fileno(), fcntl.FICLONE, reader.fileno())
+                return True
+    except (ImportError, AttributeError, OSError):
+        pass
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,14 +166,27 @@ class BranchSeed:
     stamp: dict[str, str]
     digest: str
 
-    def stage(self, destination: Path) -> None:
+    def stamp_for(self, root: Path, languages: list[str]) -> dict[str, str]:
+        return {**worktrees._compatibility(root, languages), "logical": self.stamp["logical"]}
+
+    def stage(self, destination: Path, root: Path) -> None:
         from synapse.core.cache import reject_snapshot
 
         original = self.path.lstat()
-        shutil.copyfile(self.path, destination)
-        if _digest(destination, self.tree, self.stamp) != self.digest:
-            reject_snapshot(self.path, original)
-            raise ValueError("Invalid branch snapshot")
+        if not clone_snapshot(self.path, destination):
+            shutil.copyfile(self.path, destination)
+        if _digest(destination, self.tree, self.stamp) == self.digest:
+            return
+        # A checkout can add or remove a language. Retry with the target's
+        # grammar set without opening the unverified database.
+        languages = sorted(
+            {lang for path in iter_source_files(root) if (lang := detect_language(path))}
+        )
+        target = self.stamp_for(root, languages)
+        if target != self.stamp and _digest(destination, self.tree, target) == self.digest:
+            return
+        reject_snapshot(self.path, original)
+        raise ValueError("Invalid branch snapshot")
 
     def validate(self, root: Path, files: dict[str, str]) -> None:
         # Recheck the complete working directory after any wait for SQLite readers.
@@ -119,13 +198,13 @@ class BranchSeed:
             raise ValueError("Checkout changed during restoration")
 
 
-def _find(root: Path, ref: str, tree: str, languages: list[str]) -> BranchSeed | None:
+def _candidate(root: Path, label: str, tree: str) -> tuple[Path, re.Match[str]] | None:
     from synapse.core.cache import BRANCH_FILE
 
     folder = data_dir_path(root)
     candidates = sorted(
         folder.glob(f"branch-*-{tree}-*.sqlite"),
-        key=lambda p: not p.name.startswith(f"branch-{_label(ref)}-"),
+        key=lambda p: not p.name.startswith(f"branch-{label}-"),
     )
     for path in candidates:
         match = BRANCH_FILE.fullmatch(path.name)
@@ -134,13 +213,11 @@ def _find(root: Path, ref: str, tree: str, languages: list[str]) -> BranchSeed |
         info = path.lstat()
         if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
             continue
-        stamp = worktrees._compatibility(root, languages)
-        stamp["logical"] = match[3]
-        return BranchSeed(path, ref, tree, stamp, match[4])
+        return path, match
     return None
 
 
-def _capture(root: Path, ref: str, languages: list[str]) -> None:
+def _capture(root: Path, ref: str | IdleBranch, languages: list[str]) -> None:
     from synapse.core.cache import admit_snapshot
 
     database = db_file_path(root)
@@ -149,8 +226,13 @@ def _capture(root: Path, ref: str, languages: list[str]) -> None:
     stamp = worktrees._read_stamp(root, languages)
     if not stamp or not re.fullmatch("[0-9a-f]{64}", stamp.get("logical", "")):
         return
-    tree = _tree(root, ref)
-    if _find(root, ref, tree, languages):
+    if isinstance(ref, IdleBranch):
+        if ref.logical != stamp["logical"]:
+            return
+        label, tree = ref.label, ref.tree
+    else:
+        label, tree = _label(ref), _tree(root, ref)
+    if _candidate(root, label, tree):
         return
     staged = temporary_database_path(database)
     try:
@@ -171,13 +253,13 @@ def _capture(root: Path, ref: str, languages: list[str]) -> None:
             return
         stamp.pop("sha256", None)
         checksum = _digest(staged, tree, stamp)
-        name = f"branch-{_label(ref)}-{tree}-{stamp['logical']}-{checksum}.sqlite"
+        name = f"branch-{label}-{tree}-{stamp['logical']}-{checksum}.sqlite"
         admit_snapshot(root, staged, database.with_name(name))
     finally:
         cleanup_database_files(staged)
 
 
-def try_branch_switch(root: Path, previous: str, current: str) -> bool:
+def try_branch_switch(root: Path, previous: str | IdleBranch, current: str) -> bool:
     """Snapshot the departing index and try an isolated restore of the destination."""
     from synapse.core.indexing.pipeline import _index_workspace
 
@@ -192,13 +274,17 @@ def try_branch_switch(root: Path, previous: str, current: str) -> bool:
         ):
             return False
         tree = _tree(root, current)
-        seed = _find(root, current, tree, metadata.languages)
-        if seed:
-            os.utime(seed.path, follow_symlinks=False)
+        candidate = _candidate(root, _label(current), tree)
+        if candidate:
+            os.utime(candidate[0], follow_symlinks=False)
         with suppress(*_CACHE_ERRORS):
             _capture(root, previous, metadata.languages)
-        if seed is None:
+        if candidate is None:
             return False
+        path, match = candidate
+        stamp = worktrees._compatibility(root, metadata.languages)
+        stamp["logical"] = match[3]
+        seed = BranchSeed(path, current, tree, stamp, match[4])
         _index_workspace(root, staged=True, branch=seed)
         return True
     except _CACHE_ERRORS:

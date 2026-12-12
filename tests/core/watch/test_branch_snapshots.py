@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from synapse.core import cache
-from synapse.core.indexing import branches, index_workspace
+from synapse.core.indexing import branches, index_workspace, worktrees
 from synapse.core.watch import WatchStatus, reconcile_workspace, supervisor
 from synapse.core.watch.reconcile import reconcile_branch_change
 from synapse.core.watch.state import write_watch_status
@@ -251,3 +251,107 @@ def test_admission_respects_global_capacity(checkout: Path) -> None:
         assert not branches.try_branch_switch(root, MAIN, TOPIC)
     assert not copies()
     assert db_file_path(root).exists()
+
+
+def test_idle_hint_survives_branch_deletion_and_is_consumed_once(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.watch import read_watch_status, watch_status_payload
+
+    root = checkout
+    depart(root)
+    monkeypatch.setenv(supervisor.AUTO_WATCH_ENV, "1")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "1")
+    with patch.object(supervisor, "_idle", return_value=True):
+        status = supervisor.run_watch_foreground(root, poll_interval_s=1)
+    hint = branches.IdleBranch.parse(status.idle_branch)
+    assert hint and hint.matches(TOPIC)
+    assert "idle_branch" not in watch_status_payload(root)
+    assert status.idle_branch and "topic" not in status.idle_branch
+    git(root, "switch", "-q", "main")
+    git(root, "branch", "-D", "topic")
+    (root / "deleted.py").unlink()
+    (root / "private.py").write_text("def awake(): pass\n")
+    with patch.object(
+        branches.BranchSeed, "validate", autospec=True, side_effect=branches.BranchSeed.validate
+    ) as validate:
+        supervisor.run_watch_foreground(root, once=True)
+        validate.assert_called_once()
+    assert len(copies()) == 2
+    assert "awake" in names(root)
+    assert not {"obsolete_local", "deleted"} & names(root)
+    assert read_watch_status(root).idle_branch is None
+
+
+@pytest.mark.parametrize(
+    "token", [None, "refs/heads/main", "x" * 200, ":".join(["a" * 16, "b" * 41, "c" * 64])]
+)
+def test_bad_idle_hints_are_ignored(token: str | None) -> None:
+    assert branches.IdleBranch.parse(token) is None
+
+
+def test_stale_idle_hint_cannot_certify_another_index(checkout: Path) -> None:
+    root = checkout
+    depart(root)
+    hint = branches.IdleBranch.parse(branches.idle_hint(root, TOPIC))
+    assert hint is not None
+    (root / "late.py").write_text("def late():pass\n")
+    reconcile_workspace(root)
+    git(root, "switch", "-q", "main")
+    assert reconcile_branch_change(root, hint, MAIN)
+    assert len(copies()) == 1
+    assert "late" in names(root)
+
+
+def test_tiny_independent_moves_and_additions_skip_snapshots(checkout: Path) -> None:
+    root = checkout
+    git(root, "switch", "-qc", "tiny", "main")
+    (root / "private.py").rename(root / "local.py")
+    with patch.object(branches, "_tree", side_effect=AssertionError):
+        assert not reconcile_branch_change(root, MAIN, "refs/heads/tiny")
+        for i in range(8):
+            (root / f"added{i}.py").write_text(f"def solo_{i}(): pass\n")
+        assert not reconcile_branch_change(root, "refs/heads/tiny", MAIN)
+    assert "solo_7" in names(root)
+    assert not copies()
+
+
+def test_restore_without_clone_keeps_snapshot_private(checkout: Path) -> None:
+    root = checkout
+    snapshot = depart(root)
+    data = snapshot.read_bytes()
+    git(root, "switch", "-q", "main")
+    (root / "private.py").write_text("def private_change(): pass\n")
+    with patch.object(branches, "clone_snapshot", return_value=False) as clone:
+        assert reconcile_branch_change(root, TOPIC, MAIN)
+        clone.assert_called_once()
+    assert snapshot.read_bytes() == data
+    assert "private_change" in names(root)
+
+
+def test_branch_returns_across_language_changes(checkout: Path) -> None:
+    from tree_sitter_language_pack import downloaded_languages
+
+    if "go" not in downloaded_languages():
+        pytest.skip("Go grammar required")
+    root = checkout
+    (root / "extra.go").write_text("package extra\nfunc OnlyHere() {}\n")
+    git(root, "add", "extra.go")
+    git(root, "commit", "-qm", "add Go")
+    depart(root)
+    assert "OnlyHere" in names(root)
+    git(root, "switch", "-q", "main")
+    assert reconcile_branch_change(root, TOPIC, MAIN)
+    assert "OnlyHere" not in names(root)
+    git(root, "switch", "-q", "topic")
+    assert reconcile_branch_change(root, MAIN, TOPIC)
+    assert "OnlyHere" in names(root)
+
+
+def test_grammar_identity_mismatch_disallows_snapshot(checkout: Path) -> None:
+    root = checkout
+    depart(root)
+    git(root, "switch", "-q", "main")
+    with patch.object(worktrees, "grammar_fingerprint", return_value="stale"):
+        assert not reconcile_branch_change(root, TOPIC, MAIN)
+    assert "helper" in names(root)

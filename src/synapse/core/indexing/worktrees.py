@@ -131,7 +131,10 @@ def publish_seed_stamp(root: Path, stamp: dict[str, str] | None) -> None:
 
 
 def prepare_seed_stamp(
-    root: Path, writer: sqlite3.Connection, paths: set[str], languages: list[str]
+    root: Path,
+    writer: sqlite3.Connection,
+    paths: set[str],
+    languages: list[str],
 ) -> dict[str, str] | None:
     """Advance an existing clean-build checksum under the writer transaction."""
     if not paths or not writer.in_transaction or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0":
@@ -140,7 +143,17 @@ def prepare_seed_stamp(
         if not _can_certify(root):
             return None
         stamp = _read_stamp(root, languages)
-        if stamp is None or "logical" not in stamp:
+        if stamp is None:
+            # Metadata still describes the last commit. Validate its grammar set
+            # before advancing evidence across language additions or removals.
+            prior = read_metadata(root)
+            if not prior or prior.path != str(root) or prior.languages == languages:
+                return None
+            stamp = _read_stamp(root, prior.languages)
+            if stamp is None:
+                return None
+            stamp["grammars"] = grammar_fingerprint(languages)
+        if "logical" not in stamp:
             return None
         stamp["logical"] = update_checksum(db_file_path(root), writer, paths, stamp["logical"])
         stamp.pop("sha256", None)

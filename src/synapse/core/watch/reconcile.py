@@ -1,10 +1,13 @@
 """Workspace reconciliation sweeps for watch mode."""
 
+import json
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from synapse.core.index import SymbolIndex
-from synapse.core.indexing.branches import try_branch_switch
+from synapse.core.indexing.branches import IdleBranch, try_branch_switch
 from synapse.core.indexing.crawler import hash_source, iter_source_files
 from synapse.core.watch.debounce import WatchBatch
 from synapse.core.watch.worker import WatchWorker
@@ -62,12 +65,39 @@ def reconcile_workspace(workspace_path: str | Path) -> ReconcileResult:
     return _apply_sweep(root, *build_reconcile_batch(root))
 
 
-def reconcile_branch_change(root: Path, previous: str, current: str) -> bool:
+def _worth_snapshot(root: Path, batch: WatchBatch, prepared: dict[str, tuple[bytes, str]]) -> bool:
+    count = len(batch.remove_paths) + len(batch.reindex_paths)
+    if count < 8 and not (batch.remove_paths and batch.reindex_paths):
+        return False
+    if count >= 16 or sum(len(data) for data, _ in prepared.values()) >= 4096:
+        return True
+    # Tiny moves can still invalidate callers anywhere in the graph.
+    paths = json.dumps([*batch.remove_paths, *batch.reindex_paths])
+    try:
+        with closing(sqlite3.connect(db_path(root).as_uri() + "?mode=ro", uri=True)) as reader:
+            match = reader.execute(
+                """
+                SELECT 1 FROM symbols s
+                WHERE s.file_id IN (SELECT value FROM json_each(?))
+                AND EXISTS (
+                    SELECT 1 FROM relations r
+                    WHERE r.to_name IN (s.name, s.qualified_name) AND r.file_id != s.file_id
+                ) LIMIT 1
+                """,
+                (paths,),
+            ).fetchone()
+            return match is not None
+    except sqlite3.Error:
+        return False
+
+
+def reconcile_branch_change(root: Path, previous: str | IdleBranch, current: str) -> bool:
     """Return whether a snapshot supplied the sweep. Small edits use the first scan."""
+    if isinstance(previous, IdleBranch) and previous.matches(current):
+        reconcile_workspace(root)
+        return False
     batch, skipped, prepared = build_reconcile_batch(root)
-    if (batch.remove_paths and batch.reindex_paths) or len(batch.remove_paths) + len(
-        batch.reindex_paths
-    ) >= 8:
+    if _worth_snapshot(root, batch, prepared):
         del prepared
         if try_branch_switch(root, previous, current):
             return True

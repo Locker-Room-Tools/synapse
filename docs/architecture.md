@@ -592,11 +592,22 @@ reuse early but cannot exempt any file from verification.
 ### Branch snapshots in a running watcher
 
 The supervisor reads the symbolic Git HEAD before and after each sweep.
-Normal edits require no Git subprocess. Only observed transitions between
-local branches can trigger reuse. A small edit applies the prepared batch
-directly. A combination of removed and reindexed paths or eight changed
-paths triggers the branch path. A busy Git index, detached HEAD or a
-watcher starting without a previous ref uses ordinary reconciliation.
+Normal edits require no Git subprocess. When a watcher exits for inactivity
+it records a private one-use hint in `watch.json`. This binds the hashed
+branch label and local tree ID to the logical index checksum. The next
+watcher reads it under the checkout lock before publishing startup status.
+It checks workspace and writer identity. Only a matching logical checksum
+can seed a new copy under the departing branch label. The hint is excluded
+from public status and never supplies a Git command argument.
+
+A transition between named branches qualifies for a snapshot if the sweep
+finds both removed and reindexed paths or at least eight changed paths.
+For fewer than 16 paths with less than 4 KiB of incoming source, an indexed
+name lookup checks for references from another file to declarations in
+the old paths. It includes unresolved references. A miss or unavailable
+lookup uses the prepared ordinary batch. This heuristic can miss expensive
+additions. It never exempts a path from reconciliation. A busy Git index,
+detached HEAD or a watcher starting without a hint uses a normal sweep.
 
 While holding the workspace writer lock, `core.indexing.branches` resolves
 the local tree IDs with lazy fetching and Git transports disabled. The
@@ -607,8 +618,15 @@ sweep. A physical backup or verified live-row copy establishes the
 departing snapshot using the same evidence as worktree reuse.
 
 A private copy must match its SHA-256 over the database, tree, logical
-checksum, workspace, extraction fingerprint and grammar identity. A
-staged incremental build applies the current crawl and ignore rules,
+checksum, workspace, extraction fingerprint and grammar identity.
+Restoration tries macOS `clonefile` or Linux `FICLONE` before falling back
+to a byte copy. Both paths verify the private copy before SQLite opens it.
+If the departing grammar set fails verification, a crawl supplies the
+destination grammar set for a second digest check. When a watch update
+changes the language set, the previous metadata supplies the grammar
+identity to verify before advancing the logical checksum.
+
+A staged incremental build applies the current crawl and ignore rules,
 refreshes dependencies and updates the logical checksum. Immediately
 before atomic replacement the writer rechecks every current file hash,
 the tree and HEAD. A failed check discards staging and triggers a new

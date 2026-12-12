@@ -168,7 +168,7 @@ def _index_workspace(
         )
         if branch is not None:
             assert temporary_db_path is not None and not allow_seed
-            branch.stage(temporary_db_path)
+            branch.stage(temporary_db_path, root)
             seeded = True
         rebuild = staged and not seeded
         index = SymbolIndex(active_db_path, defer_secondary_indexes=rebuild)
@@ -294,7 +294,7 @@ def _index_workspace(
             if branch is not None:
                 if failed_files:
                     raise ValueError("Incomplete branch reconciliation")
-                pending = branch.stamp.copy()
+                pending = branch.stamp_for(root, languages)
                 if touched:
                     pending["logical"] = update_checksum(
                         active_db_path, connection, touched, pending["logical"]

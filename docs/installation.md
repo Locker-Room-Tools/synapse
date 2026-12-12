@@ -104,17 +104,25 @@ and importing a snapshot. Existing indexes continue to work normally.
 
 The running watcher detects changes between named local branches, including
 in linked worktrees. It considers a snapshot when at least eight paths
-change or a sweep finds both removals and new or changed files. The first
-switch can take longer while Synapse saves the departing index. Returning
-to that branch can reuse the saved work. A branch pointing at the same
-Git tree can share the copy within that checkout.
+change or a sweep finds both removals and new or changed files. It skips
+small, independent changes such as moving a short file with no known
+references from other files. The first switch can take longer while Synapse
+saves the departing index. Returning to that branch can reuse the saved
+work. A branch pointing at the same Git tree can share the copy within
+that checkout.
 
 Every restore compares the index against the **current working directory**.
 Untracked files follow the usual language and ignore rules. Files you
 deleted stay deleted. If a staged file has further edits, the on-disk
 version wins. Synapse never checks out files, modifies staging or moves
-untracked files. A restart, a sleeping watcher, detached HEAD, unavailable
-Git or failed verification falls back to ordinary reconciliation.
+untracked files.
+
+When an automatic watcher goes idle, it saves a hash of the last branch
+name, its Git tree ID and an index checksum locally. At wake it can reuse
+a snapshot even if you switched branches while the watcher was asleep.
+The first request still waits for reconciliation. A manual restart
+without that hint, detached HEAD, unavailable Git or failed verification
+uses ordinary reconciliation.
 
 Synapse can keep **two additional copies per checkout**, each up to
 128 MiB. As with the active index, they can retain information about
@@ -123,7 +131,9 @@ Inspect them with `synapse cache list`. Each copy has its own age. The
 least recently used copies can be replaced to fit the shared storage
 limit (5 decimal GB by default), even with daily cleanup disabled. Making
 room for a snapshot never evicts a workspace index. Temporary files need
-additional space during capture or restoration.
+additional space during capture or restoration. On supported macOS and
+Linux filesystems, Synapse tries to share unchanged disk blocks when
+restoring a snapshot. The cache budget still counts the full file size.
 
 Set `SYNAPSE_BRANCH_SNAPSHOTS=0` in the watcher's environment and restart
 the watcher to disable branch copies only. `SYNAPSE_WORKTREE_REUSE=0`

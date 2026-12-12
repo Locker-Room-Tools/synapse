@@ -79,6 +79,7 @@ class WatchStatus:
     writer_package_location: str | None = None
     # Keep this set across restart until the first reconciliation commits.
     needs_reconcile: bool = False
+    idle_branch: str | None = None
 
 
 def watch_writer_reason(status: WatchStatus) -> str | None:
@@ -165,6 +166,7 @@ def read_watch_status(path: str | Path) -> WatchStatus:
         workspace_path=str(payload.get("workspace_path", root)),
         workspace_id=str(payload.get("workspace_id", workspace_id(root))),
         running=bool(payload.get("running", False)),
+        idle_branch=_parse_optional_text(payload.get("idle_branch")),
         needs_reconcile=payload.get("needs_reconcile") is True,
         backend=str(payload.get("backend", "none")),
         degraded=bool(payload.get("degraded", False)),
@@ -191,6 +193,7 @@ def watch_status_payload(path: str | Path) -> dict[str, object]:
     root = require_workspace_path(path)
     status = read_watch_status(root)
     payload: dict[str, object] = asdict(status)
+    payload.pop("idle_branch")
     payload["initialized"] = read_metadata(root) is not None
     payload["workspace_path"] = str(root)
     if status.running and not pid_is_running(status.pid):
