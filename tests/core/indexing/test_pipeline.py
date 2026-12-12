@@ -228,15 +228,22 @@ def test_only_forced_rebuild_defers_secondary_indexes(
             "idx_symbols_file_id",
             "idx_relations_file_id_kind",
         } <= retained.keys()
-        assert connection.execute(
+        assert not connection.execute(
             "SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH 'example'"
         ).fetchone()
         assert connection.execute("SELECT 1 FROM relations").fetchone()
         deferred = eager.keys() - retained.keys()
-        assert len(deferred) == 11
+        assert len(deferred) == 14
+        assert {f"symbols_fts_after_{op}" for op in ("insert", "update", "delete")} <= deferred
         assert {"idx_unresolved_references", "idx_resolution_exceptions"} <= deferred
         schema.create_secondary_indexes(connection)
         assert connection.in_transaction
+        assert connection.execute(
+            "SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH 'example'"
+        ).fetchone()
+        connection.execute(
+            "INSERT INTO symbols_fts(symbols_fts, rank) VALUES('integrity-check', 1)"
+        )
 
     def refresh(connection: sqlite3.Connection) -> None:
         assert catalog(connection) == eager
@@ -254,6 +261,12 @@ def test_only_forced_rebuild_defers_secondary_indexes(
     assert builds == 1
     with closing(sqlite3.connect(database)) as connection:
         assert catalog(connection) == eager
+        assert connection.execute(
+            "SELECT name FROM symbols_fts WHERE symbols_fts MATCH 'another OR example'"
+        ).fetchall() == [("another",)]
+        connection.execute(
+            "INSERT INTO symbols_fts(symbols_fts, rank) VALUES('integrity-check', 1)"
+        )
 
 
 def test_failed_secondary_index_creation_preserves_published_database(

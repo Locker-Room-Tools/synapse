@@ -151,25 +151,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
     content='symbols',
     content_rowid='rowid'
 );
-
-CREATE TRIGGER IF NOT EXISTS symbols_fts_after_insert AFTER INSERT ON symbols BEGIN
-    INSERT INTO symbols_fts(rowid, name, qualified_name, file_path)
-    VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
-END;
-
-CREATE TRIGGER IF NOT EXISTS symbols_fts_after_delete AFTER DELETE ON symbols BEGIN
-    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
-    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
-END;
-
-CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols BEGIN
-    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
-    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
-    INSERT INTO symbols_fts(rowid, name, qualified_name, file_path)
-    VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
-END;
 """
-SCHEMA = _BASE_SCHEMA + ";\n".join(_EAGER_INDEX_STATEMENTS) + ";\n"
+
+_FTS_TRIGGERS = (
+    """CREATE TRIGGER IF NOT EXISTS symbols_fts_after_insert AFTER INSERT ON symbols BEGIN
+    INSERT INTO symbols_fts(rowid, name, qualified_name, file_path)
+    VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
+END;""",
+    """CREATE TRIGGER IF NOT EXISTS symbols_fts_after_delete AFTER DELETE ON symbols BEGIN
+    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
+END;""",
+    """CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols BEGIN
+    INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
+    VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
+    INSERT INTO symbols_fts(rowid, name, qualified_name, file_path)
+    VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
+END;""",
+)
+SCHEMA = (
+    _BASE_SCHEMA + "\n".join(_FTS_TRIGGERS) + "\n" + ";\n".join(_EAGER_INDEX_STATEMENTS) + ";\n"
+)
 
 
 def create_connection(db_path: Path) -> sqlite3.Connection:
@@ -296,7 +298,7 @@ def initialize_schema(
         repair_symbol_handles(connection)
         _rebuild_symbols_table(connection)
     connection.executescript(_BASE_SCHEMA if defer_secondary_indexes else SCHEMA)
-    if version < 6:
+    if version < 6 and not defer_secondary_indexes:
         # The symbols-table rebuild invalidates FTS rowids.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
     if version < SCHEMA_VERSION:
@@ -312,6 +314,11 @@ def initialize_schema(
 
 def create_secondary_indexes(connection: sqlite3.Connection) -> None:
     """Finish a deferred schema on the caller's write transaction."""
+    # The private database starts empty. Populate external content once before
+    # enabling incremental maintenance and publishing the completed index.
+    connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
+    for statement in _FTS_TRIGGERS:
+        connection.execute(statement)
     for statement in _SECONDARY_INDEX_STATEMENTS:
         connection.execute(statement)
 

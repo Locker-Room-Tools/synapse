@@ -354,9 +354,11 @@ package's internal decomposition, not separate import targets.
   builds and the temporary database is swapped atomically. Concurrent callers
   renew their timeout on progress of the temporary database or its WAL.
   Only a forced rebuild into a new empty staging database defers the eleven
-  non-unique secondary indexes. The bulk transaction creates them before
-  refreshing the repository map. Empty databases created in place get the
-  indexes eagerly. Existing databases use the watch lock to install a
+  non-unique secondary indexes and FTS maintenance triggers. The bulk
+  transaction builds the external-content FTS index from the final symbol
+  rows, installs its triggers and creates the secondary indexes before
+  refreshing the repository map. Empty databases created in place get
+  the indexes and triggers eagerly. Existing databases use the watch lock to install a
   missing file/kind index or either partial index for unresolved names
   and exceptional spellings.
   Opening a populated database for reads skips that DDL. These optional
