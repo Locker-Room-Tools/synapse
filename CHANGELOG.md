@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Follow direct TypeScript calls to module functions and unaliased named
+  imports from relative `.js` paths with matching `.ts` exports. A bare call
+  inside a method no longer gains class scope solely from its location.
+  Ambiguous calls can lose a previous target. The next refresh rebuilds the
+  index and replaces older watch writers.
+- Reuse the repository map on unchanged scans. Skip redundant dependent
+  reference writes and limit reprocessing after module function edits.
 - Resolve direct Python calls to an unambiguous module function in the same
   file when lexical evidence supports it. The next index refresh rebuilds
   references and replaces an older watch writer. Restart older MCP clients.

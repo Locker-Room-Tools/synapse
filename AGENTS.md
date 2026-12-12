@@ -35,7 +35,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
     source-continuation tokens), `render.py`, `budget.py`, `preview.py` (partial cold source).
   - `core/indexing` — the pipeline: `crawler.py` → `parser.py` → `pipeline.py` →
     `references.py` → `resolution.py` (conservative structural reference resolution).
-    `python_imports.py` tracks indexed import bindings and watch dependencies.
+    `python_imports.py` tracks indexed Python bindings and watch dependencies.
+    `module_calls.py` checks TypeScript module functions and relative named imports.
   - `core/watch` — incremental watch daemon.
   - `core/workspace.py`, `core/lifecycle.py`, `core/provenance.py` — flat: a universal
     leaf, the top-level facade, and running-build provenance.

@@ -34,10 +34,13 @@ throughout the file, even in unrelated scopes. A syntax error, a direct
 `eval` call or a `with` statement also prevents promotion.
 
 Only indexed `.ts` targets are eligible for the relative path substitution.
-An indexed `.js`, `.jsx`, `.tsx` or `.d.ts` sibling blocks it. The rule
-does not model compiler options, ignored files, host-specific path
-resolution, aliases, re-export chains, type-only imports or dynamic
-mutation. Other resolver strategies still apply independently.
+A competing `.js`, `.jsx`, `.tsx` or `.d.ts` sibling blocks it. Integration
+checks both the index and the filesystem when evaluating an import, so a
+pending create event can already veto the proof. A change to an ignored
+sibling alone may need a rebuild to update previously stored edges. File
+symlinks cannot supply the new evidence. The rule does not model compiler
+options, host-specific path resolution, aliases, re-export chains, type-only
+imports or dynamic mutation. Other resolver strategies still apply independently.
 The [tests](../../tests/core/indexing/test_typescript_calls.py) exercise
 unsupported bindings, export and sibling changes under both writers,
 and watch batches with unindexed caller or target edits. Writer 17 and

@@ -65,6 +65,19 @@ for further comparisons.
 | `perf/context-cycle-5` | `e537d74` | `synapse-context` | Snippet columns and session-bound selectors |
 | `feat/navigation-cycle-5` | `801b8d8` | `synapse-navigation` | Module bindings, reverse search tests and unresolved lookup index |
 
+## Sixth cycle
+
+Started from `checkpoint/optimization-cycle-5` (`83a67ea`). Integration owns
+cross-track invalidation, the blind agent trial, direct performance comparison
+and verification against forced rebuilds. Local checkpoint
+`checkpoint/optimization-cycle-6` includes the following work.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-6` | `067d8c7` | `synapse-engine` | Incremental scans, writes and offline integer endpoint replay |
+| `perf/context-cycle-6` | `10b14d8` | `synapse-context` | Compiler validation of VS Code DI bindings |
+| `feat/navigation-cycle-6` | `fed831a` | `synapse-navigation` | Module functions, named imports and method audit |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

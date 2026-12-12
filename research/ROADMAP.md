@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Sixth cycle · 2026-12-12
+
+Started from `83a67ea`. Keep schema 7, full handles and the same two default
+tools. Writer 17 and extractor 11 require a one-time rebuild.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Engine](engine/CYCLE6.md) | Skip identical dependent writes and reuse valid maps on unchanged scans. Narrow invalidation for TypeScript function edits. Keep integer endpoints offline despite 14–20% smaller scratch databases. | First profile the body-only watch regression (476 → 765 ms), including resolution tables and map refresh. Audit all readers before any key migration. |
+| [B · Graph](navigation/TYPESCRIPT6.md) | The fixed TypeScript path replay improved from 0/32 to 32/32 and ordinary inspection reached 31/32. Python paths stayed at 28/32. Avoid inferring class membership for a bare call. | Label nested helpers and inherited or overridden methods. Include negative controls and held-out projects. |
+| [B · DI](context/DI.md) | Compiler checks confirmed all three bindings at 320 sites. The spelling probe accepted two synthetic lookalikes. Keep registrations offline. | Require registrar identity and distinguish one service from multiple implementations. |
+| [C · Agent trial](benchmarks/TRIAL6.md) | Eight blind sessions scored 12/12 per arm. Calls fell from 19 to 17 and visible tokens rose 6%. | Compare path with optional targeted call-site source. Expand beyond these four questions before estimating general savings. |
+
 ## Fifth cycle · 2026-12-12
 
 Started from `checkpoint/optimization-cycle-4` (`a018c8e`). Keep two

@@ -1,6 +1,6 @@
 # Cycle 6 · Incremental indexing and integer relation keys
 
-## Incremental indexing
+## Incremental indexing on the isolated engine branch
 
 Keep two changes. During a write transaction, compare dependent reference rows
 in insertion order before replacing them. Compare all 15 columns, including
@@ -47,6 +47,44 @@ its high-water mark. Isolate that phase before drawing memory conclusions.
 Next measure edit bursts and instrument dependent parsing on the full
 checkout. Keep coverage for receiver shadows and import changes when
 testing narrower invalidation.
+
+## Integrated comparison with cycle 5
+
+The final production changes at `18c8684` include the TypeScript resolver.
+When only top-level TypeScript functions change, the writers track changed
+names separately. They also revisit users of potential module exports on
+edits that can change export eligibility or introduce a competing filename.
+Other declaration changes still invalidate names across the edited file.
+
+These are medians of four runs per version on the same 1,447 VS Code files.
+Each version seeded its own graph because writer 17 intentionally changes
+the stored edges. The order was A B B A B A A B. The last A of the first
+block and first B of the second briefly overlapped. Host load varied.
+The unchanged baseline ranged from 769 to 1,636 ms and the candidate from
+125 to 926 ms. Treat these numbers as directional. One cold seed per
+version is insufficient to draw conclusions about rebuild speed.
+
+| Step | Wall ms, cycle 5 → 6 | CPU ms, cycle 5 → 6 |
+| --- | ---: | ---: |
+| Unchanged scan | 910 → 312 | 684 → 171 |
+| Same-size body edit | 3,326 → 873 | 3,026 → 827 |
+| Watch revert of body edit | 476 → 765 | 453 → 718 |
+| Append function | 2,818 → 909 | 2,562 → 837 |
+| Watch revert of addition | 2,495 → 827 | 2,284 → 706 |
+
+The **body-only watch regression** needs follow-up. Median reconciliation
+CPU rose from 259 to 450 ms, including 64 ms parsing dependencies. Repository
+map refresh grew from 168 to 232 ms. Parsing alone cannot explain the
+regression. Profile resolution tables and map refresh under controlled load
+before adding persistent import caches.
+
+Every step matched across repeats within each version. The final candidate
+also matched independent forced rebuilds with and without the added function
+across all symbol and relation columns. A separate comparison between
+`973ae6b` and the narrower invalidation prototype held graph semantics
+fixed. All 20 digests matched their corresponding steps. Dependent parse
+CPU on addition fell from 1,357 and 1,751 ms to 93 and 85 ms. This comparison
+preceded the on-disk competitor check.
 
 ## Integer endpoints
 
@@ -112,4 +150,25 @@ vs="$d/vscode/src/vs"
 python -m research.engine.incremental "$vs" "$d/A/src" "$d/B/src"
 PYTHONPATH="$d/B/src" python -m research.engine.integer_full "$d/syn" src/synapse/core/workspace.py
 PYTHONPATH="$d/B/src" python -m research.engine.integer_full "$vs/base" browser/animatedValue.ts
+```
+
+For the integrated comparison, use a separate seed per writer contract.
+Continue from the same directory and corpus prepared above. Use the
+integration checkout for `research` and select each build through `PYTHONPATH`.
+
+```sh
+mkdir -p "$d/final" "$d/replay/A" "$d/replay/B"
+git archive 18c8684 src | tar -xf - -C "$d/final"
+for arm in A B; do cp -R "$vs" "$d/replay/$arm/tree"; done
+export SYNAPSE_DATA_DIR="$d/replay/data"
+for arm in A B B A B A A B; do
+    src="$d/A/src"
+    if [ "$arm" = B ]; then src="$d/final/src"; fi
+    PYTHONPATH="$src" python -c '
+from pathlib import Path
+import sys
+from research.engine.incremental import measure
+measure(Path(sys.argv[1]).resolve())
+' "$d/replay/$arm/tree" >> "$d/replay/$arm.jsonl"
+done
 ```

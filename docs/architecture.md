@@ -226,6 +226,16 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
+  For TypeScript, writer 17 and extractor 11 add lexical evidence for direct
+  calls. `core.indexing.module_calls` matches module function names and named
+  relative `.js` imports against indexed `.ts` exports using the existing parse
+  tree. Parameter scopes block shadowed calls. Competing paths, symlinked
+  files, observed writes, unsupported imports and parse errors cannot add
+  evidence through this rule. Bindings exist only within a batch. For unchanged
+  targets, the resolver checks source against the indexed content hash and
+  parses each requested module at most once for export lookup. Both writers
+  revisit users of affected module function names on export or sibling changes.
+  The reference fingerprint forces a rebuild without changing schema 7.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
