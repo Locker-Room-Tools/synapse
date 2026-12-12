@@ -1,4 +1,4 @@
-"""Indexed Python import evidence must converge under both incremental writers."""
+"""Indexed Python module binding evidence must converge under both incremental writers."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -197,3 +197,106 @@ def test_source_syntax_warnings_do_not_interrupt_indexing(tmp_path: Path) -> Non
     )
     index_workspace(tmp_path)
     assert _calls(tmp_path) == [("run", "scoped", "impl.py:start")]
+
+
+def test_module_functions_bind_by_location_despite_workspace_duplicates(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "consumer.py": """
+                def use():
+                    return run()
+                def run(): ...
+                async def fetch(): ...
+                async def get():
+                    return await fetch()
+                class Worker:
+                    def run(self):
+                        return run()
+                π = 0; run()
+            """,
+            "other.py": "def run(): ...\nasync def fetch(): ...",
+        },
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [
+        (name, "scoped", f"consumer.py:{name}") for name in ("run", "fetch", "run", "run")
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "run()\ndef run(): ...",
+        "def run(): ...\ndef run(): ...\nrun()",
+        "@decorate\ndef run(): ...\nrun()",
+        "if enabled:\n def run(): ...\nrun()",
+        "def run(): ...\nif enabled: run = other\nrun()",
+        "def run(): ...\ndel run\nrun()",
+        "def run(): ...\nfrom external import *\nrun()",
+        "def run(): ...\nfrom external import run\nrun()",
+        "def run(): ...\ndef use(run): run()",
+        "def run(): ...\ndef use():\n run()\n run = other",
+        "def run(): ...\ndef use():\n if flag: import other as run\n run()",
+        "def run(): ...\ndef use():\n from other import run\n run()",
+        "def run(): ...\ndef use():\n global run\n run = other\n run()",
+        "def run(): ...\ndef use():\n def run(): ...\n run()",
+        "def run(): ...\ndef outer(run):\n def inner(): run()",
+        "def run(): ...\nclass C:\n def use(self, run): run()",
+        "def run(): ...\n[run() for run in values]",
+        "def run(): ...\n(lambda run: run())(other)",
+        'def run(): ...\nexec("run = other")\nrun()',
+        "def run(): ...\nrun.attr()",
+        "class run: ...\nrun()",
+    ],
+)
+def test_unsupported_bindings_do_not_prove_a_module_function(tmp_path: Path, source: str) -> None:
+    _write(tmp_path, {"consumer.py": source})
+    index_workspace(tmp_path)
+    calls = _calls(tmp_path)
+    assert calls
+    assert all(resolution not in {"scoped", "exact"} for _, resolution, _ in calls)
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_module_call_proofs_follow_local_and_external_edits(tmp_path: Path, writer: str) -> None:
+    caller = "src/pkg/__init__.py"
+    module = "def run(): ...\ndef use(): return run()"
+    _write(tmp_path, {caller: module, "other.py": "def run(): ..."})
+    index_workspace(tmp_path)
+    scoped = [("run", "scoped", f"{caller}:run")]
+    ambiguous = [("run", "ambiguous", None)]
+    assert _calls(tmp_path, caller) == scoped
+
+    def refresh() -> list[tuple[str, str, str | None]]:
+        if writer == "watch":
+            reconcile_workspace(tmp_path)
+        else:
+            index_workspace(tmp_path)
+        return _calls(tmp_path, caller)
+
+    _write(tmp_path, {caller: module.replace("use()", "use(run)")})
+    assert refresh() == ambiguous
+    _write(tmp_path, {caller: module})
+    assert refresh() == scoped
+    _write(tmp_path, {"patch.py": "import pkg\npkg.run = other"})
+    assert refresh() == ambiguous
+    (tmp_path / "patch.py").unlink()
+    assert refresh() == scoped
+    _write(tmp_path, {"src/pkg/run.py": "value = 1"})
+    assert refresh() == ambiguous
+    (tmp_path / "src/pkg/run.py").unlink()
+    assert refresh() == scoped
+
+
+def test_class_suite_keeps_its_own_binding(tmp_path: Path) -> None:
+    _write(tmp_path, {"consumer.py": "def run(): ...\nclass C:\n run = other\n run()"})
+    index_workspace(tmp_path)
+    with _read(tmp_path) as db:
+        calls = db.execute(
+            """
+            SELECT s.qualified_name FROM relations r JOIN symbols s ON s.id = r.to_symbol_id
+            WHERE r.usage_kind = 'invocation'
+            """
+        ).fetchall()
+    assert calls == [("C.run",)]

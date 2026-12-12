@@ -151,8 +151,8 @@ def test_reference_precision_and_trust_calibration_are_total(
 ) -> None:
     """Gate: stored resolution classes are reported verbatim, never upgraded.
 
-    The receiver-typed ``open_repository().save`` call resolves exact, explicit
-    import sites are scoped, and the same-file name match remains unique-name.
+    The receiver-typed ``open_repository().save`` call resolves exact. Both explicit
+    imports and the unshadowed module function call resolve as scoped.
     """
     workspace, index = gold_workspace
     payload, _ = _orient(workspace, index, ("save", "open_repository"))
@@ -181,7 +181,7 @@ def test_reference_precision_and_trust_calibration_are_total(
     for group in factory_entry["callers"]:
         for row in group["sites"]:
             site = decode_site(site_fields, row)
-            assert site["res"] == ("unique-name" if group["n"] == "sync_records" else "scoped")
+            assert site["res"] == "scoped"
     caller_files = {str(files[group["f"]]) for group in factory_entry["callers"]}
     assert "main.py" in caller_files
     assert "app/service.py" in caller_files

@@ -1,4 +1,4 @@
-"""Bounded, syntax-only Python import evidence and incremental dependencies."""
+"""Bounded, syntax-only Python module binding evidence and incremental dependencies."""
 
 from __future__ import annotations
 
@@ -22,7 +22,14 @@ _MAX_SOURCE_BYTES = 1_000_000
 _MAX_IMPORT_HOPS = 16
 _DECLARATIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-_SCOPED_EXPRESSIONS = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+_SCOPED_EXPRESSIONS = (
+    ast.Lambda,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+    ast.TypeAlias,
+)
 _REFLECTIVE_NAMES = {
     "__import__",
     "eval",
@@ -37,6 +44,7 @@ _REFLECTIVE_NAMES = {
 _REFLECTIVE_ATTRIBUTES = _REFLECTIVE_NAMES | {"__dict__", "__path__"}
 
 type Import = ast.Import | ast.ImportFrom
+type CallBinding = Import | ast.FunctionDef | ast.AsyncFunctionDef
 type Declaration = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 type ModuleName = tuple[str, ...]
 type CallSite = tuple[int, int, str]
@@ -103,8 +111,8 @@ def _child_scope(parent: symtable.SymbolTable, node: Declaration) -> symtable.Sy
     return matches[0] if len(matches) == 1 else None
 
 
-def _import_sites(
-    tree: ast.Module, table: symtable.SymbolTable, imports: dict[str, Import]
+def _call_sites(
+    tree: ast.Module, table: symtable.SymbolTable, candidates: dict[str, CallBinding]
 ) -> list[CallSite]:
     calls: list[CallSite] = []
     scopes: list[tuple[list[ast.stmt], symtable.SymbolTable | None]] = [(tree.body, None)]
@@ -133,8 +141,10 @@ def _import_sites(
             if not isinstance(call, ast.Call) or not (dotted := _dotted(call.func)):
                 continue
             root = dotted.split(".", 1)[0]
-            site = imports.get(root)
-            if site is None:
+            site = candidates.get(root)
+            if site is None or (
+                isinstance(site, _FUNCTIONS) and not isinstance(call.func, ast.Name)
+            ):
                 continue
             if scope is None:
                 if (site.lineno, site.col_offset) >= (call.func.lineno, call.func.col_offset):
@@ -202,7 +212,7 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
 
     declarations: dict[str, tuple[int, str]] = {}
     imports: dict[str, _Imported] = {}
-    import_nodes: dict[str, Import] = {}
+    call_nodes: dict[str, CallBinding] = {}
     mutations: set[str] = set()
     top_level = set(tree.body)
     for name, sites in bindings.items():
@@ -232,6 +242,8 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
         if isinstance(candidate, _DECLARATIONS) and not candidate.decorator_list:
             kind = SymbolKind.CLASS if isinstance(candidate, ast.ClassDef) else SymbolKind.FUNCTION
             declarations[name] = (candidate.lineno, str(kind))
+            if isinstance(candidate, _FUNCTIONS):
+                call_nodes[name] = candidate
         if isinstance(candidate, (ast.Import, ast.ImportFrom)):
             alias = next(
                 alias for alias in candidate.names if _alias_name(candidate, alias) == name
@@ -241,20 +253,20 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
                 imports[name] = _Imported(alias.name, 0, "", prefix)
             else:
                 imports[name] = _Imported(candidate.module or "", candidate.level, alias.name, "")
-            import_nodes[name] = candidate
+            call_nodes[name] = candidate
 
     facts = _Bindings(
         declarations=declarations, imports=imports, names=sorted(bindings), blocked=blocked
     )
     return (
         facts,
-        [] if blocked or not import_nodes else _import_sites(tree, table, import_nodes),
+        [] if blocked or not call_nodes else _call_sites(tree, table, call_nodes),
         mutations,
     )
 
 
 class PythonImportBatch:
-    """Maintain Python import proof and its inputs in the index write transaction."""
+    """Maintain Python module binding evidence and its inputs in the index write transaction."""
 
     def __init__(self, index: SymbolIndex, connection: sqlite3.Connection) -> None:
         self.index = index
@@ -282,7 +294,7 @@ class PythonImportBatch:
         )
 
     def record(self, path: str, source: bytes | None) -> None:
-        bindings, import_calls, mutations = _extract(path, source)
+        bindings, call_sites, mutations = _extract(path, source)
         facts = {json.dumps(bindings, sort_keys=True, separators=(",", ":"))}
         if self._values(path, "bindings") != facts:
             self.changed.add(("path", path))
@@ -291,7 +303,7 @@ class PythonImportBatch:
         if old_mutations != mutations:
             self.changed.update(("mutated", name) for name in old_mutations ^ mutations)
             self._store(path, "mutation", mutations)
-        calls = {json.dumps(import_calls, separators=(",", ":"))} if import_calls else set()
+        calls = {json.dumps(call_sites, separators=(",", ":"))} if call_sites else set()
         self._store(path, "calls", calls)
 
     def remove(self, paths: Iterable[str]) -> None:
@@ -373,6 +385,12 @@ class PythonImportBatch:
             )
         return self._mutated[module]
 
+    def _has_submodule(self, owner: _Module, name: str, dependencies: set[tuple[str, str]]) -> bool:
+        if not owner.package:
+            return False
+        parent = owner.path.removesuffix("__init__.py")
+        return bool(self._candidates(f"{parent}{name}", dependencies))
+
     def _follow(
         self,
         owner: _Module,
@@ -412,10 +430,8 @@ class PythonImportBatch:
         ):
             return None
         first = chain[0]
-        if target.package:
-            parent = target.path.removesuffix("/__init__.py")
-            if self._candidates(f"{parent}/{first}", dependencies):
-                return None
+        if self._has_submodule(target, first, dependencies):
+            return None
         if (
             len(chain) == 1
             and (declaration := target.bindings["declarations"].get(first)) is not None
@@ -463,13 +479,17 @@ class PythonImportBatch:
             owner = _Module(path, name, package, root, bindings)
             for line, column, dotted in sites:
                 first, *suffix = dotted.split(".")
-                target = self._follow(
-                    owner,
-                    _Imported(*bindings["imports"][first]),
-                    tuple(suffix),
-                    dependencies,
-                    frozenset(),
-                )
+                if imported := bindings["imports"].get(first):
+                    target = self._follow(
+                        owner, _Imported(*imported), tuple(suffix), dependencies, frozenset()
+                    )
+                else:
+                    if self._is_mutated(name, dependencies) or self._has_submodule(
+                        owner, first, dependencies
+                    ):
+                        continue
+                    line_number, kind = bindings["declarations"][first]
+                    target = (path, line_number, first, kind)
                 if target is not None and (symbol_id := self._symbol_id(target)) is not None:
                     resolutions[(line, column, dotted)] = ResolvedReference(
                         symbol_id, Confidence.MEDIUM, ResolutionMethod.SCOPED

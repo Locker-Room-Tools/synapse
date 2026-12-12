@@ -502,7 +502,7 @@ def test_fingerprint_change_invalidates_stale_relations(
     assert cast(dict[str, object], rebuilt_references["page"])["total"] == 1
     items = rebuilt_references["items"]
     assert isinstance(items, list)
-    assert items[0]["match"] == "heuristic"
+    assert items[0]["match"] == "scoped"
 
 
 def test_writer_upgrade_removes_previously_indexed_worktrees(
