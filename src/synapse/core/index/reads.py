@@ -388,11 +388,13 @@ class ReadProjections:
         self, symbol: Symbol, *, limit: int
     ) -> tuple[list[tuple[str, str, int]], int]:
         """Return bounded nearest direct methods and the exact peer count."""
+        # Scope both queries to the file before filtering by kind.
         params = (symbol.id, symbol.container_id)
         total = (
             int(
                 self.connection.execute(
-                    "SELECT COUNT(*) FROM symbols WHERE file_id = "
+                    "SELECT COUNT(*) FROM symbols INDEXED BY idx_symbols_file_id "
+                    "WHERE file_id = "
                     "(SELECT file_id FROM symbols WHERE id = ?) "
                     "AND container_id = ? AND kind = 'method'",
                     params,
@@ -402,6 +404,7 @@ class ReadProjections:
         )
         rows = self.connection.execute(
             "SELECT handle, name, start_line FROM symbols "
+            "INDEXED BY idx_symbols_file_id "
             "WHERE file_id = (SELECT file_id FROM symbols WHERE id = ?) "
             "AND container_id = ? AND kind = 'method' AND id != ? "
             "ORDER BY abs(start_line - ?), start_line, id LIMIT ?",
