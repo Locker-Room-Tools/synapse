@@ -12,6 +12,7 @@ from synapse.cli import doctor as cli_doctor
 from synapse.cli import main as cli_main
 from synapse.cli.doctor import DoctorReport
 from synapse.core.config import global_ignore_path
+from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.indexing import IndexStats
 from synapse.mcp.profiles import ToolProfile
 
@@ -365,7 +366,14 @@ def test_doctor_validates_mcp_path(
     monkeypatch.setattr(
         cli_doctor,
         "watch_status_payload",
-        lambda path: {"running": True, "degraded": False, "backend": "polling"},
+        lambda path: {
+            "running": True,
+            "degraded": False,
+            "backend": "polling",
+            "writer_contract_version": INDEX_WRITER_CONTRACT_VERSION,
+            "writer_contract_current": True,
+            "writer_package_version": __version__,
+        },
     )
 
     exit_code = cli_main.main(

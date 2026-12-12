@@ -20,7 +20,8 @@ from synapse.cli.adapters import (
 from synapse.cli.installer import config_has_mcp_server, resolve_config_path
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
-from synapse.core.watch.state import watch_status_payload
+from synapse.core.lifecycle import repair_running_watch
+from synapse.core.watch import current_writer_provenance, watch_status_payload
 from synapse.core.workspace import db_path, normalize_workspace_path
 from synapse.mcp.profiles import ToolProfile, tool_names_for_profile
 
@@ -87,10 +88,13 @@ async def _probe_mcp(
 
 def _check_package() -> DoctorCheck:
     try:
-        import synapse
-
-        version = getattr(synapse, "__version__", "unknown")
-        return DoctorCheck("package", "ok", f"synapse {version} importable")
+        runtime = current_writer_provenance()
+        return DoctorCheck(
+            "package",
+            "ok",
+            f"Synapse {runtime.package_version} from {runtime.package_location} "
+            f"(writer contract {runtime.contract_version})",
+        )
     except Exception as exc:  # pragma: no cover - defensive startup check
         return DoctorCheck("package", "fail", f"package import failed: {exc}")
 
@@ -143,6 +147,9 @@ def _check_instructions(agent: str, workspace_root: Path) -> DoctorCheck:
 
 def _check_index(workspace_root: Path) -> DoctorCheck:
     try:
+        repair = repair_running_watch(workspace_root)
+        if repair is not None:
+            return DoctorCheck("index", "ok", repair)
         stats = index_workspace(workspace_root)
     except Exception as exc:
         return DoctorCheck("index", "fail", f"indexing failed: {exc}")
@@ -166,7 +173,21 @@ def _check_indexed_files(workspace_root: Path) -> DoctorCheck:
 def _check_watch(workspace_root: Path) -> DoctorCheck:
     watch_status = watch_status_payload(workspace_root)
     if watch_status["running"] and not watch_status["degraded"]:
-        return DoctorCheck("watch", "ok", f"daemon running via {watch_status['backend']}")
+        contract = watch_status["writer_contract_version"]
+        if not watch_status["writer_contract_current"]:
+            return DoctorCheck(
+                "watch",
+                "fail",
+                f"daemon writer contract {contract or 'unknown'} "
+                f"(expected {watch_status['writer_contract_expected']})",
+            )
+        return DoctorCheck(
+            "watch",
+            "ok",
+            f"daemon running via {watch_status['backend']} "
+            f"(Synapse {watch_status['writer_package_version'] or 'unknown'}, "
+            f"writer contract {contract})",
+        )
     return DoctorCheck(
         "watch",
         "fail",
@@ -197,7 +218,14 @@ def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
             )
         )
     else:
-        checks.append(DoctorCheck("mcp_tools", "ok", f"{len(tool_names)} tools advertised"))
+        checks.append(
+            DoctorCheck(
+                "mcp_tools",
+                "ok",
+                f"{len(tool_names)} tools advertised by a fresh MCP server. "
+                "Restart existing clients after upgrades to refresh cached tools.",
+            )
+        )
     if instructions:
         checks.append(DoctorCheck("server_instructions", "ok", "server instructions advertised"))
     else:

@@ -1,9 +1,12 @@
 """Tests for doctor checks (fast paths; the MCP probe is stubbed)."""
 
+import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from synapse import __version__
 from synapse.cli import doctor
 from synapse.cli.doctor import (
     DoctorReport,
@@ -13,6 +16,13 @@ from synapse.cli.doctor import (
     report_to_json,
     run_doctor,
 )
+from synapse.core import lifecycle
+from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SymbolIndex
+from synapse.core.indexing import index_workspace
+from synapse.core.watch import WatchStatus, watch_status_payload
+from synapse.core.watch.state import default_watch_status, write_watch_status
+from synapse.core.watch.supervisor import WatchLock
+from synapse.core.workspace import db_path
 from synapse.mcp.profiles import ToolProfile
 
 
@@ -39,8 +49,97 @@ def _stub_probe(
     monkeypatch.setattr(
         doctor,
         "watch_status_payload",
-        lambda path: {"running": True, "degraded": False, "backend": "polling"},
+        lambda path: {
+            "running": True,
+            "degraded": False,
+            "backend": "polling",
+            "writer_contract_version": INDEX_WRITER_CONTRACT_VERSION,
+            "writer_contract_current": True,
+            "writer_package_version": __version__,
+        },
     )
+
+
+def test_doctor_replaces_older_writer_before_rebuilding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "app.py"
+    source.write_text("def old(): pass\n", encoding="utf-8")
+    index_workspace(root)
+    source.write_text("def updated(): pass\n", encoding="utf-8")
+    old = replace(
+        default_watch_status(root),
+        running=True,
+        backend="polling",
+        pid=os.getpid(),
+        writer_contract_version=15,
+    )
+    write_watch_status(root, old)
+    lock = WatchLock(root)
+    lock.acquire()
+
+    def stop(path: Path, *, expected_pid: int) -> None:
+        assert expected_pid == old.pid
+        lock.release()
+        write_watch_status(path, replace(old, running=False))
+
+    def restart(path: Path) -> WatchStatus:
+        current = replace(
+            old,
+            writer_contract_version=INDEX_WRITER_CONTRACT_VERSION,
+            writer_package_version=__version__,
+        )
+        write_watch_status(path, current)
+        return current
+
+    _stub_probe(monkeypatch)
+    monkeypatch.setattr(doctor, "watch_status_payload", watch_status_payload)
+    monkeypatch.setattr(lifecycle, "request_watch_stop", stop)
+    monkeypatch.setattr(lifecycle, "ensure_watch_daemon", restart)
+    try:
+        report = run_doctor(root)
+    finally:
+        lock.release()
+
+    assert not has_failures(report), format_report(report)
+    assert SymbolIndex(db_path(root)).search_symbols("updated")
+    checks = {check.name: check.message for check in report.checks}
+    assert "previous writer contract 15" in checks["index"]
+    assert f"writer contract {INDEX_WRITER_CONTRACT_VERSION}" in checks["watch"]
+    assert "fresh MCP server" in checks["mcp_tools"]
+    assert "cached tools" in checks["mcp_tools"]
+
+
+def test_doctor_refuses_a_newer_writer_without_stopping_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    index_workspace(root)
+    newer = INDEX_WRITER_CONTRACT_VERSION + 1
+    write_watch_status(
+        root,
+        replace(
+            default_watch_status(root),
+            running=True,
+            pid=os.getpid(),
+            writer_contract_version=newer,
+        ),
+    )
+    monkeypatch.setattr(
+        lifecycle,
+        "request_watch_stop",
+        lambda *_args, **_kwargs: pytest.fail("stopped newer writer"),
+    )
+
+    report = run_doctor(root)
+
+    assert _check_status(report, "index") == "fail"
+    assert f"newer writer contract {newer}" in format_report(report)
 
 
 def test_doctor_fails_fast_on_missing_workspace(tmp_path: Path) -> None:

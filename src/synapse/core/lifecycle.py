@@ -317,6 +317,19 @@ def _ensure_navigation_ready(root: Path) -> Path:
     return root
 
 
+def repair_running_watch(root: Path) -> str | None:
+    """Coordinate any live writer handoff before setup or doctor indexes directly."""
+    watch = read_watch_status(root)
+    if not watch.running or not pid_is_running(watch.pid):
+        return None
+    reason = navigation_repair_reason(root)
+    if reason is None:
+        return None
+    ensure_navigation_ready(root)
+    contract = watch.writer_contract_version
+    return f"repaired {reason} (previous writer contract {contract or 'unknown'})"
+
+
 def ensure_workspace(
     workspace_path: str | Path,
     *,
