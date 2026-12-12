@@ -305,3 +305,42 @@ def test_watch_waits_for_matching_same_file_snapshot(
             assert db.execute(
                 "SELECT usage_kind FROM relations WHERE kind='references' AND to_name='sink'"
             ).fetchall() == [(expected,)]
+
+
+def test_rust_signature_preserves_docs_and_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "crate"
+    root.mkdir()
+    path = root / "lib.rs"
+    source = """/// Documentation
+#[inline]
+// Another comment
+pub async fn read() {}
+
+#[cfg(unix)] pub struct Reader;
+impl Reader {
+    /** Lookup */ pub fn lookup(&self) {}
+}
+trait Sink {
+    /// Write a record
+    fn write(&self);
+}
+"""
+    path.write_text(source)
+    parsed = parse_source(path, "rust", source.encode(), workspace_root=root)
+    assert parsed.symbols == parse_file(path, "rust", workspace_root=root)
+    by_name = {s.name: s for s in parsed.symbols}
+    read = by_name["read"]
+    assert (read.start_byte, read.start_line, read.signature) == (0, 1, "pub async fn read() {}")
+    assert by_name["Reader"].signature == "pub struct Reader;"
+    assert by_name["lookup"].signature == "pub fn lookup(&self) {}"
+    assert by_name["write"].signature == "fn write(&self);"
+    index_workspace(root, force=True)
+    response = inspect_symbols(
+        SymbolIndex(db_path(root)), InspectRequest((read.id,)), workspace_root=root
+    )
+    (item,) = json.loads(response)["symbols"]
+    assert item["sig"] == read.signature
+    assert item["src"]["text"].startswith("/// Documentation\n#[inline]")

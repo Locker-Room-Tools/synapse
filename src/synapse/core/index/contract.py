@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 23 invariants:
+Contract 24 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -45,8 +45,9 @@ Contract 23 invariants:
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
   - C# method calls check receiver and signature evidence on full and incremental writes;
   - Go and Rust qualify method owners and limit call evidence to proven local functions;
+  - Rust signatures skip outer docs and attributes but source ranges retain them;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 23
+INDEX_WRITER_CONTRACT_VERSION = 24

@@ -131,6 +131,8 @@ class LanguageSpec:
     # Declarations that scope everything after them rather than a braced body, so
     # their symbol range must be widened to their parent's (C# file-scoped namespaces).
     file_scoped_container_types: tuple[str, ...] = ()
+    # Leading syntax included in the source range but outside the declaration header.
+    signature_prefix_field: str | None = None
 
 
 CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
@@ -623,6 +625,7 @@ LANGUAGES: dict[str, LanguageSpec] = {
         tree_sitter_name="rust",
         extensions=(".rs",),
         query_dir="rust",
+        signature_prefix_field="attributes",
         reference_usage_kinds=("invocation",),
         call_usage_kinds=("invocation",),
         reference_limitations=("same-module-functions-only", "receiver-dispatch", "macros", "cfg"),

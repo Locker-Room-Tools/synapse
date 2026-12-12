@@ -20,6 +20,7 @@ from synapse.core.indexing.resolution import (
     resolve_reference,
 )
 from synapse.core.languages import (
+    LANGUAGES,
     ReferenceSyntax,
     name_separator,
     to_treesitter_name,
@@ -429,6 +430,7 @@ def _extract_symbols(
     separator = name_separator(language)
     uppercase_constants = uses_uppercase_constants(language)
     file_scoped_types = get_file_scoped_container_types(language)
+    prefix_field = LANGUAGES[language].signature_prefix_field
 
     extracted: list[_ExtractedSymbol] = []
     for _, captures in matches:
@@ -461,6 +463,13 @@ def _extract_symbols(
                 decorator = wrapper.child_by_field_name("decorator")
                 if decorator is not None and decorator.end_byte <= definition_node.start_byte:
                     start_node = decorator
+        signature_start = definition_node.start_byte
+        if prefix_field and (prefix := definition_node.child_by_field_name(prefix_field)):
+            header = prefix.next_sibling
+            while header is not None and header.is_extra:
+                header = header.next_sibling
+            if header is not None:
+                signature_start = header.start_byte
         extracted.append(
             _ExtractedSymbol(
                 language=language,
@@ -476,7 +485,7 @@ def _extract_symbols(
                 end_byte=end_node.end_byte,
                 signature=_signature_for_range(
                     source_bytes,
-                    definition_node.start_byte,
+                    signature_start,
                     definition_node.end_byte,
                 ),
             )
