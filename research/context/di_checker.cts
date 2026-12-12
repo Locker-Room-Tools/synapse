@@ -2,7 +2,8 @@
 import ts = require("typescript");
 
 declare const process: { argv: string[] };
-const [, , directory, manifest] = process.argv;
+const [, , directory, manifest, mode] = process.argv;
+const expand = mode === "--targets";
 const root = ts.sys.resolvePath(directory) + "/";
 type Candidate = {
     file: string;
@@ -19,10 +20,56 @@ if (!pending.size || pending.size !== input.sites.length) throw Error("Empty or 
 const files = ts.sys.readDirectory(root + "src", [".ts"]).filter(
     file => /registerSingleton|createDecorator|refineServiceDecorator|export\s*\{[^}]*\}\s*from/.test(ts.sys.readFile(file)!),
 );
-const program = ts.createProgram(files, {
+// Include modules supplying arguments to registrations, without traversing
+// every transitive dependency of the application.
+function argumentModules(paths: string[]): Set<string> {
+    const result = new Set<string>();
+    for (const path of paths) {
+        const text = ts.sys.readFile(path)!;
+        if (!text.includes("registerSingleton")) continue;
+        const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+        const imports = new Map<string, string>();
+        const registrars = new Set(["registerSingleton"]);
+        for (const statement of source.statements) {
+            if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+            const group = statement.importClause?.namedBindings;
+            if (!group || !ts.isNamedImports(group)) continue;
+            for (const spec of group.elements) {
+                if (spec.propertyName?.text === "registerSingleton") registrars.add(spec.name.text);
+                imports.set(spec.name.text, statement.moduleSpecifier.text);
+            }
+        }
+        for (const statement of source.statements) {
+            if (!ts.isExpressionStatement(statement)) continue;
+            const call = statement.expression;
+            if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)
+                || !registrars.has(call.expression.text)) continue;
+            const [token, arg] = call.arguments;
+            if (!arg) continue;
+            const args = ts.isNewExpression(arg) ? [token, arg.expression, arg.arguments?.[0]] : [token, arg];
+            for (const node of args) {
+                if (!node || !ts.isIdentifier(node)) continue;
+                const spec = imports.get(node.text);
+                if (!spec || (!spec.startsWith("./") && !spec.startsWith("../"))) continue;
+                const target = ts.resolveModuleName(spec, path, options, ts.sys).resolvedModule;
+                if (target?.resolvedFileName.startsWith(root + "src/") && target.extension === ts.Extension.Ts) {
+                    result.add(target.resolvedFileName);
+                }
+            }
+        }
+    }
+    return result;
+}
+
+const options: ts.CompilerOptions = {
     module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     noResolve: true, noLib: true, types: [],
-});
+};
+if (expand) {
+    const added = argumentModules(files);
+    for (const file of added) if (!files.includes(file)) files.push(file);
+}
+const program = ts.createProgram(files, options);
 const checker = program.getTypeChecker();
 
 function value(node: ts.Node): ts.Declaration | undefined {
@@ -69,9 +116,43 @@ function service(node: ts.Expression, depth = 0): string | undefined {
         const base = service(init.arguments[0], depth + 1);
         return base && location(declaration) + " -> " + base;
     }
-    if (fn === factory && ts.isStringLiteral(init.arguments[0])) {
-        return location(declaration) + " " + init.arguments[0].text;
+    if (fn !== factory) return;
+    let key = init.arguments[0];
+    if (expand && ts.isIdentifier(key)) {
+        const constant = value(key);
+        if (!constant || !ts.isVariableDeclaration(constant) || !constant.initializer
+            || !ts.isVariableDeclarationList(constant.parent)
+            || !(constant.parent.flags & ts.NodeFlags.Const)) return;
+        key = constant.initializer;
     }
+    if (ts.isStringLiteral(key)) return location(declaration) + " " + key.text;
+}
+
+function classTarget(arg: ts.Expression): { shape: string; classSite: string | null } {
+    if (ts.isClassExpression(arg)) return { shape: "inline", classSite: location(arg) };
+    let ctor = arg;
+    const wrapped = ts.isNewExpression(arg);
+    if (wrapped) {
+        const descriptor = value(arg.expression);
+        const first = arg.arguments?.[0];
+        if (!first || !descriptor || !ts.isClassDeclaration(descriptor)
+            || descriptor.name?.text !== "SyncDescriptor"
+            || descriptor.getSourceFile().fileName !== root + "src/vs/platform/instantiation/common/descriptors.ts") {
+            return { shape: "unknown-wrapper", classSite: null };
+        }
+        ctor = first;
+    }
+    // Type assertions preserve the expression's value. Keep the cast visible.
+    const asserted = ts.isAsExpression(ctor);
+    while (ts.isAsExpression(ctor)) ctor = ctor.expression;
+    const decl = ts.isIdentifier(ctor) ? value(ctor) : undefined;
+    if (!decl || !ts.isClassDeclaration(decl) || !ts.isSourceFile(decl.parent)
+        || decl.getSourceFile().isDeclarationFile || decl.modifiers?.some(
+            m => m.kind === ts.SyntaxKind.DeclareKeyword || m.kind === ts.SyntaxKind.AbstractKeyword
+        )) return { shape: "unknown", classSite: null };
+    const scope = decl.parent === arg.getSourceFile() ? "local" : "imported";
+    const shape = wrapped ? "descriptor" : asserted ? "asserted-" + scope : scope;
+    return { shape, classSite: location(decl) };
 }
 
 const rows = [];
@@ -100,7 +181,11 @@ for (const source of program.getSourceFiles()) {
             && source.getLineAndCharacterOfPosition(implementation.end).line + 1 === selected.end
         ));
         const target = service(id);
+        const binding = expand ? classTarget(arg) : undefined;
         rows.push({
+            ...(binding && {
+                ...binding, confirmed: canonical && !!target && !!binding.classSite && (!selected || matches),
+            }),
             key, candidate: !!selected, registrar: canonical, implementation: matches,
             service: target ?? null, id: id.getText(), argument: arg.getText(),
             declaration: implementation ? location(implementation) : null,

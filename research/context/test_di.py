@@ -79,3 +79,53 @@ def test_bindings(tmp_path: Path) -> None:
         "src/alias.ts": (False, True, True, True),
         "src/remote.ts": (False, True, False, True),
     }
+
+    (platform / "descriptors.ts").write_text("export class SyncDescriptor {}")
+    (src / "implementation.ts").write_text("export class Impl {}")
+    (src / "expanded.ts").write_text(
+        imports + "import { Impl as Service } from './implementation.js';\n"
+        "import {SyncDescriptor as W} from './vs/platform/instantiation/common/descriptors.js';\n"
+        "registerSingleton(Token, Service);\n"
+        "registerSingleton(Token, new W(Service));\n"
+        "registerSingleton(Token, class {});\n"
+        "registerSingleton(Token, Service as unknown as Ctor);\n"
+    )
+    (src / "constant.ts").write_text(
+        imports
+        + "import { createDecorator } from './vs/platform/instantiation/common/instantiation.js';\n"
+        "class Impl {}\n"
+        "const key = 'key'; const Good = createDecorator(key);\n"
+        "let other = 'mutable'; const Bad = createDecorator(other);\n"
+        "registerSingleton(Good, Impl);\nregisterSingleton(Bad, Impl);"
+    )
+    (src / "veto.ts").write_text(
+        imports + "import type { Impl } from './implementation.js';\n"
+        "class SyncDescriptor {}\nabstract class Abstract {}\n"
+        "registerSingleton(Token, Impl);\n"
+        "registerSingleton(Token, new SyncDescriptor(Abstract));\n"
+        "registerSingleton(Token, Abstract);"
+    )
+    manifest.write_text(json.dumps(candidates(tmp_path)))
+    expanded = subprocess.check_output(
+        ["node", script, str(tmp_path), str(manifest), "--targets"], text=True
+    )
+    checked = json.loads(expanded)["rows"]
+    assert len(checked) == 15
+    confirmed = sorted(
+        (row["key"].split(":")[0], row["shape"]) for row in checked if row["confirmed"]
+    )
+    assert confirmed == [
+        ("src/alias.ts", "local"),
+        ("src/constant.ts", "local"),
+        ("src/expanded.ts", "asserted-imported"),
+        ("src/expanded.ts", "descriptor"),
+        ("src/expanded.ts", "imported"),
+        ("src/expanded.ts", "inline"),
+        ("src/positive.ts", "local"),
+        ("src/refined.ts", "local"),
+        ("src/remote.ts", "imported"),
+    ]
+    assert {row["id"] for row in checked if row["confirmed"]} == {"Good", "Token", "ID"}
+    assert {
+        row["classSite"] for row in checked if row["shape"] in {"descriptor", "asserted-imported"}
+    } == {"src/implementation.ts:1"}

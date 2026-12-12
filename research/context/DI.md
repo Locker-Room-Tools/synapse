@@ -72,3 +72,62 @@ print(data["compiler"], data["files"])
 print(Counter(tuple(bool(row[k]) for k in keys) for row in data["rows"]))
 PY
 ```
+
+## Cycle 7 · Implementation targets
+
+The optional `--targets` pass expanded the compiler roots from 1,235 to
+1,465 files by following named relative imports used as registration
+arguments. All 883 registration coordinates from the previous filtered
+inventory survived. All had a canonical registrar, service token declaration
+and implementation site under the expanded rules.
+
+| Implementation expression | Observed sites |
+| --- | ---: |
+| Imported class identifier | 548 |
+| Local class identifier | 321 |
+| Canonical SyncDescriptor with a class argument | 10 |
+| Inline class | 3 |
+| Type assertion on a local class identifier | 1 |
+
+The first pass joined 876 sites. Six more used a service factory whose key
+was a constant initialized with a string literal. One passed a class through
+a double type assertion in `agentHostService.ts:152`. Type assertions preserve
+the expression's value. This audit cannot verify interface compatibility.
+
+After following refinements, 614 underlying service declarations led to
+754 distinct class sites. Of the 614, 483 pointed to one class, 124 to two,
+five to three and two to four. Grouping by literal alone instead gives 613
+groups. The key `themeService` occurs at both
+`editor/standalone/common/standaloneTheme.ts:11` and
+`platform/theme/common/themeService.ts:17` under `src/vs`. A navigation
+result should retain the registration site, original service declaration,
+base token and all observed classes. A single statically selected runtime
+implementation would be misleading.
+
+This is an inventory of top-level calls in a filtered compiler program.
+The compiler also supplied the labels. The counts measure how many of
+those calls can be joined, without providing an independent precision
+estimate or an inventory of every registration in the repository.
+The 15 synthetic cases include six negative controls for registrar and
+factory lookalikes, a mutable key, a type-only class import, an unrelated
+descriptor and an abstract class. All six were rejected. Dynamic binding,
+cross-package resolution and transitive type-only exports remain outside
+the audit. Keep this probe separate from persisted edges and MCP.
+
+After the offline setup above, run the expanded pass on the same manifest.
+
+```sh
+node "$DI_CHECKER" "$ROOT" .ai/di/sites.json --targets > .ai/di/targets.json
+python - <<'PY'
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+rows = json.loads(Path(".ai/di/targets.json").read_text())["rows"]
+print(Counter((row["shape"], row["confirmed"]) for row in rows))
+groups = defaultdict(set)
+for row in rows:
+    if row["confirmed"]:
+        groups[row["service"].split(" -> ")[-1]].add(row["classSite"])
+print(len(groups), Counter(map(len, groups.values())))
+PY
+```
