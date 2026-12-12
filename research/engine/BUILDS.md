@@ -239,7 +239,22 @@ the 31 ordered SQL catalog entries and user version 7 from `11fd3d0`
 matched after reopening the existing schema, eager initialization and
 deferred creation. The production candidate passed the same recovery
 checks as the experiment. Keep deferral limited to isolated forced builds.
-Stress process termination during creation and checkpointing next.
+
+### Concurrent publication and recovery
+
+A live watcher and two concurrent readers reproduced a busy journal mode
+switch even with eager indexes. After the publication fix, run
+`python -m research.engine.concurrent_rebuild` with local grammars. On POSIX
+the watcher restarted after each of three forced replacements. Both readers
+saw complete catalogs across 432 snapshots of the 120-symbol fixture.
+This run does not cover Windows file replacement.
+
+In a separate disposable workspace, a child exited abruptly after the
+first deferred index creation and, in a second run, after the staging
+checkpoint before replacement. In both cases the published index remained
+readable and the next rebuild succeeded. Abrupt termination can leave
+temporary database and journal files behind. Test safe cleanup separately
+with a concurrent builder before adopting automatic removal.
 
 ### Reproduce cycle 4
 

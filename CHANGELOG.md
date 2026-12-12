@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Speed up forced rebuilds by creating nine secondary indexes after bulk
+  loading the temporary SQLite database. Incremental updates stay unchanged.
 - Batch relation inserts during indexing using seven reusable statement
   sizes within SQLite's parameter limit.
   This keeps the same schema and writer contract.

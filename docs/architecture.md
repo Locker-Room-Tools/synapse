@@ -234,9 +234,10 @@ package's internal decomposition, not separate import targets.
   rebuild, so upgraded extraction semantics never silently reuse stale relations.
 - **`core.index.contract`**: declares `SCHEMA_VERSION` (the shape of the file) and
   `INDEX_WRITER_CONTRACT_VERSION` (the invariants a *writer process* maintains on every
-  incremental write). A watch daemon records the latter in `watch.json`; a live daemon
-  whose provenance is absent, malformed, or different is stale, and `ensure_workspace`
-  stops it before any repair touches the database. The contract is a declared integer
+  incremental write). A watch daemon records the latter in `watch.json`.
+  Before repair, `ensure_workspace` stops a daemon with an older or unknown
+  writer contract. A newer writer blocks repair and stays running.
+  The contract is a declared integer
   rather than a fingerprint over the write path, so cosmetic edits do not force
   restarts, and rather than the package version, since two development builds share one
   version while implementing different contracts. Schema 6 moves the structural half of
@@ -302,6 +303,14 @@ package's internal decomposition, not separate import targets.
   shutdown can wait for queued work. The watch lock coordinates cross-process
   builds and the temporary database is swapped atomically. Concurrent callers
   renew their timeout on progress of the temporary database or its WAL.
+  Only a forced rebuild into a new empty staging database defers the nine
+  non-unique secondary indexes. The bulk transaction creates them before
+  refreshing the repository map. In-place initialization still creates the
+  indexes eagerly. The schema and writer contract stay unchanged.
+  During replacement, a busy switch of the old database to DELETE journal
+  mode gets a bounded retry. On POSIX, the publisher takes a `BEGIN IMMEDIATE`
+  lock on the old database, rechecks journal mode and holds the lock through
+  the rename to prevent a late switch back to WAL.
   `ensure_navigation_ready` repairs through `_prepare_workspace` only when a reason
   exists, then re-probes before letting the call proceed. Freshness belongs in
   readiness because schema migration alone can carry relations built under older

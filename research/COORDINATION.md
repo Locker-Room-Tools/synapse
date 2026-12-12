@@ -38,6 +38,19 @@ batching. Use `checkpoint/optimization-cycle-3` as the next common base.
 | `perf/context-cycle-3` | `82f262b` | Import recovery, handle codecs and token estimates |
 | `feat/navigation-cycle-3` | `8977e3a` | Python snippets and bounded graph experiments |
 
+## Fourth cycle
+
+The three worktrees started from `checkpoint/optimization-cycle-3` (`61bed23`).
+Integration owns bounded path inspection, the snippet MCP entry point,
+publication locking and cross-track replay. Use `checkpoint/optimization-cycle-4`
+for further comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-4` | `0a43db4` | `synapse-engine` | Bounded SQL shapes, staged index creation and recovery |
+| `perf/context-cycle-4` | `ea5420e` | `synapse-context` | Numeric handle replay across sessions |
+| `feat/navigation-cycle-4` | `0f1dfb1` | `synapse-navigation` | AST call snippets and hand-labeled recovery |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

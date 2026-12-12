@@ -4,6 +4,25 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Fourth cycle · 2026-12-12
+
+Started from `checkpoint/optimization-cycle-3` (`61bed23`). The default
+two-tool profile, persisted handles, schema and writer contract stay unchanged.
+The 310-case inspection replay and the separate 224-response navigation
+replay matched cycle 3 byte for byte. A stdio client exercised both new
+modes, rejected inputs and the ordinary line fallback.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [Engine](engine/BUILDS.md) | Keep seven insert sizes and defer secondary indexes only on isolated forced rebuilds. Deferral cut summed build time by 22.4% on VS Code base + editor across two pairs. Peak RSS increased by up to 3.3 MB. Fixed a publication race also present with eager indexes. | Repeat on larger repositories, test Windows replacement and safe recovery of abandoned staging files. |
+| [Paths](navigation/PATHS4.md) | Ship optional directed call search. It found 660/660 direct and 759/819 multi-hop pairs. The five-hop limit accounted for all 60 misses. | Check high fan-out and mixed-language graphs against independent evidence. |
+| [Snippets](navigation/SNIPPETS4.md) | Offer Python call expressions on POSIX by request. Of 2,477 sites, 1,727 yielded a verified snippet and 750 were ambiguous. Keep the ordinary line window as the default. | Measure whether a site coordinate can disambiguate nested calls without adding a round trip. |
+| [Handles](context/STATUS.md#cycle-4) | Keep full handles. Session integers saved 22.0% of request and response tokens in 696 replayed calls. Mixing valid sessions can redirect a number to another symbol. | Require safe identity under session mix-ups and measure schema, eviction and retry costs. |
+
+The 25–35% goal concerns complete agent tasks. These component measurements
+cannot establish that result. Independent task labels and DI declaration
+validation remain open.
+
 ## Third cycle · 2026-12-12
 
 Started from `checkpoint/optimization-cycle-2` (`56e9c72`). Two changes
