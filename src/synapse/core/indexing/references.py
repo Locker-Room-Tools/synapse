@@ -219,8 +219,8 @@ def reconcile_affected_references(
             for ref in raw_references:
                 if ref.start_byte not in module.calls:
                     continue
-                target_id = module.functions.get(ref.name)
-                if spec := module.imports.get(ref.name):
+                target_id = module.calls[ref.start_byte]
+                if target_id is None and (spec := module.imports.get(ref.name)):
                     target_id = exported_function(relative_path, spec, ref.name)
                 if target_id is not None and target_id in kinds:
                     resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (

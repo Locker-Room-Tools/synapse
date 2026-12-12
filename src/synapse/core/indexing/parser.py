@@ -39,7 +39,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 11
+REFERENCE_EXTRACTOR_VERSION = 12
 
 
 @dataclass(slots=True)
@@ -214,7 +214,8 @@ class RawReference:
     # parameter of a non-static enclosing callable; spelling alone proves nothing.
     receiver_is_self: bool = False
     external_member_call: bool = False
-    lexical_method_call: bool = False
+    self_member_call: bool = False
+    lexical_lookup: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1022,10 +1023,9 @@ def _extract_references_from_tree(
     syntax = get_reference_syntax(language)
 
     # One usage per source span; the highest-priority matching capture names its kind.
-    anchors: dict[tuple[int, int], tuple[Node, str | None, bool, bool]] = {}
+    anchors: dict[tuple[int, int], tuple[Node, str | None, str | None]] = {}
     for _, captures in matches:
-        external_member_call = "dispatch.external" in captures
-        lexical_call = "dispatch.lexical" in captures
+        dispatch = next((key for key in captures if key.startswith("dispatch.")), None)
         for capture_name, nodes in captures.items():
             if capture_name != _REFERENCE_CAPTURE_PREFIX and not capture_name.startswith(
                 f"{_REFERENCE_CAPTURE_PREFIX}."
@@ -1039,22 +1039,26 @@ def _extract_references_from_tree(
                     usage_kind
                 ):
                     continue
-                anchors[span] = (node, usage_kind, external_member_call, lexical_call)
+                anchors[span] = (node, usage_kind, dispatch)
 
     raw_refs: list[RawReference] = []
     for span in sorted(anchors):
-        node, usage_kind, external_member_call, lexical_call = anchors[span]
+        node, usage_kind, dispatch = anchors[span]
         # Usages outside any indexed declaration (C# top-level statements) are still
         # real usages; they are anchored to the file rather than dropped.
         from_symbol = _enclosing_symbol(symbols, node.start_byte)
         # Default arguments run in the defining scope, outside the method body.
-        lexical_method_call = False
-        if lexical_call and from_symbol is not None and from_symbol.kind is SymbolKind.METHOD:
+        lexical_lookup = dispatch == "dispatch.lexical_only"
+        if (
+            dispatch == "dispatch.lexical"
+            and from_symbol is not None
+            and from_symbol.kind is SymbolKind.METHOD
+        ):
             method = tree.root_node.descendant_for_byte_range(
                 from_symbol.start_byte, from_symbol.end_byte
             )
             body = method.child_by_field_name("body") if method is not None else None
-            lexical_method_call = body is not None and body.start_byte <= node.start_byte
+            lexical_lookup = body is not None and body.start_byte <= node.start_byte
         receiver_text: str | None = None
         receiver_call: str | None = None
         receiver_is_self = False
@@ -1078,8 +1082,9 @@ def _extract_references_from_tree(
                 receiver_text=receiver_text,
                 receiver_call=receiver_call,
                 receiver_is_self=receiver_is_self,
-                external_member_call=external_member_call,
-                lexical_method_call=lexical_method_call,
+                external_member_call=dispatch == "dispatch.external",
+                self_member_call=dispatch == "dispatch.self",
+                lexical_lookup=lexical_lookup,
             )
         )
     return raw_refs
@@ -1205,7 +1210,7 @@ def build_reference_relations(
     file_scope = scope if scope is not None else FileScope()
     call_overrides = resolved_calls or {}
     for raw_ref in raw_refs:
-        skip_enclosing = raw_ref.external_member_call or raw_ref.lexical_method_call
+        skip_enclosing = raw_ref.external_member_call or raw_ref.lexical_lookup
         resolved = (
             call_overrides.get(
                 (raw_ref.start_line, raw_ref.start_byte_col, raw_ref.qualified_text or raw_ref.name)
@@ -1213,6 +1218,7 @@ def build_reference_relations(
             if raw_ref.usage_kind == "invocation"
             else None
         )
+        has_override = resolved is not None
         if resolved is None and facts is None:
             resolved = _unique_name_resolution(raw_ref, name_to_symbol_ids)
         elif resolved is None and facts is not None:
@@ -1281,12 +1287,16 @@ def build_reference_relations(
             )
         assert resolved is not None
         anchor = raw_ref.from_symbol.id if raw_ref.from_symbol is not None else raw_ref.file_path
-        # Neither an external receiver nor a bare lexical lookup implies recursion.
-        if (skip_enclosing and resolved.to_symbol_id == anchor) or (
-            raw_ref.lexical_method_call
-            and facts is not None
-            and resolved.to_symbol_id is not None
-            and facts.kinds.get(resolved.to_symbol_id) == SymbolKind.METHOD
+        target_kind = (
+            facts.kinds.get(resolved.to_symbol_id)
+            if facts is not None and resolved.to_symbol_id is not None
+            else None
+        )
+        # Lexical helpers and members can share a name inside the same method.
+        if (
+            (skip_enclosing and not has_override and resolved.to_symbol_id == anchor)
+            or (raw_ref.lexical_lookup and target_kind == SymbolKind.METHOD)
+            or (raw_ref.self_member_call and target_kind == SymbolKind.FUNCTION)
         ):
             resolved = ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
         target = resolved.to_symbol_id or raw_ref.name

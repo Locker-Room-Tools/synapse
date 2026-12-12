@@ -5,11 +5,11 @@
 ; limitations.
 
 (call_expression
-  function: (identifier) @reference.invocation @dispatch.lexical)
+  function: (identifier) @reference.invocation @dispatch.lexical_only)
 
 (call_expression
   function: (member_expression
-    object: (this)
+    object: (this) @dispatch.self
     property: (property_identifier) @reference.invocation))
 
 ; An external receiver supplies no evidence for narrowing to the enclosing class.

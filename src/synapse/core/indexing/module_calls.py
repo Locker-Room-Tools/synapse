@@ -1,4 +1,4 @@
-"""Conservative module-level binding evidence for direct TypeScript calls."""
+"""Conservative lexical binding evidence for direct TypeScript calls."""
 
 import posixpath
 from collections import defaultdict
@@ -15,10 +15,10 @@ from synapse.core.models import Symbol, SymbolKind
 
 @dataclass(frozen=True, slots=True)
 class ModuleBindings:
-    functions: Mapping[str, str]
     exports: Mapping[str, str]
     imports: Mapping[str, str]
-    calls: frozenset[int]
+    # Call byte -> local implementation ID, or None for a pending named import.
+    calls: Mapping[int, str | None]
 
 
 @lru_cache
@@ -43,7 +43,13 @@ def _has_token(node: Node, token: str) -> bool:
     return any(child.type == token for child in node.children)
 
 
-def _unshadowed_calls(captures: dict[str, list[Node]], source: bytes) -> frozenset[int]:
+def _call_targets(
+    captures: dict[str, list[Node]],
+    source: bytes,
+    functions: Mapping[str, str],
+    imports: Mapping[str, str],
+    nested: Mapping[str, Mapping[int, tuple[int, str | None]]],
+) -> dict[int, str | None]:
     shadows: dict[bytes, list[tuple[int, int]]] = defaultdict(list)
     for param in captures.get("parameter", ()):
         owner = param.parent
@@ -51,19 +57,27 @@ def _unshadowed_calls(captures: dict[str, list[Node]], source: bytes) -> frozens
             parameters = owner.parent
             owner = parameters.parent if parameters is not None else None
         if owner is None:
-            return frozenset()
+            return {}
         for name in _names(param, source):
             if b"\\u" in name:
-                return frozenset()
+                return {}
             shadows[name].append((owner.start_byte, owner.end_byte))
-    return frozenset(
-        call.start_byte
-        for call in captures.get("call", ())
-        if not any(
-            start <= call.start_byte < end
-            for start, end in shadows.get(source[call.start_byte : call.end_byte], ())
-        )
-    )
+    targets: dict[int, str | None] = {}
+    for call in captures.get("call", ()):
+        offset = call.start_byte
+        raw = source[offset : call.end_byte]
+        if any(start <= offset < end for start, end in shadows.get(raw, ())):
+            continue
+        key = raw.decode("utf-8", "replace")
+        target = functions.get(key)
+        closest = -1
+        for start, (end, symbol_id) in nested.get(key, {}).items():
+            if closest < start <= offset < end:
+                closest = start
+                target = symbol_id
+        if target is not None or (closest == -1 and key in imports):
+            targets[offset] = target
+    return targets
 
 
 def module_bindings(
@@ -83,9 +97,8 @@ def module_bindings(
     functions: dict[str, str] = {}
     exports: dict[str, str] = {}
     imports: dict[str, str] = {}
-    by_start = {
-        s.start_byte: s for s in symbols if s.kind == SymbolKind.FUNCTION and s.container_id is None
-    }
+    by_start = {s.start_byte: s for s in symbols if s.kind == SymbolKind.FUNCTION}
+    nested: dict[str, dict[int, tuple[int, str | None]]] = defaultdict(dict)
     accepted: set[int] = set()
     for kind in ("local", "exported"):
         for node in captures.get(kind, ()):
@@ -101,6 +114,28 @@ def module_bindings(
                 and not _has_token(node.parent, "default")
             ):
                 exports[symbol.name] = symbol.id
+    for binding in captures.get("block_binding", ()):
+        declarator = binding.parent
+        declaration = declarator.parent if declarator is not None else None
+        block = declaration.parent if declaration is not None else None
+        if block is None or block.type != "statement_block":
+            continue
+        for raw in _names(binding, source):
+            nested[raw.decode("utf-8", "replace")][block.start_byte] = (block.end_byte, None)
+        accepted.add(binding.start_byte)
+    for node in captures.get("nested", ()):
+        body = node.parent
+        name = node.child_by_field_name("name")
+        symbol = by_start.get(node.start_byte)
+        if body is None or symbol is None or name is None:
+            continue
+        if body.parent is not None and body.parent.type in {"internal_module", "module"}:
+            continue
+        blocks = nested[symbol.name]
+        # An ambiguous inner declaration also blocks any outer binding.
+        target = symbol.id if body.start_byte not in blocks else None
+        blocks[body.start_byte] = (body.end_byte, target)
+        accepted.add(name.start_byte)
     for name in captures.get("imported", ()):
         specifier = name.parent
         statement = specifier
@@ -127,16 +162,19 @@ def module_bindings(
             imports[key] = spec
             accepted.add(name.start_byte)
     for binding in captures.get("binding", ()):
+        if rb"\u" in source[binding.start_byte : binding.end_byte]:
+            return None
         if binding.start_byte in accepted:
             continue
         for raw in _names(binding, source):
-            if b"\\u" in raw:
-                return None
             key = raw.decode("utf-8", "replace")
+            nested.pop(key, None)
             functions.pop(key, None)
             exports.pop(key, None)
             imports.pop(key, None)
-    return ModuleBindings(functions, exports, imports, _unshadowed_calls(captures, source))
+    return ModuleBindings(
+        exports, imports, _call_targets(captures, source, functions, imports, nested)
+    )
 
 
 _COMPETITORS = (".tsx", ".d.ts", ".js", ".jsx")

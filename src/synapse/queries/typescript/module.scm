@@ -1,12 +1,13 @@
-; Only direct program declarations and named ESM imports can supply a binding.
+; Match declarations at their lexical boundary. Only direct exports can cross files.
 (program (function_declaration) @local)
+(statement_block (function_declaration) @nested)
 (program (export_statement declaration: (function_declaration) @exported))
 (program (import_statement
   (import_clause (named_imports (import_specifier !alias name: (identifier) @imported)))
   source: (string)))
 
-; Parameters shadow calls in their own region. Other bindings and writes
-; anywhere in this file conservatively veto the name. An overload
+; Block declarations and parameters shadow calls in their own region.
+; Other bindings and writes veto the name across the file. An overload
 ; signature has no executable body and does not introduce another implementation.
 (function_declaration name: (_) @binding)
 (generator_function_declaration name: (_) @binding)
@@ -24,6 +25,8 @@
 (import_require_clause (identifier) @binding)
 (import_alias (identifier) @binding)
 (variable_declarator name: (_) @binding)
+(statement_block
+  (lexical_declaration (variable_declarator name: (_) @block_binding)))
 (required_parameter pattern: (_) @parameter)
 (optional_parameter pattern: (_) @parameter)
 (arrow_function parameter: (_) @parameter)
