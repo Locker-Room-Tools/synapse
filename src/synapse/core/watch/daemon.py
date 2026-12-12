@@ -188,6 +188,7 @@ def ensure_watch_daemon(
     if index_maintenance_reason(db_file_path(root)) == "missing-relation-index":
         _install_missing_relation_index(root)
     status = read_watch_status(root)
+    starting_pid = None
     wait_for_sweep = timeout_s is None
     if timeout_s is None:
         timeout_s = DEFAULT_START_TIMEOUT_S
@@ -202,10 +203,13 @@ def ensure_watch_daemon(
                 raise WatchDaemonError(msg)
             if not status.needs_reconcile:
                 return status
+            starting_pid = status.pid
         else:
             _stop_incompatible_writer(root, status, writer_reason, timeout_s=timeout_s)
 
-    spawned_pid = start_detached_watch(root, poll_interval_s=poll_interval_s, automatic=automatic)
+    spawned_pid = starting_pid or start_detached_watch(
+        root, poll_interval_s=poll_interval_s, automatic=automatic
+    )
     deadline = time.monotonic() + timeout_s
     recoveries = 0
     racing_reason: str | None = None

@@ -4,6 +4,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -461,3 +462,14 @@ def test_newer_writer_is_never_stopped_by_automatic_recovery(
         else:
             daemon.ensure_watch_daemon(tmp_path)
     assert spawns == ([tmp_path] if phase == "post-spawn" else [])
+
+
+def test_join_initial_sweep_without_spawning_duplicate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ready = _status(tmp_path, running=True, pid=os.getpid())
+    states = iter([replace(ready, needs_reconcile=True), ready])
+    monkeypatch.setattr(daemon, "read_watch_status", lambda root: next(states))
+    monkeypatch.setattr(daemon, "start_detached_watch", lambda *a, **k: pytest.fail("duplicate"))
+    assert daemon.ensure_watch_daemon(tmp_path) is ready
