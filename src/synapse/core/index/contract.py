@@ -42,8 +42,11 @@ Contract 22 invariants:
   - TypeScript super calls can follow two local or imported bases and track consulted paths;
   - TypeScript super dependencies and their optional class fingerprints update together;
   - imported base calls retain their explicit super qualifier for watch invalidation;
+  - C tags exclude type uses and supported pointer-returning definitions are indexed;
+  - C# method calls check receiver and signature evidence on full and incremental writes;
+  - Go and Rust qualify method owners and limit call evidence to proven local functions;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 22
+INDEX_WRITER_CONTRACT_VERSION = 23
