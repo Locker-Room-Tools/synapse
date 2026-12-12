@@ -175,7 +175,25 @@ SCHEMA = (
 
 
 def create_connection(db_path: Path) -> sqlite3.Connection:
-    """Create and configure one SQLite connection."""
+    """Reopen by path if atomic publication prevents a reader from entering WAL."""
+    deadline: float | None = None
+    while True:
+        try:
+            return _open_connection(db_path)
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) not in (
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_READONLY_DBMOVED,
+            ):
+                raise
+            if deadline is None:
+                deadline = monotonic() + 5.0
+            elif monotonic() >= deadline:
+                raise
+            sleep(0.01)
+
+
+def _open_connection(db_path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(db_path)
     try:
         connection.row_factory = sqlite3.Row

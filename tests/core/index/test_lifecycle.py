@@ -245,3 +245,27 @@ def test_replacement_blocks_late_wal_switch_without_blocking_readers(
     schema.atomic_replace_database(staged, target)
     with closing(sqlite3.connect(target)) as reader:
         assert reader.execute("SELECT version FROM state").fetchone() == ("new",)
+
+
+def test_reader_reopens_by_path_during_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.index import schema
+
+    target = tmp_path / "active.sqlite"
+    staged = tmp_path / "next.sqlite"
+    for path, version in [(target, 1), (staged, 2)]:
+        with closing(sqlite3.connect(path)) as db:
+            db.execute(f"PRAGMA user_version={version}")
+
+    with closing(sqlite3.connect(target)) as guard:
+        guard.execute("BEGIN IMMEDIATE")
+
+        def publish(delay: float) -> None:
+            guard.close()
+            os.replace(staged, target)
+
+        monkeypatch.setattr(schema, "sleep", publish)
+        with closing(create_connection(target)) as reader:
+            assert reader.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert reader.execute("PRAGMA journal_mode").fetchone()[0] == "wal"

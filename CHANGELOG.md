@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--apply` to delete eligible SQLite indexes.
 
 ### Fixed
+- Retry opening SQLite by path when an atomic index replacement temporarily
+  prevents concurrent navigation from entering WAL mode.
 - Start detached watchers without importing the MCP server and diagnostic
   CLI, reducing startup timeouts on busy hosts.
 - Stop the watch process cleanly when its checkout disappears.
