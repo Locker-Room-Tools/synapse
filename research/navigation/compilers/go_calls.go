@@ -1,0 +1,68 @@
+// Count compiler-classified calls in the active encoding/json package.
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/build"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"log"
+	"path/filepath"
+)
+
+func main() {
+	pkg, err := build.Default.Import("encoding/json", "", 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fs := token.NewFileSet()
+	var files []*ast.File
+	for _, f := range pkg.GoFiles {
+		n, e := parser.ParseFile(fs, filepath.Join(pkg.Dir, f), nil, 0)
+		if e != nil {
+			log.Fatal(e)
+		}
+		files = append(files, n)
+	}
+	facts := types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	cfg := types.Config{Importer: importer.Default()}
+	if _, err := cfg.Check("encoding/json", fs, files, &facts); err != nil {
+		log.Fatal(err)
+	}
+	tally := map[string]int{}
+	for _, f := range files {
+		ast.Inspect(f, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			flag := facts.Types[call.Fun]
+			tag := "other"
+			switch {
+			case flag.IsType():
+				tag = "conversion"
+			case flag.IsBuiltin():
+				tag = "builtin"
+			default:
+				tag = "call"
+			}
+			tally[tag]++
+			if id, ok := call.Fun.(*ast.Ident); ok {
+				loc := fs.Position(id.Pos())
+				if id.Name == "len" && filepath.Base(loc.Filename) == "encode.go" && loc.Line == 595 {
+					fmt.Println(loc, tag)
+				}
+				if tag == "call" {
+					if obj, ok := facts.Uses[id].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == "encoding/json" {
+						tally["local-function"]++
+					}
+				}
+			}
+			return true
+		})
+	}
+	fmt.Println(len(files), tally)
+}

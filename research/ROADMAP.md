@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Cross-language audit before 0.8
+
+The [C#, Rust, C and Go audit](navigation/POLYGLOT.md) found identical
+symbol and relation tables on four frozen roots from v0.7.0 to cycle 11.
+The new path feature exposes pre-existing C# scoped-target errors.
+Prioritize receiver-aware C# resolution and correct direct local calls
+before publishing. Retain the compiler comparison as a regression check.
+For C, separate tag uses from definitions and test pointer returns.
+For Go and Rust, preserve package, receiver and impl identities before
+enabling call edges. These are research findings. Neither query probe
+has been applied to the runtime.
+
 ## Eleventh cycle · 2026-12-12
 
 Started from `0e5a95f`. Keep both default tools and schema 7. Writer 22
