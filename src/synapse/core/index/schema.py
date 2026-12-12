@@ -19,6 +19,7 @@ __all__ = [
     "cleanup_database_files",
     "connection_scope",
     "create_connection",
+    "create_secondary_indexes",
     "initialize_schema",
     "install_relation_index",
     "prepare_database_for_replacement",
@@ -60,7 +61,19 @@ _RELATION_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_relations_file_id_kind ON relations(file_id, kind)"
 )
 
-SCHEMA = f"""
+_SECONDARY_INDEX_STATEMENTS = (
+    "CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)",
+    "CREATE INDEX IF NOT EXISTS idx_symbols_qualified_name ON symbols(qualified_name)",
+    "CREATE INDEX IF NOT EXISTS idx_symbols_kind ON symbols(kind)",
+    "CREATE INDEX IF NOT EXISTS idx_symbols_language ON symbols(language)",
+    "CREATE INDEX IF NOT EXISTS idx_relations_to_symbol_id ON relations(to_symbol_id)",
+    "CREATE INDEX IF NOT EXISTS idx_relations_from_symbol_id ON relations(from_symbol_id)",
+    "CREATE INDEX IF NOT EXISTS idx_relations_kind ON relations(kind)",
+    "CREATE INDEX IF NOT EXISTS idx_relations_to_name ON relations(to_name)",
+    "CREATE INDEX IF NOT EXISTS idx_relations_from_file_path ON relations(from_file_path)",
+)
+
+_BASE_SCHEMA = f"""
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS files (
@@ -106,17 +119,8 @@ CREATE TABLE IF NOT EXISTS index_meta (
     value TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);
-CREATE INDEX IF NOT EXISTS idx_symbols_qualified_name ON symbols(qualified_name);
-CREATE INDEX IF NOT EXISTS idx_symbols_kind ON symbols(kind);
-CREATE INDEX IF NOT EXISTS idx_symbols_language ON symbols(language);
 CREATE INDEX IF NOT EXISTS idx_symbols_file_id ON symbols(file_id);
 {SYMBOLS_HANDLE_INDEX_SQL};
-CREATE INDEX IF NOT EXISTS idx_relations_to_symbol_id ON relations(to_symbol_id);
-CREATE INDEX IF NOT EXISTS idx_relations_from_symbol_id ON relations(from_symbol_id);
-CREATE INDEX IF NOT EXISTS idx_relations_kind ON relations(kind);
-CREATE INDEX IF NOT EXISTS idx_relations_to_name ON relations(to_name);
-CREATE INDEX IF NOT EXISTS idx_relations_from_file_path ON relations(from_file_path);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
     name, qualified_name, file_path,
@@ -141,6 +145,7 @@ CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols BE
     VALUES (new.rowid, new.name, new.qualified_name, new.file_path);
 END;
 """
+SCHEMA = _BASE_SCHEMA + ";\n".join(_SECONDARY_INDEX_STATEMENTS) + ";\n"
 
 
 def create_connection(db_path: Path) -> sqlite3.Connection:
@@ -251,16 +256,22 @@ def _rebuild_symbols_table(connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
-def initialize_schema(connection: sqlite3.Connection) -> None:
+def initialize_schema(
+    connection: sqlite3.Connection, *, defer_secondary_indexes: bool = False
+) -> None:
     """Create or migrate the index schema on an open connection."""
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if defer_secondary_indexes and (
+        version or connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+    ):
+        raise ValueError("Secondary index deferral requires an empty database")
     _migrate_columns(connection, "relations", _RELATION_COLUMN_MIGRATIONS)
     _migrate_columns(connection, "symbols", _SYMBOL_COLUMN_MIGRATIONS)
     if version < 6 and _table_exists(connection, "symbols"):
         # Repair while the constraint does not exist yet, then let the file carry it.
         repair_symbol_handles(connection)
         _rebuild_symbols_table(connection)
-    connection.executescript(SCHEMA)
+    connection.executescript(_BASE_SCHEMA if defer_secondary_indexes else SCHEMA)
     if version < 6:
         # The symbols-table rebuild invalidates FTS rowids.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
@@ -270,6 +281,12 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         # wait for exclusive ownership of the workspace watcher.
         if not connection.execute("SELECT 1 FROM relations LIMIT 1").fetchone():
             connection.execute(_RELATION_INDEX_SQL)
+
+
+def create_secondary_indexes(connection: sqlite3.Connection) -> None:
+    """Finish a deferred schema on the caller's write transaction."""
+    for statement in _SECONDARY_INDEX_STATEMENTS:
+        connection.execute(statement)
 
 
 def install_relation_index(database: Path) -> None:

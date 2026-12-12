@@ -25,11 +25,13 @@ from synapse.core.models import Relation, SourceFile, Symbol, SymbolKind
 class SymbolIndex:
     """Preserve the public index API while delegating focused SQLite operations."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, defer_secondary_indexes: bool = False) -> None:
+        if defer_secondary_indexes and db_path.stat().st_size != 0:
+            raise ValueError("Secondary index deferral requires an empty temporary database file")
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with transaction_scope(self._connect()) as connection:
-            initialize_schema(connection)
+            initialize_schema(connection, defer_secondary_indexes=defer_secondary_indexes)
 
     def _connect(self) -> sqlite3.Connection:
         return create_connection(self.db_path)

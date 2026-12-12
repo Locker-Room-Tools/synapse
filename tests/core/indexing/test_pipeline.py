@@ -13,11 +13,14 @@ from synapse.core.index import (
     SymbolIndex,
     index_maintenance_reason,
     load_repo_map,
+    refresh_repo_map,
+    schema,
 )
 from synapse.core.indexing import (
     REFERENCE_FINGERPRINT_KEY,
     crawler,
     index_workspace,
+    pipeline,
     reference_extraction_fingerprint,
     references,
 )
@@ -148,6 +151,93 @@ def test_index_workspace_force_rebuild_keeps_existing_index_on_failure(
     assert after.content_hash == before.content_hash
     assert [symbol.name for symbol in index.search_symbols("alpha")] == ["alpha"]
     assert index.search_symbols("beta") == []
+
+
+def test_only_forced_rebuild_defers_secondary_indexes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "example.py"
+    source.write_text("def example(): return example()\n")
+    database = db_path(root)
+    builds = 0
+
+    def catalog(connection: sqlite3.Connection) -> dict[str, str]:
+        return dict(connection.execute("SELECT name, sql FROM sqlite_master ORDER BY name"))
+
+    def finish(connection: sqlite3.Connection) -> None:
+        nonlocal builds
+        builds += 1
+        assert connection.in_transaction
+        retained = catalog(connection)
+        assert {
+            "idx_symbols_handle",
+            "idx_symbols_file_id",
+            "idx_relations_file_id_kind",
+        } <= retained.keys()
+        assert connection.execute(
+            "SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH 'example'"
+        ).fetchone()
+        assert connection.execute("SELECT 1 FROM relations").fetchone()
+        assert len(eager.keys() - retained.keys()) == 9
+        schema.create_secondary_indexes(connection)
+        assert connection.in_transaction
+
+    def refresh(connection: sqlite3.Connection) -> None:
+        assert catalog(connection) == eager
+        refresh_repo_map(connection)
+
+    index_workspace(root)
+    with closing(sqlite3.connect(database)) as connection:
+        eager = catalog(connection)
+    monkeypatch.setattr(pipeline, "create_secondary_indexes", finish)
+    monkeypatch.setattr(pipeline, "refresh_repo_map", refresh)
+    index_workspace(root, force=True)
+    assert builds == 1
+    source.write_text("def another(): pass\n")
+    index_workspace(root)
+    assert builds == 1
+    with closing(sqlite3.connect(database)) as connection:
+        assert catalog(connection) == eager
+
+
+def test_failed_secondary_index_creation_preserves_published_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "example.py"
+    source.write_text("def existing(): pass\n")
+    index_workspace(root)
+    database = db_path(root)
+    source.write_text("def changed(): pass\n")
+    partial = (schema._SECONDARY_INDEX_STATEMENTS[0], "CREATE INDEX broken ON symbols(bad_column)")
+    with monkeypatch.context() as broken:
+        broken.setattr(schema, "_SECONDARY_INDEX_STATEMENTS", partial)
+        with pytest.raises(sqlite3.OperationalError, match="bad_column"):
+            index_workspace(root, force=True)
+    assert not list(database.parent.glob(f".{database.stem}.*.tmp*"))
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT name FROM symbols").fetchall() == [("existing",)]
+    index_workspace(root, force=True)
+    with closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT name FROM symbols").fetchall() == [("changed",)]
+
+
+def test_deferral_rejects_an_existing_database_before_migration(tmp_path: Path) -> None:
+    database = tmp_path / "legacy.sqlite"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE legacy (id INTEGER)")
+        connection.execute("PRAGMA user_version = 1")
+    before = database.read_bytes()
+    with pytest.raises(ValueError):
+        SymbolIndex(database, defer_secondary_indexes=True)
+    with closing(sqlite3.connect(database)) as connection, pytest.raises(ValueError):
+        schema.initialize_schema(connection, defer_secondary_indexes=True)
+    assert database.read_bytes() == before
 
 
 def test_index_workspace_force_rebuild_uses_one_write_transaction(

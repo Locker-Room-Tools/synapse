@@ -15,6 +15,7 @@ from synapse.core.index import (
 from synapse.core.index.schema import (
     atomic_replace_database,
     cleanup_database_files,
+    create_secondary_indexes,
     temporary_database_path,
 )
 from synapse.core.indexing.crawler import hash_source, iter_source_files
@@ -139,7 +140,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
     failed_files = 0
 
     try:
-        index = SymbolIndex(active_db_path)
+        index = SymbolIndex(active_db_path, defer_secondary_indexes=temporary_db_path is not None)
         with index.transaction() as connection:
             python_imports = PythonImportBatch(index, connection)
             existing_files = (
@@ -231,6 +232,8 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 reference_extraction_fingerprint(),
                 connection=connection,
             )
+            if temporary_db_path is not None:
+                create_secondary_indexes(connection)
             refresh_repo_map(connection)
             current_files = index.list_indexed_files(connection=connection)
             languages = sorted({source_file.language for source_file in current_files})
