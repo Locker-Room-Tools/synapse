@@ -84,10 +84,14 @@ def test_path_source_arm_logs_the_actual_request(
     assert json.loads(event["output"]) == {"workspace_path": str(tmp_path), **expected}
 
 
-def test_cycle_eight_questions_have_blind_keys() -> None:
-    key = Path(__file__).with_name("TRIAL8_KEY.md").read_text(encoding="utf-8")
-    headings = {line[3:] for line in key.splitlines() if line.startswith("## ")}
-    for prefix in ("py_", "ts_"):
-        tasks = {name for name in trial.TASKS if name.startswith(prefix)}
-        assert len(tasks) == 3
-        assert tasks == {name for name in headings if name.startswith(prefix)}
+def test_branch_questions_have_blind_keys() -> None:
+    tasks = {name for name in trial.TASKS if name.startswith(("py_", "ts_"))}
+    for cycle, count in [(8, 3), (10, 2)]:
+        key = Path(__file__).with_name(f"TRIAL{cycle}_KEY.md").read_text(encoding="utf-8")
+        headings = {line[3:] for line in key.splitlines() if line.startswith("## ")}
+        for prefix in ("py_", "ts_"):
+            covered = {name for name in headings if name.startswith(prefix)}
+            assert len(covered) == count
+            assert covered <= tasks
+            tasks -= covered
+    assert not tasks

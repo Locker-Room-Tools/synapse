@@ -11,6 +11,29 @@ from typing import Any
 from synapse.mcp.tools import synapse_inspect, synapse_orient
 
 TASKS = {
+    "py_maint": (
+        "Trace ensure_watch_daemon to request_watch_stop when a relation index is "
+        "missing. Compare a busy watch lock where maintenance clears after reading "
+        "status with two busy iterations where maintenance persists and the same "
+        "running live PID remains. Assume no timeout, no prior requests and a "
+        "successful first stop request. How many stop requests are issued, and with "
+        "what argument?"
+    ),
+    "py_list": (
+        "Trace write_entry to _ensure_mapping in cli/config_codecs.py for a list-shaped "
+        'target with key path ("a", "b") and empty data. What path reaches the mapping '
+        "helper, where does the entry land, and what if b already contains {}?"
+    ),
+    "ts_fuzzy": (
+        "Trace doScoreItemFuzzy to doScoreItemFuzzySingle in common/fuzzyScorer.ts with "
+        "no full path identity match and two query pieces. What if the first piece "
+        "yields NO_MATCH? How many pieces are scored, and what returns?"
+    ),
+    "ts_icon": (
+        "Trace triggerClickAnimation to createOverlay in "
+        "browser/ui/animations/animations.ts for FloatingIcons. Compare calls with and "
+        "without an icon. What vertical bounce and duration apply?"
+    ),
     "edit": (
         "Trace removeProperty to parseTree. What signals deletion, and how is the "
         "caller's original path protected from mutation?"
