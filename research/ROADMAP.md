@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-seventh cycle · Adaptive reuse and branch returns
+
+- [Worktree decisions and branch snapshots](engine/CYCLE27.md). For an
+  incremental donor, estimate the impact of missing paths before copying.
+  Measure the decision on natural worktree creation traces and revisit
+  the threshold if common unchanged checkouts pay more than the savings.
+- Keep one immutable branch snapshot in research only. Evaluate admission
+  after an expensive switch or repeated returns. Count capture, restoration,
+  publication, temporary disk use and eviction against the cache budget.
+  Continue the [branch-switch study](#research-backlog--branch-switches-in-one-workspace)
+  with concurrent readers, interrupted switches, conflicts and rebases.
+
 ## Twenty-sixth cycle · TypeScript invalidation
 
 - [Imported calls and incremental edits](engine/CYCLE26.md). Writer 27
