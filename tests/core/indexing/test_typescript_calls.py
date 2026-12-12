@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from synapse.core.indexing import index_workspace
-from synapse.core.watch.reconcile import reconcile_workspace
+from synapse.core.watch import WatchWorker, reconcile_workspace
 from synapse.core.workspace import db_path
 
 
@@ -152,4 +152,38 @@ def test_parameters_only_shadow_calls_in_their_own_scope(tmp_path: Path) -> None
     )
     (tmp_path / "lib.ts").write_text("export function run(){} function other(run: Func){run()}")
     index_workspace(tmp_path)
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+
+
+def test_watch_does_not_promote_an_unindexed_export(tmp_path: Path) -> None:
+    caller = tmp_path / "main.ts"
+    target = tmp_path / "lib.ts"
+    caller.write_text("import {run} from './lib.js'; function go(){run()}")
+    target.write_text("function run(){}")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+    worker = WatchWorker(tmp_path)
+    target.write_text("export function run(){}")
+    caller.write_text("import {run} from './lib.js'; function go(){return run()}")
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert not _trusted(tmp_path)
+    worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+
+
+def test_watch_does_not_promote_unindexed_caller_bytes(tmp_path: Path) -> None:
+    caller = tmp_path / "main.ts"
+    target = tmp_path / "lib.ts"
+    caller.write_text("import type {run} from './lib.js'; function go(){run()}")
+    target.write_text("export function run(){}")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+    worker = WatchWorker(tmp_path)
+    caller.write_text("import {run} from './lib.js'; function go(){run()}")
+    target.write_text("// New declaration line\nexport function run(){}")
+    worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    assert not _trusted(tmp_path)
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
     assert _trusted(tmp_path) == [("run", "lib.ts")]
