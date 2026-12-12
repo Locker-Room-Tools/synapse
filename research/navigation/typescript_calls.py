@@ -1,6 +1,7 @@
 """Audit TypeScript invocation shapes and changed targets across two frozen indexes."""
 
 import argparse
+import posixpath
 import sqlite3
 from collections import Counter
 from contextlib import closing
@@ -36,6 +37,46 @@ def _direct_base_method(call: Node, target: Node) -> bool:
     )
 
 
+def _imported_base(root: Node, file: str, target: str, declaration: Node) -> bool:
+    body = declaration.parent
+    base = body.parent if body is not None else None
+    if base is None or base.parent is None or base.parent.type != "export_statement":
+        return False
+    if any(n.type == "default" for n in base.parent.children):
+        return False
+    if any(
+        n.type == "accessibility_modifier" and n.text == b"private" for n in declaration.children
+    ):
+        return False
+    name = base.child_by_field_name("name")
+    if name is None:
+        return False
+    bindings: list[str] = []
+    for statement in root.named_children:
+        if statement.type != "import_statement" or any(
+            c.type == "type" for c in statement.children
+        ):
+            continue
+        source = statement.child_by_field_name("source")
+        if source is None or not source.text:
+            continue
+        for clause in statement.named_children:
+            for group in clause.named_children:
+                if group.type != "named_imports":
+                    continue
+                for item in group.named_children:
+                    if item.type == "import_specifier" and item.text == name.text:
+                        bindings.append(source.text[1:-1].decode())
+    if (
+        len(bindings) != 1
+        or not bindings[0].endswith(".js")
+        or not bindings[0].startswith(("./", "../"))
+    ):
+        return False
+    actual = posixpath.normpath(posixpath.join(posixpath.dirname(file), bindings[0]))
+    return actual == target.removesuffix(".ts") + ".js"
+
+
 def audit(root: Path, previous: Path) -> None:
     with closing(sqlite3.connect(db_path(root).as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("ATTACH DATABASE ? AS old", (previous.as_uri() + "?mode=ro",))
@@ -59,6 +100,9 @@ def audit(root: Path, previous: Path) -> None:
     promoted: Counter[tuple[str, str, str, str]] = Counter()
     changed: Counter[tuple[str, str, str]] = Counter()
     scopes: Counter[tuple[str, str]] = Counter()
+    imported_callers: set[str] = set()
+    imported_methods: set[tuple[str, int]] = set()
+    total_changes = 0
     for file, line, col, name, resolution, kind, target, old, same, start, end in rows:
         if file != last_file:
             tree = parser.parse((root / file).read_bytes())
@@ -79,11 +123,22 @@ def audit(root: Path, previous: Path) -> None:
         else:
             raise ValueError(f"Unexpected {node.type} at {file}:{line}:{col}")
         shapes[shape, resolution] += 1
+        if resolution != old or not same:
+            total_changes += 1
         if resolution == "scoped" and old != "scoped":
             promoted[shape, old, kind, "local" if file == target else "import"] += 1
             scope = "import"
             if shape == "super" and file != target:
-                raise ValueError(f"Unexpected cross-file super call at {file}:{line}:{col}")
+                imported_callers.add(file)
+                imported_methods.add((target, start))
+                remote = parser.parse((root / target).read_bytes())
+                declaration = remote.root_node.descendant_for_byte_range(start, end)
+                if (
+                    declaration is None
+                    or not _direct_base_method(node, declaration)
+                    or not _imported_base(tree.root_node, file, target, declaration)
+                ):
+                    raise ValueError(f"Unexpected imported base at {file}:{line}:{col}")
             if file == target:
                 declaration = tree.root_node.descendant_for_byte_range(start, end)
                 if declaration is None or declaration.parent is None:
@@ -100,6 +155,13 @@ def audit(root: Path, previous: Path) -> None:
         if old == "scoped" and (not same or resolution != old):
             changed[shape, kind, resolution] += 1
     print(len(rows), shapes, promoted, changed, scopes, sep="\n")
+    print("All resolution or target changes", total_changes)
+    print(
+        "New imported super calls by caller file, method and target file",
+        len(imported_callers),
+        len(imported_methods),
+        len({p for p, _ in imported_methods}),
+    )
 
 
 if __name__ == "__main__":
