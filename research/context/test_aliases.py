@@ -2,6 +2,7 @@
 
 import shutil
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +128,7 @@ def test_decode_rejects_replaced_identity_and_respects_pinned_snapshot(tmp_path:
         aliases.decode(tmp_path, reads, session, [selector])
 
     # Force the old handle onto a different row to test complete identity validation.
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE symbols SET handle = ? WHERE id = ?", (symbol_handle("old"), "new")
         )
