@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Seventeenth cycle · 2026-12-12
+
+[Cross-language build replay](engine/CYCLE17.md) compared cycles 15 and
+16 on 15 roots. All 120 builds preserved their graph, map and search
+digests. Go and Rust consistently used less CPU. The C# aggregate rose
+5.7% and needs follow-up. A per-name binding lookup reduced reference
+phase CPU by 41.7% in a separate C# prototype with identical relations.
+Check end-to-end effects and memory before changing the engine.
+
 ## Sixteenth cycle · 2026-12-12
 
 Started from `6be0c0f`. The [C indexing comparison](engine/C16.md) found
