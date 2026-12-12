@@ -3,7 +3,8 @@ import ts = require("typescript");
 
 declare const process: { argv: string[] };
 const [, , directory, manifest, mode] = process.argv;
-const expand = mode === "--targets";
+const workspace = mode === "--workspace-targets";
+const expand = workspace || mode === "--targets";
 const root = ts.sys.resolvePath(directory) + "/";
 type Candidate = {
     file: string;
@@ -20,6 +21,13 @@ if (!pending.size || pending.size !== input.sites.length) throw Error("Empty or 
 const files = ts.sys.readDirectory(root + "src", [".ts"]).filter(
     file => /registerSingleton|createDecorator|refineServiceDecorator|export\s*\{[^}]*\}\s*from/.test(ts.sys.readFile(file)!),
 );
+if (workspace) {
+    for (const path of ts.sys.readDirectory(root, [".ts"])) {
+        if (!path.startsWith(root + "src/") && ts.sys.readFile(path)?.includes("registerSingleton")) {
+            files.push(path);
+        }
+    }
+}
 // Include modules supplying arguments to registrations, without traversing
 // every transitive dependency of the application.
 function argumentModules(paths: string[]): Set<string> {

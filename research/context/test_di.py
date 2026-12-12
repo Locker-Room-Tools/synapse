@@ -129,3 +129,11 @@ def test_bindings(tmp_path: Path) -> None:
     assert {
         row["classSite"] for row in checked if row["shape"] in {"descriptor", "asserted-imported"}
     } == {"src/implementation.ts:1"}
+
+    (tmp_path / "setup.ts").write_text(imports.replace("'./", "'./src/") + body)
+    workspace = subprocess.check_output(
+        ["node", script, str(tmp_path), str(manifest), "--workspace-targets"], text=True
+    )
+    additional = [row for row in json.loads(workspace)["rows"] if row not in checked]
+    assert len(additional) == 1
+    assert additional[0]["confirmed"] and additional[0]["callSite"] == "setup.ts:4"
