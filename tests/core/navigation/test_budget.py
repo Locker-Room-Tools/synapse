@@ -2,6 +2,9 @@
 
 from collections.abc import Callable
 
+import pytest
+
+from synapse.core.navigation import budget
 from synapse.core.navigation.budget import (
     CHARS_PER_TOKEN,
     INSPECT_DEFAULT_TOKEN_BUDGET,
@@ -88,6 +91,42 @@ def test_enforce_budget_drops_items_until_the_hard_cap_holds() -> None:
     assert '"complete":false' in text
     assert '"dropped":{"items":' in text
     assert estimate_tokens(text) <= ORIENT_MIN_TOKEN_BUDGET
+
+
+@pytest.mark.parametrize(("over_cap", "initial_passes"), [(1, 1), (0, 2)])
+def test_enforce_budget_checks_fresh_candidates_at_the_character_cap(
+    monkeypatch: pytest.MonkeyPatch, over_cap: int, initial_passes: int
+) -> None:
+    token_budget = ORIENT_MIN_TOKEN_BUDGET
+    char_budget = token_budget * CHARS_PER_TOKEN
+    initial_meta: dict[str, object] = {
+        "budget_tokens": token_budget,
+        "estimated_tokens": 0,
+        "complete": True,
+    }
+    items, steps = _make_state_and_steps(1)
+
+    def assemble(meta: dict[str, object]) -> dict[str, object]:
+        return {"items": list(items), "truncation": meta}
+
+    space = char_budget - len(serialize(assemble(initial_meta))) + len(items[0])
+    items[0] = "é" * (space + over_cap)
+    serializations: list[str] = []
+
+    def record(payload: dict[str, object]) -> str:
+        text = serialize(payload)
+        serializations.append(text)
+        return text
+
+    monkeypatch.setattr(budget, "serialize", record)
+    result = enforce_budget(assemble, steps, assemble, token_budget=token_budget)
+
+    dropped_meta: dict[str, object] = {**initial_meta, "complete": False, "dropped": {"items": 1}}
+    expected = assemble(dropped_meta)
+    dropped_meta["estimated_tokens"] = estimate_tokens(serialize(expected))
+    assert result == serialize(expected)
+    assert len(serializations[0]) == char_budget + over_cap
+    assert len(serializations) == initial_passes + 2
 
 
 def test_enforce_budget_falls_back_to_minimal_envelope_with_shrink_key() -> None:

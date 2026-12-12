@@ -77,13 +77,19 @@ def enforce_budget(
             payload["dropped"] = dict(dropped)
         return payload
 
-    def finalize(payload: dict[str, object], meta: dict[str, object]) -> str:
-        meta["estimated_tokens"] = estimate_tokens(serialize(payload))
+    def finalize(
+        payload: dict[str, object], meta: dict[str, object], *, fresh: bool = False
+    ) -> str:
+        initial = serialize(payload)
+        # Replacing a fresh zero estimate cannot shorten the serialization.
+        if fresh and len(initial) > char_budget:
+            return initial
+        meta["estimated_tokens"] = estimate_tokens(initial)
         return serialize(payload)
 
     while True:
         meta = truncation()
-        final = finalize(assemble(meta), meta)
+        final = finalize(assemble(meta), meta, fresh=True)
         if len(final) <= char_budget:
             return final
         for _ in range(len(queue)):

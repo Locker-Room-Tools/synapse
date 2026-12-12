@@ -1,0 +1,65 @@
+# E1/E2 · First inspection replay · 2026-12-12
+
+Keep the early rejection for coordinator review. When the initial serialization
+already exceeds the character cap, replacing a fresh zero estimate with a positive
+integer cannot make it fit. Skip the second serialization in that case. Still
+check the exact final string for every possible fit. The minimal envelope keeps
+both passes because shrinking reuses the previous estimate.
+
+## Warm results
+
+The baseline was c82a8ab (same engine as v0.7.0). Both arms read the same
+b6ee279 Synapse index with 174 Python files, 3,779 symbols and an 18,178,048-byte
+SQLite file. Apple M4, macOS 27.0.1 arm64, Python 3.14.4, SQLite 3.50.4,
+tree-sitter 0.27.0 and tree-sitter-language-pack 1.28.1. No parsing during replay.
+
+All 310 requests matched on handles, budget, UTF-8 length and SHA-256 of the full
+wire string. The 232 production targets have invocation sites in both src and
+tests. Use file, line and ID order for singles and nonoverlapping triples,
+discarding the incomplete triple. The wide case takes the first eight at 500
+estimated tokens. Counts below cover serialization inside budget enforcement.
+The times are medians of three uninstrumented full passes per group, baseline
+then candidate, with concurrent work on the host. Treat them as diagnostics.
+
+| Group | Serializer calls | Cumulative UTF-8 bytes | CPU ms | Wall ms |
+| --- | ---: | ---: | ---: | ---: |
+| 232 singles | 464 → 464 | 1,675,724 → 1,675,724 | 242 → 237 | 248 → 244 |
+| 77 triples | 1,890 → 1,025 | 20,182,481 → 10,778,300 | 313 → 289 | 316 → 297 |
+| Wide | 314 → 158 | 4,715,719 → 2,359,157 | 37 → 27 | 37 → 27 |
+
+Triple `3:126` had the largest cumulative serialization among triples,
+1,180,581 → 599,787 bytes. A separate warm cProfile pass over the 77 triples
+found 945 assemblies in both arms. Baseline cumulative times were 533 ms in
+inspection, 286 ms in enforcement and 185 ms in assembly (nested). Including
+class peers outside enforcement, serializer calls fell from 2,990 to 2,125.
+A SQLite trace counted 988 SELECTs per arm. EXPLAIN QUERY PLAN for the first
+triple used idx_symbols_handle and both directional relations indexes, with
+temporary B-trees for the final relation ordering term.
+
+## Reproduce
+
+From the engine branch with dependencies and Python grammar available, use an
+empty local scratch directory under .ai and the worktree environment.
+
+```sh
+source .ai/env.sh
+mkdir -p .ai/baseline .ai/pinned-synapse
+git archive c82a8ab src | tar -xf - -C .ai/baseline
+git archive b6ee279 | tar -xf - -C .ai/pinned-synapse
+.venv/bin/python -m synapse index .ai/pinned-synapse
+PYTHONPATH="$PWD/.ai/baseline/src:$PWD" .venv/bin/python research/engine/replay.py .ai/pinned-synapse --iterations 3 > .ai/baseline.json
+PYTHONPATH="$PWD/src:$PWD" .venv/bin/python research/engine/replay.py .ai/pinned-synapse --iterations 3 > .ai/candidate.json
+.venv/bin/python - <<'PY'
+import json
+from pathlib import Path
+keys = ("case", "symbols", "token_budget", "wire_bytes", "sha256")
+a, b = [json.loads(Path(f".ai/{arm}.json").read_text()) for arm in ("baseline", "candidate")]
+assert len(a) == len(b) == 310
+assert all(x[k] == y[k] for x, y in zip(a, b, strict=True) for k in keys)
+PY
+```
+
+The instrumented pass measures calls and bytes and warms the index before
+timing. This is a core-only replay. Cold builds, MCP transport, other languages,
+memory and large-repository tails remain open. Next run quiet paired timing,
+then profile assembly on a larger pinned corpus before changing drop order.
