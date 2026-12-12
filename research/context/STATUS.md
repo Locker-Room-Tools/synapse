@@ -121,3 +121,26 @@ PYTHONPATH=src:. uv run --offline --frozen --extra dev --with tiktoken==0.14.0 \
 MYPYPATH=src .venv/bin/mypy --strict --explicit-package-bases research/context
 .venv/bin/python -m pytest -q research/context
 ```
+
+## Cycle 2 · Comparison plan
+
+Use the same pinned index, 232 singles, 77 triples and [12 probes](probes.csv)
+with the renderer at `4db7cc9`. A control replay reproduced the first cycle's
+inspection token counts for both rosters. Freeze the following choices before
+measuring the new arms.
+
+- **Mixed** takes the nearest three non-imports and the first two imports in
+  source order. Interleave them starting with a non-import, skipping empty slots.
+- **Structural** uses the same slot limits and order. Rank non-imports by
+  whether a relation already shows their handle, then whether their kind
+  matches the anchor, then distance. Prefer unseen handles and matching kinds.
+  Rank imports by distance. Break distance ties by start line and stable ID.
+
+Apply both selections before the usual budget loop. Count overlap with
+relation handles again on the final response, since budget drops can change
+visibility. Keep repeated siblings across anchors separate from this measure.
+Check every omitted count against all eligible peers. Compare normalized
+relation sites and hypotheses with multiplicity and preserve source prefixes.
+Report response tokens including follow-ups, keeping exact-name recovery
+separate from the bounded import-line search. Only the former can recover a
+handle. Neither measures autonomous task completion.
