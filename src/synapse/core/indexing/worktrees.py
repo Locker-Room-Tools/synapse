@@ -22,6 +22,7 @@ from synapse.core.indexing.seed_checksum import (
     update_checksum,
 )
 from synapse.core.languages import grammar_fingerprint
+from synapse.core.models import RelationKind
 from synapse.core.workspace import (
     atomic_write_text,
     data_dir_path,
@@ -153,6 +154,48 @@ def _worth_copying(donor: sqlite3.Connection, root: Path) -> bool:
     return shared > 0 and (len(sample) < 16 or shared * 2 >= len(sample))
 
 
+def _expensive_removals(copy: sqlite3.Connection, root: Path) -> bool:
+    """Estimate reparse work before importing rows from an incremental donor."""
+    remaining = {row[0] for row in copy.execute("SELECT path FROM donor.files")}
+    # Walk only known directories. Never open a path supplied by an unverified
+    # donor. The final crawl still applies all ignore rules and checks contents.
+    folders: set[str] = set()
+    for path in remaining:
+        if not isinstance(path, str):
+            raise ValueError("Invalid donor path")
+        parent = path.rpartition("/")[0]
+        while parent and parent not in folders:
+            folders.add(parent)
+            parent = parent.rpartition("/")[0]
+    for folder, dirs, files in os.walk(root):
+        relative = Path(folder).relative_to(root).as_posix()
+        prefix = "" if relative == "." else relative + "/"
+        dirs[:] = [name for name in dirs if prefix + name in folders]
+        remaining.difference_update(prefix + name for name in files)
+    if not remaining:
+        return False
+
+    # A moved declaration invalidates references by name, including ambiguous
+    # sites. Weight each affected file by its relation rows and count it once.
+    affected: int = copy.execute(
+        """
+        WITH removed AS (
+            SELECT name, qualified_name FROM donor.symbols
+            WHERE file_id IN (SELECT value FROM json_each(?))
+        )
+        SELECT count(*) FROM donor.relations WHERE file_id IN (
+            SELECT file_id FROM donor.relations WHERE likely(kind = ?) AND to_name IN (
+                SELECT name FROM removed UNION SELECT qualified_name FROM removed
+            )
+        )
+        """,
+        (json.dumps(list(remaining)), str(RelationKind.REFERENCES)),
+    ).fetchone()[0]
+    total: int = copy.execute("SELECT count(*) FROM donor.relations").fetchone()[0]
+    # The logical copy already rebuilds all secondary indexes and FTS.
+    return total > 0 and affected * 100 >= total * 60
+
+
 def _backup(source: Path, target: Path, root: Path) -> None:
     deadline = monotonic() + 30
 
@@ -209,7 +252,7 @@ def seed_worktree(root: Path, staging: Path) -> bool:
         elif "logical" in stamp:
             with closing(sqlite3.connect(staging.as_uri(), uri=True, timeout=0)) as copy:
                 copy.execute("ATTACH DATABASE ? AS donor", (source.as_uri() + "?mode=ro",))
-                if not _worth_copying(copy, root):
+                if not _worth_copying(copy, root) or _expensive_removals(copy, root):
                     return False
                 copy_verified_rows(copy, stamp["logical"])
         else:

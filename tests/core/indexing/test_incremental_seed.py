@@ -93,6 +93,7 @@ def test_multiple_batches_and_divergent_target(main: Path) -> None:
         "UPDATE symbols SET source='bad'",
         "UPDATE index_meta SET value='bad' WHERE key='repo_map'",
         "UPDATE files SET content_hash='bad'",
+        "UPDATE files SET path=x'ff' WHERE path='still.py'",
         "PRAGMA user_version=1",
     ],
 )
@@ -251,3 +252,61 @@ def test_changed_import_fingerprint_advances_seed_with_unchanged_caller_edges(ma
     linked = _linked(main)
     assert index_workspace(linked).skipped_files == 5
     assert _rows(main) == _rows(linked)
+
+
+@pytest.mark.parametrize("move", ["popular", "isolated", "none"])
+def test_worktree_strategy_counts_affected_files_once(main: Path, move: str) -> None:
+    for i in range(24):
+        (main / f"consumer{i}.py").write_text(
+            f"from lib import helper\n\ndef use{i}(): helper(); helper()\n"
+        )
+    assert index_workspace(main).indexed_files == 24
+    _verify(main)
+    target = _linked(main)
+    if move == "popular":
+        (target / "lib.py").rename(target / "moved.py")
+    elif move == "isolated":
+        (target / "still.py").rename(target / "moved.py")
+    else:
+        (target / "lib.py").write_text("def helper(): return 42\n")
+    with patch.object(
+        worktrees, "copy_verified_rows", wraps=seed_checksum.copy_verified_rows
+    ) as copy:
+        result = index_workspace(target)
+    assert not result.failed_files
+    if move == "popular":
+        copy.assert_not_called()
+        assert result.indexed_files == 27
+    else:
+        copy.assert_called_once()
+        assert result.skipped_files == 26
+    actual = _rows(target)
+    assert index_workspace(target, force=True).indexed_files == 27
+    assert _rows(target) == actual
+    _verify(main)
+
+
+def test_failed_cost_estimate_uses_clean_build(main: Path) -> None:
+    _edit(main)
+    target = _linked(main)
+    with patch.object(worktrees, "_expensive_removals", side_effect=sqlite3.OperationalError):
+        assert index_workspace(target).indexed_files == 3
+    assert _rows(target) == _rows(main)
+
+
+def test_nested_worktree_inventory_preserves_unchanged_files(main: Path) -> None:
+    folder = main / "café" / "src"
+    folder.mkdir(parents=True)
+    (folder / "helper.py").write_text("def helper(): return 42\n")
+    for number in range(12):
+        (folder / f"use{number}.py").write_text(f"def use{number}(): helper()\n")
+    assert index_workspace(main).indexed_files == 13
+    linked = _linked(main)
+    assert index_workspace(linked).skipped_files == 16
+    renamed = _linked(main, "renamed")
+    (renamed / "café").rename(renamed / "moved")
+    with patch.object(worktrees, "copy_verified_rows", side_effect=AssertionError):
+        assert index_workspace(renamed).indexed_files == 16
+    actual = _rows(renamed)
+    assert index_workspace(renamed, force=True).indexed_files == 16
+    assert _rows(renamed) == actual

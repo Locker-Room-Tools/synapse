@@ -565,7 +565,18 @@ unverified snapshot. The checksum detects accidental inconsistency within
 the local data directory. It does not authenticate a writer who can
 modify both the database and sidecar.
 
-For incremental donors, a single transaction reads the attached donor in
+For incremental donors, rebuilding search indexes and resolving many
+callers can cost more than parsing the entire checkout. Before copying,
+Synapse lists names in directories present in the donor, without opening
+files by donor-supplied paths. When paths are missing, it finds files
+referencing simple or qualified names declared in those paths. If those
+files account for at least 60% of the donor's relation rows, Synapse
+chooses a fresh build. Each affected file contributes its row count once.
+This estimate can miss changes to imports, file contents and ignore rules.
+It only controls whether to attempt a copy. The clean backup path bypasses
+this estimate.
+
+For accepted incremental donors, a single transaction reads the attached donor in
 read-only mode, including committed WAL changes. The destination uses a new
 schema. It imports the live rows and checks their aggregate before building
 secondary indexes and full-text search data. This leaves free pages,

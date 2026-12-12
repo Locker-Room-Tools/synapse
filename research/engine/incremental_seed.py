@@ -111,7 +111,8 @@ def benchmark(snapshot: Path, rounds: int) -> None:
                 paired[i].append(cpu)
         with patch.dict(os.environ, SYNAPSE_DATA_DIR=str(stores[1])):
             change_branch(source, target)
-            _, edited_cpu, skipped = _build(target, force=False)
+            with patch.object(worktrees, "_expensive_removals", return_value=False):
+                _, edited_cpu, skipped = _build(target, force=False)
             assert skipped == len(paths) - 2
             edited = verify(target)
             _, forced_cpu, skipped = _build(target, force=True)

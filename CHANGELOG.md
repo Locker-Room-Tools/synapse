@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Choose a fresh index for a new linked Git worktree when the main checkout
+  has been edited and moved or deleted files would likely require extensive
+  reference updates. Each checkout still owns its index.
 - Reduce repeat parsing after TypeScript edits by tracking the modules
   consulted by named calls. Watch and incremental indexing can skip callers
   when their import bindings are unchanged. Existing indexes rebuild once

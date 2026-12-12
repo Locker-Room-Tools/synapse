@@ -80,9 +80,14 @@ for reuse, including files whose references changed because of another edit.
 
 Synapse checks the Git links in both directions, parser binaries, extraction
 rules and a sample of file hashes. For a clean index it verifies a private
-SQLite backup. After edits it copies and verifies the current rows and
-rebuilds search indexes. Both paths scan the new worktree using its own
-ignore rules and reconcile added, edited and removed files before publishing.
+SQLite backup. After edits in the main checkout it estimates how much
+work a copy would require. Moving or removing a widely referenced file can
+make a fresh build cheaper. When it chooses reuse, Synapse copies and
+verifies the current rows and rebuilds search indexes. Both paths scan the
+new worktree using its own ignore rules before publishing the index.
+
+Switching branches in an existing checkout updates that checkout's index.
+Synapse does not keep a separate database for each branch.
 
 Synapse falls back to a fresh build if verification fails. This can happen
 after an interrupted update, a change to the set of grammar binaries or a
