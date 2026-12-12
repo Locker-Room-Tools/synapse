@@ -58,8 +58,9 @@ def test_unproven_c_site_retains_neutral_reference(tmp_path: Path, source: str) 
 def test_c_proof_requires_clean_endpoints(tmp_path: Path, prefix: str) -> None:
     path = tmp_path / "main.c"
     source = prefix + SINK + "int run(void) { int result = sink(); return result; }"
-    path.write_text(source)
-    parsed = parse_source(path, "c", source.encode(), tmp_path)
+    data = source.encode("utf-8")
+    path.write_bytes(data)
+    parsed = parse_source(path, "c", data, tmp_path)
     (sink,) = [s for s in parsed.symbols if s.name == "sink"]
     (call,) = [r for r in parsed.references if r.name == "sink"]
     assert call.usage_kind == "invocation"

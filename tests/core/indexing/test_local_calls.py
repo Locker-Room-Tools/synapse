@@ -334,8 +334,9 @@ trait Sink {
     fn write(&self);
 }
 """
-    path.write_text(source)
-    parsed = parse_source(path, "rust", source.encode(), workspace_root=root)
+    data = source.encode("utf-8")
+    path.write_bytes(data)
+    parsed = parse_source(path, "rust", data, workspace_root=root)
     assert parsed.symbols == parse_file(path, "rust", workspace_root=root)
     by_name = {s.name: s for s in parsed.symbols}
     read = by_name["read"]

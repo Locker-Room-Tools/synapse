@@ -39,7 +39,8 @@ def test_bare_calls_to_local_and_imported_implementations(tmp_path: Path) -> Non
     (tmp_path / "main.ts").write_text(
         "import { run } from './lib.js';\n"
         "export function go(){ const π = 1; local(); run(π); obj.run(); }\n"
-        "function local(){}\n"
+        "function local(){}\n",
+        encoding="utf-8",
     )
     (tmp_path / "lib.ts").write_text(
         "export function run(x: number): void;\nexport function run(x: any){}"

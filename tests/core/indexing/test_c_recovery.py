@@ -93,11 +93,11 @@ def test_c_recovery_watch_matches_rebuild(tmp_path: Path, monkeypatch: pytest.Mo
     root = tmp_path / "src"
     root.mkdir()
     path = root / "lib.c"
-    path.write_text(BROKEN)
+    path.write_bytes(BROKEN.encode("utf-8"))
     index_workspace(root, force=True)
     worker = WatchWorker(root)
     for variant in (BROKEN.replace("#ifdef FEATURE", "").replace("#endif", ""), BROKEN):
-        path.write_text(variant)
+        path.write_bytes(variant.encode("utf-8"))
         worker.apply_batch(reindex_paths=[path.name], remove_paths=[])
         with worker.index.read_session() as reads:
             graph = reads.file_graph(path.name)
