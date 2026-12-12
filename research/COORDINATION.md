@@ -26,6 +26,18 @@ guard, schema descriptions, source-coordinate fixes and known-site replay.
 Use the integration checkpoint for subsequent branches. Individual branch
 tips lack the integration fixes and the other tracks.
 
+## Third cycle
+
+All tracks started at `56e9c72`. Integration owns inspection focus, the
+default compatibility checks and the comparison of index deferral after
+batching. Use `checkpoint/optimization-cycle-3` as the next common base.
+
+| Branch | Local tip | Work |
+| --- | --- | --- |
+| `perf/engine-cycle-3` | `082ce36` | Batched writes and isolated rebuild comparisons |
+| `perf/context-cycle-3` | `82f262b` | Import recovery, handle codecs and token estimates |
+| `feat/navigation-cycle-3` | `8977e3a` | Python snippets and bounded graph experiments |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

@@ -4,6 +4,26 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Third cycle · 2026-12-12
+
+Started from `checkpoint/optimization-cycle-2` (`56e9c72`). Two changes
+are in the local integration branch. Existing requests keep their default
+projection. The SQL schema and writer contract are unchanged.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [E3/E5/E6 · Engine](engine/BUILDS.md) · `3c0c498`, `4c50589` | Keep batches of up to 64 relation inserts. Across four observations per arm median rebuild time fell from 5.764 to 3.833 s on VS Code base and 2.204 to 1.778 s on Synapse. The first pairs used 4–12 MB more peak memory. Keep index deferral and parse caching offline. | Measure a bounded set of prepared statement shapes on a larger graph, compare RSS and test failure recovery for deferred indexes. |
+| [C5 · Inspection focus](benchmarks/FOCUS.md) · `bf9d4a2`, `494a46b`, `8343ecd` | Offer optional priority within the same budget. On 64 source lookups, default sequential access took 96 requests, source priority 69, direct line access 64. | Compare full task cost and correctness on unseen cases. Include the cost of displaced relations and imports. |
+| [C1/C2/C3 · Context](context/STATUS.md#cycle-3) · `694d6af` | The offline module lookup recovered 466/474 imports. Tagged numeric IDs saved 23–25% of response tokens. Keep full handles and the current hard limit. | Test cross-call ID costs and stale snapshots. Include unknown module names. Evaluate a calibrated token estimate across languages. |
+| [N1/N2/N3 · Navigation](navigation/CYCLE3.md) · `8172ad5` | Offline AST windows covered 2,418/2,477 calls. A bounded search found 759/819 multi-hop pairs in a filtered Python graph. | Cap parsing, adjacency reads and wire size. Test independent labels for control flow and arguments. |
+
+The default output matched the second checkpoint byte for byte in the
+310-case inspection replay and the separate 224-response navigation replay.
+Both MCP tools fit their combined 800 estimated token ceiling on Python
+3.12 and 3.14. A real stdio client exercised every focus and invalid
+combinations. These checks do not establish end-to-end agent accuracy.
+The 25–35% task cost target and DI validation remain open.
+
 ## Second cycle · 2026-12-12
 
 The local integration branch starts this cycle at
@@ -86,6 +106,7 @@ quality. This is a target. Savings from overlapping experiments cannot be added.
 | C2 | Compare shorter unambiguous handle prefixes, numeric IDs and response-local references. | Count tokens including the legend. Reject ambiguous and stale handles. Test collisions, rebuilds and cross-call navigation. Keep stable internal identities. |
 | C3 | Compare the current character estimate with a cheap calibrated estimate and optional exact tokenizers. | Error by language, payload type and tokenizer, estimation CPU and evidence retained. Preserve a deterministic hard size limit. |
 | C4 | Deduplicate shared file rosters and repeated projections within a batch. Test omission of signatures already visible in source. | Include decoder instructions in cost. Test sparse results, truncated signatures and agents following relation handles. |
+| C5 | Prioritize requested evidence within a fixed inspection budget. | Compare source lookups, visible sites, import and relation losses, calls and full task tokens. |
 
 ### Sibling pilot
 
