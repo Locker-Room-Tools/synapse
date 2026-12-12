@@ -178,7 +178,9 @@ def synapse_orient(
         if result is not None:
             return result
     root = _navigation_workspace(workspace_path)
-    return orient_workspace(SymbolIndex(db_path(root)), request, workspace_root=root)
+    return orient_workspace(
+        SymbolIndex(db_path(root), read_only=True), request, workspace_root=root
+    )
 
 
 def _omit_coordinate_default(schema: dict[str, object]) -> None:
@@ -238,7 +240,7 @@ def synapse_inspect(
         symbols=tuple(symbols), line=line, focus=focus, mode=mode, column=column
     )
     root = _navigation_workspace(workspace_path)
-    return inspect_symbols(SymbolIndex(db_path(root)), request, workspace_root=root)
+    return inspect_symbols(SymbolIndex(db_path(root), read_only=True), request, workspace_root=root)
 
 
 @tool()

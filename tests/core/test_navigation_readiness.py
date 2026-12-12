@@ -6,12 +6,19 @@ keep relations produced under older extraction semantics, so a READY workspace c
 stale evidence indefinitely. These tests pin the complete decision and its cost.
 """
 
+import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from tree_sitter_language_pack import downloaded_languages
 
 from synapse.core import lifecycle
+from synapse.core.index import SymbolIndex
+from synapse.core.indexing import REFERENCE_FINGERPRINT_KEY, index_workspace
 from synapse.core.lifecycle import (
     WorkspaceNotReadyError,
     ensure_navigation_ready,
@@ -19,6 +26,7 @@ from synapse.core.lifecycle import (
 )
 from synapse.core.watch.supervisor import WatchAlreadyRunning
 from synapse.core.workspace import db_file_path
+from synapse.mcp.tools import synapse_inspect, synapse_orient
 
 
 @pytest.fixture(autouse=True)
@@ -59,10 +67,13 @@ def _healthy(
             None if state == "uninitialized" else SimpleNamespace(languages=indexed_languages)
         ),
     )
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale)
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: _watch(state))
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: writer_reason)
-    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
+    monkeypatch.setattr(
+        lifecycle,
+        "index_maintenance_reason",
+        lambda path, **kwargs: "stale-references" if stale else handle_reason,
+    )
 
 
 def _trusted_writer_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,7 +82,7 @@ def _trusted_writer_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: _watch("ready"))
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: None)
-    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: None)
+    monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path, **kwargs: None)
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -147,7 +158,11 @@ def test_stale_fingerprint_on_a_ready_daemon_repairs_before_navigating(
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
+    monkeypatch.setattr(
+        lifecycle,
+        "index_maintenance_reason",
+        lambda path, **kwargs: "stale-references" if stale["value"] else None,
+    )
 
     def fake_ensure(root: Path, **kwargs: object) -> None:
         ensured.append(root)
@@ -204,7 +219,6 @@ def test_degraded_workspace_still_initializes_lazily(
         lambda root: None if state["value"] == "uninitialized" else SimpleNamespace(languages=()),
     )
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: False)
 
     def fake_ensure(root: Path, **kwargs: object) -> None:
         ensured.append(root)
@@ -227,7 +241,11 @@ def test_lost_repair_race_converges_on_the_winners_fresh_index(
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
+    monkeypatch.setattr(
+        lifecycle,
+        "index_maintenance_reason",
+        lambda path, **kwargs: "stale-references" if stale["value"] else None,
+    )
 
     def losing_ensure(root: Path, **kwargs: object) -> None:
         # The concurrent winner finishes its atomic rebuild while we are blocked.
@@ -297,7 +315,6 @@ def test_concurrent_repair_wait_is_bounded_and_polls_until_ready(
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
-    monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: False)
     monkeypatch.setattr(lifecycle, "NAVIGATION_REPAIR_TIMEOUT_S", 5.0)
     monkeypatch.setattr(lifecycle, "_NAVIGATION_POLL_INTERVAL_S", 0.01)
 
@@ -324,12 +341,6 @@ def test_cold_navigation_indexes_python_without_installing_other_grammars(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import json
-
-    from tree_sitter_language_pack import downloaded_languages
-
-    from synapse.mcp.tools import synapse_inspect, synapse_orient
-
     if "python" not in downloaded_languages():
         pytest.skip("Python grammar is required for this integration test")
     workspace = tmp_path / "project"
@@ -376,8 +387,6 @@ def test_cold_navigation_with_missing_python_reports_setup_without_downloading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from synapse.mcp.tools import synapse_orient
-
     workspace = tmp_path / "project"
     workspace.mkdir()
     (workspace / "example.py").write_text("value = 42\n")
@@ -389,3 +398,57 @@ def test_cold_navigation_with_missing_python_reports_setup_without_downloading(
     monkeypatch.setattr(lifecycle, "install_grammars", no_install)
     with pytest.raises(WorkspaceNotReadyError, match=r"python.*synapse grammars install"):
         synapse_orient(["value"], workspace_path=str(workspace))
+
+
+def test_ready_navigation_uses_only_two_read_snapshots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if "python" not in downloaded_languages():
+        pytest.skip("Python grammar is required for this integration test")
+    root = _workspace(tmp_path)
+    (root / "app.py").write_text("def entrypoint(): pass\n")
+    index_workspace(root)
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
+    monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: _watch("ready"))
+    monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: None)
+    monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
+    original = sqlite3.connect
+    opened: list[str] = []
+    queries: list[str] = []
+
+    def trace(database: str, **kwargs: Any) -> sqlite3.Connection:
+        opened.append(database)
+        conn: sqlite3.Connection = original(database, **kwargs)
+        conn.set_trace_callback(queries.append)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", trace)
+    result = json.loads(synapse_orient(["entrypoint"], workspace_path=str(root)))
+    handle = next(m["h"] for m in result["matches"] if m["n"] == "entrypoint")
+    assert len(opened) == 2
+    assert "def entrypoint()" in synapse_inspect([handle], workspace_path=str(root))
+    assert len(opened) == 4 and all("mode=ro" in uri for uri in opened)
+    assert not any(q.lstrip().upper().startswith("CREATE") for q in queries)
+
+    with closing(original(db_file_path(root))) as conn:
+        conn.execute("DELETE FROM index_meta WHERE key=?", (REFERENCE_FINGERPRINT_KEY,))
+        conn.commit()
+    assert navigation_repair_reason(root) == "stale-references"
+
+
+def test_read_only_snapshot_reopens_after_replacement(tmp_path: Path) -> None:
+    path = tmp_path / "sub #dir" / "index.sqlite"
+    index = SymbolIndex(path, read_only=True)
+    with pytest.raises(sqlite3.OperationalError), index.read_session():
+        pass
+    assert not path.parent.exists()
+    for name in ("first", "replacement"):
+        replacement = tmp_path / "new.sqlite"
+        with closing(sqlite3.connect(replacement)) as conn:
+            conn.execute(f"CREATE TABLE {name}(id INTEGER)")
+        path.parent.mkdir(exist_ok=True)
+        replacement.replace(path)
+        with index.read_session() as reads:
+            assert reads.connection.execute("SELECT name FROM sqlite_master").fetchone()[0] == name
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                reads.connection.execute(f"DELETE FROM {name}")

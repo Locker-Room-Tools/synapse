@@ -389,11 +389,12 @@ package's internal decomposition, not separate import targets.
   readiness, and daemon repair. CLI and MCP call the same lifecycle.
   Navigation readiness is the complete decision, not a daemon health check:
   `navigation_repair_reason` returns `no-index`, `not-ready`, `stale-writer`,
-  `missing-grammars`, `stale-references`, or one of the handle-completeness reasons
+  `missing-grammars`, `stale-references`, `missing-relation-index`, or a handle-completeness reason
   (`incomplete-handles`, `handles-unenforced`, `unreadable-index`), checked
-  cheapest-first and strictly read-only — it never constructs a `SymbolIndex`, because
-  that migrates the schema and takes a write transaction against a database a daemon or
-  a concurrent rebuild may own.
+  cheapest-first. One read-only snapshot checks the reference fingerprint,
+  handles and access indexes. Once ready, orient and inspect each open a
+  fresh `SymbolIndex(..., read_only=True)` snapshot by path. This avoids
+  schema setup and lets the next request see an atomically replaced database.
   Automatic repair targets the observed PID of an older or unknown writer.
   A live daemon with a newer writer contract interrupts repair and directs
   the client to restart with the updated installation.

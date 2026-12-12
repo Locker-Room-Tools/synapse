@@ -7,12 +7,11 @@ resolved, so handle completeness is a navigation readiness invariant.
 
 The probe opens the database through a `mode=ro` URI and never constructs `SymbolIndex`:
 it runs while a watch daemon — possibly one from an older build — owns the file, and
-constructing `SymbolIndex` would migrate it.
+constructing the default writable `SymbolIndex` would migrate it.
 """
 
 import sqlite3
 from pathlib import Path
-from urllib.parse import quote
 
 from synapse.core.index.contract import SCHEMA_VERSION
 from synapse.core.index.handles import symbol_handle
@@ -32,17 +31,28 @@ def handle_completeness_reason(database_path: Path) -> str | None:
 
 
 def index_maintenance_reason(
-    database_path: Path, *, check_relation_index: bool = True
+    database_path: Path,
+    *,
+    check_relation_index: bool = True,
+    expected_reference: tuple[str, str] | None = None,
 ) -> str | None:
-    """Check handle integrity and optional access indexes on one read-only connection."""
+    """Check the requested reference, handle and access invariants in one read snapshot."""
     if not database_path.exists():
         # A missing index is reported by the caller's own earlier, cheaper check.
         return None
+    failure = "stale-references" if expected_reference is not None else "unreadable-index"
     try:
-        connection = sqlite3.connect(f"file:{quote(str(database_path))}?mode=ro", uri=True)
+        connection = sqlite3.connect(database_path.absolute().as_uri() + "?mode=ro", uri=True)
     except sqlite3.Error:
-        return "unreadable-index"
+        return failure
     try:
+        connection.execute("BEGIN")
+        if expected_reference is not None:
+            key, expected = expected_reference
+            row = connection.execute("SELECT value FROM index_meta WHERE key=?", (key,)).fetchone()
+            if row is None or str(row[0]) != expected:
+                return "stale-references"
+        failure = "unreadable-index"
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
             # Such a file carries no handle constraint, so completeness cannot be
@@ -65,7 +75,7 @@ def index_maintenance_reason(
         ):
             return "missing-relation-index"
     except sqlite3.Error:
-        return "unreadable-index"
+        return failure
     finally:
         connection.close()
     return None

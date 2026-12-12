@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Warm `synapse_orient` and `synapse_inspect` requests share one SQLite
+  snapshot for readiness checks and skip repeated schema setup.
 - On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` to share one automatic
   watcher across workspaces. This experimental mode uses a separate index
   store for compatibility with older clients. A workspace waking during

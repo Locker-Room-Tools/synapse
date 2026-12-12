@@ -13,7 +13,13 @@ from time import monotonic, sleep
 from synapse.core.config import IgnoreWriteResult
 from synapse.core.config.ignore_presets import bootstrap_project_ignores
 from synapse.core.index import SymbolIndex, index_maintenance_reason
-from synapse.core.indexing import index_workspace, iter_source_files, reference_index_is_stale
+from synapse.core.indexing import (
+    REFERENCE_FINGERPRINT_KEY,
+    index_workspace,
+    iter_source_files,
+    reference_extraction_fingerprint,
+    reference_index_is_stale,
+)
 from synapse.core.languages import (
     LANGUAGES,
     GrammarNotInstalledError,
@@ -151,7 +157,7 @@ def navigation_repair_reason(workspace_path: str | Path) -> str | None:
     Strictly read-only: it must never create, migrate, or write the index, because it
     runs while a watch daemon or a concurrent rebuild may own the database. Checks are
     ordered cheapest-first, so a healthy workspace pays one stat, one status-file read,
-    one grammar listing, and two read-only SQLite probes.
+    one grammar listing, and one read-only SQLite snapshot.
     """
     root = require_workspace_path(workspace_path)
     if not db_file_path(root).exists():
@@ -183,9 +189,10 @@ def navigation_repair_reason(workspace_path: str | Path) -> str | None:
         )
     ):
         return "missing-grammars"
-    if reference_index_is_stale(root):
-        return "stale-references"
-    return index_maintenance_reason(db_file_path(root))
+    return index_maintenance_reason(
+        db_file_path(root),
+        expected_reference=(REFERENCE_FINGERPRINT_KEY, reference_extraction_fingerprint()),
+    )
 
 
 def _require_navigation_grammars(root: Path) -> None:
