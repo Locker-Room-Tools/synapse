@@ -1,12 +1,22 @@
 # C1 · Same-file evidence after sibling selection
 
+**Current decision** · Keep the default. [Cycle 2](#cycle-2) found that
+structural selection saved 10.8% of single inspection tokens and 7.7% of
+triple inspection tokens. Two of four import handles remained unreachable
+after the allowed recovery call. Next, evaluate an indexed import lookup
+that returns handles and binding spans for aliases and multiline imports.
+Measure the extra calls and total task tokens on held-out questions before
+changing the runtime.
+
+## Cycle 1
+
 2026-12-12 · Synapse source snapshot `b6ee279`, rendered by `c82a8ab`
 (same `src/` as v0.7.0, `36e710a`). The prebuilt Python index contains 174
 files and 3,779 symbols. One paired replay used an Apple M4, Python 3.14.4,
 SQLite 3.50.4, tree-sitter 0.27.0, tree-sitter-language-pack 1.28.1 and
 tiktoken 0.14.0 with cached `o200k_base`. No timing comparison.
 
-## Decision
+### First decision
 
 Keep the default for now. Nearest peers make related functions easier to
 locate in this sample. Removing every import also removes useful locations
@@ -16,7 +26,7 @@ many imports, aliases and multiline imports. Require preserved relation
 sites, source prefixes and exact omission counts, then measure total task
 cost at matched answer quality before considering a runtime change.
 
-## Paired replay
+### Paired replay
 
 The default renders up to ten other top-level symbols in source order.
 The offline candidate replaces that list before budget enforcement with up
@@ -51,7 +61,7 @@ and usage. All 232 and 231 source prefixes survived respectively. The
 (33 to 42) and no relation sites. The replay compares file paths after
 expanding local file-table indices.
 
-## Labeled discovery
+### Labeled discovery
 
 [The 12 probes](probes.csv) are hand-picked examples, each starting with
 one known anchor. Success means a followable target handle appears in the
@@ -122,7 +132,16 @@ MYPYPATH=src .venv/bin/mypy --strict --explicit-package-bases research/context
 .venv/bin/python -m pytest -q research/context
 ```
 
-## Cycle 2 · Comparison plan
+## Cycle 2
+
+2026-12-12 · Replay `d879137`, pinned corpus `b6ee279`, same machine and
+package versions as cycle 1. Run the [reproduction commands](#reproduce)
+above to obtain all four arms. The comparison rules were recorded at
+`af75dc6` before the new measurements. This is a response-cost comparison.
+SQL limits bound the returned candidates but can still require a scan and
+sort. No runtime code changed.
+
+### Comparison plan
 
 Use the same pinned index, 232 singles, 77 triples and [12 probes](probes.csv)
 with the renderer at `4db7cc9`. A control replay reproduced the first cycle's
@@ -144,6 +163,60 @@ relation sites and hypotheses with multiplicity and preserve source prefixes.
 Report response tokens including follow-ups, keeping exact-name recovery
 separate from the bounded import-line search. Only the former can recover a
 handle. Neither measures autonomous task completion.
+
+### Inspection results
+
+The counts below split visible siblings into imports and other declarations.
+Overlap counts siblings whose handle also appears in a visible relation of
+the same anchor, once per sibling regardless of site count. Repeats count
+handles shown as siblings of earlier anchors within a request.
+
+| Requests | Roster | Tokens | Saved | Selected | Imports | Others | Overlap | Repeats | Omitted |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 232 singles | Default | 291,133 | — | 2,200 | 1,741 | 459 | 27 | 0 | 4,603 |
+| | Nearest | 245,507 | 15.7% | 639 | 0 | 639 | 86 | 0 | 6,164 |
+| | Mixed | 258,484 | 11.2% | 1,100 | 461 | 639 | 86 | 0 | 5,703 |
+| | Structural | 259,680 | 10.8% | 1,100 | 461 | 639 | 14 | 0 | 5,703 |
+| 77 triples | Default | 231,846 | — | 2,196 | 1,057 | 362 | 13 | 689 | 5,380 |
+| | Nearest | 204,512 | 11.8% | 637 | 0 | 455 | 49 | 105 | 6,344 |
+| | Mixed | 213,328 | 8.0% | 1,096 | 323 | 446 | 46 | 259 | 6,030 |
+| | Structural | 213,916 | 7.7% | 1,096 | 322 | 443 | 11 | 268 | 6,034 |
+
+Across all arms, the independent roster check matched pre-budget selections,
+visible ordered prefixes and exact omissions. The normalized relation sites
+matched with multiplicity (2,911 singles, 2,873 triples). The 232 and 231
+source prefixes preserved all 3,551 and 3,158 lines. All arms returned 42
+single hypotheses. Each alternative kept the 33 triple hypotheses and added
+nine. Structural ranking reduced relation overlap compared with mixed
+selection, but repeated nine more sibling handles across triple anchors.
+
+### Discovery and follow-up costs
+
+Each row starts with 12 inspections. The first two columns of results count
+immediately available handles. Each miss gets one exact-name scoped
+orientation. Every unresolved handle is an import.
+
+| Roster | Declarations | Imports | Extra calls | Unresolved | Inspect tokens | Orient tokens | Total tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 3/8 | 4/4 | 5 | 0 | 17,788 | 869 | 18,657 |
+| Nearest | 6/8 | 0/4 | 6 | 4 | 15,254 | 822 | 16,076 |
+| Mixed | 6/8 | 1/4 | 5 | 3 | 15,935 | 705 | 16,640 |
+| Structural | 6/8 | 2/4 | 4 | 2 | 15,993 | 582 | 16,575 |
+
+Both new arms found the same six functions as nearest and lost the two
+constants. Mixed exposed `hashlib`. Structural also exposed the gitignore
+pattern module. Neither exposed the pipeline parser import or `tree_sitter`.
+Lower totals here include unresolved questions, so they cannot demonstrate
+savings at equal answer quality.
+
+If the task accepts a location, use the bounded search directly for import
+misses and keep scoped orientation for declaration misses. This replaces
+four, three and two orientation calls with the same number of shell calls,
+costing 302, 286 and 200 shell response tokens for nearest, mixed and
+structural respectively. Across the 12 probes these routes cost 15,898,
+16,563 and 16,535 tokens. Searching only after trying orientation adds
+those shell calls to the table and raises totals to 16,378, 16,926 and
+16,775 tokens. Neither route restores a missing import handle.
 
 ### How much import evidence does the line search recover?
 
