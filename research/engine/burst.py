@@ -32,7 +32,12 @@ def replay(root: Path, seed: Path, verify: bool) -> None:
         return
     database.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(seed, database)
-    original = {path: (root / path).read_bytes() for path, _, _ in EDITS}
+    original: dict[str, bytes] = {}
+    for path, _, _ in EDITS:
+        target = root / path
+        if target.resolve() != target or not target.is_file():
+            raise ValueError(f"Expected regular file within the copy: {path}")
+        original[path] = target.read_bytes()
     worker = WatchWorker(root)
     for count in (1, len(EDITS)):
         edits = EDITS[:count]
