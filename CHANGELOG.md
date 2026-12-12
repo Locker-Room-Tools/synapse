@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+**Breaking changes for pre-1.0 clients.** After upgrading, run
+`synapse grammars install` and `synapse install <agent>` to refresh the managed
+instructions. Restart the MCP client to reload the tool descriptions. The first
+navigation request rebuilds older indexes. Custom clients should read the
+[updated inspection format](https://github.com/Locker-Room-Tools/synapse/blob/v0.7.0/docs/tools.md#reading-site-rows).
+
 ### Added
 - Request `synapse_orient(terms=[...], preview=True)` on a new POSIX workspace
   to open a partial source window while the full index builds in the background.
@@ -17,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as rows under `group_fields` (`h`, `n`, `f`, `l`, `sites`, `more`). Nested sites and
   unresolved hypotheses use `site_fields` (`f`, `l`, `res`, `conf`, `use`). Missing
   values are `null`. Only the trailing `more` count drops when zero. Request
-  parameters are unchanged. See [the example](docs/tools.md#reading-site-rows).
+  parameters are unchanged.
 - **Breaking:** Custom Python index writers must pass the same `PythonImportBatch(index,
   connection)` as `python_imports=` to `index_source_file` and
   `reconcile_affected_references` in a transaction. Call its `remove(paths)` before
