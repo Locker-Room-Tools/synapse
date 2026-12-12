@@ -124,6 +124,14 @@ def select_cases(connection: sqlite3.Connection) -> list[Case]:
     return cases
 
 
+def used_bytes(database: Path) -> int:
+    """Exclude free pages retained when removing an index from a scratch copy."""
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        pages = int(db.execute("PRAGMA page_count").fetchone()[0])
+        free = int(db.execute("PRAGMA freelist_count").fetchone()[0])
+        return (pages - free) * int(db.execute("PRAGMA page_size").fetchone()[0])
+
+
 def explain(database: Path) -> dict[str, list[str]]:
     with closing(sqlite3.connect(database)) as connection:
         return {
@@ -225,6 +233,7 @@ def replay(root: Path, scratch: Path, sql_counts: bool) -> dict[str, object]:
         "sqlite_version": sqlite3.sqlite_version,
         "workspace": str(root),
         "database_bytes": sizes,
+        "used_bytes": {arm: used_bytes(path) for arm, path in databases.items()},
         "index_build_ms": build_ms,
         "plans": plans,
         "wire_byte_equal": True,

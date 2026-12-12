@@ -6,6 +6,7 @@ import random
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -20,6 +21,8 @@ from research.engine.sql_replay import (
     Case,
     SnapshotIndex,
     run_pass,
+    timings,
+    used_bytes,
     verify_parity,
     wire_bytes,
 )
@@ -93,6 +96,7 @@ def compare(root: Path, scratch: Path, mixed: bool, source: Path) -> dict[str, o
     report: dict[str, object] = {
         "create_ms": created_ms,
         "sizes": {arm: p.stat().st_size for arm, p in paths.items()},
+        "used_bytes": {arm: used_bytes(p) for arm, p in paths.items()},
     }
     for group, cases in workload(root, paths["A"], mixed).items():
         baseline = wire_bytes(run_pass(indexes["A"], root, cases))
@@ -120,6 +124,34 @@ def compare(root: Path, scratch: Path, mixed: bool, source: Path) -> dict[str, o
     return report
 
 
+def measure_prepared(root: Path, database: Path) -> None:
+    """Compare engines on identical seeded requests against disposable prebuilt arms."""
+    index = SnapshotIndex(database)
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        handles = random.Random(42).sample([h for (h,) in db.execute(CASE_QUERIES["random"])], 240)
+        has_index = bool(
+            db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (INDEX_NAME,)).fetchone()
+        )
+    for batch in (1, 3):
+        cases = [
+            Case("sample", InspectRequest(tuple(handles[i : i + batch])))
+            for i in range(0, len(handles), batch)
+        ]
+        run = run_pass(index, root, cases)
+        print(
+            json.dumps(
+                {
+                    "index": has_index,
+                    "batch": batch,
+                    "total_ms": run.total_ns / 1e6,
+                    "sha256": sha256(b"\n".join(wire_bytes(run))).hexdigest(),
+                    **timings(run.request_ns),
+                }
+            ),
+            flush=True,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -127,9 +159,19 @@ def main() -> None:
         "--mixed", action="store_true", help="Include Synapse production/test anchors"
     )
     parser.add_argument("--snapshot", type=Path, help="Prebuilt index matching the frozen sources")
+    parser.add_argument(
+        "--prepared",
+        action="store_true",
+        help="Run just the seeded queries on an existing scratch snapshot",
+    )
     args = parser.parse_args()
+    if args.prepared and (args.mixed or not args.snapshot):
+        parser.error("--prepared requires --snapshot and excludes --mixed")
     root = args.workspace.resolve(strict=True)
     source = args.snapshot.resolve(strict=True) if args.snapshot else db_path(root)
+    if args.prepared:
+        measure_prepared(root, source)
+        return
     with TemporaryDirectory() as temp:
         print(json.dumps(compare(root, Path(temp), args.mixed, source)))
 
