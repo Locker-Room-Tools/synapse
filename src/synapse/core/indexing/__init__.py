@@ -1,6 +1,7 @@
 """Indexing pipeline: crawl, hash, parse, and reconcile references."""
 
 from synapse.core.indexing.crawler import hash_file, hash_source, iter_source_files
+from synapse.core.indexing.module_calls import competing_module_exists, import_target
 from synapse.core.indexing.parser import (
     FileScope,
     ParsedSource,
@@ -22,6 +23,7 @@ from synapse.core.indexing.references import (
     reference_index_is_stale,
     symbol_names,
 )
+from synapse.core.indexing.registrations import RegistrationModule, registration_module
 from synapse.core.indexing.resolution import (
     ResolutionFacts,
     ResolvedReference,
@@ -36,6 +38,7 @@ __all__ = [
     "ParsedSource",
     "PythonImportBatch",
     "RawReference",
+    "RegistrationModule",
     "ResolutionFacts",
     "ResolvedReference",
     "TypeBinding",
@@ -43,9 +46,11 @@ __all__ = [
     "build_reference_relations",
     "build_resolution_facts",
     "build_relations",
+    "competing_module_exists",
     "extract_references",
     "hash_file",
     "hash_source",
+    "import_target",
     "index_source_file",
     "index_workspace",
     "iter_source_files",
@@ -54,6 +59,7 @@ __all__ = [
     "reconcile_affected_references",
     "reference_extraction_fingerprint",
     "reference_index_is_stale",
+    "registration_module",
     "resolve_reference",
     "symbol_names",
 ]

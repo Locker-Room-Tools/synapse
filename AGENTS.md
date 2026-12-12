@@ -126,6 +126,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   position. If the position is unknown, use the ordinary line window.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
   references), or structure. Omit it with line, continuation and snippet requests.
+  `mode="di"` takes one TypeScript service token or matching interface on
+  POSIX, without focus or coordinates. Follow candidate class handles and
+  check `coverage.skipped`. Registration evidence is always non-exhaustive.
   With `mode="path"`, only `focus="source"` adds caller excerpts on POSIX.
   Read `src[hop.src]`, checking `coverage.source_omitted` and `source_rejected`.
   Both tools return one compact JSON string so the budget binds the exact wire payload (orient: 800

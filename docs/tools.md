@@ -205,6 +205,36 @@ can set `missing_endpoint`. Search coverage is always non-exhaustive.
 `same-symbol` skips the search. `unknown-symbol` names missing endpoints
 in `missing`. `over-budget` withholds the entire chain.
 
+#### Finding TypeScript service implementations
+
+On POSIX, orient on a VS Code service such as `ICommandService`. Select the
+top-level token constant or its matching same-name interface in the same file.
+Pass one handle or stable ID, omitting `line`, `column`, `focus` and continuations.
+
+```python
+reply = synapse_inspect(symbols=[service_handle], mode="di")
+```
+
+With `status="found"`, each row in `candidates` gives the registration
+`file` and `line`, the class name in `implementation`, its `declaration`
+as `[file, line]` and its inspectable handle `h`. Multiple implementations
+may coexist. A registration provides structural evidence only. Runtime
+selection and execution depend on the application.
+
+The probe recognizes direct platform `createDecorator` tokens and top-level
+`registerSingleton(token, Class)` calls with an optional third argument.
+It checks named relative imports and local or directly imported classes.
+Aliases, re-exports, descriptors and dynamic registration can be missed.
+`coverage.exhaustive` is always false, including when `payload_complete`
+is true. Check `coverage.skipped` for stale, unavailable and limited reads.
+The probe samples up to 1,024 invocation rows, parses at most 32 modules,
+reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
+
+`not-found` means the probe found no supported binding in scope.
+`unsupported` and `unsupported-*` indicate platform, symbol or binding
+restrictions. Other failures include `unknown-symbol`, `missing-grammar`
+and `over-budget`. Use ordinary inspection to investigate gaps.
+
 #### Reading a Python call
 
 On POSIX, use the containing symbol and the one-based file line where

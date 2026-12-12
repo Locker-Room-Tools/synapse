@@ -349,7 +349,8 @@ class ReadProjections:
     ) -> list[Symbol]:
         """Return all symbols currently indexed for one file."""
         rows = self.connection.execute(
-            "SELECT * FROM symbols WHERE file_path = ? ORDER BY start_byte, end_byte, name",
+            "SELECT * FROM symbols WHERE file_id = (SELECT id FROM files WHERE path = ?) "
+            "ORDER BY start_byte, end_byte, name",
             (file_path,),
         ).fetchall()
         return [_map_symbol(row) for row in rows]
@@ -839,6 +840,27 @@ class ReadProjections:
                 "SELECT * FROM relations WHERE file_id = ? ORDER BY id", (file_id,)
             ).fetchall(),
         )
+
+    def invocation_files(self, name: str, *, limit: int) -> list[str]:
+        """Sample files by indexed invocation, retaining repeated paths for the row cap."""
+        rows = self.connection.execute(
+            "SELECT from_file_path FROM relations WHERE to_name = ? AND kind = ? "
+            "AND usage_kind = 'invocation' ORDER BY rowid LIMIT ?",
+            (name, str(RelationKind.REFERENCES), limit),
+        )
+        return [row[0] for row in rows]
+
+    def files_importing(self, names: Sequence[str], candidates: set[str]) -> set[str]:
+        """Candidates by literal import spelling. Verify the actual binding in source."""
+        paths: set[str] = set()
+        for batch in _sorted_batches(names):
+            slots = ",".join("?" for _ in batch)
+            rows = self.connection.execute(
+                f"SELECT DISTINCT file_path FROM symbols WHERE name IN ({slots}) AND kind = ?",
+                (*batch, str(SymbolKind.IMPORT)),
+            )
+            paths.update(row[0] for row in rows if row[0] in candidates)
+        return paths
 
     def reference_source_files(
         self,

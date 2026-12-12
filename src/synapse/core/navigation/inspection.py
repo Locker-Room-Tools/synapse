@@ -41,11 +41,12 @@ from synapse.core.navigation.continuation import (
     source_fingerprint,
 )
 from synapse.core.navigation.line_window import inspect_line_window
+from synapse.core.navigation.registrations import inspect_registrations
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import edge_sort_key, one_hop
 
-InspectMode = Literal["default", "path", "snippet"]
+InspectMode = Literal["default", "path", "snippet", "di"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
 
 # Under pressure defer reductions of the requested evidence. Never sacrifice
@@ -106,6 +107,13 @@ class InspectRequest:
                 raise ValueError("column requires snippet mode")
             if type(self.column) is not int or self.column < 1:
                 raise ValueError("column must be a positive integer")
+        if self.mode == "di" and (
+            len(self.symbols) != 1
+            or self.focus != "default"
+            or self.line is not None
+            or looks_like_continuation(self.symbols[0])
+        ):
+            raise ValueError("di requires one service token or interface alone")
         if self.mode == "path" and (
             len(self.symbols) != 2
             or self.focus not in ("default", "source")
@@ -655,6 +663,8 @@ def inspect_symbols(
     token_budget = clamp(request.token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
 
     with index.read_session() as reads:
+        if request.mode == "di":
+            return inspect_registrations(reads, workspace_root, request.symbols[0], token_budget)
         if request.mode == "path":
             return inspect_call_path(
                 reads,

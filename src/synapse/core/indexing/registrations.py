@@ -1,0 +1,115 @@
+"""Structural evidence for direct TypeScript singleton registrations."""
+
+from dataclasses import dataclass
+
+from tree_sitter import Language, Node, Parser, QueryCursor
+
+from synapse.core.indexing.module_calls import _module_query, _names, module_bindings
+from synapse.core.models import Symbol, SymbolKind
+
+
+@dataclass(slots=True)
+class RegistrationModule:
+    imports: dict[str, str]
+    functions: set[str]
+    exports: set[str]
+    classes: dict[str, Symbol]
+    services: dict[str, Symbol]
+    interfaces: set[str]
+    sites: list[tuple[int, str, str]]
+
+
+def _arguments(call: Node) -> list[Node]:
+    arguments = call.child_by_field_name("arguments")
+    return [n for n in arguments.named_children if n.type != "comment"] if arguments else []
+
+
+def registration_module(
+    grammar: Language, data: bytes, symbols: list[Symbol]
+) -> RegistrationModule | None:
+    """Only direct top-level bindings are eligible. Reject writes and collisions."""
+    tree = Parser(grammar).parse(data)
+    module = module_bindings("typescript", grammar, tree, data, symbols)
+    if module is None:
+        return None
+    captures = QueryCursor(_module_query(grammar)).captures(tree.root_node)
+    seen: dict[bytes, set[int]] = {}
+    for binding in captures.get("binding", ()):
+        for raw in _names(binding, data):
+            seen.setdefault(raw, set()).add(binding.start_byte)
+    by_start = {s.start_byte: s for s in symbols if s.container_id is None}
+    result = RegistrationModule(dict(module.imports), set(module.exports), set(), {}, {}, set(), [])
+    for statement in tree.root_node.named_children:
+        declaration = statement.child_by_field_name("declaration")
+        exported = statement.type == "export_statement" and declaration is not None
+        if exported:
+            if any(child.type == "default" for child in statement.children):
+                continue
+        else:
+            declaration = statement
+        assert declaration is not None
+        if declaration.type == "expression_statement":
+            call = declaration.named_children[0]
+            fn = call.child_by_field_name("function")
+            if call.type != "call_expression" or fn is None or fn.text != b"registerSingleton":
+                continue
+            args = _arguments(call)
+            if len(args) in (2, 3) and args[0].type == args[1].type == "identifier":
+                result.sites.append(
+                    (
+                        fn.start_point.row + 1,
+                        data[args[0].start_byte : args[0].end_byte].decode(),
+                        data[args[1].start_byte : args[1].end_byte].decode(),
+                    )
+                )
+        elif declaration.type == "class_declaration":
+            if statement.child_by_field_name("decorator") or declaration.child_by_field_name(
+                "decorator"
+            ):
+                continue
+            symbol = by_start.get(declaration.start_byte)
+            name = declaration.child_by_field_name("name")
+            if (
+                symbol
+                and symbol.kind == SymbolKind.CLASS
+                and name
+                and seen.get(symbol.name.encode()) == {name.start_byte}
+            ):
+                result.classes[symbol.name] = symbol
+                if exported:
+                    result.exports.add(symbol.name)
+        elif (
+            declaration.type == "lexical_declaration"
+            and declaration.child_by_field_name("kind") is not None
+            and declaration.children[0].type == "const"
+        ):
+            for item in declaration.named_children:
+                value = item.child_by_field_name("value")
+                name = item.child_by_field_name("name")
+                symbol = by_start.get(declaration.start_byte)
+                if (
+                    not symbol
+                    or not name
+                    or data[name.start_byte : name.end_byte] != symbol.name.encode()
+                    or seen.get(symbol.name.encode()) != {name.start_byte}
+                    or not value
+                    or value.type != "call_expression"
+                ):
+                    continue
+                factory = value.child_by_field_name("function")
+                args = _arguments(value)
+                if (
+                    factory
+                    and factory.text == b"createDecorator"
+                    and len(args) == 1
+                    and args[0].type == "string"
+                ):
+                    result.services[symbol.name] = symbol
+                    types = value.child_by_field_name("type_arguments")
+                    if types and types.named_child_count == 1:
+                        arg = types.named_children[0]
+                        if arg.type == "type_identifier" and arg.text == symbol.name.encode():
+                            result.interfaces.add(symbol.name)
+                    if exported:
+                        result.exports.add(symbol.name)
+    return result

@@ -165,9 +165,9 @@ def synapse_orient(
     """Start here for code questions. Pass 4-8 discriminative identifiers,
     filenames or path fragments (up to 12) in repository vocabulary,
     not a natural-language question. Empty terms return a repository map.
-    Returns ranked production-first matches with handles for synapse_inspect,
-    weak candidates, crowded/unmatched terms and coverage. Refine weak terms
-    once. Empty results are never proof of absence. Check unmatched_terms.
+    Ranked production-first handles for synapse_inspect, weak candidates,
+    crowded terms and coverage. Refine once. Check unmatched_terms.
+    Empty results are never proof of absence.
     Initializes automatically. Responses are bounded server-side.
     On a new POSIX workspace preview=true may return partial source while
     indexing. Inspect or omit preview to wait for the full index.
@@ -211,21 +211,22 @@ def synapse_inspect(
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with diverse anchors, normally 2-3. Get definitions, source and one-hop evidence.
+    Inspect definitions, source and one-hop evidence for normally 2-3 diverse anchors.
     focus=impact favors callers and refs_in. Omit focus with line or src.next.
     mode=path takes [start,end] for a bounded exact/scoped chain.
     Check limits_hit. A miss cannot rule out a path.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.
+    mode=di takes one TS service token for registerSingleton candidates (POSIX).
     callers/callees/refs_in/refs_out use group_fields
     [handle, name, file index, declaration line, sites, omitted count if nonzero].
     Sites and hypotheses use site_fields
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
     Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    Pass a src.next continuation token alone in symbols for the next window. remaining_lines counts
-    unseen lines. Check continuation_rejected, missing and coverage.
-    Responses are bounded server-side. A full payload is not proof of completeness.
+    Pass a src.next continuation token alone in symbols for more source.
+    Check continuation_rejected, missing and coverage.
+    Results bounded server-side. A full payload is not proof of completeness.
     Treat source as read.
 
     Pass line (1-based) with one containing handle or ID. Check omissions or

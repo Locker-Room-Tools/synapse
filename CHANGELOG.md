@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Use `synapse_inspect(mode="di")` on POSIX with a TypeScript service token
+  or matching interface to find direct VS Code `registerSingleton` sites
+  and inspect candidate classes.
+- Resolve explicit TypeScript `super.method()` calls to eligible, unambiguous
+  direct bases in the same file. Existing indexes rebuild once on upgrade.
 - Combine `mode="path"` and `focus="source"` to read verified caller excerpts
   along the route on POSIX. Overlapping windows share source text.
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded
@@ -24,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Reduce watch latency and memory use for small batches by loading relevant
+  symbol names on demand and reusing a valid repository map for unchanged graphs.
 - Track TypeScript helper calls in nested blocks and reject shadowed targets.
   TypeScript and TSX member lookup excludes nested functions as method targets.
 - Speed up single-file watch updates by reusing the repository map when

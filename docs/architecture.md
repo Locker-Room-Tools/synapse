@@ -229,7 +229,7 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 18 and extractor 12 track lexical evidence for direct
+  For TypeScript, writer 19 and extractor 13 track lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
   tree. Direct nested helpers use the nearest containing statement block.
@@ -242,11 +242,21 @@ package's internal decomposition, not separate import targets.
   parses each requested module at most once for export lookup. Both writers
   revisit users of affected module function names on export or sibling changes.
   The reference fingerprint forces a rebuild without changing schema 7.
-  Resolution streams symbol facts once and skips the fallback name index.
-  For one existing file, watch compares its persisted symbols and relations
-  in the same transaction. It can reuse a valid map when these rows match
-  and no dependent file rewrote references. Larger batches, removals and
-  changed graphs refresh the map.
+  Explicit TypeScript `super.method()` can resolve as scoped when the
+  unambiguous direct base precedes the derived class in the same module.
+  Static and instance implementations are checked separately.
+  The optional DI inspection reads indexed invocation and import candidates,
+  verifies source hashes and checks top-level TypeScript bindings on demand.
+  Registration candidates never enter the stored call graph.
+
+  Full builds stream symbol facts once. For incremental batches with at most
+  16 dependent paths and dotted names, resolution loads requested final-name
+  buckets through the existing index and scans for exceptional spellings.
+  All lookups expire with the transaction. For up to 16 existing edited files,
+  watch compares persisted symbols and relations in the same transaction.
+  It can reuse a valid map when these rows match and no dependent file rewrote
+  references. Larger batches, membership changes and changed graphs refresh
+  the map.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge

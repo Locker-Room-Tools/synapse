@@ -1,0 +1,213 @@
+"""Bounded navigation from a TypeScript service token to candidate implementations."""
+
+import os
+import posixpath
+import re
+from collections import Counter
+from pathlib import Path
+
+from synapse.core.index import ReadProjections, hash_source, is_symbol_handle, symbol_handle
+from synapse.core.indexing import (
+    RegistrationModule,
+    competing_module_exists,
+    import_target,
+    registration_module,
+)
+from synapse.core.languages import GrammarNotInstalledError, get_installed_language
+from synapse.core.models import Symbol, SymbolKind
+from synapse.core.navigation.budget import DropStep, enforce_budget
+from synapse.core.navigation.preview import MAX_FILE_BYTES, read_bounded_source
+
+_MAX_ROWS = 1024
+_MAX_BYTES = 8 * 1024 * 1024
+_MAX_MODULES = 32
+_MAX_RESULTS = 12
+
+
+class _Probe:
+    def __init__(self, reads: ReadProjections, root: Path) -> None:
+        self.reads = reads
+        self.root = root
+        self.grammar = get_installed_language("typescript")
+        self.modules: dict[str, RegistrationModule | None] = {}
+        self.skipped: Counter[str] = Counter()
+        self.remaining = _MAX_BYTES
+        self.scanned = 0
+
+    def load(
+        self, path: str, *, contains: re.Pattern[bytes] | None = None
+    ) -> RegistrationModule | None:
+        if path in self.modules:
+            return self.modules[path]
+        if len(self.modules) >= _MAX_MODULES or self.remaining <= 0:
+            self.skipped["limit"] += 1
+            return None
+        try:
+            data = read_bounded_source(
+                self.root, Path(path), min(MAX_FILE_BYTES, self.remaining - 1)
+            )
+        except (ValueError, OSError):
+            self.skipped["unavailable"] += 1
+            return None
+        self.remaining -= len(data)
+        if self.remaining == 0 or len(data) > MAX_FILE_BYTES:
+            self.skipped["limit"] += 1
+            return None
+        self.scanned += 1
+        if self.reads.content_hashes_by_path([path]).get(path) != hash_source(data):
+            self.skipped["stale"] += 1
+            return None
+        if contains is not None and not contains.search(data):
+            return None
+        self.modules[path] = None
+        try:
+            data.decode()
+        except UnicodeDecodeError:
+            self.skipped["invalid-source"] += 1
+            return None
+        self.modules[path] = registration_module(
+            self.grammar, data, self.reads.list_symbols_for_file(path)
+        )
+        if self.modules[path] is None:
+            self.skipped["unsupported-module"] += 1
+        return self.modules[path]
+
+    def imported(self, path: str, module: RegistrationModule, name: str) -> str | None:
+        spec = module.imports.get(name)
+        if not spec:
+            return None
+        stem = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec[:-3]))
+        paths = [stem + suffix for suffix in (".ts", ".tsx", ".js", ".jsx", ".d.ts")]
+        target = import_target(path, spec, self.reads.content_hashes_by_path(paths))
+        if not target or competing_module_exists(self.root, target):
+            return None
+        return target
+
+    def probe(self, anchor: Symbol) -> tuple[str, list[dict[str, object]]]:
+        source = self.load(anchor.file_path)
+        name = anchor.name
+        if not source or name not in source.services:
+            return "unsupported-token", []
+        if anchor.kind == SymbolKind.INTERFACE and name not in source.interfaces:
+            return "unsupported-interface", []
+        service = source.services[name]
+        if anchor.kind != SymbolKind.INTERFACE and anchor.id != service.id:
+            return "unsupported-token", []
+        factory = self.imported(anchor.file_path, source, "createDecorator")
+        if not factory or not ("/" + factory).endswith("/instantiation/common/instantiation.ts"):
+            return "unsupported-factory", []
+        api = self.load(factory)
+        if not api or "createDecorator" not in api.functions:
+            return "unsupported-factory", []
+        registrar = posixpath.join(posixpath.dirname(factory), "extensions.ts")
+        registration = self.load(registrar)
+        if not registration or "registerSingleton" not in registration.functions:
+            return "unsupported-registrar", []
+
+        files = self.reads.invocation_files("registerSingleton", limit=_MAX_ROWS + 1)
+        if len(files) > _MAX_ROWS:
+            self.skipped["row-limit"] += 1
+        results: list[dict[str, object]] = []
+        paths = {p for p in files[:_MAX_ROWS] if p.endswith(".ts")}
+        specs: set[str] = set()
+        for path in paths:
+            spec = posixpath.relpath(anchor.file_path[:-3] + ".js", posixpath.dirname(path))
+            if not spec.startswith("../"):
+                spec = "./" + spec
+            specs.update((f"'{spec}'", f'"{spec}"'))
+        candidates = self.reads.files_importing(sorted(specs), paths) | {anchor.file_path}
+        direct = re.compile(rb"registerSingleton\s*\(\s*" + re.escape(name.encode()) + rb"\s*,")
+        for path in sorted(paths & candidates):
+            module = self.load(path, contains=direct)
+            if not module:
+                continue
+            for line, token, impl in module.sites:
+                if token != name:
+                    continue
+                if path != anchor.file_path and (
+                    name not in source.exports
+                    or self.imported(path, module, name) != anchor.file_path
+                ):
+                    continue
+                if self.imported(path, module, "registerSingleton") != registrar:
+                    continue
+                target = module.classes.get(impl)
+                if target is None:
+                    imported = self.imported(path, module, impl)
+                    remote = self.load(imported) if imported else None
+                    if remote and impl in remote.exports:
+                        target = remote.classes.get(impl)
+                if target is None:
+                    self.skipped["implementation"] += 1
+                    continue
+                if len(results) >= _MAX_RESULTS:
+                    self.skipped["result-limit"] += 1
+                    return "found", results
+                results.append(
+                    {
+                        "file": path,
+                        "line": line,
+                        "implementation": impl,
+                        "h": symbol_handle(target.id),
+                        "declaration": [target.file_path, target.start_line],
+                    }
+                )
+        return ("found" if results else "not-found"), results
+
+
+def inspect_registrations(reads: ReadProjections, root: Path, key: str, token_budget: int) -> str:
+    symbols = (
+        reads.get_symbols_by_handles([key])
+        if is_symbol_handle(key)
+        else reads.get_symbols_by_ids([key])
+    )
+    anchor = symbols.get(key)
+    coverage: dict[str, object] = {
+        "scope": "typescript-direct-registerSingleton",
+        "exhaustive": False,
+    }
+    rows: list[dict[str, object]] = []
+    if not anchor:
+        status = "unknown-symbol"
+    elif (
+        os.name != "posix"
+        or anchor.language != "typescript"
+        or anchor.container_id
+        or anchor.kind not in (SymbolKind.INTERFACE, SymbolKind.VARIABLE, SymbolKind.CONSTANT)
+    ):
+        status = "unsupported"
+    else:
+        try:
+            probe = _Probe(reads, root)
+            status, rows = probe.probe(anchor)
+            coverage.update(files_read=probe.scanned, skipped=dict(probe.skipped))
+        except GrammarNotInstalledError:
+            status = "missing-grammar"
+
+    def assemble(meta: dict[str, object]) -> dict[str, object]:
+        return {
+            "status": status,
+            "candidates": rows,
+            "coverage": coverage,
+            "payload_complete": meta["complete"] and not coverage.get("skipped"),
+            "budget": meta,
+        }
+
+    def minimal(meta: dict[str, object]) -> dict[str, object]:
+        meta["complete"] = False
+        return {
+            "status": "over-budget",
+            "coverage": coverage,
+            "payload_complete": False,
+            "budget": meta,
+        }
+
+    def drop() -> bool:
+        if len(rows) <= 1:
+            return False
+        rows.pop()
+        return True
+
+    return enforce_budget(
+        assemble, [DropStep("candidate", drop) for _ in rows], minimal, token_budget=token_budget
+    )
