@@ -115,3 +115,12 @@ with the same database and one Python 3.14 `random.Random(822)` instance.
 Retain the change in integration. Next investigate repeated assembly and
 large-repository reads under E1/E3. The measurements do not establish the
 latency of the MCP transport or whole agent tasks.
+
+## E1/E3 · Second cycle · 2026-12-12
+
+Keep the [partial index experiment](SQL.md) offline. Across 70 inspections
+per corpus all wire responses matched. On VS Code `src/vs/base` the p95
+for common names fell from 4.14 to 1.32 ms, while overall p95 rose from
+4.26 to 4.66 ms and the backup grew 9.8%. Synapse aggregate wall time
+was nearly flat. SQLite batch writes dominated fresh VS Code builds.
+Next test full-graph reads, watch updates and deferred index creation.
