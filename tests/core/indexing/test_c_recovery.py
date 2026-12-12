@@ -104,3 +104,23 @@ def test_c_recovery_watch_matches_rebuild(tmp_path: Path, monkeypatch: pytest.Mo
         assert not index_workspace(root, force=True).failed_files
         with worker.index.read_session() as reads:
             assert reads.file_graph(path.name) == graph
+
+
+def test_multiple_conditional_fragments_preserve_later_declarations(tmp_path: Path) -> None:
+    second = BROKEN.replace("first", "fourth").replace("second", "fifth").replace("third", "sixth")
+    source = (BROKEN + second.replace(" a ? 1 :", "  a ? 12345 :")).replace("\n", "\r\n").encode()
+    path = tmp_path / "lib.c"
+    path.write_bytes(source)
+    parsed = parse_source(path, "c", source, tmp_path)
+    assert parsed.symbols == parse_file(path, "c", tmp_path)
+    assert [(s.name, s.start_line) for s in parsed.symbols] == [
+        ("first", 2),
+        ("second", 10),
+        ("third", 11),
+        ("fourth", 13),
+        ("fifth", 21),
+        ("sixth", 22),
+    ]
+    last = parsed.symbols[-1]
+    assert source[last.start_byte : last.end_byte] == b"int API sixth(void){return fifth();}"
+    assert all(r.usage_kind is None for r in parsed.references)

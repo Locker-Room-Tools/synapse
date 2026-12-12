@@ -3,7 +3,7 @@
 import re
 from bisect import bisect_left
 
-from tree_sitter import Language, Node, Parser, Query, QueryCursor
+from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
 type Match = tuple[int, dict[str, list[Node]]]
 type Header = tuple[int, int, int, int]
@@ -39,16 +39,7 @@ def recover_functions(
         m["definition.function"][0].byte_range for _, m in matches if "definition.function" in m
     )
 
-    def declarations(include: bool) -> dict[Header, Match]:
-        data = bytearray(source)
-        for fragment in ranges:
-            masked = re.sub(rb"[^\r\n]", b" ", fragment[0])
-            data[fragment.start() : fragment.end()] = masked
-            if include:
-                data[fragment.start(1) : fragment.end(1)] = fragment[1]
-        parser = Parser(grammar)
-        parser.included_ranges = [error.range for error in errors]
-        tree = parser.parse(bytes(data))
+    def declarations(tree: Tree) -> dict[Header, Match]:
         cursor = QueryCursor(query)
         cursor.set_max_start_depth(1)
         result: dict[Header, Match] = {}
@@ -70,8 +61,27 @@ def recover_functions(
                 result[start, end, name.start_byte, name.end_byte] = match
         return result
 
-    enabled = declarations(True)
+    parser = Parser(grammar)
+    parser.included_ranges = [error.range for error in errors]
+    data = bytearray(source)
+    for fragment in ranges:
+        data[fragment.start() : fragment.end()] = re.sub(rb"[^\r\n]", b" ", fragment[0])
+        data[fragment.start(1) : fragment.end(1)] = fragment[1]
+    tree = parser.parse(bytes(data))
+    enabled = declarations(tree)
     if not enabled:
         return []
-    disabled = declarations(False)
+
+    # Keep the original capture nodes intact. Each fragment starts at column
+    # zero and occupies one line, so masking it preserves all byte positions.
+    previous = tree.copy()
+    row = offset = 0
+    for fragment in ranges:
+        start, end = fragment.span(1)
+        row += source.count(b"\n", offset, start)
+        offset = start
+        data[start:end] = b" " * (end - start)
+        stop = (row, end - start)
+        previous.edit(start, end, end, (row, 0), stop, stop)
+    disabled = declarations(parser.parse(bytes(data), previous))
     return [match for key, match in enabled.items() if key in disabled]
