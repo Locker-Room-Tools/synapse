@@ -14,7 +14,26 @@ integration branch name is provisional. No publication is scheduled.
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`
 per branch. Start commands in the intended worktree. Check `git status -sb`
 before editing. In the local setup, source `.ai/env.sh` from the worktree root
-to select the environment. Keep machine-specific artifacts under `.ai/`.
+to select the environment. To recreate it in a fresh worktree, use the commands
+below from that worktree's root. Keep machine-specific artifacts under `.ai/`.
+
+```sh
+uv sync --locked --extra dev
+mkdir -p .ai
+cat > .ai/env.sh <<'ENV'
+export SYNAPSE_DATA_DIR="$PWD/.ai/workspaces-data"
+export VIRTUAL_ENV="$PWD/.venv"
+export PATH="$VIRTUAL_ENV/bin:$PATH"
+ENV
+. .ai/env.sh
+synapse --version
+```
+
+Install any missing grammars explicitly. For an MCP client, select the absolute
+path to that worktree's `.venv/bin/synapse`, pass `serve --workspace` and the
+absolute worktree path, and provide its own absolute `SYNAPSE_DATA_DIR` in the
+server environment. Stop the corresponding watcher from the same environment
+after a test. Keep shell activation local to one worktree.
 
 Record what changed, how to rerun it, results, limitations and the next decision
 in each track's `STATUS.md`. Commit only the files for the track. Hand the commit

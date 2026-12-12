@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Skip a redundant JSON serialization when a navigation response already exceeds
+  its size limit before the token estimate is filled in. The response format and
+  evidence priorities stay the same.
+
 ## [0.7.0] - 2026-12-12
 
 **Breaking changes for pre-1.0 clients.** After upgrading, run
