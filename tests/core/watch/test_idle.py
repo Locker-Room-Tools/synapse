@@ -1,0 +1,122 @@
+"""Automatic watcher expiry and synchronous workspace wake-up."""
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from tree_sitter_language_pack import downloaded_languages
+
+from synapse.core.indexing import index_workspace
+from synapse.core.lifecycle import WorkspaceState, workspace_status_payload
+from synapse.core.watch import (
+    ensure_watch_daemon,
+    read_watch_status,
+    supervisor,
+    wait_for_watch_to_stop,
+)
+from synapse.core.watch.state import pid_is_running
+from synapse.core.workspace import (
+    data_dir_path,
+    record_workspace_use,
+    watch_idle_timeout_s,
+    watch_lock_path,
+)
+from synapse.mcp.tools import synapse_orient, synapse_search_symbols
+
+
+@pytest.mark.parametrize(
+    ("hours", "seconds"), [("0", 0), ("0.5", 1800), ("nan", 86400), ("-1", 86400), ("oops", 86400)]
+)
+def test_watch_idle_timeout(monkeypatch: pytest.MonkeyPatch, hours: str, seconds: int) -> None:
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", hours)
+    assert watch_idle_timeout_s() == seconds
+
+
+@pytest.mark.parametrize(("automatic", "hours"), [(False, "1"), (True, "0"), (True, "0.5")])
+def test_manual_opted_out_and_active_watches_keep_polling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, automatic: bool, hours: str
+) -> None:
+    monkeypatch.setenv(supervisor.AUTO_WATCH_ENV, "1" if automatic else "0")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", hours)
+    stop = threading.Event()
+    marker = data_dir_path(tmp_path) / "last-used"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    os.utime(marker, (1, 1))
+    sweeps = 0
+
+    def reconcile(root: Path) -> None:
+        nonlocal sweeps
+        sweeps += 1
+        if hours == "0.5":
+            record_workspace_use(root)
+        if sweeps == 2:
+            stop.set()
+
+    monkeypatch.setattr(supervisor, "reconcile_workspace", reconcile)
+    monkeypatch.setattr(stop, "wait", lambda timeout: True)
+    supervisor.run_watch_foreground(tmp_path, stop_event=stop)
+    assert sweeps == 2
+    assert (marker.stat().st_mtime > 1) == (hours == "0.5")
+
+
+def test_failed_wake_cannot_publish_readiness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    index_workspace(root)
+
+    def fail_sweep(path: Path) -> None:
+        assert workspace_status_payload(path)["state"] == WorkspaceState.INITIALIZING
+        raise OSError("sweep failed")
+
+    monkeypatch.setattr(supervisor, "reconcile_workspace", fail_sweep)
+    with pytest.raises(OSError, match="sweep failed"):
+        supervisor.run_watch_foreground(root, once=True)
+    assert read_watch_status(root).needs_reconcile
+    assert not watch_lock_path(root).exists()
+
+
+@pytest.mark.parametrize("request_kind", ["navigation", "full", "startup"])
+def test_idle_daemon_releases_lock_and_first_request_sees_offline_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request_kind: str
+) -> None:
+    if "python" not in downloaded_languages():
+        pytest.skip("Python grammar is required for this integration test")
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "example.py"
+    source.write_text("def previous(): pass\n")
+    monkeypatch.delenv("SYNAPSE_WATCH_IDLE_HOURS", raising=False)
+    index_workspace(root)
+    marker = data_dir_path(root) / "last-used"
+    try:
+        initial = ensure_watch_daemon(root, poll_interval_s=1)
+        assert initial.last_reconcile_finished_at
+        os.utime(marker, (1, 1))
+        assert wait_for_watch_to_stop(root, timeout_s=10)
+        deadline = time.monotonic() + 5
+        while pid_is_running(initial.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not pid_is_running(initial.pid)
+        assert read_watch_status(root).needs_reconcile
+        assert marker.stat().st_mtime == 1
+        assert not watch_lock_path(root).exists()
+        source.write_text("def current(): pass\n")
+        if request_kind == "startup":
+            assert ensure_watch_daemon(root).last_reconcile_finished_at
+        if request_kind == "full":
+            assert synapse_search_symbols("current", workspace_path=str(root))["items"]
+        else:
+            result = json.loads(synapse_orient(["current", "previous"], workspace_path=str(root)))
+            assert [item["n"] for item in result["matches"]] == ["current"]
+            assert "previous" in result["unmatched_terms"]
+        assert marker.stat().st_mtime > 1
+        assert workspace_status_payload(root)["state"] == WorkspaceState.READY
+    finally:
+        supervisor.request_watch_stop(root)
+        assert wait_for_watch_to_stop(root, timeout_s=10)

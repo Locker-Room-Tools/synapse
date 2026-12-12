@@ -77,6 +77,8 @@ class WatchStatus:
     writer_contract_version: int | None = None
     writer_package_version: str | None = None
     writer_package_location: str | None = None
+    # Keep this set across restart until the first reconciliation commits.
+    needs_reconcile: bool = False
 
 
 def watch_writer_reason(status: WatchStatus) -> str | None:
@@ -163,6 +165,7 @@ def read_watch_status(path: str | Path) -> WatchStatus:
         workspace_path=str(payload.get("workspace_path", root)),
         workspace_id=str(payload.get("workspace_id", workspace_id(root))),
         running=bool(payload.get("running", False)),
+        needs_reconcile=payload.get("needs_reconcile") is True,
         backend=str(payload.get("backend", "none")),
         degraded=bool(payload.get("degraded", False)),
         pending=int(payload.get("pending", 0)),

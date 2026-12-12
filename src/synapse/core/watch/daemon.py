@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -15,10 +17,16 @@ from synapse.core.watch.state import (
     read_watch_status,
     watch_writer_reason,
 )
-from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock, request_watch_stop
+from synapse.core.watch.supervisor import (
+    AUTO_WATCH_ENV,
+    WatchAlreadyRunning,
+    WatchLock,
+    request_watch_stop,
+)
 from synapse.core.workspace import db_file_path, logs_dir, require_workspace_path, watch_lock_path
 
 DEFAULT_START_TIMEOUT_S = 5.0
+_STARTUP_SWEEP_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.05
 # Another installation can publish status after this runtime checked and spawned. One
 # stop-and-respawn recovery is enough to win a genuine race; more would only be a contest
@@ -41,6 +49,7 @@ def start_detached_watch(
     workspace_path: str | Path,
     *,
     poll_interval_s: int | None = None,
+    automatic: bool = False,
 ) -> int:
     """Start a detached foreground watcher process and return its PID."""
     root = require_workspace_path(workspace_path)
@@ -61,12 +70,14 @@ def start_detached_watch(
         command.extend(["--poll-interval", str(poll_interval_s)])
 
     log_path = logs_dir(root) / "watch.log"
+    env = {**os.environ, AUTO_WATCH_ENV: "1" if automatic else "0"}
     try:
         with log_path.open("a", encoding="utf-8") as log_handle:
             if sys.platform == "win32":
                 process = subprocess.Popen(
                     command,
                     cwd=str(root),
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log_handle,
                     stderr=log_handle,
@@ -76,6 +87,7 @@ def start_detached_watch(
                 process = subprocess.Popen(
                     command,
                     cwd=str(root),
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log_handle,
                     stderr=log_handle,
@@ -84,6 +96,9 @@ def start_detached_watch(
     except OSError as exc:
         msg = f"Could not start watch daemon for {root}: {exc}"
         raise WatchDaemonError(msg) from exc
+    if automatic and sys.platform != "win32":
+        # A long-lived MCP server may spawn nothing else after its watcher goes idle.
+        threading.Thread(target=process.wait, name="synapse-watch-reaper", daemon=True).start()
     return int(process.pid)
 
 
@@ -96,6 +111,7 @@ def _is_reusable(status: WatchStatus) -> bool:
     """
     return (
         status.running
+        and not status.needs_reconcile
         and not status.degraded
         and pid_is_running(status.pid)
         and watch_writer_reason(status) is None
@@ -164,13 +180,17 @@ def ensure_watch_daemon(
     workspace_path: str | Path,
     *,
     poll_interval_s: int | None = None,
-    timeout_s: float = DEFAULT_START_TIMEOUT_S,
+    timeout_s: float | None = None,
+    automatic: bool = True,
 ) -> WatchStatus:
     """Ensure a healthy detached watcher is running for the workspace."""
     root = require_workspace_path(workspace_path)
     if index_maintenance_reason(db_file_path(root)) == "missing-relation-index":
         _install_missing_relation_index(root)
     status = read_watch_status(root)
+    wait_for_sweep = timeout_s is None
+    if timeout_s is None:
+        timeout_s = DEFAULT_START_TIMEOUT_S
     if status.running and pid_is_running(status.pid):
         writer_reason = watch_writer_reason(status)
         if writer_reason is None:
@@ -180,12 +200,12 @@ def ensure_watch_daemon(
                     f"Restart it and inspect {logs_dir(root) / 'watch.log'}."
                 )
                 raise WatchDaemonError(msg)
-            return status
-        # A live daemon from another runtime must never be handed back as healthy: it
-        # would keep writing under a persistence contract this runtime cannot verify.
-        _stop_incompatible_writer(root, status, writer_reason, timeout_s=timeout_s)
+            if not status.needs_reconcile:
+                return status
+        else:
+            _stop_incompatible_writer(root, status, writer_reason, timeout_s=timeout_s)
 
-    spawned_pid = start_detached_watch(root, poll_interval_s=poll_interval_s)
+    spawned_pid = start_detached_watch(root, poll_interval_s=poll_interval_s, automatic=automatic)
     deadline = time.monotonic() + timeout_s
     recoveries = 0
     racing_reason: str | None = None
@@ -194,9 +214,12 @@ def ensure_watch_daemon(
         if _is_reusable(status):
             return status
         if status.running and pid_is_running(status.pid):
-            # The status check above already rejected this daemon; only an incompatible
-            # writer is worth acting on, and only by stopping it.
             racing_reason = watch_writer_reason(status)
+            if wait_for_sweep and racing_reason is None and status.needs_reconcile:
+                # The child has started. Give the first filesystem scan its own deadline.
+                wait_for_sweep = False
+                timeout_s = _STARTUP_SWEEP_TIMEOUT_S
+                deadline = time.monotonic() + timeout_s
             if racing_reason is not None:
                 if recoveries >= _MAX_WRITER_RACE_RECOVERIES:
                     break
@@ -207,8 +230,13 @@ def ensure_watch_daemon(
                 # Our own child loses the watch lock to a competitor and exits, so it is
                 # respawned once here rather than by re-entering this function.
                 if not pid_is_running(spawned_pid):
-                    spawned_pid = start_detached_watch(root, poll_interval_s=poll_interval_s)
+                    spawned_pid = start_detached_watch(
+                        root, poll_interval_s=poll_interval_s, automatic=automatic
+                    )
                 continue
+        # A detached child may remain visible to kill(pid, 0) until it is reaped.
+        if status.pid == spawned_pid and not status.running and status.needs_reconcile:
+            break
         if not pid_is_running(spawned_pid) and not watch_lock_path(root).exists():
             break
         time.sleep(_POLL_INTERVAL_S)

@@ -31,10 +31,13 @@ from synapse.core.watch.state import (
     write_watch_status,
 )
 from synapse.core.workspace import (
+    data_dir_path,
+    data_root,
     db_file_path,
     normalize_workspace_path,
     require_workspace_path,
     retry_windows_sharing_violation,
+    watch_idle_timeout_s,
     watch_lock_path,
     workspace_id,
 )
@@ -44,6 +47,7 @@ type SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handl
 _LOCK_OWNER_INITIALIZATION_S = 5.0
 _STOP_POLL_INTERVAL_S = 0.2
 _WINDOWS_STOP_WAIT_MS = 5_000
+AUTO_WATCH_ENV = "_SYNAPSE_AUTO_WATCH"
 
 
 class WatchAlreadyRunning(RuntimeError):
@@ -65,6 +69,13 @@ class WatchLock:
         """Elect one caller to stop the incumbent before it releases the watch lock."""
         lock = cls(root)
         lock.path = lock.path.with_name("watch-handoff.lock")
+        return lock
+
+    @classmethod
+    def for_cache_gc(cls, root: Path) -> WatchLock:
+        """Serialize cache collection across workspaces sharing the same data root."""
+        lock = cls(root)
+        lock.path = data_root() / "cache-gc.lock"
         return lock
 
     def acquire(self) -> None:
@@ -146,6 +157,16 @@ def _workspace_gone(root: Path) -> bool:
         return True
 
 
+def _idle(root: Path, started: float, timeout: float) -> bool:
+    try:
+        marker = (data_dir_path(root) / "last-used").lstat()
+    except OSError:
+        last_used = started
+    else:
+        last_used = marker.st_mtime if stat.S_ISREG(marker.st_mode) else started
+    return time.time() - last_used >= timeout
+
+
 def run_watch_foreground(
     workspace_path: str | Path = ".",
     *,
@@ -159,6 +180,9 @@ def run_watch_foreground(
     interval = poll_interval_s or config.poll_interval_s
     backend = PollingWatchBackend(root)
     local_stop = stop_event or threading.Event()
+    automatic = not once and os.environ.get(AUTO_WATCH_ENV) == "1"
+    idle_timeout = watch_idle_timeout_s() if automatic else 0
+    started_s = time.time()
     signal_stop = False
 
     def handle_sigterm(_signum: int, _frame: FrameType | None) -> None:
@@ -192,6 +216,9 @@ def run_watch_foreground(
         while not signal_stop and not local_stop.is_set():
             if _workspace_gone(root):
                 break
+            if idle_timeout and status.last_full_sweep_ts and _idle(root, started_s, idle_timeout):
+                status = _replace_status(status, needs_reconcile=True)
+                break
             started = utc_now()
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
@@ -201,6 +228,7 @@ def run_watch_foreground(
                 status = _replace_status(
                     status,
                     pending=0,
+                    needs_reconcile=False,
                     last_full_sweep_ts=finished,
                     last_reconcile_finished_at=finished,
                 )
@@ -288,6 +316,7 @@ def _status(
         workspace_path=str(root),
         workspace_id=workspace_id(root),
         running=running,
+        needs_reconcile=True,
         backend=backend,
         degraded=False,
         pending=0,

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import time
 from collections.abc import Callable
@@ -76,8 +77,17 @@ def data_dir_path(path: Path | str) -> Path:
     return workspaces_dir() / workspace_id(path)
 
 
+def watch_idle_timeout_s() -> float:
+    """Return the automatic watch lifetime without requests. Zero disables expiry."""
+    try:
+        seconds = float(os.environ.get("SYNAPSE_WATCH_IDLE_HOURS", "24")) * 3600
+    except ValueError:
+        return 86400
+    return seconds if math.isfinite(seconds) and seconds >= 0 else 86400
+
+
 def record_workspace_use(path: Path) -> None:
-    """Track foreground use at most hourly, independently of watch sweeps."""
+    """Coalesce foreground use independently of watch sweeps."""
     marker = data_dir_path(path) / "last-used"
     try:
         try:
@@ -85,7 +95,8 @@ def record_workspace_use(path: Path) -> None:
         except FileNotFoundError:
             marker.touch(exist_ok=False)
         else:
-            if age >= 3600:
+            timeout = watch_idle_timeout_s()
+            if age >= (min(3600, timeout / 24) if timeout else 3600) or age < 0:
                 os.utime(marker, follow_symlinks=False)
     except (OSError, NotImplementedError):
         pass  # Cache bookkeeping must never block navigation.

@@ -87,7 +87,7 @@ def workspace_status_payload(workspace_path: str | Path) -> dict[str, object]:
     watch = watch_status_payload(root)
     running = bool(watch["running"])
     degraded = bool(watch["degraded"])
-    if not initialized:
+    if not initialized or (running and watch.get("needs_reconcile")):
         state = WorkspaceState.INITIALIZING if running else WorkspaceState.UNINITIALIZED
     elif running and not degraded:
         state = WorkspaceState.READY
@@ -105,15 +105,18 @@ def workspace_status_payload(workspace_path: str | Path) -> dict[str, object]:
 def require_workspace_ready(workspace_path: str | Path) -> Path:
     """Return a ready workspace or direct the agent to the ensure tool."""
     root = require_workspace_path(workspace_path)
+    record_workspace_use(root)
     status = workspace_status_payload(root)
     if status["state"] != WorkspaceState.READY:
+        watch = status.get("daemon")
+        if status["initialized"] and isinstance(watch, dict) and watch.get("needs_reconcile"):
+            return ensure_navigation_ready(root)
         msg = (
             f"Synapse workspace is {status['state']}. "
             "Call synapse_ensure_workspace (or a navigation tool, which initializes "
             "automatically) before using query tools."
         )
         raise WorkspaceNotReadyError(msg)
-    record_workspace_use(root)
     return root
 
 
@@ -266,10 +269,9 @@ def preview_if_cold(root: Path, request: OrientRequest) -> str | None:
 def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     """Join a preview build for this workspace, then recheck its readiness."""
     root = require_workspace_path(workspace_path)
+    record_workspace_use(root)
     _join_preview(root, wait=True)
-    ready = _ensure_navigation_ready(root)
-    record_workspace_use(ready)
-    return ready
+    return _ensure_navigation_ready(root)
 
 
 def _ensure_navigation_ready(root: Path) -> Path:
@@ -338,6 +340,7 @@ def ensure_workspace(
 ) -> EnsureWorkspaceResult:
     """Install parsers, initialize the index, and ensure a healthy daemon."""
     root = require_workspace_path(workspace_path)
+    record_workspace_use(root)
     # Explicit setup can install parsers that offline navigation could not use.
     with suppress(WorkspaceNotReadyError):
         _join_preview(root, wait=True)
@@ -375,7 +378,12 @@ def _prepare_workspace(
     if daemon_alive:
         reject_newer_writer(watch_before)
     writer_reason = watch_writer_reason(watch_before) if daemon_alive else None
-    daemon_healthy_before = daemon_alive and not watch_before.degraded and writer_reason is None
+    daemon_healthy_before = (
+        daemon_alive
+        and not watch_before.degraded
+        and not watch_before.needs_reconcile
+        and writer_reason is None
+    )
 
     # A stale reference fingerprint means the persisted relations were produced by
     # older extraction semantics and must be rebuilt, not incrementally reused.
@@ -410,15 +418,14 @@ def _prepare_workspace(
             "symbols": indexed.total_symbols,
             "languages": indexed.languages,
         }
-    else:
+    daemon = ensure_watch_daemon(root)
+    if not should_index:
         stats = SymbolIndex(db_path(root)).workspace_stats()
         index_payload = {
             "files": stats["files"],
             "symbols": stats["symbols"],
             "languages": stats["languages"],
         }
-
-    daemon = ensure_watch_daemon(root)
 
     if not initialized_before:
         action = "initialized"
