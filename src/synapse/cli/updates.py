@@ -185,4 +185,12 @@ def maybe_offer_update(args: Namespace) -> None:
     ):
         return
     with suppress(OSError, HTTPException, ValueError):
-        _check(_read_state(), automatic=True)
+        state = _read_state()
+        if "enabled" not in state and getattr(args, "command", "") in {"install", "setup"}:
+            try:
+                reply = input("Allow daily checks for Synapse updates on PyPI? [y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                return
+            state["enabled"] = reply.strip().lower() in {"y", "yes"}
+            _save(state)
+        _check(state, automatic=True)

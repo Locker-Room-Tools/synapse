@@ -48,6 +48,7 @@ from synapse.core.languages.grammars import GrammarNotInstalledError
 from synapse.core.lifecycle import (
     WorkspaceNotReadyError,
     ensure_workspace,
+    repair_running_watch,
     workspace_status_payload,
 )
 from synapse.core.watch.daemon import (
@@ -63,6 +64,7 @@ from synapse.core.workspace import (
     logs_dir,
     metadata_path,
     normalize_workspace_path,
+    read_metadata,
     require_workspace_path,
 )
 from synapse.mcp.profiles import ToolProfile
@@ -378,7 +380,13 @@ def _handle_setup(args: Namespace) -> int:
     else:
         print("Tree-sitter grammar cache is ready.")
 
-    stats = index_workspace(workspace_root)
+    repair = repair_running_watch(workspace_root)
+    if repair:
+        print(f"Index: {repair}")
+        metadata = read_metadata(workspace_root)
+        detected = metadata.languages if metadata else []
+    else:
+        detected = index_workspace(workspace_root).languages
     config_result = install_mcp_server(
         args.agent,
         workspace_root,
@@ -405,8 +413,7 @@ def _handle_setup(args: Namespace) -> int:
     print(f"Index storage: {db_path(workspace_root)}")
     print(f"Metadata: {metadata_path(workspace_root)}")
     print(f"Logs: {logs_dir(workspace_root)}")
-    languages = ", ".join(stats.languages) if stats.languages else "none"
-    print(f"Detected languages: {languages}")
+    print(f"Detected languages: {', '.join(detected) or 'none'}")
     print(f"MCP config: {config_result.path} ({config_result.action})")
     if instructions_result is not None:
         print(f"Repository instructions: {instructions_result.path} ({instructions_result.status})")

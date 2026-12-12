@@ -170,3 +170,18 @@ def test_confirmed_upgrade_only_in_own_tool_directory(
     )
     dist.read_text.return_value = "{}"
     assert updates._uv_tool() is None
+
+
+def test_interactive_setup_requests_online_consent_once(
+    monkeypatch: pytest.MonkeyPatch, network: Mock
+) -> None:
+    answer = Mock(return_value="")
+    monkeypatch.setattr("builtins.input", answer)
+    updates.maybe_offer_update(Namespace(command="setup", offline=True))
+    updates.maybe_offer_update(Namespace(command="install", dry_run=True))
+    answer.assert_not_called()
+    updates.maybe_offer_update(Namespace(command="setup"))
+    updates.maybe_offer_update(Namespace(command="install"))
+    answer.assert_called_once()
+    network.assert_not_called()
+    assert updates._read_state()["enabled"] is False

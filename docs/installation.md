@@ -56,7 +56,8 @@ compatible release. Use `synapse update --check` for a report without a prompt.
 Stable installations follow stable releases. Release candidates can also receive
 newer release candidates. Synapse skips yanked files and incompatible Python versions.
 
-Automatic checks are off by default. Run `synapse update --enable` to allow a
+Automatic checks are off by default. Interactive install and setup ask once
+whether to enable them. Press Enter to stay offline. Run `synapse update --enable` to allow a
 check after a successful interactive `install`, `setup`, `doctor`, or `status`.
 Use `synapse update --disable` to turn them off. These settings commands work
 offline. Checks request public package metadata from PyPI without sending

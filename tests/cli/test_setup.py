@@ -342,3 +342,17 @@ def test_bare_cli_prints_help_and_global_install_hint_without_starting_server(
     assert exit_code == 0
     assert "usage: synapse" in captured.out
     assert "Get started: synapse install <agent>" in captured.out
+
+
+def test_setup_uses_repaired_index_without_a_second_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _stub_successful_runtime(monkeypatch, workspace)
+    monkeypatch.setattr(cli_main, "repair_running_watch", lambda _: "repaired stale-writer")
+    monkeypatch.setattr(cli_main, "index_workspace", lambda _: pytest.fail("duplicate indexing"))
+    assert cli_main.main(["setup", "codex", "--path", str(workspace)]) == 0
+    assert "repaired stale-writer" in capsys.readouterr().out
