@@ -205,10 +205,41 @@ through the POSIX rename. A new connection saw the edit. Reverting the
 edit via `WatchWorker.apply_batch` restored the original snapshot, and
 a normal forced rebuild of the edited file matched the deferred result.
 
-Keep deferral offline. The probe covers a single overlapping reader and
-one synchronous worker batch. Next, exercise sustained concurrent reads
-and watch daemon stop and restart around forced rebuilds. Include process
-termination during index creation and checkpointing.
+The initial probe covered a single overlapping reader and one synchronous
+worker batch. The production candidate below supersedes that experiment.
+
+### Production candidate for isolated forced rebuilds
+
+The implementation in `e22b0c5` defers the nine lookup indexes only for
+forced builds on a new temporary file. It executes each DDL statement
+in the write transaction before computing the repository map. In-place
+initialization and incremental updates still use the full schema. The
+constructor checks the empty file before opening it. The schema initializer
+also checks the version and catalog before migration.
+
+The repeat uses `--after-bulk` with the bounded writer throughout. Arm A
+forces normal eager initialization and verifies all nine indexes are
+present before map refresh. Arm B checks that all nine are absent before
+timing production index creation. The writer-only comparisons still use
+eager initialization in both arms. Values below are **eager → deferred**.
+
+| Corpus | Order | Fresh s | Peak RSS MB | Edit ms |
+| --- | --- | ---: | ---: | ---: |
+| VS Code base | AB | 2.744 → 2.409 | 103.9 → 104.2 | 158 → 175 |
+| VS Code base | BA | 2.822 → 2.327 | 100.7 → 103.9 | 181 → 159 |
+| Synapse | AB | 1.643 → 1.538 | 69.0 → 70.9 | 677 → 700 |
+| Synapse | BA | 1.595 → 1.433 | 68.9 → 71.0 | 711 → 690 |
+| VS Code base + editor | AB | 9.100 → 7.137 | 187.4 → 190.6 | 1,451 → 1,428 |
+| VS Code base + editor | BA | 9.542 → 7.334 | 189.7 → 186.5 | 1,585 → 1,415 |
+
+All six pairs passed cold and edited logical parity. On base + editor
+the summed build times fell 22.4%. Peak RSS rose in five pairs and
+fell in one. Each change was within 3.3 MB. A separate comparison of
+the 31 ordered SQL catalog entries and user version 7 from `11fd3d0`
+matched after reopening the existing schema, eager initialization and
+deferred creation. The production candidate passed the same recovery
+checks as the experiment. Keep deferral limited to isolated forced builds.
+Stress process termination during creation and checkpointing next.
 
 ### Reproduce cycle 4
 
@@ -229,7 +260,10 @@ do
 done
 for order in '' --reverse
 do
-  python research/engine/defer_indexes.py "$combined/src/vs" --after-bulk $order
+  for root in "$combined/src/vs" .ai/vscode-pin/src/vs/base .ai/pinned-synapse
+  do
+    python research/engine/defer_indexes.py "$root" --after-bulk $order
+  done
 done
 python -m research.engine.check_deferred
 ```

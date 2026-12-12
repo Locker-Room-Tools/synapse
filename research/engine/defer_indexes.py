@@ -20,8 +20,7 @@ from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
-from synapse.core.index import schema, writes
-from synapse.core.index.repo_map import refresh_repo_map
+from synapse.core.index import SymbolIndex, schema, writes
 from synapse.core.indexing import IndexStats, index_workspace, pipeline
 from synapse.core.indexing.crawler import iter_source_files
 from synapse.core.workspace import DATA_ROOT_ENV_VAR, db_path
@@ -32,15 +31,7 @@ EDIT = {
     ".ts": f"\nfunction {PROBE}(): void {{ {PROBE}(); }}\n",
 }
 RETAINED = ("idx_symbols_file_id", "idx_relations_file_id_kind")
-DEFERRED = tuple(
-    line
-    for line in schema.SCHEMA.splitlines()
-    if line.startswith(
-        ("CREATE INDEX IF NOT EXISTS idx_symbols_", "CREATE INDEX IF NOT EXISTS idx_relations_")
-    )
-    and line.split()[5] not in RETAINED
-)
-DEFERRED_NAMES = {line.split()[5] for line in DEFERRED}
+DEFERRED_NAMES = {line.split()[5] for line in schema._SECONDARY_INDEX_STATEMENTS}
 TABLE_QUERIES = {
     "files": "SELECT id,path,language,project_root,content_hash FROM files ORDER BY id",
     "symbols": "SELECT * FROM symbols ORDER BY id",
@@ -81,30 +72,46 @@ def snapshot(database: Path, *, edited: bool) -> dict[str, object]:
 
 
 def build_deferred(root: Path) -> tuple[IndexStats, float]:
-    """Build only on a disposable workspace. The patches affect the whole process."""
+    """Time the production index creation step on a disposable workspace."""
     index_seconds = 0.0
+    restore = schema.create_secondary_indexes
 
-    def restore_indexes(connection: sqlite3.Connection) -> None:
+    def timed_restore(connection: sqlite3.Connection) -> None:
         nonlocal index_seconds
         present = {
             name
             for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type='index'")
         }
-        assert DEFERRED_NAMES.isdisjoint(present)
+        assert DEFERRED_NAMES and DEFERRED_NAMES.isdisjoint(present)
         start = perf_counter()
-        for statement in DEFERRED:
-            connection.execute(statement)
+        restore(connection)
         index_seconds = perf_counter() - start
-        refresh_repo_map(connection)
 
-    stripped_schema = "\n".join(line for line in schema.SCHEMA.splitlines() if line not in DEFERRED)
-    assert DEFERRED
-    with (
-        patch.object(schema, "SCHEMA", stripped_schema),
-        patch.object(pipeline, "refresh_repo_map", restore_indexes),
-    ):
+    with patch.object(pipeline, "create_secondary_indexes", timed_restore):
         stats = index_workspace(root, force=True)
+    assert index_seconds > 0
     return stats, index_seconds
+
+
+def build_eager(root: Path) -> IndexStats:
+    """Use the ordinary complete schema and omit the forced rebuild's final DDL."""
+
+    def eager(path: Path, *, defer_secondary_indexes: bool) -> SymbolIndex:
+        assert defer_secondary_indexes
+        return SymbolIndex(path)
+
+    def verify_eager(connection: sqlite3.Connection) -> None:
+        present = {
+            name
+            for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert present >= DEFERRED_NAMES
+
+    with (
+        patch.object(pipeline, "SymbolIndex", eager),
+        patch.object(pipeline, "create_secondary_indexes", verify_eager),
+    ):
+        return index_workspace(root, force=True)
 
 
 def run_arm(root: Path, edit_path: Path, arm: str) -> dict[str, object]:
@@ -115,7 +122,7 @@ def run_arm(root: Path, edit_path: Path, arm: str) -> dict[str, object]:
     if arm == "B":
         cold, index_seconds = build_deferred(root)
     else:
-        cold, index_seconds = index_workspace(root, force=True), 0.0
+        cold, index_seconds = build_eager(root), 0.0
     cold_seconds = perf_counter() - start
     peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     cold_bytes = database.stat().st_size

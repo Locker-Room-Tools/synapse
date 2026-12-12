@@ -1,4 +1,4 @@
-"""Inject failures into the offline deferred-index experiment on a disposable workspace."""
+"""Inject failures into the deferred-index rebuild on a disposable workspace."""
 
 from __future__ import annotations
 
@@ -10,15 +10,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from research.engine import defer_indexes as experiment
-from synapse.core.indexing import index_workspace
+from synapse.core.index import schema
 from synapse.core.watch.worker import WatchWorker
 from synapse.core.workspace import DATA_ROOT_ENV_VAR, db_path
 
 
 def fail_second_index(root: Path) -> None:
-    first, *rest = experiment.DEFERRED
+    first, *rest = schema._SECONDARY_INDEX_STATEMENTS
     broken = (first, "CREATE INDEX broken ON symbols(unknown_test_column)", *rest)
-    with patch.object(experiment, "DEFERRED", broken):
+    with patch.object(schema, "_SECONDARY_INDEX_STATEMENTS", broken):
         try:
             experiment.build_deferred(root)
         except sqlite3.OperationalError as error:
@@ -38,7 +38,7 @@ def check_recovery(root: Path) -> None:
     assert not database.exists()
     assert not list(database.parent.glob(temporary))
 
-    index_workspace(root, force=True)
+    experiment.build_eager(root)
     before = experiment.snapshot(database, edited=False)
     source.write_text(original + experiment.EDIT[".py"])
     fail_second_index(root)
@@ -82,7 +82,7 @@ def check_recovery(root: Path) -> None:
     assert batch.indexed_files == 1 and not batch.failed_files, batch
     assert experiment.snapshot(database, edited=False) == before
     source.write_text(original + experiment.EDIT[".py"])
-    index_workspace(root, force=True)
+    experiment.build_eager(root)
     assert experiment.snapshot(database, edited=True) == after
 
 
