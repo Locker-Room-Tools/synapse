@@ -688,20 +688,22 @@ def _base_type_name(source_bytes: bytes, node: Node, syntax: ReferenceSyntax) ->
     return None
 
 
+def _direct_base(source: bytes, node: Node, syntax: ReferenceSyntax) -> str | None:
+    owner = node.parent
+    while owner is not None:
+        if owner.type in syntax.method_owners:
+            bases = next((c for c in owner.named_children if c.type == syntax.base_list_type), None)
+            if bases is None or not bases.named_children:
+                return None
+            return _base_type_name(source, bases.named_children[0], syntax)
+        owner = owner.parent
+    return None
+
+
 def _receiver_type(source: bytes, receiver: Node, syntax: ReferenceSyntax) -> str | None:
     """Read an explicit cast, construction or direct base without evaluating expressions."""
     if receiver.type == syntax.base_receiver:
-        owner = receiver.parent
-        while owner is not None:
-            if owner.type in syntax.method_owners:
-                bases = next(
-                    (c for c in owner.named_children if c.type == syntax.base_list_type), None
-                )
-                if bases is None or not bases.named_children:
-                    return None
-                return _base_type_name(source, bases.named_children[0], syntax)
-            owner = owner.parent
-        return None
+        return _direct_base(source, receiver, syntax)
     while receiver.type in syntax.expression_wrappers and len(receiver.named_children) == 1:
         receiver = receiver.named_children[0]
     if receiver.type in syntax.typed_expressions:
@@ -1163,9 +1165,24 @@ def _extract_references(
             if receiver is not None:
                 receiver_text = _node_text(source_bytes, receiver)
                 receiver_is_self = receiver.type in syntax.self_receivers
+            arguments = [c for c in captures[dispatch][0].named_children if not c.is_extra]
+            owner_base = (
+                _direct_base(source_bytes, node, syntax)
+                if arguments and (receiver is None or receiver_is_self)
+                else None
+            )
             method_call = MethodCall(
                 language=language,
-                arguments=sum(not child.is_extra for child in captures[dispatch][0].named_children),
+                arguments=len(arguments),
+                owner_base=owner_base,
+                argument_names=tuple(
+                    _node_text(source_bytes, arg)
+                    if arg.named_child_count == 1 and arg.named_children[0].type == "identifier"
+                    else ""
+                    for arg in arguments
+                )
+                if owner_base
+                else (),
                 type_arguments=sum(
                     not child.is_extra for child in captures["type_args"][0].named_children
                 )
@@ -1344,7 +1361,13 @@ def build_reference_relations(
             binding = (
                 file_scope.declared_type_at(receiver, raw_ref.start_byte) if receiver else None
             )
+
+            def argument_type(name: str, position: int = raw_ref.start_byte) -> str | None:
+                declared = file_scope.declared_type_at(name, position)
+                return declared.type_name if declared else None
+
             resolved = resolve_method_call(
+                argument_type=argument_type,
                 name=raw_ref.name,
                 receiver=receiver,
                 call=raw_ref.method_call,

@@ -143,3 +143,34 @@ def test_arity_only_rejects_conflicts_and_never_selects_an_overload(tmp_path: Pa
         ("Foo", "Hub.Foo", ResolutionMethod.SCOPED),
         ("Bar", "Hub.Bar", ResolutionMethod.SCOPED),
     ]
+
+
+@pytest.mark.parametrize("kind", ["Leaf", "string"])
+def test_override_with_inherited_overloads_requires_argument_evidence(
+    tmp_path: Path, kind: str
+) -> None:
+    calls = _calls(
+        tmp_path,
+        """
+        class Leaf {}
+        class Root {
+            public virtual void Walk(object other) {}
+            public virtual void Walk(Target name) {}
+        }
+        class Child : Root {
+            public override void Walk(Target name) {}
+            void Run(object other, Target name, dynamic unknown) {
+                Walk(other);
+                this.Walk(name);
+                Walk(unknown);
+            }
+        }
+    """.replace("Target", kind),
+    )
+    ambiguous = ("Walk", None, ResolutionMethod.AMBIGUOUS)
+    # Predefined types are opaque to the lexical binder.
+    assert calls == [
+        ambiguous,
+        ("Walk", "Child.Walk", ResolutionMethod.SCOPED) if kind == "Leaf" else ambiguous,
+        ambiguous,
+    ]

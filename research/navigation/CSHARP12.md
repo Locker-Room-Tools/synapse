@@ -1,7 +1,7 @@
 # C# receiver proof · cycle 12
 
 The [pre-0.8 audit](POLYGLOT.md) found 260 wrong exact or scoped invocation
-targets in Scriban. With receiver checks the same compiler join finds one.
+targets in Scriban. With receiver and overload checks the same join finds zero.
 Every one of the 327 previously matching sites still agrees with Roslyn.
 The check compares original declaration locations. It does not predict
 virtual dispatch or measure recall on other projects.
@@ -19,11 +19,11 @@ produced a trusted method edge in the new index.
 | Resolution on 4,951 sites | Baseline matches | Baseline disagreements | Cycle 12 matches | Cycle 12 disagreements |
 | --- | ---: | ---: | ---: | ---: |
 | Exact | 214 | 2 | 459 | 0 |
-| Scoped | 113 | 258 | 1,277 | 1 |
-| Total eligible by resolution | 327 | 260 | 1,736 | 1 |
+| Scoped | 113 | 258 | 1,277 | 0 |
+| Total eligible by resolution | 327 | 260 | 1,736 | 0 |
 | Self-calls included above | 1 | 161 | 14 | 0 |
 
-The other sites comprise 1,929 ambiguous calls, 1,284 unresolved calls
+The other sites comprise 1,930 ambiguous calls, 1,284 unresolved calls
 and one position mismatch. In `Functions/LiquidBuiltinsFunctions.cs` a
 CR CR LF sequence puts `this.Import` at 163:22 in Roslyn and 162:22 in
 the index. The invocation is present and ambiguous. Keep the strict
@@ -31,7 +31,7 @@ coordinate join. All 253 generic calls and 39 non-generic member bindings
 now join. Four and one respectively have a trusted target.
 
 The fixed 64-symbol sample still finds 50 selected handles in the top
-matches. Combined reply cost went from 100,639 to 100,190 o200k_base
+matches. Combined reply cost went from 100,639 to 100,166 o200k_base
 tokens. No source prefix was lost. The bounded replies dropped 114 site
 tuples and added 105, counting resolution, confidence and use in the
 tuple. This sample measures the visible replies. The compiler comparison
@@ -59,11 +59,24 @@ above checks stored invocation targets separately.
   Path mode from `ArrayFunctions.Any` to `ArrayFunctions.Add` returned
   `not-found` with no limit hit on this index.
 
-The remaining disagreement is `Visit(child)` at
-`Syntax/Statements/ScriptFunction.cs:325`. The resolver selects the
-override on `FindRetVisitor` accepting a `ScriptReturnStatement`. Roslyn
-chooses the inherited overload accepting a `ScriptNode`. Both have one
-argument. The next experiment should test inherited overload conflicts
-against typed and untyped arguments, including the correct `Visit(node)`
-in `Syntax/ScriptFormatter.cs:377`. Extension method lookup, generic
-owner identity, partial types and dynamic receivers remain incomplete.
+Receiver checks alone left one wrong edge at `Visit(child)` in
+`Syntax/Statements/ScriptFunction.cs:325`. Roslyn selects an inherited
+overload for `ScriptNode`. The current class overrides the overload for
+`ScriptReturnStatement`. Both have one argument. When the direct base
+exposes competing declarations, the index now requires simple argument
+bindings matching the override's parameter types for an implicit or
+explicit self call. This leaves `Visit(child)` ambiguous and keeps the
+typed `Visit(node)` in `Syntax/ScriptFormatter.cs:377`. Adding and removing
+a base overload in watch mode agrees with a full rebuild in the regression
+test. Predefined types such as `string` remain opaque in this guard.
+Extension methods, indirect bases, generic owner identity, partial types
+and dynamic receivers remain incomplete.
+
+## Second compiler check
+
+FastMember at the [pinned revision](../benchmarks/projects.tsv) supplies
+a separate check on the seven files under `FastMember/`. Run the same
+compiler probe on that directory. There were 195 named invocation sites
+including five delegates. On the other 190, the baseline matched four
+targets and disagreed on three. The new index matches 16 including the
+original four, with zero disagreements, 14 ambiguous and 160 unresolved.

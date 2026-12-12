@@ -321,8 +321,12 @@ class MethodCall:
     type_arguments: int
     receiver_type: str | None = None
     base: bool = False
+    owner_base: str | None = None
+    argument_names: tuple[str, ...] = ()
 
-    def compatible(self, method: Symbol) -> bool:
+    def compatible(
+        self, method: Symbol, facts: ResolutionFacts, argument_type: Callable[[str], str | None]
+    ) -> bool:
         """Reject conflicts visible in a simple indexed first-line signature.
 
         Complex parameters, defaults and incomplete signatures do not establish
@@ -334,13 +338,28 @@ class MethodCall:
         header = re.search(
             rf"\b{re.escape(method.name)}\s*(?:<([\w,\s]+)>\s*)?\(([^()]*)\)", signature
         )
+        # A single override in the current class can hide an inherited overload set.
+        # Require simple, matching declared argument types before trusting this target.
+        overloaded = (
+            self.owner_base is not None
+            and "override" in signature.split()
+            and len(facts.targets_for(f"{self.owner_base}{facts.separator}{method.name}")) > 1
+        )
         if header is None:
-            return not self.type_arguments
+            return not self.type_arguments and not overloaded
         generics, parameters = header.groups()
         if self.type_arguments and (not generics or self.type_arguments != generics.count(",") + 1):
             return False
         if not parameters.strip():
             return self.arguments == 0
+        if overloaded:
+            expected = parameters.split(",")
+            if len(expected) != self.arguments:
+                return False
+            for param, arg in zip(expected, self.argument_names, strict=True):
+                match = re.fullmatch(r"\s*([\w.]+)\??\s+\w+\s*", param)
+                if not match or match[1] != argument_type(arg):
+                    return False
         if not re.fullmatch(r"[\w.,?\s]+", parameters) or "params" in parameters.split():
             return True
         return self.arguments == parameters.count(",") + 1
@@ -350,6 +369,7 @@ def resolve_method_call(
     *,
     name: str,
     call: MethodCall,
+    argument_type: Callable[[str], str | None],
     lookup: Callable[[str], Symbol | None] | None,
     receiver: str | None,
     receiver_type: str | None,
@@ -383,7 +403,10 @@ def resolve_method_call(
     if (
         method_id is not None
         and facts.kinds.get(method_id) == SymbolKind.METHOD
-        and (lookup is None or ((method := lookup(method_id)) and call.compatible(method)))
+        and (
+            lookup is None
+            or ((method := lookup(method_id)) and call.compatible(method, facts, argument_type))
+        )
     ):
         return _scoped(method_id) if own or call.base else _exact(method_id)
     candidates = facts.targets_for(name)

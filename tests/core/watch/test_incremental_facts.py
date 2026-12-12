@@ -315,3 +315,29 @@ def test_csharp_watch_rechecks_unchanged_callers_after_signature_edits(
         worker.apply_batch(reindex_paths=[paths[1]], remove_paths=[])
         assert len(worker.index.get_references(save.id)) == expected
         _check_rebuild(root, worker, paths)
+
+
+def test_csharp_watch_rechecks_overrides_when_base_overloads_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    paths = ["Root.cs", "Child.cs"]
+    (root / paths[1]).write_text("""
+        class Child : Root {
+            public override void Walk(string name) {}
+            void Run(string value) { Walk(value); }
+        }
+    """)
+    worker = WatchWorker(root)
+    for step, extra in enumerate(["", "public virtual void Walk(object other) {}", ""]):
+        (root / paths[0]).write_text(
+            "class Root { public virtual void Walk(string name) {} " + extra + " }"
+        )
+        worker.apply_batch(reindex_paths=paths if step == 0 else paths[:1], remove_paths=[])
+        target = next(
+            s for s in worker.index.get_definition("Walk") if s.qualified_name == "Child.Walk"
+        )
+        assert len(worker.index.get_references(target.id)) == (0 if extra else 1)
+        _check_rebuild(root, worker, paths)
