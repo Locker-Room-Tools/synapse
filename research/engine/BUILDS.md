@@ -151,3 +151,85 @@ do
   done
 done
 ```
+
+## Cycle 4 · Bounded relation inserts
+
+Keep the seven statement sizes in `b5b0146`. The control reproduces the
+`61bed23` writer, which can generate a different SQL string for every
+batch length from 1 through 64. The new writer consumes the largest
+power of two allowed by the remaining rows and the connection's variable
+limit, up to 64. A tail of 63 rows now takes six statements. The table
+measures the cost of the whole build, including those extra calls.
+
+The [protocol](#protocol) and [host and inputs](SQL.md#inputs) are unchanged.
+The larger workspace combines just the pinned `base` and `editor` directories
+under a shared root (1,447 files, 45,087 symbols, 192,639 relations). Its
+edit targets `base/browser/animatedValue.ts`. The order column shows execution
+order. Values within each cell are always **control → candidate**.
+
+| Corpus | Order | Fresh s | Peak RSS MB | Edit ms |
+| --- | --- | ---: | ---: | ---: |
+| VS Code base | AB | 2.886 → 2.797 | 104.9 → 103.8 | 200 → 158 |
+| VS Code base | BA | 2.621 → 2.733 | 108.2 → 101.0 | 153 → 156 |
+| Synapse | AB | 1.598 → 1.567 | 73.1 → 69.0 | 683 → 698 |
+| Synapse | BA | 1.546 → 1.523 | 72.8 → 69.0 | 675 → 648 |
+| VS Code base + editor | AB | 9.417 → 8.826 | 193.2 → 188.9 | 1,506 → 1,440 |
+| VS Code base + editor | BA | 9.845 → 9.008 | 193.6 → 189.7 | 1,615 → 1,467 |
+
+All six pairs passed cold and edited logical parity and had identical
+database sizes within each pair. The peak RSS reduction ranged from 1.1
+to 7.3 MB using unrounded observations. This measures the whole process.
+It does not isolate SQLite cache allocations. One base rebuild took
+112 ms longer, and edit times moved in both directions.
+
+### Secondary indexes with the bounded writer
+
+In a separate comparison on base + editor, A builds every index from the
+start and B defers the same nine indexes as in [cycle 3](#deferring-nine-indexes).
+Both use the new writer. Both pairs passed cold and edited logical parity.
+Deferred creation took 388 and 382 ms, included in the fresh times. The
+fresh database shrank from 212,598,784 to 207,003,648 bytes.
+
+| Order | Fresh s | Peak RSS MB | Edit ms |
+| --- | ---: | ---: | ---: |
+| AB | 10.076 → 7.036 | 187.9 → 189.8 | 1,608 → 1,442 |
+| BA | 9.521 → 7.385 | 186.7 → 185.6 | 1,521 → 1,472 |
+
+[Recovery checks](check_deferred.py) on a disposable Python workspace
+failed the second index creation with an invalid column. The first build
+left no published database. Repeating with a previous index preserved
+its logical snapshot. Injecting an OS error at replacement also kept
+the old index. Each failure cleaned up temporary database files. On
+retry, a read-only transaction opened at replacement kept the old view
+through the POSIX rename. A new connection saw the edit. Reverting the
+edit via `WatchWorker.apply_batch` restored the original snapshot, and
+a normal forced rebuild of the edited file matched the deferred result.
+
+Keep deferral offline. The probe covers a single overlapping reader and
+one synchronous worker batch. Next, exercise sustained concurrent reads
+and watch daemon stop and restart around forced rebuilds. Include process
+termination during index creation and checkpointing.
+
+### Reproduce cycle 4
+
+Prepare the two pinned inputs above. Create a fresh directory for the
+combined corpus. Run from the engine worktree with its environment active
+and Python assertions enabled.
+
+```sh
+export SYNAPSE_NO_IGNORE_BOOTSTRAP=1
+combined=$(mktemp -d .ai/vs-combined-XXXXXX)
+git -C "$VSCODE_REPO" archive 3677fc95d0132b38fd8e8b64b8946d4709499eca src/vs/base src/vs/editor | tar -xf - -C "$combined"
+for order in '' --reverse
+do
+  for root in .ai/vscode-pin/src/vs/base .ai/pinned-synapse "$combined/src/vs"
+  do
+    python research/engine/defer_indexes.py "$root" --bounded $order
+  done
+done
+for order in '' --reverse
+do
+  python research/engine/defer_indexes.py "$combined/src/vs" --after-bulk $order
+done
+python research/engine/check_deferred.py
+```

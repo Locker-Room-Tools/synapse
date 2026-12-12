@@ -15,13 +15,14 @@ import tempfile
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict
+from itertools import batched, chain
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
 from synapse.core.index import schema, writes
 from synapse.core.index.repo_map import refresh_repo_map
-from synapse.core.indexing import index_workspace, pipeline
+from synapse.core.indexing import IndexStats, index_workspace, pipeline
 from synapse.core.indexing.crawler import iter_source_files
 from synapse.core.workspace import DATA_ROOT_ENV_VAR, db_path
 
@@ -79,10 +80,8 @@ def snapshot(database: Path, *, edited: bool) -> dict[str, object]:
     return {"tables": tables, "indexes": sorted(names), "integrity": "ok"}
 
 
-def run_arm(root: Path, edit_path: Path, arm: str) -> dict[str, object]:
-    """Build into a fresh SYNAPSE_DATA_DIR and restore the caller's scratch source edit."""
-    database = db_path(root)
-    assert not database.exists(), database
+def build_deferred(root: Path) -> tuple[IndexStats, float]:
+    """Build only on a disposable workspace. The patches affect the whole process."""
     index_seconds = 0.0
 
     def restore_indexes(connection: sqlite3.Connection) -> None:
@@ -100,15 +99,23 @@ def run_arm(root: Path, edit_path: Path, arm: str) -> dict[str, object]:
 
     stripped_schema = "\n".join(line for line in schema.SCHEMA.splitlines() if line not in DEFERRED)
     assert DEFERRED
+    with (
+        patch.object(schema, "SCHEMA", stripped_schema),
+        patch.object(pipeline, "refresh_repo_map", restore_indexes),
+    ):
+        stats = index_workspace(root, force=True)
+    return stats, index_seconds
+
+
+def run_arm(root: Path, edit_path: Path, arm: str) -> dict[str, object]:
+    """Build into a fresh SYNAPSE_DATA_DIR and restore the caller's scratch source edit."""
+    database = db_path(root)
+    assert not database.exists(), database
     start = perf_counter()
     if arm == "B":
-        with (
-            patch.object(schema, "SCHEMA", stripped_schema),
-            patch.object(pipeline, "refresh_repo_map", restore_indexes),
-        ):
-            cold = index_workspace(root, force=True)
+        cold, index_seconds = build_deferred(root)
     else:
-        cold = index_workspace(root, force=True)
+        cold, index_seconds = index_workspace(root, force=True), 0.0
     cold_seconds = perf_counter() - start
     peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     cold_bytes = database.stat().st_size
@@ -162,6 +169,24 @@ def insert_relations_baseline(
         )
 
 
+def insert_relations_cycle_three(
+    connection: sqlite3.Connection,
+    rows: Sequence[tuple[object, ...]],
+) -> None:
+    if not rows:
+        return
+    variable_limit = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    batch_size = min(64, variable_limit // writes._RELATION_COLUMN_COUNT)
+    if batch_size < 2:
+        connection.executemany(writes._RELATION_INSERT + writes._RELATION_PLACEHOLDERS, rows)
+        return
+    for batch in batched(rows, batch_size):
+        statement = writes._RELATION_INSERT + ", ".join(
+            [writes._RELATION_PLACEHOLDERS] * len(batch)
+        )
+        connection.execute(statement, tuple(chain.from_iterable(batch)))
+
+
 def validate_edit_path(root: Path, edit_path: Path) -> bool:
     return (
         edit_path.suffix in EDIT
@@ -179,6 +204,9 @@ def main() -> None:
     )
     parser.add_argument("--reverse", action="store_true", help="Run B before A")
     variant = parser.add_mutually_exclusive_group()
+    variant.add_argument(
+        "--bounded", action="store_true", help="Compare bounded SQL shapes to the cycle 3 writer"
+    )
     variant.add_argument("--bulk", action="store_true", help="Compare 64-row relation inserts")
     variant.add_argument(
         "--after-bulk",
@@ -201,11 +229,12 @@ def main() -> None:
         target = root / options.edit_file
         if options.after_bulk:
             result = run_arm(root, target, options.arm)
-        elif options.bulk and options.arm == "B":
+        elif (options.bulk or options.bounded) and options.arm == "B":
             result = run_arm(root, target, "A")
             result["arm"] = "B"
         else:
-            with patch.object(writes, "_insert_relation_rows", insert_relations_baseline):
+            control = insert_relations_cycle_three if options.bounded else insert_relations_baseline
+            with patch.object(writes, "_insert_relation_rows", control):
                 result = run_arm(root, target, options.arm)
         print(json.dumps(result))
         return
@@ -227,6 +256,8 @@ def main() -> None:
         for arm in "BA" if options.reverse else "AB":
             command = [sys.executable, __file__, str(copy), "--edit-file", str(edit_path)]
             command.extend(("--arm", arm))
+            if options.bounded:
+                command.append("--bounded")
             if options.bulk:
                 command.append("--bulk")
             if options.after_bulk:
@@ -247,10 +278,13 @@ def main() -> None:
             phase: results["A"][phase]["snapshot"] == results["B"][phase]["snapshot"]
             for phase in ("cold", "edited")
         }
+        candidate = "deferred-indexes"
+        if options.bulk or options.bounded:
+            candidate = "bounded" if options.bounded else "bulk"
         report = {
             "workspace": str(root),
-            "candidate": "bulk" if options.bulk else "deferred-indexes",
-            "batched_control": options.after_bulk,
+            "candidate": candidate,
+            "batched_control": options.after_bulk or options.bounded,
             "parity": parity,
             "results": results,
         }
