@@ -76,8 +76,111 @@ def test_rejects_non_call_or_untrusted_routes(tmp_path: Path) -> None:
     for target in "bcdef":
         data = search(index, "a", target)
         assert data["status"] == "not-found"
-        assert data["coverage"]["visited"] == 1
+        assert data["coverage"]["visited"] <= 2
         assert "hops" not in data
+
+
+def test_finds_narrow_incoming_path_across_wide_outgoing_frontier(tmp_path: Path) -> None:
+    forks = [f"fork{i:02}" for i in range(40)]
+    edges = [edge("start", fork) for fork in forks]
+    edges += [edge(fork, f"{fork}_leaf") for fork in forks]
+    edges += [
+        edge("start", "bridge", line=3),
+        replace(edge("bridge", "caller"), resolution=ResolutionMethod.SCOPED),
+        edge("caller", "end", line=3),
+        edge("end", "fork00"),
+    ]
+    index = graph(tmp_path, edges)
+
+    data = search(index, "start", "end")
+    assert data == search(index, symbol_handle("start"), symbol_handle("end"))
+    assert data["status"] == "found"
+    assert [node["n"] for node in data["nodes"]] == ["start", "bridge", "caller", "end"]
+    assert [(hop["line"], hop["res"]) for hop in data["hops"]] == [
+        (3, "exact"),
+        (2, "scoped"),
+        (3, "exact"),
+    ]
+    assert data["coverage"]["visited"] <= 64
+    small = search(index, "start", "end", budget=160)
+    assert small["status"] == "over-budget"
+    assert "nodes" not in small and "hops" not in small
+
+
+@pytest.mark.parametrize(
+    "defect", ["unknown-language", "wrong-file", "no-line", "out-of-span", "neutral", "heuristic"]
+)
+def test_reverse_search_requires_call_site_evidence(tmp_path: Path, defect: str) -> None:
+    caller_file = "caller.py"
+    index = build_index(tmp_path)
+    add_file(
+        index,
+        FILE,
+        [make_symbol(node, node, FILE, end_line=3) for node in ("start", "dead_end", "end")],
+        [
+            edge("start", "dead_end"),
+            replace(edge("start", "caller"), to_file_path=caller_file),
+        ],
+    )
+    site = replace(edge("caller", "end"), from_file_path=caller_file)
+    if defect == "wrong-file":
+        site = replace(site, from_file_path=FILE)
+    elif defect == "no-line":
+        site = replace(site, start_line=None)
+    elif defect == "out-of-span":
+        site = replace(site, start_line=4)
+    elif defect == "neutral":
+        site = replace(site, usage_kind="declared-type")
+    elif defect == "heuristic":
+        site = replace(site, resolution=ResolutionMethod.UNIQUE_NAME)
+    add_file(index, caller_file, [make_symbol("caller", "caller", caller_file, end_line=3)], [site])
+    if defect == "unknown-language":
+        with index.transaction() as connection:
+            connection.execute(
+                "UPDATE files SET language = 'unknown' WHERE path = ?", (caller_file,)
+            )
+
+    data = search(index, "start", "end")
+    assert data["status"] == "not-found"
+    assert "hops" not in data
+
+
+def test_reverse_search_does_not_reverse_an_outgoing_call(tmp_path: Path) -> None:
+    index = graph(
+        tmp_path,
+        [edge("start", "bridge"), edge("start", "dead_end"), edge("end", "bridge")],
+    )
+
+    data = search(index, "start", "end")
+    assert data["status"] == "not-found"
+    assert "hops" not in data
+
+
+def test_incoming_prefix_filters_before_limit_and_preserves_order(tmp_path: Path) -> None:
+    incoming = [edge("z", "end"), edge("a", "end"), edge("m", "end")]
+    index = graph(tmp_path, [edge("end", "z"), incoming[0], edge("a", "other"), *incoming[1:]])
+
+    with index.read_session() as reads:
+        assert [row.id for row in reads.incoming_prefix("end", limit=2)] == [
+            row.id for row in incoming[:2]
+        ]
+        assert reads.incoming_prefix("absent", limit=1) == []
+        with pytest.raises(ValueError):
+            reads.incoming_prefix("end", limit=0)
+
+
+def test_call_path_reports_incoming_truncation(tmp_path: Path) -> None:
+    incoming = [
+        replace(edge(f"noise{i:03}", "end"), usage_kind="declared-type") for i in range(128)
+    ]
+    index = graph(
+        tmp_path,
+        [edge("start", "caller"), edge("start", "dead_end"), *incoming, edge("caller", "end")],
+    )
+
+    data = search(index, "start", "end")
+    assert "fanin" in data["coverage"]["limits_hit"]
+    assert data["coverage"]["visited"] <= 64
 
 
 def test_search_caps_and_empty_branches(tmp_path: Path) -> None:
