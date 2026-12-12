@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twentieth cycle · 2026-12-12
+
+[Six pinned builds](engine/CYCLE20.md) took 12.46 s at cycle 19 versus
+29.85 s at 0.7.0. SQLite storage rose 6.2% across the six databases.
+Cycle 20 reused immutable negative resolution results and cut CPU in
+relation construction by 6.2% with 286,687 matching sites. Keep existing
+SQLite settings. Follow up on Go database growth and Rust context cost
+before extrapolating the results to larger projects.
+
 ## Nineteenth cycle · 2026-12-12
 
 [TypeScript module analysis](engine/CYCLE19.md) now shares the parser
