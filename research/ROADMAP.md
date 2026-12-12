@@ -4,6 +4,14 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirtieth cycle · Watch CPU and upgrade handoff
+
+- [Polling, concurrent wake and native event probes](engine/CYCLE30.md).
+  Warm polls used 43–51% less CPU on five snapshots. Keep periodic
+  reconciliation. Next measure Python startup and lock waits during
+  simultaneous wakes. Check native event overflow and new directories
+  before using notifications to skip polls.
+
 ## Twenty-ninth cycle · Idle wake and branch selection
 
 - [Git history replay and storage measurements](engine/CYCLE29.md).
