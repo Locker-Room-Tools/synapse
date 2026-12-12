@@ -9,10 +9,11 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
+from unittest.mock import patch
 
 from research.navigation.paths import Hop, graph, traverse
 from synapse.core.index import SymbolIndex
-from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.navigation import InspectRequest, call_path, inspect_symbols
 from synapse.core.workspace import db_path
 
 
@@ -37,7 +38,11 @@ def replay(root: Path, database: Path) -> None:
             timings.append((perf_counter_ns() - start) / 1e6)
             data = json.loads(wire)
             coverage = data["coverage"]
-            if len(wire) > 9600 or coverage["exhaustive"] or coverage["visited"] > 64:
+            if (
+                len(wire) > 9600
+                or coverage["exhaustive"]
+                or coverage["visited"] > call_path.MAX_NODES
+            ):
                 raise ValueError("Invalid budget or coverage")
             counts[group] += 1
             if data["status"] != "found":
@@ -84,7 +89,11 @@ def replay(root: Path, database: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    root = parser.parse_args().workspace.resolve(strict=True)
+    parser.add_argument("--nodes", type=int, default=call_path.MAX_NODES)
+    args = parser.parse_args()
+    if args.nodes < 2:
+        parser.error("A path needs room for both endpoints")
+    root = args.workspace.resolve(strict=True)
     with TemporaryDirectory() as temp:
         snapshot = Path(temp) / "snapshot.sqlite"
         with (
@@ -92,7 +101,8 @@ def main() -> None:
             closing(sqlite3.connect(snapshot)) as backup,
         ):
             source.backup(backup)
-        replay(root, snapshot)
+        with patch.object(call_path, "MAX_NODES", args.nodes):
+            replay(root, snapshot)
 
 
 if __name__ == "__main__":
