@@ -186,7 +186,7 @@ for (const source of program.getSourceFiles()) {
             ...(binding && {
                 ...binding, confirmed: canonical && !!target && !!binding.classSite && (!selected || matches),
             }),
-            key, candidate: !!selected, registrar: canonical, implementation: matches,
+            key, callSite: location(call), candidate: !!selected, registrar: canonical, implementation: matches,
             service: target ?? null, id: id.getText(), argument: arg.getText(),
             declaration: implementation ? location(implementation) : null,
         });
