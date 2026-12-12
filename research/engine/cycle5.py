@@ -83,7 +83,7 @@ def probe(root: Path, edit: Path) -> bytes:
     }[edit.suffix]
 
 
-def measure(root: Path, edit: Path, profile: bool) -> None:
+def measure(root: Path, edit: Path, profile: bool, forced_only: bool) -> None:
     target = root / edit
     addition = probe(root, edit)
     original = target.read_bytes()
@@ -128,6 +128,8 @@ def measure(root: Path, edit: Path, profile: bool) -> None:
             else:
                 assert (step == "watch_revert") == (current == initial_graph), step
         print(json.dumps(row), flush=True)
+        if forced_only:
+            break
 
 
 def main() -> None:
@@ -135,6 +137,9 @@ def main() -> None:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("edit", type=Path)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument(
+        "--forced-only", action="store_true", help="Stop after the initial graph digest"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Enable assertions")
@@ -143,7 +148,7 @@ def main() -> None:
         os.environ["SYNAPSE_DATA_DIR"] = str(Path(temp) / "data")
         os.environ["SYNAPSE_NO_IGNORE_BOOTSTRAP"] = "1"
         root = shutil.copytree(args.corpus, Path(temp) / "tree", symlinks=True).resolve()
-        measure(root, args.edit, args.profile)
+        measure(root, args.edit, args.profile, args.forced_only)
 
 
 if __name__ == "__main__":
