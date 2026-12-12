@@ -16,8 +16,9 @@ from typing import Any, Literal
 
 from synapse.core.config import load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
+from synapse.core.indexing.branches import branch_ref
 from synapse.core.watch.backend import PollingWatchBackend
-from synapse.core.watch.reconcile import reconcile_workspace
+from synapse.core.watch.reconcile import reconcile_branch_change, reconcile_workspace
 from synapse.core.watch.state import (
     ERROR_ACCESS_DENIED,
     ERROR_INVALID_PARAMETER,
@@ -212,6 +213,8 @@ def run_watch_foreground(
         backend_started = True
         write_watch_status(root, status)
         _replay_startup_journal(root)
+        previous_branch: str | None = None
+        retries = 0
         while not signal_stop and not local_stop.is_set():
             if _workspace_gone(root):
                 break
@@ -222,7 +225,17 @@ def run_watch_foreground(
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
             try:
-                reconcile_workspace(root)
+                current_branch = branch_ref(root)
+                if previous_branch and current_branch and previous_branch != current_branch:
+                    reconcile_branch_change(root, previous_branch, current_branch)
+                else:
+                    reconcile_workspace(root)
+                retries = 0
+                if current_branch != branch_ref(root):
+                    previous_branch = None
+                    status = _replace_status(status, needs_reconcile=True)
+                    continue
+                previous_branch = current_branch
                 finished = utc_now()
                 status = _replace_status(
                     status,
@@ -236,6 +249,10 @@ def run_watch_foreground(
                 vanished = isinstance(exc, (FileNotFoundError, NotADirectoryError))
                 if vanished and _workspace_gone(root):
                     break
+                if vanished and previous_branch and retries < 2:
+                    retries += 1
+                    local_stop.wait(0.05)
+                    continue
                 status = _status_with_error(status, str(exc))
                 write_watch_status(root, status)
                 raise

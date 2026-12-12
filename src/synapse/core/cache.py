@@ -36,6 +36,7 @@ class CacheEntry:
     state: str
     eligible: bool = False
     last_used_ns: int = 0
+    snapshot: str = ""
 
 
 def _regular(path: Path) -> os.stat_result | None:
@@ -88,6 +89,122 @@ def _entry(directory: Path, unused_days: int, missing_days: int) -> CacheEntry |
         return CacheEntry(directory.name, None, size, None, "unverified")
 
 
+# Only generated, immutable branch databases may be evicted independently.
+BRANCH_FILE = re.compile(
+    r"branch-([0-9a-f]{16})-([0-9a-f]{40}|[0-9a-f]{64})-([0-9a-f]{64})-([0-9a-f]{64})\.sqlite"
+)
+
+
+def _snapshot_entry(path: Path, unused_days: int, missing_days: int) -> CacheEntry | None:
+    directory = path.parent
+    if not BRANCH_FILE.fullmatch(path.name) or directory.is_symlink() or directory.is_junction():
+        return None
+    try:
+        info = _regular(path)
+        if not info or not _regular(directory / "metadata.json"):
+            return None
+        metadata = read_metadata_file(directory / "metadata.json")
+        if not metadata or metadata.workspace_id != directory.name:
+            return None
+        root = Path(metadata.path)
+        if not root.is_absolute() or data_dir_path(root) != directory:
+            return None
+        age = max(0, int((time.time() - info.st_mtime) // _DAY))
+        try:
+            root.stat()
+            state, retention = "snapshot", unused_days
+        except FileNotFoundError:
+            state, retention = "missing", missing_days
+        return CacheEntry(
+            directory.name,
+            metadata.path,
+            info.st_size,
+            age,
+            state,
+            age >= retention,
+            info.st_mtime_ns,
+            path.name,
+        )
+    except (OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError, OverflowError):
+        return None
+
+
+def _discard_snapshot(entry: CacheEntry) -> bool:
+    if not BRANCH_FILE.fullmatch(entry.snapshot) or not re.fullmatch(
+        "[0-9a-f]{64}", entry.workspace_id
+    ):
+        return False
+    path = workspaces_dir() / entry.workspace_id / entry.snapshot
+    if path.parent.parent.is_symlink() or path.parent.parent.is_junction():
+        return False
+    current = _snapshot_entry(path, 1, 1)
+    if current is None or replace(current, eligible=entry.eligible) != entry:
+        return False
+    before = _regular(path)
+    with path.open("rb") as stream:
+        if (
+            not before
+            or not os.path.samestat(before, os.fstat(stream.fileno()))
+            or stream.read(16) != b"SQLite format 3\x00"
+        ):
+            return False
+    if not os.path.samestat(before, path.lstat()):
+        return False
+    path.unlink()
+    return True
+
+
+def reject_snapshot(path: Path, original: os.stat_result) -> None:
+    """Retire a failed verification only if the cache file is still the same copy."""
+    with WatchLock.for_maintenance("cache-gc"):
+        entry = _snapshot_entry(path, 1, 1)
+        if (
+            entry
+            and entry.last_used_ns == original.st_mtime_ns
+            and os.path.samestat(original, path.lstat())
+        ):
+            _discard_snapshot(entry)
+
+
+def admit_snapshot(root: Path, staged: Path, destination: Path) -> bool:
+    """Bound replaceable copies, never evict a workspace index to make space."""
+    if destination.parent != data_dir_path(root) or not BRANCH_FILE.fullmatch(destination.name):
+        return False
+    if any(
+        p.is_symlink() or p.is_junction() for p in (destination.parent, destination.parent.parent)
+    ):
+        return False
+    if destination.exists() or destination.is_symlink() or not _regular(staged):
+        return False
+    with WatchLock.for_maintenance("cache-gc"):
+        policy = cache_policy() or CachePolicy()
+        entries = list_indexes(missing_days=policy.missing_days)
+        copies = sorted(
+            (e for e in entries if e.snapshot and (e.state == "snapshot" or e.eligible)),
+            key=lambda e: e.last_used_ns,
+        )
+        size = staged.stat().st_size
+        total = sum(e.size_bytes for e in entries) + size
+        limit = policy.max_gb * 10**9
+        if total - sum(e.size_bytes for e in copies) > limit:
+            return False
+        local = [e for e in copies if e.workspace_id == destination.parent.name]
+        for victim in local[:-1]:
+            if not _discard_snapshot(victim):
+                return False
+            total -= victim.size_bytes
+            copies.remove(victim)
+        for victim in copies:
+            if total <= limit:
+                break
+            if _discard_snapshot(victim):
+                total -= victim.size_bytes
+        if total > limit:
+            return False
+        os.replace(staged, destination)
+        return True
+
+
 def list_indexes(*, unused_days: int = 30, missing_days: int = 7) -> list[CacheEntry]:
     """Inventory SQLite files without opening databases or creating workspace state."""
     if min(unused_days, missing_days) < 1:
@@ -97,12 +214,17 @@ def list_indexes(*, unused_days: int = 30, missing_days: int = 7) -> list[CacheE
         raise ValueError("Refusing to follow a linked workspace store")
     if not parent.exists():
         return []
-    entries = [
-        entry
-        for directory in parent.iterdir()
-        if re.fullmatch("[0-9a-f]{64}", directory.name)
-        and (entry := _entry(directory, unused_days, missing_days))
-    ]
+    entries: list[CacheEntry] = []
+    for directory in parent.iterdir():
+        if not re.fullmatch("[0-9a-f]{64}", directory.name):
+            continue
+        if entry := _entry(directory, unused_days, missing_days):
+            entries.append(entry)
+        if directory.is_symlink() or directory.is_junction() or not directory.is_dir():
+            continue
+        for path in directory.glob("branch-*.sqlite"):
+            if snapshot := _snapshot_entry(path, unused_days, missing_days):
+                entries.append(snapshot)
     return sorted(entries, key=lambda e: (-e.size_bytes, e.workspace_id))
 
 
@@ -142,6 +264,8 @@ def prune_index(entry: CacheEntry, *, unused_days: int = 30, missing_days: int =
     try:
         if directory.parent.is_symlink() or directory.parent.is_junction():
             return False
+        if entry.snapshot:
+            return _discard_snapshot(entry)
         if _entry(directory, unused_days, missing_days) != entry:
             return False
         with WatchLock(entry.path, allow_missing=True):
@@ -188,19 +312,22 @@ def plan_eviction(
     """Apply retention first, then LRU. Preserve a full day of use and missing-root grace."""
     if max_bytes is not None and max_bytes < 1:
         raise ValueError("The cache limit must be positive")
-    plan = [replace(e, eligible=False) if e.workspace_id == protected else e for e in entries]
+    plan = [
+        replace(e, eligible=False) if e.workspace_id == protected and not e.snapshot else e
+        for e in entries
+    ]
     if max_bytes is None:
         return plan
     excess = sum(e.size_bytes for e in plan if not e.eligible) - max_bytes
-    for i in sorted(range(len(plan)), key=lambda i: plan[i].last_used_ns):
+    for i in sorted(range(len(plan)), key=lambda i: (not plan[i].snapshot, plan[i].last_used_ns)):
         if excess <= 0:
             break
         entry = plan[i]
         if (
             entry.eligible
-            or entry.workspace_id == protected
-            or entry.state != "present"
-            or not entry.age_days
+            or (not entry.snapshot and entry.workspace_id == protected)
+            or entry.state not in ("present", "snapshot")
+            or (not entry.snapshot and not entry.age_days)
         ):
             continue
         plan[i] = replace(entry, eligible=True)

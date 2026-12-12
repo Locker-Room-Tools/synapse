@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -398,7 +398,9 @@ def prepare_database_for_replacement(db_path: Path) -> None:
                 break
 
 
-def atomic_replace_database(source_db_path: Path, target_db_path: Path) -> None:
+def atomic_replace_database(
+    source_db_path: Path, target_db_path: Path, *, validate: Callable[[], None] | None = None
+) -> None:
     """Publish a checkpointed database while the workspace writer lock is held."""
     prepare_database_for_replacement(source_db_path)
     if target_db_path.exists():
@@ -412,7 +414,11 @@ def atomic_replace_database(source_db_path: Path, target_db_path: Path) -> None:
                     raise sqlite3.OperationalError(
                         "journal mode changed before database replacement"
                     )
+                if validate is not None:
+                    validate()
                 os.replace(source_db_path, target_db_path)
             return
     # Windows requires the target handles to be closed before replacement.
+    if validate is not None:
+        validate()
     os.replace(source_db_path, target_db_path)

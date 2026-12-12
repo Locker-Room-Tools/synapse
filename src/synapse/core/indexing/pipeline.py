@@ -20,6 +20,7 @@ from synapse.core.index.schema import (
     create_secondary_indexes,
     temporary_database_path,
 )
+from synapse.core.indexing.branches import BranchSeed
 from synapse.core.indexing.crawler import hash_source, iter_source_files
 from synapse.core.indexing.parser import (
     FileScope,
@@ -37,6 +38,7 @@ from synapse.core.indexing.references import (
     reference_index_is_stale,
     symbol_names,
 )
+from synapse.core.indexing.seed_checksum import update_checksum
 from synapse.core.indexing.worktrees import (
     certify_build,
     prepare_seed_stamp,
@@ -146,7 +148,9 @@ def index_workspace(workspace_path: str | Path = ".", *, force: bool = False) ->
     return _index_workspace(root, staged=False)
 
 
-def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> IndexStats:
+def _index_workspace(
+    root: Path, *, staged: bool, allow_seed: bool = False, branch: BranchSeed | None = None
+) -> IndexStats:
     target_db_path = db_path(root)
     temporary_db_path = temporary_database_path(target_db_path) if staged else None
     active_db_path = temporary_db_path or target_db_path
@@ -162,12 +166,17 @@ def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> I
         seeded = (
             allow_seed and temporary_db_path is not None and seed_worktree(root, temporary_db_path)
         )
+        if branch is not None:
+            assert temporary_db_path is not None and not allow_seed
+            branch.stage(temporary_db_path)
+            seeded = True
         rebuild = staged and not seeded
         index = SymbolIndex(active_db_path, defer_secondary_indexes=rebuild)
         with index.transaction() as connection:
             if seeded:
                 connection.execute("PRAGMA secure_delete=ON")
-                connection.execute("UPDATE files SET project_root=?", (str(root),))
+                if branch is None:
+                    connection.execute("UPDATE files SET project_root=?", (str(root),))
             python_imports = PythonImportBatch(index, connection)
             existing_files = (
                 {}
@@ -245,7 +254,7 @@ def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> I
                     connection=connection,
                 )
             )
-            touched = set(removed_paths) if not staged else None
+            touched = set(removed_paths) if not staged or branch is not None else None
             reconcile_affected_references(
                 root,
                 index,
@@ -281,20 +290,35 @@ def _index_workspace(root: Path, *, staged: bool, allow_seed: bool = False) -> I
             total_symbols = workspace_stats["symbols"]
             assert isinstance(total_files, int)
             assert isinstance(total_symbols, int)
-            pending = (
-                prepare_seed_stamp(root, connection, touched, languages)
-                if touched and not failed_files
-                else None
-            )
+            pending = None
+            if branch is not None:
+                if failed_files:
+                    raise ValueError("Incomplete branch reconciliation")
+                pending = branch.stamp.copy()
+                if touched:
+                    pending["logical"] = update_checksum(
+                        active_db_path, connection, touched, pending["logical"]
+                    )
+            elif touched and not failed_files:
+                pending = prepare_seed_stamp(root, connection, touched, languages)
 
         if temporary_db_path is not None:
-            if rebuild and not failed_files:
-                certify_build(root, temporary_db_path, languages)
-            atomic_replace_database(temporary_db_path, target_db_path)
+            if branch is not None:
+                hashes = {f.path: f.content_hash for f in current_files}
+                atomic_replace_database(
+                    temporary_db_path,
+                    target_db_path,
+                    validate=lambda: branch.validate(root, hashes),
+                )
+            else:
+                if not failed_files:
+                    certify_build(root, temporary_db_path, languages)
+                atomic_replace_database(temporary_db_path, target_db_path)
 
         publish_seed_stamp(root, pending)
         write_metadata(root, last_indexed_at=_utc_now(), languages=languages)
-        record_workspace_use(root)
+        if branch is None:
+            record_workspace_use(root)
         return IndexStats(
             workspace_path=str(root),
             indexed_files=indexed_files,

@@ -535,9 +535,10 @@ config installation, and foreground watching remain explicit advanced entry poin
 Cold builds and explicit rebuilds own the destination watch lock and publish
 from a same-directory staging file. A successful full build in the main
 checkout records a local `worktree-seed.json` checksum alongside the index.
-Only a successful clean build establishes the initial evidence. The sidecar
+A linked checkout can also establish a logical checksum after a verified
+seed has been reconciled, or after a complete private build. The sidecar
 is optional and has no effect on navigation readiness or schema migration.
-It contains a physical digest and, where SQLite supports JSON aggregation,
+It contains a physical digest for main checkouts and, where SQLite supports JSON aggregation,
 a logical checksum. It records no per-file names, hashes or source text.
 
 For a new linked checkout, `core.indexing.worktrees` validates reciprocal
@@ -587,6 +588,40 @@ file and reconciles dependencies. It enables SQLite secure deletion and
 rebuilds changed full-text search data to avoid carrying obsolete terms.
 No lock, watcher state or usage marker is copied. A sample can rule out
 reuse early but cannot exempt any file from verification.
+
+### Branch snapshots in a running watcher
+
+The supervisor reads the symbolic Git HEAD before and after each sweep.
+Normal edits require no Git subprocess. Only observed transitions between
+local branches can trigger reuse. A small edit applies the prepared batch
+directly. A combination of removed and reindexed paths or eight changed
+paths triggers the branch path. A busy Git index, detached HEAD or a
+watcher starting without a previous ref uses ordinary reconciliation.
+
+While holding the workspace writer lock, `core.indexing.branches` resolves
+the local tree IDs with lazy fetching and Git transports disabled. The
+branch label is hashed. Lookup prefers that label and allows another
+label for the same tree within this workspace. The tree is a lookup hint.
+The database can contain local edits or untracked files from the last
+sweep. A physical backup or verified live-row copy establishes the
+departing snapshot using the same evidence as worktree reuse.
+
+A private copy must match its SHA-256 over the database, tree, logical
+checksum, workspace, extraction fingerprint and grammar identity. A
+staged incremental build applies the current crawl and ignore rules,
+refreshes dependencies and updates the logical checksum. Immediately
+before atomic replacement the writer rechecks every current file hash,
+the tree and HEAD. A failed check discards staging and triggers a new
+sweep. As with ordinary indexing, a later edit is visible on the next
+sweep. Readers that encounter SQLite contention while entering WAL
+reopen the database by path with a bounded retry.
+
+The shared cache maintenance lock serializes snapshot admission with
+automatic cleanup. Each checkout may retain two copies of up to 128 MiB
+each. Admission counts active indexes and their sidecars against the
+configured cache limit and only evicts independent snapshots. It uses
+the snapshot modification time as its LRU marker. Snapshot access and
+publication do not extend the watcher's idle lifetime.
 
 ## Indexing flow
 

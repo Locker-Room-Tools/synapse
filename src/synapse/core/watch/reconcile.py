@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from synapse.core.index import SymbolIndex
+from synapse.core.indexing.branches import try_branch_switch
 from synapse.core.indexing.crawler import hash_source, iter_source_files
 from synapse.core.watch.debounce import WatchBatch
 from synapse.core.watch.worker import WatchWorker
@@ -58,7 +59,31 @@ def build_reconcile_batch(
 def reconcile_workspace(workspace_path: str | Path) -> ReconcileResult:
     """Apply an incremental filesystem-vs-index reconciliation sweep."""
     root = require_workspace_path(workspace_path)
-    batch, skipped_files, prepared_sources = build_reconcile_batch(root)
+    return _apply_sweep(root, *build_reconcile_batch(root))
+
+
+def reconcile_branch_change(root: Path, previous: str, current: str) -> bool:
+    """Return whether a snapshot supplied the sweep. Small edits use the first scan."""
+    batch, skipped, prepared = build_reconcile_batch(root)
+    if (batch.remove_paths and batch.reindex_paths) or len(batch.remove_paths) + len(
+        batch.reindex_paths
+    ) >= 8:
+        del prepared
+        if try_branch_switch(root, previous, current):
+            return True
+        # The checkout may have changed during an unsuccessful restoration.
+        reconcile_workspace(root)
+    else:
+        _apply_sweep(root, batch, skipped, prepared)
+    return False
+
+
+def _apply_sweep(
+    root: Path,
+    batch: WatchBatch,
+    skipped_files: int,
+    prepared_sources: dict[str, tuple[bytes, str]],
+) -> ReconcileResult:
     batch_result = WatchWorker(root).apply_batch(
         reindex_paths=batch.reindex_paths,
         remove_paths=batch.remove_paths,

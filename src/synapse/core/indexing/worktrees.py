@@ -98,16 +98,29 @@ def _read_stamp(root: Path, languages: list[str]) -> dict[str, str] | None:
     return stamp
 
 
+def _can_certify(root: Path) -> bool:
+    marker = root / ".git"
+    if marker.is_dir():
+        return True
+    if marker.is_file() and os.getenv("SYNAPSE_BRANCH_SNAPSHOTS") != "0":
+        with suppress(OSError, ValueError, RuntimeError):
+            _main_checkout(root)
+            return True
+    return False
+
+
 def certify_build(root: Path, database: Path, languages: list[str]) -> None:
-    """Only a successful private build from scratch may establish a donor checksum."""
-    if not languages or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0" or not (root / ".git").is_dir():
+    """Only a complete private build from scratch or a verified seed establishes evidence."""
+    if not languages or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0" or not _can_certify(root):
         return
     with suppress(OSError, ValueError, RuntimeError):
         stamp = _compatibility(root, languages)
-        stamp["sha256"] = _digest(database)
+        if (root / ".git").is_dir():
+            stamp["sha256"] = _digest(database)
         with suppress(sqlite3.Error):
             stamp["logical"] = initial_checksum(database)
-        publish_seed_stamp(root, stamp)
+        if "logical" in stamp or "sha256" in stamp:
+            publish_seed_stamp(root, stamp)
 
 
 def publish_seed_stamp(root: Path, stamp: dict[str, str] | None) -> None:
@@ -124,7 +137,7 @@ def prepare_seed_stamp(
     if not paths or not writer.in_transaction or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0":
         return None
     with suppress(OSError, ValueError, RuntimeError, sqlite3.Error):
-        if not (root / ".git").is_dir():
+        if not _can_certify(root):
             return None
         stamp = _read_stamp(root, languages)
         if stamp is None or "logical" not in stamp:
@@ -196,7 +209,7 @@ def _expensive_removals(copy: sqlite3.Connection, root: Path) -> bool:
     return total > 0 and affected * 100 >= total * 60
 
 
-def _backup(source: Path, target: Path, root: Path) -> None:
+def _backup(source: Path, target: Path, root: Path | None) -> None:
     deadline = monotonic() + 30
 
     def progress(status: int, remaining: int, total: int) -> None:
@@ -213,7 +226,7 @@ def _backup(source: Path, target: Path, root: Path) -> None:
         ).fetchone()
         if fingerprint != (reference_extraction_fingerprint(),):
             raise ValueError("Incompatible index")
-        if not _worth_copying(donor, root):
+        if root is not None and not _worth_copying(donor, root):
             raise ValueError("Checkouts have too few matching files")
         donor.backup(copy, pages=512, progress=progress)
 

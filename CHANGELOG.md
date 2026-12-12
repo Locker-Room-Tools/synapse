@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on first use to record these dependencies (writer contract 27).
 
 ### Added
+- Reuse verified snapshots when a running watcher switches back to a Git
+  branch after substantial changes. Reconcile staged, modified and untracked
+  files against the working directory. Branch copies share the cache budget
+  and appear in `synapse cache list`. Set `SYNAPSE_BRANCH_SNAPSHOTS=0` to opt out.
 - Speed up first use of linked Git worktrees with verified SQLite snapshots
   from the main checkout. Ordinary edits in the main checkout now preserve
   reuse through incremental checksums. Each worktree keeps its own index and watcher.

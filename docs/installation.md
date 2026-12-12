@@ -61,11 +61,10 @@ on Windows. `SYNAPSE_DATA_DIR` overrides it.
   Synapse can start from a verified SQLite snapshot of the main checkout.
   Creating the worktree itself does no indexing. Symlinks to the same
   resolved directory share its index.
-- A branch switch at the same path keeps the same database. The watcher
-  reconciles changed, added and removed files, including uncommitted edits.
-  Until the next sweep, queries can see the previous state. A checkout can
-  span multiple sweeps. Synapse does not keep a snapshot per branch or
-  commit. After a large checkout, run `synapse index .` for an explicit scan.
+- A branch switch keeps one active index at the same path. A running
+  watcher can reuse a recent branch snapshot. Queries can still see the
+  previous state until the next sweep. A checkout can span several sweeps.
+  Run `synapse index .` for an explicit scan.
 - Removing a worktree stops its watcher on a subsequent sweep. The database
   stays in the global store. A missing path can also mean an unmounted
   drive. Reusing the same path can reuse the previous database until the
@@ -86,9 +85,6 @@ make a fresh build cheaper. When it chooses reuse, Synapse copies and
 verifies the current rows and rebuilds search indexes. Both paths scan the
 new worktree using its own ignore rules before publishing the index.
 
-Switching branches in an existing checkout updates that checkout's index.
-Synapse does not keep a separate database for each branch.
-
 Synapse falls back to a fresh build if verification fails. This can happen
 after an interrupted update, a change to the set of grammar binaries or a
 write by an older installation. Older checksums that cover only the clean
@@ -103,6 +99,36 @@ the main checkout while its watcher is stopped. An explicit `--force`
 always bypasses reuse.
 Set `SYNAPSE_WORKTREE_REUSE=0` to disable both snapshot creation for reuse
 and importing a snapshot. Existing indexes continue to work normally.
+
+### Returning to a Git branch
+
+The running watcher detects changes between named local branches, including
+in linked worktrees. It considers a snapshot when at least eight paths
+change or a sweep finds both removals and new or changed files. The first
+switch can take longer while Synapse saves the departing index. Returning
+to that branch can reuse the saved work. A branch pointing at the same
+Git tree can share the copy within that checkout.
+
+Every restore compares the index against the **current working directory**.
+Untracked files follow the usual language and ignore rules. Files you
+deleted stay deleted. If a staged file has further edits, the on-disk
+version wins. Synapse never checks out files, modifies staging or moves
+untracked files. A restart, a sleeping watcher, detached HEAD, unavailable
+Git or failed verification falls back to ordinary reconciliation.
+
+Synapse can keep **two additional copies per checkout**, each up to
+128 MiB. As with the active index, they can retain information about
+local files, including untracked files that have since been removed.
+Inspect them with `synapse cache list`. Each copy has its own age. The
+least recently used copies can be replaced to fit the shared storage
+limit (5 decimal GB by default), even with daily cleanup disabled. Making
+room for a snapshot never evicts a workspace index. Temporary files need
+additional space during capture or restoration.
+
+Set `SYNAPSE_BRANCH_SNAPSHOTS=0` in the watcher's environment and restart
+the watcher to disable branch copies only. `SYNAPSE_WORKTREE_REUSE=0`
+disables both forms of reuse. Disabling reuse leaves existing copies
+available for normal cache cleanup.
 
 ### Idle watchers
 
@@ -149,12 +175,14 @@ paths in `cache-last-run.json`.
    Polling alone never resets it. For older databases without a marker,
    Synapse uses the newer database or metadata modification time.
 2. If remaining SQLite storage exceeds the soft limit (5 decimal GB by
-   default), select additional existing projects in order of least recent
-   use. Keep the last day of recorded use and the full missing-path grace
-   period. Storage counts include SQLite sidecars.
-3. Protect live watchers, unverifiable identities and the workspace of
-   the session running cleanup. Recheck candidates under the writer lock.
-   Changed or busy databases are skipped. Protected data can leave the
+   default), select branch snapshots first, then existing projects in order
+   of least recent use. Keep workspace indexes used within the last day
+   and the full missing-path grace period. Storage counts include SQLite
+   sidecars.
+3. Protect active indexes, unverifiable identities and the workspace index
+   of the session running cleanup. Immutable snapshots age independently.
+   Recheck workspace indexes under the writer lock. Skip changed or busy
+   databases. Protected data can leave the
    store above the limit.
 
 ### Manual cleanup

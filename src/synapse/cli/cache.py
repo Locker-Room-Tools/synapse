@@ -60,7 +60,7 @@ def _cache(args: Namespace) -> int:
     removed = set()
     if args.apply:
         removed = {
-            e.workspace_id
+            e
             for e in entries
             if e.eligible
             and prune_index(
@@ -70,7 +70,7 @@ def _cache(args: Namespace) -> int:
     total = sum(e.size_bytes for e in entries)
     candidates = [e for e in entries if e.eligible]
     eligible = sum(e.size_bytes for e in candidates)
-    freed = sum(e.size_bytes for e in entries if e.workspace_id in removed)
+    freed = sum(e.size_bytes for e in entries if e in removed)
     if args.json:
         print(
             json.dumps(
@@ -78,9 +78,7 @@ def _cache(args: Namespace) -> int:
                     "total_bytes": total,
                     "eligible_bytes": eligible,
                     "removed_bytes": freed,
-                    "indexes": [
-                        dict(asdict(e), removed=e.workspace_id in removed) for e in entries
-                    ],
+                    "indexes": [dict(asdict(e), removed=e in removed) for e in entries],
                 }
             )
         )
@@ -89,7 +87,7 @@ def _cache(args: Namespace) -> int:
             state = entry.state
             if entry.eligible:
                 state = (
-                    ("removed" if entry.workspace_id in removed else "skipped")
+                    ("removed" if entry in removed else "skipped")
                     if args.apply
                     else f"{state} (candidate)"
                 )
@@ -97,6 +95,7 @@ def _cache(args: Namespace) -> int:
             print(
                 f"{entry.size_bytes / 1e6:9.2f} MB  {age:>6}  {state:<20}"
                 f"  {entry.path or entry.workspace_id}"
+                + (" [branch snapshot]" if entry.snapshot else "")
             )
         print(
             f"{len(entries)} indexes, {total / 1e6:.2f} MB total, "
