@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirty-first cycle · Concurrent wake and memory
+
+- [Launch coordination, shared memory and event loss](engine/CYCLE31.md).
+  Sixteen simultaneous callers for one workspace launched one child.
+  Next prototype independent workspace shutdown in a shared watcher and
+  measure private memory. Keep process isolation until stop, upgrade
+  and crash recovery work independently. Native events require recovery
+  scans on overflow and a fallback for missed notifications.
+
 ## Thirtieth cycle · Watch CPU and upgrade handoff
 
 - [Polling, concurrent wake and native event probes](engine/CYCLE30.md).
