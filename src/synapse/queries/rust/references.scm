@@ -31,4 +31,9 @@
 (block (use_declaration) @barrier)
 (block (expression_statement (macro_invocation) @barrier))
 (block (macro_invocation) @barrier)
-(function_item attributes: (attributes (attribute_item))) @attributed
+; Allow these built-in hints without weakening other guards. Any other
+; attribute on the same item still blocks the proof.
+((function_item attributes: (attributes (attribute_item) @_attr)) @attributed
+ (#not-eq? @_attr "#[inline]")
+ (#not-eq? @_attr "#[inline(always)]")
+ (#not-eq? @_attr "#[inline(never)]"))

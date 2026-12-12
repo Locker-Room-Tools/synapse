@@ -344,3 +344,28 @@ trait Sink {
     (item,) = json.loads(response)["symbols"]
     assert item["sig"] == read.signature
     assert item["src"]["text"].startswith("/// Documentation\n#[inline]")
+
+
+@pytest.mark.parametrize(
+    ("attrs", "proven"),
+    [
+        ("#[inline]", True),
+        ("#[inline(always)]", True),
+        ("#[inline(never)]", True),
+        ("#[inline] #[cfg(test)]", False),
+        ("#[cfg(test)] #[inline]", False),
+        ("#[cfg_attr(test, inline)]", False),
+        ("#[custom::inline]", False),
+    ],
+)
+@pytest.mark.parametrize("on_target", [False, True])
+def test_rust_inline_hints_do_not_mask_other_attributes(
+    tmp_path: Path, attrs: str, proven: bool, on_target: bool
+) -> None:
+    caller = "fn start() { sink(); }"
+    target = "fn sink() {}"
+    source = f"{caller}\n{attrs}\n{target}" if on_target else f"{attrs}\n{caller}\n{target}"
+    parsed = parse_source(tmp_path / "lib.rs", "rust", source.encode())
+    (site,) = [r for r in parsed.references if r.name == "sink"]
+    assert site.usage_kind == ("invocation" if proven else None)
+    assert (site.local_target_id is not None) == proven

@@ -45,6 +45,7 @@ Contract 24 invariants:
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
   - C# method calls check receiver and signature evidence on full and incremental writes;
   - Go and Rust qualify method owners and limit call evidence to proven local functions;
+  - Rust inline hints alone do not block otherwise proven same-file calls;
   - Rust signatures skip outer docs and attributes but source ranges retain them;
   - Dart new expressions use the grammar's type_identifier node.
 """
