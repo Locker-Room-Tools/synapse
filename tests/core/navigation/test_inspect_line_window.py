@@ -121,3 +121,35 @@ def test_escaped_source_respects_minimum_wire_budget(tmp_path: Path, wide_line: 
         assert result["window"]["text"] == USE
         assert result["window"]["omitted_before"] == TARGET - FIRST
         assert result["window"]["omitted_after"] == LAST - TARGET
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_all_windows_preserve_parser_rows_and_blank_boundaries(
+    tmp_path: Path, newline: str
+) -> None:
+    lines = [
+        'header = "a\u2028b"',
+        "def caller():",
+        '    value = "x\u0085y"',
+        *(["    pass"] * 37),
+        "",
+        "    target()",
+    ]
+    data = (newline.join(lines) + newline).encode()
+    (tmp_path / FILE).write_bytes(data)
+    index = build_index(tmp_path)
+    symbol = make_symbol(KEY, "caller", FILE, line=2, end_line=len(lines))
+    add_file(index, FILE, [symbol], content_hash=hash_source(data))
+
+    def inspect(key: str, line: int | None = None) -> str:
+        request = InspectRequest(symbols=(key,), line=line)
+        return inspect_symbols(index, request, workspace_root=tmp_path)
+
+    head = json.loads(inspect(HANDLE))["symbols"][0]["src"]
+    assert head["text"].split("\n") == lines[1:41]
+    page = json.loads(inspect(head["next"]))["continuations"][0]
+    assert page["lines"] == [42, 42]
+    assert page["text"] == lines[-1]
+    direct = json.loads(inspect(HANDLE, 42))["window"]
+    assert direct["lines"] == [38, 42]
+    assert direct["text"] == "\n".join(lines[37:])

@@ -282,7 +282,7 @@ def _src_shortened(item: _Selected) -> bool:
     """
     if item.src is None or item.src_dropped or item.src_max >= MAX_SOURCE_LINES:
         return False
-    return len(item.src.text.splitlines()) > item.src_max
+    return item.src.end_line - item.src.start_line + 1 > item.src_max
 
 
 def _extraction_entry(language: str, produced_evidence: bool) -> dict[str, object]:
@@ -308,7 +308,7 @@ def _extraction_entry(language: str, produced_evidence: bool) -> dict[str, objec
 
 def _shown_source_end(start_line: int, text: str, max_lines: int) -> tuple[list[str], int]:
     """The lines actually shown under the current per-symbol cap, and their end line."""
-    shown = text.splitlines()[:max_lines]
+    shown = text.split("\n")[:max_lines]
     return shown, start_line + len(shown) - 1
 
 
@@ -323,7 +323,7 @@ def _next_token(handle: str, symbol: Symbol, shown_end: int, content_hash: str) 
 
 def _continuation_entry(item: _Continuation, files: FileTable) -> dict[str, object]:
     shown, end_line = _shown_source_end(item.start_line, item.src.text, item.src_max)
-    more = item.src.truncated or len(shown) < len(item.src.text.splitlines())
+    more = item.src.truncated or end_line < item.src.end_line
     entry: dict[str, object] = {
         "h": item.handle,
         "f": files.index(item.symbol.file_path),
@@ -639,7 +639,7 @@ def _inspect_in_session(
             entry["siblings_omitted"] = item.siblings_discovered - len(item.siblings)
         if item.src is not None and not item.src_dropped:
             end_line = min(item.src.end_line, item.src.start_line + item.src_max - 1)
-            lines = item.src.text.splitlines()[: item.src_max]
+            lines = item.src.text.split("\n")[: item.src_max]
             src: dict[str, object] = {
                 "lines": [item.src.start_line, end_line],
                 # Entry-level meaning: the text shown here is incomplete, whatever the

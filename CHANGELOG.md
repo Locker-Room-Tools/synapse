@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence priorities stay the same.
 
 ### Fixed
+- Keep source spans aligned with parser line numbers when string literals
+  contain Unicode separators or a window ends on a blank line.
 - An older MCP process now leaves a live daemon with a newer writer contract
   running and asks the client to restart with the updated Synapse installation.
 

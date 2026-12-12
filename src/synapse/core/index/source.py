@@ -57,7 +57,9 @@ def read_verified_source_window(
         return VerifiedWindow(slice=None, stale=False)
     if hash_source(source_bytes) != content_hash:
         return VerifiedWindow(slice=None, stale=True)
-    lines = source_bytes.decode("utf-8", errors="replace").splitlines()
+    # Tree-sitter counts LF bytes. Unicode separators inside literals stay on the same row.
+    text = source_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    lines = text.removesuffix("\n").split("\n") if text else []
     window = _window_from_lines(lines, symbol, start_line=start_line, max_lines=max_lines)
     return VerifiedWindow(slice=window, stale=False)
 
