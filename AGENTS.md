@@ -119,8 +119,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   stale tokens land in `continuation_rejected`). For a known use line, pass
   `line` and just the containing symbol to open a verified source-only window
   in the current snapshot. Check `window_rejected` and both omission counts.
-  `mode="path"` takes two ordered symbols and searches for a bounded chain of
-  exact or scoped calls. Check `coverage.limits_hit`. `mode="snippet"` takes one
+  `mode="path"` takes `[start, end]` or `[start, via, end]` and searches for a
+  bounded chain of exact or scoped calls through the supplied symbols. Check `coverage.limits_hit`. `mode="snippet"` takes one
   symbol and a line for a Python call and optional branch header on POSIX.
   For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
   position. If the position is unknown, use the ordinary line window.

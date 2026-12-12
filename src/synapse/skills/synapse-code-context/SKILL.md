@@ -37,8 +37,8 @@ Use `synapse_orient` with 4–8 discriminative terms.
 ## 3. Inspect
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
-Use `mode="path"` on two ordered symbols for a bounded call chain.
-Check `limits_hit`. Add `focus="source"` for caller excerpts on POSIX.
+For calls use `mode="path"` with `[start,end]` or `[start,via,end]`.
+Check `limits_hit`. Add `focus="source"` for POSIX excerpts.
 
 Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
 Sites locate uses. `null` means unknown.

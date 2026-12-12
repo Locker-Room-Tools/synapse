@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Pass `[start, via, end]` to `synapse_inspect(mode="path")` to require a known
+  intermediate. Both legs share one search budget.
+- Follow one explicit named token re-export when direct TypeScript DI inspection
+  finds no registration. The optional `via` field identifies the forwarding file.
 - Use `synapse_inspect(mode="di")` on POSIX with a TypeScript service token
   or matching interface to find direct VS Code `registerSingleton` sites
   and inspect candidate classes, including constructors passed to the
@@ -36,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Extract declarations and references in one tree-sitter query during indexing.
+  Resolve enclosing declarations in source order.
+- Skip reparsing TypeScript `super` callers when the imported method bindings
+  are unchanged. Writer 22 requires a one-time index rebuild.
+- Reuse repository map bridges for equivalent calls retargeted within the same
+  unedited external file.
 - Build full-text search once from staged symbols during a forced rebuild.
   Incremental edits still update the search index in the same transaction.
 - Reuse the repository map's cross-area connections after a local

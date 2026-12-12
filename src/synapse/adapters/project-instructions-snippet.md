@@ -20,8 +20,8 @@ Canonical flow:
    (`exact|scoped|unique-name|ambiguous|unresolved`), confidence, and usage kind
    verbatim, plus unresolved hypotheses. Read endpoint rows by `group_fields`.
    Read nested `sites` and `hypotheses` by `site_fields` for locations of uses.
-   Set `focus` to prioritize a section. Use `mode="path"` on two symbols for
-   a call path. Add `focus="source"` for caller excerpts on POSIX.
+   Set `focus` to prioritize a section. For calls use `mode="path"` with `[start,end]`
+   or `[start,via,end]`. Add `focus="source"` for POSIX excerpts.
    Inspect a containing symbol with the one-based use `line`.
    Add `mode="snippet"` for a Python call expression.
 4. Synthesize the answer from that evidence. Mark each facet verified, partial, or

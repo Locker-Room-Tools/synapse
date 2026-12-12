@@ -20,7 +20,7 @@ Workflow:
    Use focus to prioritize source, callers, callees, impact or structure.
    Follow 1-2 returned relation handles for facets still open. To see a known
    use, inspect its containing symbol with line. Add mode=snippet for a Python
-   call. Use mode=path with two symbols for a bounded chain of calls.
+   call. Use mode=path for calls [start,end] or [start,via,end].
    Add focus=source for verified caller excerpts on POSIX.
 4. Synthesize the answer yourself from that evidence. Mark each facet verified,
    partial, or missing; give a partial/missing facet one bounded close attempt (a

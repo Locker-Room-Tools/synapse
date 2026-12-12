@@ -66,8 +66,12 @@ package's internal decomposition, not separate import targets.
   language and query name.
 - **`core.indexing`**: the ingest pipeline. `crawler` discovers indexable files and hashes them,
   `parser` parses with tree-sitter and maps captures to symbols, `pipeline` orchestrates
-  crawl → hash → parse → upsert, and `references` reconciles reference edges. The parser lives
-  here rather than under `core.languages` because it stays generic while the language seam churns.
+  crawl → hash → parse → upsert, and `references` reconciles reference edges.
+  Indexing combines the language's symbol and reference patterns in one query.
+  Each parse owns its cursor. Pattern indices separate declarations from uses.
+  Ordered declarations retain active containers, and ordered usages select the
+  narrowest containing symbol by byte range. Standalone extraction can still
+  request just one pattern set.
 - **`core.workspace`**: derives per-workspace storage paths and persists workspace metadata.
 - **`core.index`**: the SQLite symbol index. `symbol_index` is the entry object; `schema`,
   `writes`, and `reads` hold schema/lifecycle, connection-explicit writes, and read projections.
@@ -229,7 +233,7 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 21 and extractor 15 track lexical evidence for direct
+  For TypeScript, writer 22 and extractor 15 track lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
   tree. Direct nested helpers use the nearest containing statement block.
@@ -254,6 +258,10 @@ package's internal decomposition, not separate import targets.
   and competing targets) as `dep:path` rows in the existing
   `python_import_facts` table. A change to either module can invalidate the
   original call even when the intermediate class declares no such method.
+  Writer 22 records a fingerprint of each consulted base module's exported
+  method bindings. Callers with matching proofs can skip reparsing when the
+  changed module exposes the same bindings and unchanged inputs still match
+  disk. Missing proofs or competing modules require reconciliation.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
   A literal key may come from an earlier unambiguous local string constant.
@@ -261,6 +269,9 @@ package's internal decomposition, not separate import targets.
   comes from the same platform module. A descriptor must resolve to the
   platform's exported `SyncDescriptor`.
   The import probe uses the name index for quoted relative paths.
+  On a direct miss, FTS proposes possible forwarding modules by import basename.
+  Both unaliased import paths and the explicit export must agree with the
+  source. The probe stops after one forwarding module per chain.
   Registration candidates never enter the stored call graph.
 
   Full builds stream symbol facts once. For incremental batches with at most
@@ -275,7 +286,9 @@ package's internal decomposition, not separate import targets.
   references. Small local declaration changes can reuse the previous bridges
   while recomputing area counts, rankings and entrypoints. This requires stable
   file membership, unchanged imports and cross-file evidence, and no external
-  references to any added or removed symbol ID. Otherwise the map is rebuilt.
+  references to any added or removed symbol ID. Calls may change targets within
+  an unedited file if the destination file, resolution and source line still
+  match with the same multiplicities. Otherwise the map is rebuilt.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
