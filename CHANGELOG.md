@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded
   chain of indexed calls with evidence at each site.
 - Ask for `mode="snippet"` with one symbol and a line to read the Python call
-  expression and optional enclosing branch header on POSIX.
+  expression and optional enclosing branch header on POSIX. If several calls
+  share a line, use `column` to select the callee by its one-based UTF-8 byte
+  offset. Ambiguous replies list up to eight candidate columns.
 - Choose `focus` on ordinary `synapse_inspect` requests to prioritize `source`,
   `callers`, `callees`, `impact` or `structure` within the existing response
   budget. The default projection stays the same.
@@ -19,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Resolve direct Python calls to an unambiguous module function in the same
+  file when lexical evidence supports it. The next index refresh rebuilds
+  references and replaces an older watch writer. Restart older MCP clients.
 - Speed up forced rebuilds by creating nine secondary indexes after bulk
   loading the temporary SQLite database. Incremental updates stay unchanged.
 - Batch relation inserts during indexing using seven reusable statement

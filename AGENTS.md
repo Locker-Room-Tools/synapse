@@ -121,7 +121,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   `mode="path"` takes two ordered symbols and searches for a bounded chain of
   exact or scoped calls. Check `coverage.limits_hit`. `mode="snippet"` takes one
   symbol and a line for a Python call and optional branch header on POSIX.
-  On `snippet_rejected`, use the ordinary line window for local context.
+  For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
+  position. If the position is unknown, use the ordinary line window.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
   references), or structure. Omit it with line, continuation and mode requests.
   Both tools return one compact JSON string so the budget binds the exact wire payload (orient: 800
@@ -151,7 +152,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   contract a watch daemon implements. Stop older or unknown writers before repair.
   Leave a newer live writer in place and ask the client to restart with an
   updated installation. Bump the writer
-  contract whenever symbol-write invariants change — the package version is not enough,
+  contract whenever symbol or reference write invariants change, including
+  the meaning of persisted Python bindings. The package version is insufficient,
   since two development builds share one version.
 
 ### Agent workflow

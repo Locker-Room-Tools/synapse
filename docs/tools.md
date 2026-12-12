@@ -211,9 +211,21 @@ and makes no claim about the target or ownership of a nested call.
 Synapse verifies a regular Python file of up to 128 KiB against the
 current index hash before parsing with the installed grammar. Refresh
 site coordinates after reindexing. Multiple calls on the requested line
-can produce `snippet_rejected="ambiguous-call"`. For that case, missing
-context, unsupported platforms, or a call too large to fit, omit `mode`
-and use the [ordinary line window](#opening-a-known-line). A stale source
+can produce `snippet_rejected="ambiguous-call"`. The reply lists up to
+eight supported positions in `columns` and counts additional positions in
+`columns_omitted`. Select the first byte of the callee identifier using
+one-based UTF-8 byte offsets from the start of the line, including indentation.
+For `obj.run()` the selector points to `r`. In `    return int(str(0))`
+the two positions are 12 and 16. To read just `str(0)`, send
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w"],"mode":"snippet","line":21,"column":16}
+```
+
+A successful selection echoes `snippet.column`. Ordinary relation rows
+carry the line only. If the intended position is unclear, the file is
+unsupported or the call does not fit, omit both `mode` and `column` for
+the [ordinary line window](#opening-a-known-line). A stale source
 requires a fresh index.
 
 #### Choosing an inspection focus

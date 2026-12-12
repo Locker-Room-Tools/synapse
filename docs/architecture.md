@@ -124,7 +124,8 @@ package's internal decomposition, not separate import targets.
   Two opt-in [inspection modes](tools.md#following-a-call-path) share the same
   read snapshot and output budget. Call-path traversal reads a bounded
   adjacency prefix from the caller index. Python snippets parse a bounded
-  hash-verified file using a locally installed grammar.
+  hash-verified file using a locally installed grammar. Optional one-based
+  UTF-8 byte columns distinguish callee identifiers on the same line.
   Inspection renders each relation group as an endpoint row under `group_fields`.
   Nested sites and standalone hypotheses use `site_fields`. Each header appears
   only while a corresponding row survives budget trimming. Missing fields occupy
@@ -215,8 +216,11 @@ package's internal decomposition, not separate import targets.
   explicit imports through regular packages, and requires a unique indexed
   declaration at the resulting path and line. It never imports workspace modules.
   Schema 7 stores bindings, eligible calls, observed mutations and consulted paths
-  in `python_import_facts`. Writer contract 15 requires both full indexing and watch
-  to update these in the symbol transaction. Even an absent or conflicting module
+  in `python_import_facts`. Writer contract 16 extends the call records to
+  include direct references to unshadowed module functions in the same file.
+  A unique undecorated top-level function must match a declaration by path,
+  name and line. The proof checks lexical scope and recorded mutations.
+  Both full indexing and watch update these facts in the symbol transaction. Even an absent or conflicting module
   path can change resolution when added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
