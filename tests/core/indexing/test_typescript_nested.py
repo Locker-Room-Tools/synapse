@@ -110,3 +110,22 @@ def test_this_call_cannot_target_a_local_helper(tmp_path: Path) -> None:
     )
     index_workspace(tmp_path)
     assert _calls(tmp_path) == [(6, "main.ts", 4)]
+
+
+def test_inner_block_helper_shadows_an_outer_parameter_only_in_its_block(tmp_path: Path) -> None:
+    (tmp_path / "main.ts").write_text(
+        """function outer(run: Func) {
+    run();
+    {
+        function run() {}
+        run();
+        const invoke = () => run();
+        function inner(run: Func) { run(); }
+    }
+    run();
+}
+function conflict(run: Func) { function run() {} run(); }
+"""
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [(5, "main.ts", 4), (6, "main.ts", 4)]

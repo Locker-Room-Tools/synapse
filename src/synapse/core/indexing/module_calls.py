@@ -50,7 +50,7 @@ def _call_targets(
     imports: Mapping[str, str],
     nested: Mapping[str, Mapping[int, tuple[int, str | None]]],
 ) -> dict[int, str | None]:
-    shadows: dict[bytes, list[tuple[int, int]]] = defaultdict(list)
+    shadows: dict[bytes, list[tuple[int, int, int]]] = defaultdict(list)
     for param in captures.get("parameter", ()):
         owner = param.parent
         if owner is not None and owner.type != "arrow_function":
@@ -58,16 +58,16 @@ def _call_targets(
             owner = parameters.parent if parameters is not None else None
         if owner is None:
             return {}
+        body = owner.child_by_field_name("body")
+        scope_start = body.start_byte if body is not None else owner.end_byte
         for name in _names(param, source):
             if b"\\u" in name:
                 return {}
-            shadows[name].append((owner.start_byte, owner.end_byte))
+            shadows[name].append((owner.start_byte, owner.end_byte, scope_start))
     targets: dict[int, str | None] = {}
     for call in captures.get("call", ()):
         offset = call.start_byte
         raw = source[offset : call.end_byte]
-        if any(start <= offset < end for start, end in shadows.get(raw, ())):
-            continue
         key = raw.decode("utf-8", "replace")
         target = functions.get(key)
         closest = -1
@@ -75,6 +75,13 @@ def _call_targets(
             if closest < start <= offset < end:
                 closest = start
                 target = symbol_id
+        # A declaration in a deeper block shadows the parameter in that block
+        # only. A same-body collision remains ambiguous.
+        if any(
+            start <= offset < end and closest <= scope_start
+            for start, end, scope_start in shadows.get(raw, ())
+        ):
+            continue
         if target is not None or (closest == -1 and key in imports):
             targets[offset] = target
     return targets
