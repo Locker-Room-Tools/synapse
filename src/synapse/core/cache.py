@@ -343,7 +343,8 @@ def collect_cache(root: Path) -> None:
     stamp = data_root() / "cache-last-run.json"
     with WatchLock.for_maintenance("cache-gc"):
         previous = _regular(stamp)
-        if previous and 0 <= time.time() - previous.st_mtime < _DAY:
+        # Filesystem timestamps can be slightly ahead of the process clock.
+        if previous and abs(time.time() - previous.st_mtime) < _DAY:
             return
         entries = list_indexes(unused_days=policy.unused_days, missing_days=policy.missing_days)
         total = sum(e.size_bytes for e in entries)

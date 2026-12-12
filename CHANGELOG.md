@@ -53,6 +53,8 @@ for branch snapshots, cache limits, idle shutdown and optional updates.
   `--apply` to delete eligible SQLite indexes.
 
 ### Fixed
+- Retry transient access errors when opening watch status on Windows and
+  avoid repeating daily cleanup when the file clock is slightly ahead.
 - Refresh cache timestamps on Windows so recently used indexes stay protected
   from cleanup and branch snapshots remain available across switches.
 - Preserve verified branch reuse when switching between revisions that

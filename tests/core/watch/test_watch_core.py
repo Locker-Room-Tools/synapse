@@ -1,5 +1,6 @@
 """Tests for watch daemon core components."""
 
+import errno
 import os
 import subprocess
 import sys
@@ -1236,3 +1237,29 @@ def test_watch_map_tracks_file_membership_even_without_graph_rows(
             stored = load_repo_map(reads)
             assert stored == compute_repo_map(reads)
             assert stored and bool(stored.areas) == exists
+
+
+def test_watch_status_retries_windows_open_during_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from synapse.core import workspace
+    from synapse.core.watch.state import default_watch_status, read_watch_status, write_watch_status
+
+    status = replace(default_watch_status(tmp_path), running=True)
+    write_watch_status(tmp_path, status)
+    real_read = Path.read_text
+    attempts = 0
+
+    def read(path: Path, *, encoding: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError(errno.EACCES, "busy")
+        return real_read(path, encoding=encoding)
+
+    monkeypatch.setattr(workspace, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(Path, "read_text", read)
+    assert read_watch_status(tmp_path).running
+    assert attempts == 2

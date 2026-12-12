@@ -239,6 +239,18 @@ def test_quota_rechecks_usage_even_within_same_day(project: Path) -> None:
     assert prune_index(plan_eviction(list_indexes(), max_bytes=1)[0], unused_days=1)
 
 
+def test_daily_collection_respects_a_recent_stamp_ahead_of_wall_time(project: Path) -> None:
+    CachePolicy(enabled=True).save()
+    _age(project, 45)
+    stamp = data_root() / "cache-last-run.json"
+    stamp.write_text("{}")
+    future = time.time() + 5
+    os.utime(stamp, (future, future))
+    collect_cache(project.parent)
+    assert db_file_path(project).exists()
+    assert stamp.read_text() == "{}"
+
+
 def test_daily_collection_is_opt_in_and_global(project: Path) -> None:
     current = project.parent / "other"
     current.mkdir()

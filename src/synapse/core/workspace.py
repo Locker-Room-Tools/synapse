@@ -1,10 +1,12 @@
 """Workspace identity, storage paths, and metadata helpers."""
 
+import errno
 import hashlib
 import json
 import math
 import os
 import stat
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -172,17 +174,19 @@ def _utc_now() -> str:
     return datetime.now(tz=UTC).isoformat()
 
 
-def retry_windows_sharing_violation(operation: Callable[[], None]) -> None:
-    """Allow a concurrent Windows reader to close before replacement or removal."""
+def retry_windows_sharing_violation[T](operation: Callable[[], T]) -> T:
+    """Allow a concurrent Windows reader or publisher to close its file handle."""
     for delay in (0.01, 0.02, 0.04, 0.08, 0.16):
         try:
-            operation()
-            return
+            return operation()
         except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32):
+            # Python file opens can expose only the CRT errno during replacement.
+            if getattr(exc, "winerror", None) not in (5, 32) and not (
+                sys.platform == "win32" and exc.errno == errno.EACCES
+            ):
                 raise
             time.sleep(delay)
-    operation()
+    return operation()
 
 
 def atomic_write_text(path: Path, text: str) -> Path:

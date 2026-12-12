@@ -15,6 +15,7 @@ from synapse.core.workspace import (
     normalize_workspace_path,
     read_metadata,
     require_workspace_path,
+    retry_windows_sharing_violation,
     watch_journal_path,
     watch_state_file_path,
     watch_state_path,
@@ -153,9 +154,11 @@ def read_watch_status(path: str | Path) -> WatchStatus:
     """Load watch status, returning a not-running default when absent."""
     root = normalize_workspace_path(path)
     status_path = watch_state_file_path(root)
-    if not status_path.exists():
+    try:
+        raw = retry_windows_sharing_violation(lambda: status_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return default_watch_status(root)
-    payload = json.loads(status_path.read_text(encoding="utf-8"))
+    payload = json.loads(raw)
     errors = payload.get("errors", [])
     if not isinstance(errors, list):
         errors = []
