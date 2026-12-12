@@ -36,7 +36,7 @@ from synapse.core.indexing.resolution import (
 )
 from synapse.core.languages import name_separator
 from synapse.core.languages.queries import PACKAGED_QUERIES
-from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
+from synapse.core.models import Confidence, ResolutionMethod, SourceFile, Symbol, SymbolKind
 from synapse.core.workspace import db_path
 
 REFERENCE_FINGERPRINT_KEY = "reference_fingerprint"
@@ -149,6 +149,54 @@ def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> Resolut
     return ResolutionFacts(kinds, qualified_names, exact, suffixes, ".", load)
 
 
+def _super_signature(target: str, module: ModuleBindings) -> str:
+    """Fingerprint exactly what a caller can read through a base import."""
+    classes = [
+        (
+            name,
+            sorted(binding.own.items()),
+            sorted(binding.parent.items()) if isinstance(binding.parent, dict) else binding.parent,
+        )
+        for name, binding in sorted(module.methods.items())
+    ]
+    return hashlib.sha256(repr((target, classes)).encode()).hexdigest()
+
+
+def _super_inputs_unchanged(
+    root: Path,
+    imports: ImportFacts,
+    caller: str,
+    changed: set[str],
+    modules: Mapping[str, ModuleBindings | None],
+    files: Mapping[str, SourceFile],
+) -> bool:
+    signatures = imports.values(caller, "ts:super")
+    targets = imports.values(caller, "dep:path")
+    if not signatures or len(signatures) != len(targets):
+        return False
+
+    def current(path: str) -> bool:
+        absolute = root / path
+        try:
+            return (
+                absolute.resolve() == absolute
+                and hash_source(absolute.read_bytes()) == files[path].content_hash
+            )
+        except (OSError, RuntimeError):
+            return False
+
+    for target in targets:
+        if target not in files or competing_module_exists(root, target):
+            return False
+        if target in changed:
+            module = modules.get(target)
+            if module is None or _super_signature(target, module) not in signatures:
+                return False
+        elif not current(target):
+            return False
+    return current(caller)
+
+
 def reconcile_affected_references(
     root: Path,
     index: SymbolIndex,
@@ -183,13 +231,22 @@ def reconcile_affected_references(
                 names.add(symbol.name)
     dependent_paths = index.reference_source_files(names, connection=connection)
     imports = ImportFacts(connection)
-    dependent_paths.update(imports.dependent_paths(("path", target) for target in changed_modules))
+    known_scopes = scopes_by_file or {}
+    modules: dict[str, ModuleBindings | None] = {
+        path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
+    }
+
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
+    callers = imports.dependent_paths(("path", target) for target in changed_modules)
+    for caller in callers - dependent_paths:
+        if not _super_inputs_unchanged(
+            root, imports, caller, changed_modules, modules, current_files
+        ):
+            dependent_paths.add(caller)
     if not dependent_paths:
         return False
     dependents_changed = False
-    known_scopes = scopes_by_file or {}
     # One facts table per language separator, shared by every file in the batch.
     facts_by_separator: dict[str, ResolutionFacts] = {}
 
@@ -211,15 +268,10 @@ def reconcile_affected_references(
     else:
         kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
 
-    modules: dict[str, ModuleBindings | None] = {
-        path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
-    }
-
     competing: dict[str, bool] = {}
+    fingerprints: dict[str, str] = {}
 
-    def imported_target(
-        path: str, call: ImportedCall, name: str, dependencies: set[str]
-    ) -> str | None:
+    def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
         target = import_target(path, call.spec, current_files, dependencies if call.base else None)
         if target is None or (call.inherited and target in (path, relative_path)):
             return None
@@ -244,12 +296,15 @@ def reconcile_affected_references(
         if module is None:
             return None
         if call.base is not None:
+            if target not in fingerprints:
+                fingerprints[target] = _super_signature(target, module)
+            signatures.add(fingerprints[target])
             binding = module.methods.get(call.base)
             if binding is None:
                 return None
             result = binding.lookup((call.static, name), inherited=call.inherited)
             if isinstance(result, ImportedCall):
-                return imported_target(target, result, name, dependencies)
+                return imported_target(target, result, name)
             return result
         return module.exports.get(name)
 
@@ -284,6 +339,7 @@ def reconcile_affected_references(
             facts_by_separator[separator] = facts
         resolved_calls: dict[tuple[int, int, str], ResolvedReference] = {}
         dependencies: set[str] = set()
+        signatures: set[str] = set()
         if indexed_snapshot and source_file.language == "python":
             resolved_calls = python_imports.resolve(relative_path)
         elif indexed_snapshot and scope.module is not None:
@@ -294,7 +350,7 @@ def reconcile_affected_references(
                     continue
                 call = module.calls[ref.start_byte]
                 target_id = (
-                    imported_target(relative_path, call, ref.name, dependencies)
+                    imported_target(relative_path, call, ref.name)
                     if isinstance(call, ImportedCall)
                     else call
                 )
@@ -310,8 +366,14 @@ def reconcile_affected_references(
                     resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
                         ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
                     )
-        if indexed_snapshot and source_file.language == "typescript":
-            imports.store(relative_path, "dep:path", dependencies)
+        if source_file.language == "typescript":
+            if indexed_snapshot:
+                imports.store(relative_path, "dep:path", dependencies)
+            # Only cache a complete set. A pending caller keeps its old paths
+            # for later invalidation but cannot attest to their current bindings.
+            if len(signatures) != len(dependencies):
+                signatures.clear()
+            imports.store(relative_path, "ts:super", signatures)
         rewritten = index.add_relations_for_file(
             relative_path,
             build_reference_relations(

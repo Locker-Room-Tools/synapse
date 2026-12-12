@@ -3,11 +3,12 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from synapse.core.index import SymbolIndex
-from synapse.core.indexing import index_workspace
+from synapse.core.indexing import index_workspace, parse_source, references
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
 
@@ -465,3 +466,84 @@ def test_inherited_import_cannot_close_a_cycle(tmp_path: Path) -> None:
     (tmp_path / "base.ts").write_text("import {C} from './main.js'; export class Base extends C {}")
     index_workspace(tmp_path)
     assert _calls(tmp_path) == []
+    worker = WatchWorker(tmp_path)
+    base = tmp_path / "base.ts"
+    cycle = base.read_text()
+    (tmp_path / "parent.ts").write_text("export class C { run() {} }")
+    base.write_text(cycle.replace("main.js", "parent.js"))
+    worker.apply_batch(reindex_paths=["parent.ts", "base.ts"], remove_paths=[])
+    assert _calls(tmp_path) == [(1, "C.run", 1)]
+    base.write_text(cycle)
+    worker.apply_batch(reindex_paths=["base.ts"], remove_paths=[])
+    assert _calls(tmp_path) == []
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert db.execute(
+            "SELECT value FROM python_import_facts WHERE file_id='main.ts' "
+            "AND kind='dep:path' ORDER BY value"
+        ).fetchall() == [("base.ts",), ("main.ts",)]
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_super_reuses_only_complete_unchanged_inputs(tmp_path: Path, writer: str) -> None:
+    base = "import {Parent} from './parent.js'; export class Base extends Parent { f() {} }"
+    parent = "export class Parent { run() {} }"
+    main = "import {Base} from './base.js'; class C extends Base { run() { super.run() } }"
+    for path, text in [("base.ts", base), ("parent.ts", parent), ("main.ts", main)]:
+        (tmp_path / path).write_text(text)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    expected = [(1, "Parent.run", 1)]
+
+    def update(edits: dict[str, str]) -> bool:
+        for path, source in edits.items():
+            (tmp_path / path).write_text(source)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if writer == "index":
+                index_workspace(tmp_path)
+            else:
+                worker.apply_batch(reindex_paths=list(edits), remove_paths=[])
+        return any(call.args[0].name == "main.ts" for call in parse.call_args_list)
+
+    assert _calls(tmp_path) == expected
+    assert not update({"base.ts": base + " // comment"})
+    assert not update(
+        {"base.ts": base.replace("f() {}", "f() { return 1 }"), "parent.ts": parent + "\n"}
+    )
+    assert _calls(tmp_path) == expected
+    # Incomplete evidence must fall back, including indexes predating fingerprints.
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        db.execute("DELETE FROM python_import_facts WHERE kind='ts:super' AND file_id='main.ts'")
+        db.commit()
+    assert update({"base.ts": base})
+    assert _calls(tmp_path) == expected
+    assert update({"base.ts": base + "\n", "parent.ts": parent.replace("run", "private run")})
+    assert _calls(tmp_path) == []
+    assert update({"parent.ts": parent})
+    assert _calls(tmp_path) == expected
+    assert update({"base.ts": "export { Parent as Base } from './parent.js'"})
+    assert _calls(tmp_path) == []
+    assert update({"base.ts": base})
+    assert _calls(tmp_path) == expected
+    assert update({"base.ts": base + "\n", "parent.tsx": "// competitor"})
+    assert _calls(tmp_path) == []
+    index_workspace(tmp_path, force=True)
+    assert _calls(tmp_path) == []
+
+
+def test_pending_parent_clears_super_fingerprint(tmp_path: Path) -> None:
+    parent = "export class Parent { run() {} }"
+    base = "import {Parent} from './parent.js'; export class Base extends Parent {}"
+    (tmp_path / "main.ts").write_text(
+        "import {Base} from './base.js'; class C extends Base { run() { super.run() } }"
+    )
+    (tmp_path / "base.ts").write_text(base)
+    (tmp_path / "parent.ts").write_text(parent)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    assert _calls(tmp_path) == [(1, "Parent.run", 1)]
+    (tmp_path / "parent.ts").write_text(parent + "\n")
+    (tmp_path / "base.ts").write_text(base + "\n")
+    worker.apply_batch(reindex_paths=["base.ts"], remove_paths=[])
+    assert _calls(tmp_path) == []
+    worker.apply_batch(reindex_paths=["parent.ts"], remove_paths=[])
+    assert _calls(tmp_path) == [(1, "Parent.run", 1)]
