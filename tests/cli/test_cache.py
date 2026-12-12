@@ -157,3 +157,13 @@ def test_reject_linked_database(project: Path) -> None:
         pytest.skip(f"Symlinks not available: {exc}")
     assert not list_indexes()[0].eligible
     assert target.exists()
+
+
+def test_missing_only_excludes_existing_workspaces(project: Path) -> None:
+    _age(project, 40)
+    args = ["cache", "prune", "--missing-only", "--apply"]
+    assert main(args) == 0
+    assert db_file_path(project).is_file()
+    project.rename(project.with_name("moved"))
+    assert main(args) == 0
+    assert not db_file_path(project).exists()

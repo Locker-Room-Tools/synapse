@@ -9,6 +9,8 @@ from synapse.core.cache import list_indexes, prune_index
 
 def _cache(args: Namespace) -> int:
     entries = list_indexes(unused_days=args.unused_days, missing_days=args.missing_days)
+    if args.missing_only:
+        entries = [e for e in entries if e.state == "missing"]
     removed = set()
     if args.apply:
         removed = {
@@ -65,6 +67,9 @@ def add_cache_parser(parser: ArgumentParser) -> None:
         command = actions.add_parser(action)
         command.set_defaults(func=_cache, apply=False)
         command.add_argument("--json", action="store_true")
+        command.add_argument(
+            "--missing-only", action="store_true", help="Only consider missing workspace paths"
+        )
         command.add_argument(
             "--unused-days", type=int, default=30, help="Present root retention (default 30)"
         )
