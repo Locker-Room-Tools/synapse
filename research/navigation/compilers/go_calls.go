@@ -2,6 +2,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -14,6 +15,8 @@ import (
 )
 
 func main() {
+	sites := flag.Bool("sites", false, "emit bare call sites and package targets as TSV")
+	flag.Parse()
 	pkg, err := build.Default.Import("encoding/json", "", 0)
 	if err != nil {
 		log.Fatal(err)
@@ -52,17 +55,26 @@ func main() {
 			tally[tag]++
 			if id, ok := call.Fun.(*ast.Ident); ok {
 				loc := fs.Position(id.Pos())
-				if id.Name == "len" && filepath.Base(loc.Filename) == "encode.go" && loc.Line == 595 {
+				if !*sites && id.Name == "len" && filepath.Base(loc.Filename) == "encode.go" && loc.Line == 595 {
 					fmt.Println(loc, tag)
 				}
+				decl := token.Position{}
 				if tag == "call" {
 					if obj, ok := facts.Uses[id].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == "encoding/json" {
-						tally["local-function"]++
+						tag = "local-function"
+						tally[tag]++
+						decl = fs.Position(obj.Pos())
 					}
+				}
+				if *sites {
+					fmt.Printf("%s\t%d\t%d\t%s\t%s\t%s\t%d\n", filepath.Base(loc.Filename),
+						loc.Line, loc.Column, id.Name, tag, filepath.Base(decl.Filename), decl.Line)
 				}
 			}
 			return true
 		})
 	}
-	fmt.Println(len(files), tally)
+	if !*sites {
+		fmt.Println(len(files), tally)
+	}
 }

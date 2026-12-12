@@ -91,18 +91,18 @@ def test_partial_extraction_without_limitation_ids_still_reports_partial(
     """A language with no limitation ids is still partial, not silently complete."""
     workspace = _workspace(tmp_path)
     index = build_index(tmp_path)
-    target = make_symbol("go:target", "Target", "app/main.go")
-    add_file(index, "app/main.go", [target])
-    # `add_file` records Python; rewrite the row so the file really is Go, a language
+    target = make_symbol("java:target", "Target", "app/main.java")
+    add_file(index, "app/main.java", [target])
+    # `add_file` records Python; rewrite the row so the file really is Java, a language
     # that advertises no limitations and no usage kinds at all.
     with index.transaction() as connection:
-        connection.execute("UPDATE files SET language = 'go' WHERE path = ?", ("app/main.go",))
+        connection.execute("UPDATE files SET language = 'java' WHERE path = ?", ("app/main.java",))
         connection.execute(
-            "UPDATE symbols SET language = 'go' WHERE file_path = ?", ("app/main.go",)
+            "UPDATE symbols SET language = 'java' WHERE file_path = ?", ("app/main.java",)
         )
 
-    payload = _inspect(index, workspace, (symbol_handle("go:target"),))
-    entry = _extraction(payload)["go"]
+    payload = _inspect(index, workspace, (symbol_handle("java:target"),))
+    entry = _extraction(payload)["java"]
 
     assert entry["limitations"] == []
     assert entry["completeness"] == "partial"
@@ -529,17 +529,17 @@ def test_zero_incoming_calibrates_a_workspace_language_that_proves_no_calls(
     workspace = _workspace(tmp_path)
     index = build_index(tmp_path)
     add_file(index, "app/lonely.py", [make_symbol("py:lonely", "lonely", "app/lonely.py")])
-    add_file(index, "svc/main.go", [make_symbol("go:main", "Main", "svc/main.go")])
-    _relabel(index, "svc/main.go", "go")
+    add_file(index, "svc/main.java", [make_symbol("java:main", "Main", "svc/main.java")])
+    _relabel(index, "svc/main.java", "java")
 
     payload = _inspect(index, workspace, (symbol_handle("py:lonely"),))
     extraction = _extraction(payload)
 
     assert payload["symbols"][0]["in_total"] == 0
-    assert extraction["go"]["evidence"] is False
-    # An empty caller set is unreadable without this: Go proves no calls whatsoever,
+    assert extraction["java"]["evidence"] is False
+    # An empty caller set is unreadable without this: Java proves no calls whatsoever,
     # so its usages could never have appeared as callers regardless.
-    assert extraction["go"]["call_kinds"] == []
+    assert extraction["java"]["call_kinds"] == []
 
 
 def test_zero_incoming_language_list_stays_bounded_with_exact_omission(

@@ -1,16 +1,34 @@
-(call_expression
-  function: (identifier) @reference)
+; A bare callee needs a unique free function in the same lexical module.
+; Constructors, receiver dispatch, paths, macros and literals stay neutral.
+(call_expression function: (identifier) @reference.invocation @dispatch.local_function)
+(call_expression function: (generic_function
+  function: (identifier) @reference.invocation @dispatch.local_function))
+(call_expression function:
+  [(field_expression field: (field_identifier) @reference @dispatch.external)
+   (scoped_identifier name: (identifier) @reference @dispatch.external)])
+(call_expression function: (generic_function function:
+  [(field_expression field: (field_identifier) @reference @dispatch.external)
+   (scoped_identifier name: (identifier) @reference @dispatch.external)]))
+(macro_invocation macro: (identifier) @reference @dispatch.external)
+(macro_invocation macro: (scoped_identifier name: (identifier) @reference @dispatch.external))
+(struct_expression name: (type_identifier) @reference @dispatch.external)
 
-(call_expression
-  function: (field_expression
-    field: (field_identifier) @reference))
-
-(call_expression
-  function: (scoped_identifier
-    name: (identifier) @reference))
-
-(macro_invocation
-  macro: (identifier) @reference)
-
-(struct_expression
-  name: (type_identifier) @reference)
+; Whole patterns also cover destructuring, raw identifiers and nested names.
+(parameter pattern: (_) @shadow)
+(let_declaration pattern: (_) @shadow)
+(let_condition pattern: (_) @shadow)
+(for_expression pattern: (_) @shadow)
+(match_arm pattern: (_) @shadow)
+(const_parameter name: (_) @shadow)
+(closure_expression) @indirect
+(block (function_item name: (identifier) @shadow) @indirect)
+(block [(const_item) (static_item)] @indirect)
+(async_block) @indirect
+(block (struct_item name: (type_identifier) @shadow))
+(block (const_item name: (identifier) @shadow))
+(block (static_item name: (identifier) @shadow))
+(use_declaration argument: (_) @shadow)
+(block (use_declaration) @barrier)
+(block (expression_statement (macro_invocation) @barrier))
+(block (macro_invocation) @barrier)
+(function_item attributes: (attributes (attribute_item))) @attributed

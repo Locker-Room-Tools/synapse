@@ -16,19 +16,36 @@
 (trait_item
   name: (type_identifier) @name) @definition.interface
 
-(type_item
-  name: (type_identifier) @name) @definition.type
-
-(const_item
-  name: (identifier) @name) @definition.constant
+[(source_file
+   [(const_item name: (identifier) @name) @definition.constant
+    (type_item name: (type_identifier) @name) @definition.type])
+ (block
+   [(const_item name: (identifier) @name) @definition.constant
+    (type_item name: (type_identifier) @name) @definition.type])
+ (mod_item
+   body: (declaration_list
+     [(const_item name: (identifier) @name) @definition.constant
+      (type_item name: (type_identifier) @name) @definition.type]))
+ (trait_item
+   body: (declaration_list
+     [(const_item name: (identifier) @name) @definition.constant
+      (type_item name: (type_identifier) @name) @definition.type]))]
 
 (static_item
   name: (identifier) @name) @definition.constant
 
 (impl_item
+  trait: (_)? @trait
+  type: (_) @owner
   body: (declaration_list
-    (function_item
-      name: (identifier) @name) @definition.method))
+    [(function_item name: (identifier) @name) @definition.method
+     (const_item name: (identifier) @name) @definition.constant
+     (type_item name: (type_identifier) @name) @definition.type]))
+
+(trait_item
+  body: (declaration_list
+    [(function_signature_item name: (identifier) @name)
+     (function_item name: (identifier) @name)] @definition.method))
 
 (source_file
   (function_item

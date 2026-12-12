@@ -10,6 +10,7 @@ from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
+from synapse.core.indexing.local_calls import local_function_targets
 from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
     MethodCall,
@@ -58,6 +59,7 @@ class _ExtractedSymbol:
     start_byte: int
     end_byte: int
     signature: str | None
+    owner: str | None = None
     container_index: int | None = None
     qualified_name: str | None = None
 
@@ -219,6 +221,7 @@ class RawReference:
     self_member_call: bool = False
     lexical_lookup: bool = False
     method_call: MethodCall | None = None
+    local_target_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,11 +309,11 @@ def _qualified_name(items: list[_ExtractedSymbol], index: int, separator: str = 
     item = items[index]
     if item.qualified_name is not None:
         return item.qualified_name
-    if item.container_index is None:
-        item.qualified_name = item.name
-        return item.qualified_name
-    container_name = _qualified_name(items, item.container_index, separator)
-    item.qualified_name = f"{container_name}{separator}{item.name}"
+    name = f"{item.owner}{separator}{item.name}" if item.owner else item.name
+    if item.container_index is not None:
+        container_name = _qualified_name(items, item.container_index, separator)
+        name = f"{container_name}{separator}{name}"
+    item.qualified_name = name
     return item.qualified_name
 
 
@@ -396,6 +399,25 @@ def _reference_query(language: str) -> str:
         return ""
 
 
+def _declaration_owner(captures: dict[str, list[Node]], source: bytes) -> str | None:
+    """Qualify out-of-line members without inventing containment ranges."""
+    if base := captures.get("owner.base"):
+        node = base[0]
+        while node.named_child_count:
+            child = next((child for child in node.named_children if not child.is_extra), None)
+            if child is None:
+                break
+            node = child
+        return _node_text(source, node)
+    if owner := captures.get("owner"):
+        name = " ".join(_node_text(source, owner[0]).split())
+        if trait := captures.get("trait"):
+            contract = " ".join(_node_text(source, trait[0]).split())
+            return f"<{name} as {contract}>"
+        return name
+    return None
+
+
 def _extract_symbols(
     path: Path,
     language: str,
@@ -445,6 +467,7 @@ def _extract_symbols(
                 kind=kind,
                 native_kind=definition_node.type,
                 name=symbol_name,
+                owner=_declaration_owner(captures, source_bytes),
                 file_path=stored_file_path,
                 declaration_line=definition_node.start_point[0] + 1,
                 start_line=start_node.start_point[0] + 1,
@@ -1074,8 +1097,11 @@ def _extract_references(
     # One usage per source span; the highest-priority matching capture names its kind.
     anchors: dict[tuple[int, int], tuple[Node, str | None, str | None]] = {}
     method_calls: dict[int, dict[str, list[Node]]] = {}
+    has_local_calls = False
     for _, captures in matches:
         dispatch = next((key for key in captures if key.startswith("dispatch.")), None)
+        if dispatch == "dispatch.local_function":
+            has_local_calls = True
         for capture_name, nodes in captures.items():
             if capture_name != _REFERENCE_CAPTURE_PREFIX and not capture_name.startswith(
                 f"{_REFERENCE_CAPTURE_PREFIX}."
@@ -1093,10 +1119,26 @@ def _extract_references(
                 if dispatch == "dispatch.method":
                     method_calls[node.start_byte] = captures
 
+    local_targets = (
+        local_function_targets(symbols, matches, get_file_scoped_container_types(language))
+        if has_local_calls and not tree.root_node.has_error
+        else {}
+    )
     raw_refs: list[RawReference] = []
     spans = sorted(anchors)
     for span, from_symbol in zip(spans, _enclosing_symbols(symbols, spans), strict=True):
         node, usage_kind, dispatch = anchors[span]
+        local_target = None
+        if dispatch == "dispatch.local_function":
+            local_target = local_targets.get(node.start_byte)
+            if (
+                local_target is None
+                or from_symbol is None
+                or from_symbol.kind not in (SymbolKind.METHOD, SymbolKind.FUNCTION)
+            ):
+                local_target = None
+                usage_kind = None
+                dispatch = "dispatch.external"
         # Usages outside any indexed declaration (C# top-level statements) are still
         # real usages; they are anchored to the file rather than dropped.
         # Default arguments run in the defining scope, outside the method body.
@@ -1156,6 +1198,7 @@ def _extract_references(
                 self_member_call=dispatch == "dispatch.self",
                 lexical_lookup=lexical_lookup,
                 method_call=method_call,
+                local_target_id=local_target,
             )
         )
     return raw_refs
@@ -1289,6 +1332,10 @@ def build_reference_relations(
             if raw_ref.usage_kind == "invocation"
             else None
         )
+        if raw_ref.local_target_id is not None:
+            resolved = ResolvedReference(
+                raw_ref.local_target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED
+            )
         has_override = resolved is not None
         if resolved is None and facts is None:
             resolved = _unique_name_resolution(raw_ref, name_to_symbol_ids)

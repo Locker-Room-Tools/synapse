@@ -430,6 +430,14 @@ LANGUAGES: dict[str, LanguageSpec] = {
         tree_sitter_name="go",
         extensions=(".go",),
         query_dir="go",
+        file_scoped_container_types=("package_clause",),
+        reference_usage_kinds=("invocation",),
+        call_usage_kinds=("invocation",),
+        reference_limitations=(
+            "same-file-functions-only",
+            "receiver-dispatch",
+            "build-constraints",
+        ),
     ),
     "groovy": LanguageSpec(
         id="groovy",
@@ -615,6 +623,9 @@ LANGUAGES: dict[str, LanguageSpec] = {
         tree_sitter_name="rust",
         extensions=(".rs",),
         query_dir="rust",
+        reference_usage_kinds=("invocation",),
+        call_usage_kinds=("invocation",),
+        reference_limitations=("same-module-functions-only", "receiver-dispatch", "macros", "cfg"),
         name_separator="::",
     ),
     "scala": LanguageSpec(

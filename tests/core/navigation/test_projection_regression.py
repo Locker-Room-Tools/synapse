@@ -120,8 +120,8 @@ def _anchor_handles() -> tuple[str, ...]:
     return tuple(symbol_handle(f"py:{name}") for name in ANCHORS)
 
 
-# `go` advertises no call kinds, so identical stored invocations stay neutral there.
-CLASSIFICATIONS = ("python", "go")
+# `java` advertises no call kinds, so identical stored invocations stay neutral there.
+CLASSIFICATIONS = ("python", "java")
 
 
 @pytest.mark.parametrize("language", CLASSIFICATIONS)
@@ -142,7 +142,7 @@ def test_selected_source_survives_default_budget(tmp_path: Path, language: str) 
 
 def test_reclassification_moves_groups_without_strengthening(tmp_path: Path) -> None:
     """The same edges surface as callers when advertised, refs when not — verbatim."""
-    neutral_index, neutral_ws = _pressured_index(tmp_path / "neutral", language="go")
+    neutral_index, neutral_ws = _pressured_index(tmp_path / "neutral", language="java")
     call_index, call_ws = _pressured_index(tmp_path / "call", language="python")
 
     neutral = decode_inspection(_inspect_wire(neutral_index, neutral_ws, _anchor_handles()))

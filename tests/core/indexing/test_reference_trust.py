@@ -343,7 +343,11 @@ def test_call_proven_usage_kinds_are_a_subset_of_advertised_kinds() -> None:
         ("python", None, False),
         ("typescript", None, False),
         (None, "invocation", False),
-        ("go", "invocation", False),
+        ("java", "invocation", False),
+        ("go", "invocation", True),
+        ("rust", "invocation", True),
+        ("go", None, False),
+        ("rust", None, False),
     ],
 )
 def test_call_evidence_is_never_inferred(
