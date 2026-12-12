@@ -24,6 +24,17 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Thirty-sixth cycle · Faster reads and navigation after edits
+
+- [Read performance, native wakeups and Git review](engine/CYCLE36.md).
+  Warm default requests opened two SQLite connections instead of four.
+  Median single inspect fell from 5.13 to 3.99 ms with identical replies.
+  The event prototype saw edits in 93 ms median and recovered a lost hint
+  in 4.61 s, with extra idle CPU. The review prototype separated 14
+  unique-name test hints for synapse_orient from verified paths.
+  Next validate imported Python calls and shadowing across review tasks,
+  then measure cost per task. Keep event and review experiments offline.
+
 ## Thirty-fifth cycle · Peak memory and first use after upgrading
 
 - [Simultaneous wakeups and verified database clones](engine/CYCLE35.md).
