@@ -4,6 +4,13 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-ninth cycle · Idle wake and branch selection
+
+- [Git history replay and storage measurements](engine/CYCLE29.md).
+  Carry a verified branch hint across idle shutdown, handle changing
+  grammar sets and avoid copying indexes for tiny independent changes.
+  Prefer copy-on-write where available. Keep compression experimental.
+
 ## Twenty-eighth cycle · Branch snapshots under watch
 
 - [Production branch returns](engine/CYCLE28.md). Cache two recent trees
@@ -76,14 +83,13 @@ engine performance. Keep the other two tracks visible when prioritizing work.
 
 ### Research backlog · Branch switches in one workspace
 
-Cycle 28 covers repeated transitions observed by one running watcher,
-including changed ignore rules, staged edits and untracked files. Continue
-with natural traces across long checkouts, merges, conflicts, rebases,
-frequent resets and branch recreation. Assess whether persisting the last
-settled ref across idle shutdown can repay the cost and complexity. Track
-temporary bytes and write amplification alongside CPU and wake latency.
-Check the admission rule on small moves and large but independent edits
-before adjusting thresholds. Keep clean rebuilds as the reference.
+Cycles 28 and 29 cover repeated transitions, idle wake, a merge conflict,
+a rebase and branch deletion. Continue with natural sequences from more
+repositories, including one-way switches and long-lived dirty worktrees.
+Track peak temporary storage, physical writes and elapsed wake time. Check
+whether the name lookup overestimates common identifiers or misses costly
+additions. Evaluate compression for cold copies under disk pressure.
+Keep clean rebuilds as the reference.
 
 ## Twenty-second cycle · RC2 preparation
 
