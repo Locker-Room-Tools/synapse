@@ -209,6 +209,7 @@ def run_watch_foreground(
     once: bool = False,
     stop_event: threading.Event | None = None,
     work_slots: threading.Semaphore | None = None,
+    shared_session: str | None = None,
 ) -> WatchStatus:
     """Run the watch supervisor in the current process using polling reconcile mode."""
     root = require_workspace_path(workspace_path)
@@ -235,6 +236,8 @@ def run_watch_foreground(
         started_at=started_at,
         pid=os.getpid(),
     )
+    if shared_session:
+        status = replace(status, backend="shared-polling", shared_session=shared_session)
     lock = WatchLock(root)
     acquired = False
     backend_started = False
@@ -242,7 +245,8 @@ def run_watch_foreground(
     try:
         lock.acquire()
         acquired = True
-        previous_branch: str | IdleBranch | None = None
+        previous_branch: str | IdleBranch | None = _resume_hint(root, status)
+        write_watch_status(root, status)
         with _work_slot(work_slots, local_stop) as allowed:
             if allowed:
                 database = db_file_path(root)
@@ -250,8 +254,6 @@ def run_watch_foreground(
                     install_relation_index(database)
                 backend.start()
                 backend_started = True
-                previous_branch = _resume_hint(root, status)
-                write_watch_status(root, status)
                 _replay_startup_journal(root)
         sweep = PollingSweep(config.reconcile_interval_s)
         retries = 0
@@ -339,14 +341,24 @@ def run_watch_foreground(
 
 
 def request_watch_stop(
-    workspace_path: str | Path, *, expected_pid: int | None = None
+    workspace_path: str | Path,
+    *,
+    expected_pid: int | None = None,
+    expected_session: str | None = None,
 ) -> WatchStatus:
-    """Ask a foreground/detached watch daemon to stop via SIGTERM when possible."""
+    """Stop one observed session. Never signal a shared process."""
     root = require_workspace_path(workspace_path)
     status = read_watch_status(root)
     if expected_pid is not None and (status.pid != expected_pid or not status.running):
         return status
+    if expected_session is not None and status.shared_session != expected_session:
+        return status
     if status.running and pid_is_running(status.pid):
+        if status.backend == "shared-polling" or status.shared_session is not None:
+            from synapse.core.watch.shared import stop_shared_watch
+
+            stop_shared_watch(root, status)
+            return status
         assert status.pid is not None
         try:
             os.kill(status.pid, signal.SIGTERM)

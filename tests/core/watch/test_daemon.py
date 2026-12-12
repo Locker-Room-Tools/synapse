@@ -332,7 +332,9 @@ def test_a_writer_that_wins_the_post_spawn_race_is_never_returned(
     monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid in {222, 999})
     stops: list[int] = []
     monkeypatch.setattr(
-        daemon, "request_watch_stop", lambda path, *, expected_pid: stops.append(expected_pid)
+        daemon,
+        "request_watch_stop",
+        lambda path, *, expected_pid, expected_session: stops.append(expected_pid),
     )
     monkeypatch.setattr(daemon, "wait_for_watch_to_stop", lambda path, **kwargs: True)
 
@@ -364,7 +366,9 @@ def test_a_persistent_competing_runtime_fails_explicitly(
     monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid == 999)
     stops: list[int] = []
     monkeypatch.setattr(
-        daemon, "request_watch_stop", lambda path, *, expected_pid: stops.append(expected_pid)
+        daemon,
+        "request_watch_stop",
+        lambda path, *, expected_pid, expected_session: stops.append(expected_pid),
     )
     monkeypatch.setattr(daemon, "wait_for_watch_to_stop", lambda path, **kwargs: True)
 
@@ -422,7 +426,9 @@ def test_two_index_upgraders_send_one_stop_to_incumbent(
         daemon, "read_watch_status", lambda root: _status(root, running=True, pid=os.getpid())
     )
     monkeypatch.setattr(
-        daemon, "request_watch_stop", lambda root, *, expected_pid: stops.append(expected_pid)
+        daemon,
+        "request_watch_stop",
+        lambda root, *, expected_pid, expected_session: stops.append(expected_pid),
     )
 
     with ThreadPoolExecutor(max_workers=2) as pool:

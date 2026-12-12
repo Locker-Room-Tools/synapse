@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirty-third cycle · Multi-client automatic watcher
+
+- [Local control, legacy isolation and watcher cost](engine/CYCLE33.md).
+  Twelve independent MCP clients shared one process on six roots.
+  On the smaller cycle 32 set, median post-edit watcher USS fell
+  from 177.23 to 53.06 MiB. Keep the separate store opt-in. Next
+  measure Linux behavior, memory growth and queue delays under
+  concurrent large edits and small workspace wakeups.
+
 ## Thirty-second cycle · Shared watcher prototype
 
 - [Independent sessions, crash recovery and private memory](engine/CYCLE32.md).

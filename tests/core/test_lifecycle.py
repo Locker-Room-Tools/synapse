@@ -284,7 +284,9 @@ def test_ensure_workspace_forces_reindex_on_stale_fingerprint(
     monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: True)
 
-    def fake_request_stop(path: Path, *, expected_pid: int) -> None:
+    def fake_request_stop(
+        path: Path, *, expected_pid: int, expected_session: str | None = None
+    ) -> None:
         assert expected_pid == 1234
         calls.append("stop-daemon")
 
@@ -466,7 +468,7 @@ def _stale_writer_scenario(
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda path: False)
     monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
 
-    def fake_stop(path: Path, *, expected_pid: int) -> None:
+    def fake_stop(path: Path, *, expected_pid: int, expected_session: str | None = None) -> None:
         assert expected_pid == 1234
         calls.append(("stop", path))
 

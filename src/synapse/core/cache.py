@@ -19,6 +19,7 @@ from synapse.core.workspace import (
     data_dir_path,
     data_root,
     read_metadata_file,
+    shared_watch_enabled,
     workspace_id,
     workspaces_dir,
 )
@@ -340,7 +341,9 @@ def collect_cache(root: Path) -> None:
     policy = cache_policy()
     if not policy or not policy.enabled:
         return
-    stamp = data_root() / "cache-last-run.json"
+    stamp = data_root() / (
+        "shared-cache-last-run.json" if shared_watch_enabled() else "cache-last-run.json"
+    )
     with WatchLock.for_maintenance("cache-gc"):
         previous = _regular(stamp)
         # Filesystem timestamps can be slightly ahead of the process clock.

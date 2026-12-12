@@ -622,6 +622,32 @@ takes the idle shutdown path, including the readiness barrier on wake.
 The check is local and requires no PID enumeration. Writer contract
 checks still govern whether another client can reuse a live daemon.
 
+### Shared automatic watcher
+
+On macOS and Linux, `SYNAPSE_SHARED_WATCH=1` routes automatic launches
+through `core/watch/shared.py`. The client holds the per-root handoff
+lock while it registers. Clients racing on different roots elect a host
+by passing an exclusively locked file descriptor across exec. Only the
+lock owner can replace a stale socket. A private directory under
+`/tmp` uses the effective UID and a digest of the resolved store path
+to stay within the Unix socket path limit. Both endpoints check kernel
+peer credentials. Control messages use bounded JSON over a single local
+connection per request. No index contents travel on this socket.
+
+The host owns one supervisor thread per active root. Two permits bound
+concurrent watcher work. Each supervisor publishes a fresh session ID
+with its pending status before waiting for a permit. The initiating
+client waits for that ID, then applies the normal readiness checks.
+A stop targets the canonical root, PID and session ID together. The
+session ID stays out of public status. A disconnected client leaves
+registered work running. Idle retirement, SIGTERM and worker failures
+release each supervisor's own lock. After a process crash, the normal
+stale-lock and journal recovery paths run on demand.
+
+The shared store is isolated from PID-only clients. Both modes use the
+same SQLite format and writer contract. See the [operating
+instructions](installation.md#shared-automatic-watcher-experimental).
+
 ### Branch snapshots in a running watcher
 
 The supervisor reads the symbolic Git HEAD before and after each sweep.

@@ -1,0 +1,308 @@
+"""Opt-in local host for automatic polling sessions on macOS and Linux."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from types import FrameType
+from uuid import uuid4
+
+from synapse import __version__
+from synapse.core.config import config_file_path
+from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
+from synapse.core.provenance import installation_changed
+from synapse.core.watch.daemon import DEFAULT_START_TIMEOUT_S, WatchDaemonError
+from synapse.core.watch.state import WatchStatus, read_watch_status
+from synapse.core.watch.supervisor import AUTO_WATCH_ENV, run_watch_foreground
+from synapse.core.workspace import (
+    DATA_ROOT_ENV_VAR,
+    data_root,
+    logs_dir,
+    require_workspace_path,
+    shared_watch_enabled,
+    watch_idle_timeout_s,
+    workspaces_dir,
+)
+
+if sys.platform != "win32":
+    import fcntl
+
+_LIMIT = 8192
+
+
+def _directory() -> Path:
+    # Darwin limits sockaddr_un.sun_path to 104 bytes, including the terminator.
+    key = hashlib.sha256(os.fsencode(workspaces_dir().resolve())).hexdigest()[:24]
+    directory = Path("/tmp") / f"synapse-{os.geteuid()}-{key}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PermissionError("Unsafe shared watch directory")
+    return directory
+
+
+def _check_peer(peer: socket.socket) -> None:
+    if sys.platform == "darwin":
+        import ctypes
+
+        user, group = ctypes.c_uint(), ctypes.c_uint()
+        if ctypes.CDLL(None).getpeereid(peer.fileno(), ctypes.byref(user), ctypes.byref(group)):
+            raise PermissionError("Cannot verify shared watch peer")
+        uid = user.value
+    else:
+        credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        _, uid, _ = struct.unpack("iII", credentials)
+    if uid != os.geteuid():
+        raise PermissionError("Unexpected shared watch peer")
+
+
+def _settings() -> list[object]:
+    return [
+        __version__,
+        INDEX_WRITER_CONTRACT_VERSION,
+        str(config_file_path().resolve()),
+        watch_idle_timeout_s(),
+        os.getenv("SYNAPSE_BRANCH_SNAPSHOTS") != "0",
+        os.getenv("SYNAPSE_WORKTREE_REUSE") != "0",
+    ]
+
+
+def _receive(peer: socket.socket) -> dict[str, object]:
+    deadline = time.monotonic() + 1
+    data = bytearray()
+    while len(data) < _LIMIT:
+        peer.settimeout(max(0, deadline - time.monotonic()))
+        chunk = peer.recv(_LIMIT - len(data))
+        if not chunk:
+            raise ConnectionResetError("Shared watch disconnected")
+        data.extend(chunk)
+        if b"\n" in chunk:
+            message = json.loads(data)
+            if isinstance(message, dict):
+                return message
+            break
+    raise ValueError("Invalid shared watch message")
+
+
+def _launch(directory: Path) -> bool:
+    # The inherited descriptor keeps the election lock across parent exit and exec.
+    with (directory / "owner.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        process = subprocess.Popen(
+            [sys.executable, "-P", "-m", "synapse.core.watch.shared", str(lock.fileno())],
+            cwd=directory,
+            env={**os.environ, AUTO_WATCH_ENV: "1", DATA_ROOT_ENV_VAR: str(data_root())},
+            pass_fds=(lock.fileno(),),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        threading.Thread(target=process.wait, daemon=True).start()
+        return True
+
+
+def _request(root: Path, command: dict[str, object]) -> int:
+    start = command["op"] == "start"
+    launched = False
+    wire = json.dumps({"v": 1, "root": str(root), **command}).encode() + b"\n"
+    if len(wire) > _LIMIT:
+        raise WatchDaemonError("Shared watch request too large")
+    deadline = time.monotonic() + DEFAULT_START_TIMEOUT_S
+    try:
+        directory = _directory()
+        while time.monotonic() < deadline:
+            try:
+                with socket.socket(socket.AF_UNIX) as peer:
+                    peer.settimeout(1)
+                    peer.connect(str(directory / "control"))
+                    _check_peer(peer)
+                    peer.sendall(wire)
+                    reply = _receive(peer)
+            except (
+                FileNotFoundError,
+                ConnectionRefusedError,
+                ConnectionResetError,
+                BrokenPipeError,
+            ):
+                if not start:
+                    raise
+                if not launched:
+                    launched = _launch(directory)
+            else:
+                if start and reply.get("retry") is True:
+                    time.sleep(0.03)
+                    continue
+                pid, session = reply.get("pid"), reply.get("session")
+                if type(pid) is not int or pid <= 0 or not isinstance(session, str) or not session:
+                    raise WatchDaemonError(f"Shared watch request rejected for {root}")
+                if not start:
+                    return pid
+                # A previous idle session can have the very same PID.
+                while time.monotonic() < deadline:
+                    status = read_watch_status(root)
+                    if status.pid == pid and status.shared_session == session:
+                        return pid
+                    time.sleep(0.01)
+            time.sleep(0.03)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise WatchDaemonError(f"Shared watch unavailable for {root}: {exc}") from exc
+    raise WatchDaemonError(f"Timed out starting shared watch for {root}")
+
+
+def start_shared_watch(root: Path, interval: int | None) -> int:
+    if installation_changed():
+        raise WatchDaemonError("Restart Synapse after upgrading")
+    return _request(root, {"op": "start", "settings": _settings(), "interval": interval})
+
+
+def stop_shared_watch(root: Path, status: WatchStatus) -> None:
+    if not status.shared_session:
+        raise WatchDaemonError("Missing shared watch session")
+    _request(root, {"op": "stop", "pid": status.pid, "session": status.shared_session})
+
+
+@dataclass(slots=True)
+class _Session:
+    token: str
+    stop: threading.Event
+    thread: threading.Thread
+
+
+def _dispatch(
+    request: dict[str, object], sessions: dict[Path, _Session], slots: threading.Semaphore
+) -> dict[str, object]:
+    raw = request.get("root")
+    if (
+        type(request.get("v")) is not int
+        or request.get("v") != 1
+        or not isinstance(raw, str)
+        or not Path(raw).is_absolute()
+    ):
+        return {}
+    root = require_workspace_path(raw)
+    if str(root) != raw:
+        return {}
+    current = sessions.get(root)
+    if request.get("op") == "stop":
+        if (
+            not current
+            or type(request.get("pid")) is not int
+            or request.get("pid") != os.getpid()
+            or request.get("session") != current.token
+        ):
+            return {}
+        current.stop.set()
+    elif request.get("op") == "start":
+        interval = request.get("interval")
+        if interval is not None and (type(interval) is not int or interval <= 0):
+            return {}
+        if request.get("settings") != _settings() or installation_changed():
+            return {}
+        if current and current.thread.is_alive():
+            # Stopped status is published just before the worker releases its lock.
+            status = read_watch_status(root)
+            if current.stop.is_set() or (
+                status.shared_session == current.token and not status.running
+            ):
+                return {"retry": True}
+        else:
+            token, stop = uuid4().hex, threading.Event()
+
+            def run() -> None:
+                try:
+                    run_watch_foreground(
+                        root,
+                        poll_interval_s=interval,
+                        stop_event=stop,
+                        work_slots=slots,
+                        shared_session=token,
+                    )
+                except Exception:
+                    with (logs_dir(root) / "watch.log").open("a", encoding="utf-8") as log:
+                        traceback.print_exc(file=log)
+
+            current = _Session(token, stop, threading.Thread(target=run))
+            current.thread.start()
+            sessions[root] = current
+    else:
+        return {}
+    return {"pid": os.getpid(), "session": current.token}
+
+
+def _serve(listener: socket.socket) -> None:
+    sessions: dict[Path, _Session] = {}
+    slots = threading.BoundedSemaphore(2)
+    exiting = False
+
+    def shutdown(_signum: int, _frame: FrameType | None) -> None:
+        nonlocal exiting
+        exiting = True
+
+    signal.signal(signal.SIGTERM, shutdown)
+    listener.settimeout(0.2)
+    deadline = time.monotonic() + DEFAULT_START_TIMEOUT_S
+    try:
+        while not exiting:
+            sessions = {root: s for root, s in sessions.items() if s.thread.is_alive()}
+            if sessions:
+                deadline = time.monotonic() + 0.6
+            elif time.monotonic() >= deadline:
+                break
+            try:
+                peer, _ = listener.accept()
+            except TimeoutError:
+                continue
+            with peer:
+                try:
+                    _check_peer(peer)
+                    reply = _dispatch(_receive(peer), sessions, slots)
+                    peer.sendall(json.dumps(reply).encode() + b"\n")
+                except (OSError, ValueError, RecursionError, RuntimeError):
+                    continue
+    finally:
+        listener.close()
+        for session in sessions.values():
+            session.stop.set()
+        for session in sessions.values():
+            session.thread.join()
+
+
+def _main(fd: int) -> None:
+    directory = _directory()
+    if not shared_watch_enabled() or not os.path.samestat(
+        os.fstat(fd), (directory / "owner.lock").stat()
+    ):
+        raise RuntimeError("Missing shared watch owner lock")
+    os.set_inheritable(fd, False)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    path = directory / "control"
+    if path.is_socket():
+        path.unlink()
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(path))
+        try:
+            path.chmod(0o600)
+            listener.listen(64)
+            _serve(listener)
+        finally:
+            path.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    _main(int(sys.argv[1]))

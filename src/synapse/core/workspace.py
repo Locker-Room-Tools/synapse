@@ -70,9 +70,14 @@ def data_root() -> Path:
     return Path.home() / ".local" / "share" / "synapse"
 
 
+def shared_watch_enabled() -> bool:
+    """Older clients must never discover a shared PID in their workspace store."""
+    return sys.platform in {"darwin", "linux"} and os.getenv("SYNAPSE_SHARED_WATCH") == "1"
+
+
 def workspaces_dir() -> Path:
     """Return the index storage root without creating it."""
-    return data_root() / "workspaces"
+    return data_root() / ("workspaces-shared-v1" if shared_watch_enabled() else "workspaces")
 
 
 def data_dir_path(path: Path | str) -> Path:

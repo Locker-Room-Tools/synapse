@@ -81,7 +81,8 @@ def test_doctor_replaces_older_writer_before_rebuilding(
     lock = WatchLock(root)
     lock.acquire()
 
-    def stop(path: Path, *, expected_pid: int) -> None:
+    def stop(path: Path, *, expected_pid: int, expected_session: str | None) -> None:
+        assert expected_session is None
         assert expected_pid == old.pid
         lock.release()
         write_watch_status(path, replace(old, running=False))

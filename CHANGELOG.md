@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` to share one automatic
+  watcher across workspaces. This experimental mode uses a separate index
+  store for compatibility with older clients. Switching modes can require
+  a fresh index and additional disk space.
 - Coordinate concurrent wake requests across MCP clients so one workspace
   starts one watcher. Skip setup diagnostics on the navigation path.
 - Reduce watch CPU by skipping unused index summaries and reusing file

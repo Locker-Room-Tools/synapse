@@ -425,7 +425,9 @@ def _prepare_workspace(
     # schema migration also only ever runs on this indexing path. The stop precedes
     # every write, so a stale writer cannot reintroduce what the rebuild repairs.
     if daemon_alive and (force_index or watch_before.degraded or writer_reason is not None):
-        request_watch_stop(root, expected_pid=watch_before.pid)
+        request_watch_stop(
+            root, expected_pid=watch_before.pid, expected_session=watch_before.shared_session
+        )
         if not wait_for_watch_to_stop(root):
             msg = f"Watch daemon did not stop for {root} ({writer_reason or 'repair'})."
             raise WorkspaceNotReadyError(msg)

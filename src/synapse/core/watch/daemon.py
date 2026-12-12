@@ -23,7 +23,13 @@ from synapse.core.watch.supervisor import (
     WatchLock,
     request_watch_stop,
 )
-from synapse.core.workspace import db_file_path, logs_dir, require_workspace_path, watch_lock_path
+from synapse.core.workspace import (
+    db_file_path,
+    logs_dir,
+    require_workspace_path,
+    shared_watch_enabled,
+    watch_lock_path,
+)
 
 DEFAULT_START_TIMEOUT_S = 5.0
 _STARTUP_SWEEP_TIMEOUT_S = 120.0
@@ -55,6 +61,11 @@ def start_detached_watch(
     root = require_workspace_path(workspace_path)
     if watch_is_running(root):
         return read_watch_status(root).pid or 0
+
+    if automatic and shared_watch_enabled():
+        from synapse.core.watch.shared import start_shared_watch
+
+        return start_shared_watch(root, poll_interval_s)
 
     command = [
         sys.executable,
@@ -134,7 +145,7 @@ def _stop_incompatible_writer(
 ) -> None:
     """Target only the incompatible daemon observed during the readiness check."""
     reject_newer_writer(status)
-    request_watch_stop(root, expected_pid=status.pid)
+    request_watch_stop(root, expected_pid=status.pid, expected_session=status.shared_session)
     if not wait_for_watch_to_stop(root, timeout_s=timeout_s):
         msg = f"Stale watch daemon ({reason}) did not stop for {root}."
         raise WatchDaemonError(msg)
@@ -153,7 +164,7 @@ def _install_missing_relation_index(root: Path) -> None:
             time.sleep(0.2)
             continue
         try:
-            signalled_pid = None
+            signalled = None
             while index_maintenance_reason(database) == "missing-relation-index":
                 try:
                     with WatchLock(root):
@@ -163,10 +174,13 @@ def _install_missing_relation_index(root: Path) -> None:
                     owner = read_watch_status(root)
                     if index_maintenance_reason(database) != "missing-relation-index":
                         return
-                    if owner.running and owner.pid != signalled_pid and pid_is_running(owner.pid):
+                    identity = (owner.pid, owner.shared_session)
+                    if owner.running and identity != signalled and pid_is_running(owner.pid):
                         reject_newer_writer(owner)
-                        request_watch_stop(root, expected_pid=owner.pid)
-                        signalled_pid = owner.pid
+                        request_watch_stop(
+                            root, expected_pid=owner.pid, expected_session=owner.shared_session
+                        )
+                        signalled = identity
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.2)

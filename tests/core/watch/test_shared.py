@@ -1,0 +1,181 @@
+"""Integration checks with real, isolated automatic watch processes."""
+
+import os
+import signal
+import socket
+import sys
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from synapse.core.index import SymbolIndex
+from synapse.core.indexing import index_workspace
+from synapse.core.watch import shared
+from synapse.core.watch.daemon import (
+    WatchDaemonError,
+    ensure_watch_daemon,
+    wait_for_watch_to_stop,
+    watch_is_running,
+)
+from synapse.core.watch.state import pid_is_running, read_watch_status, watch_status_payload
+from synapse.core.watch.supervisor import request_watch_stop
+from synapse.core.workspace import data_dir_path, db_file_path, workspaces_dir
+
+pytestmark = pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Unix watch host")
+
+
+def _wait_for_exit(pid: int) -> None:
+    deadline = time.monotonic() + 5
+    while pid_is_running(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not pid_is_running(pid)
+
+
+@pytest.fixture
+def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, Path]]:
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "24")
+    pair = tmp_path / "left", tmp_path / "right"
+    for root in pair:
+        root.mkdir()
+        (root / "worker.py").write_text("def before(): pass\n")
+        index_workspace(root)
+    try:
+        yield pair
+    finally:
+        for root in pair:
+            request_watch_stop(root)
+            assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_election_sleep_wake_and_stale_stop(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left, right = roots
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        statuses = list(pool.map(lambda r: ensure_watch_daemon(r, poll_interval_s=1), roots * 4))
+    first = statuses[0]
+    assert first.pid and first.shared_session and first.backend == "shared-polling"
+    assert {s.pid for s in statuses} == {first.pid}
+    assert len({s.shared_session for s in statuses}) == 2
+    assert "shared_session" not in watch_status_payload(left)
+    with monkeypatch.context() as legacy:
+        legacy.delenv("SYNAPSE_SHARED_WATCH")
+        assert workspaces_dir().name == "workspaces"
+        assert not db_file_path(left).exists()
+        assert not request_watch_stop(left).running
+    assert watch_is_running(left)
+
+    marker = data_dir_path(left) / "last-used"
+    os.utime(marker, (1, 1))
+    assert wait_for_watch_to_stop(left)
+    assert read_watch_status(left).needs_reconcile
+    (left / "worker.py").write_text("def after_wake(): pass\n")
+    marker.touch()
+    fresh = ensure_watch_daemon(left, poll_interval_s=1)
+    assert fresh.pid == first.pid and fresh.shared_session != first.shared_session
+    assert not fresh.needs_reconcile
+    assert SymbolIndex(db_file_path(left)).search_symbols("after_wake")
+    with pytest.raises(WatchDaemonError, match="rejected"):
+        shared.stop_shared_watch(left, first)
+    request_watch_stop(left, expected_pid=first.pid, expected_session=first.shared_session)
+    assert watch_is_running(left)
+    request_watch_stop(left)
+    assert wait_for_watch_to_stop(left)
+    assert watch_is_running(right)
+    os.utime(data_dir_path(right) / "last-used", (1, 1))
+    assert wait_for_watch_to_stop(right)
+    _wait_for_exit(first.pid)
+    assert not (shared._directory() / "control").exists()
+
+
+@pytest.mark.slow
+def test_host_crash_and_disconnected_clients(roots: tuple[Path, Path]) -> None:
+    left, right = roots
+    original = ensure_watch_daemon(left)
+    assert original.pid and original.shared_session
+    assert ensure_watch_daemon(right).pid == original.pid
+    address = shared._directory() / "control"
+    assert address.stat().st_mode & 0o777 == 0o600
+    for message in (b"{", b"[]\n", b"a" * 8193, b"{}\n"):
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.connect(str(address))
+            # A rejected oversized frame may close before the final byte is sent.
+            with suppress(BrokenPipeError, ConnectionResetError):
+                peer.sendall(message)
+    with pytest.raises(WatchDaemonError, match="rejected"):
+        shared.stop_shared_watch(right, original)
+    with pytest.raises(WatchDaemonError, match="Missing"):
+        shared.stop_shared_watch(left, replace(original, shared_session=None))
+    assert watch_is_running(left) and watch_is_running(right)
+    os.kill(original.pid, signal.SIGKILL)
+    _wait_for_exit(original.pid)
+    assert address.is_socket()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.map(ensure_watch_daemon, roots)
+    assert a.pid == b.pid != original.pid
+    assert a.shared_session != original.shared_session
+    assert a.pid
+    os.kill(a.pid, signal.SIGTERM)
+    _wait_for_exit(a.pid)
+    assert all(not read_watch_status(root).running for root in roots)
+
+
+def test_control_directory_must_be_private(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    directory = shared._directory()
+    directory.chmod(0o755)
+    try:
+        with pytest.raises(PermissionError):
+            shared._directory()
+    finally:
+        directory.rmdir()
+
+
+def test_reject_different_peer_uid(monkeypatch: pytest.MonkeyPatch) -> None:
+    peer, other = socket.socketpair()
+    with peer, other:
+        uid = os.geteuid()
+        monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+        with pytest.raises(PermissionError):
+            shared._check_peer(peer)
+
+
+@pytest.mark.slow
+def test_independent_mcp_clients_share_automatic_host(roots: tuple[Path, Path]) -> None:
+    import asyncio
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from mcp.types import TextContent
+
+    async def navigate(root: Path) -> None:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-P", "-m", "synapse", "serve", "--workspace", str(root)],
+            env={**os.environ, "_SYNAPSE_PROBE": "1"},
+        )
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            reply = await client.call_tool("synapse_orient", {"terms": ["before"]})
+            assert not reply.isError
+            assert any(isinstance(c, TextContent) and "s_" in c.text for c in reply.content)
+
+    async def run() -> None:
+        async with asyncio.timeout(30), asyncio.TaskGroup() as group:
+            for root in roots * 2:
+                group.create_task(navigate(root))
+
+    asyncio.run(run())
+    first, second = map(read_watch_status, roots)
+    assert first.pid == second.pid and pid_is_running(first.pid)
+    assert first.shared_session and first.shared_session != second.shared_session
+    request_watch_stop(roots[0])
+    assert wait_for_watch_to_stop(roots[0])
+    assert watch_is_running(roots[1])

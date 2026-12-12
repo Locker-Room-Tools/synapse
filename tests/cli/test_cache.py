@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import sys
 import time
 from argparse import Namespace
 from contextlib import closing
@@ -316,3 +317,19 @@ def test_cleanup_setup_consent_is_optional_and_remembered(
     cache.maybe_offer_cleanup(Namespace())
     answer.assert_called_once()
     assert cache_policy() == CachePolicy(enabled=False)
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Unix watch host")
+def test_shared_collection_uses_independent_store_and_stamp(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    CachePolicy(enabled=True).save()
+    legacy_db = db_file_path(project)
+    _age(project, 45)
+    collect_cache(project)
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    index_workspace(project)
+    _age(project, 45)
+    collect_cache(project.parent)
+    assert legacy_db.is_file()
+    assert not db_file_path(project).exists()

@@ -170,6 +170,35 @@ scan time). Set `watch.reconcile_interval_s` to 1 in the global JSON
 configuration and restart the watcher to hash on every poll. Windows
 continues to hash on every poll.
 
+### Shared automatic watcher (experimental)
+
+On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` in the environment of
+each MCP server and CLI that should use the shared store. Restart the
+MCP servers. Windows and installations without this flag keep the
+regular per-workspace watchers.
+
+Automatic watchers sharing a data directory can run in one process with
+two concurrent scans. Each workspace sleeps independently. The process
+exits shortly after the last workspace stops. Use
+`synapse watch stop --workspace PATH` with the flag set to stop one
+workspace. Sending a signal to the process affects every workspace.
+A manual watcher started on a stopped workspace still runs separately.
+
+Use the same Synapse version, global config path, idle timeout and reuse
+settings across clients. If an existing host rejects a new session after
+a settings change, stop its active workspaces or let them sleep before
+retrying. A host crash interrupts every attached workspace. The next
+navigation request restarts the watcher and reconciles that workspace.
+
+Older installations can stop a watcher by PID. To isolate them, this
+mode stores its indexes in `workspaces-shared-v1` under the Synapse data
+directory. The first visit can require a full index. Unset the flag and
+restart clients to return to the original store. Both stores remain on
+disk. They share a cleanup policy, with separate size limits and daily
+runs. Cache commands and automatic collection only see the selected
+store. Stop unwanted watchers before switching modes to avoid duplicate
+work.
+
 ### Automatic index cleanup
 
 Cleanup is off by default. Interactive installation and setup offer a
