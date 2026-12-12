@@ -1,0 +1,123 @@
+# C1 · Same-file evidence after sibling selection
+
+2026-12-12 · Synapse source snapshot `b6ee279`, rendered by `c82a8ab`
+(same `src/` as v0.7.0, `36e710a`). The prebuilt Python index contains 174
+files and 3,779 symbols. One paired replay used an Apple M4, Python 3.14.4,
+SQLite 3.50.4, tree-sitter 0.27.0, tree-sitter-language-pack 1.28.1 and
+tiktoken 0.14.0 with cached `o200k_base`. No timing comparison.
+
+## Decision
+
+Keep the default for now. Nearest peers make related functions easier to
+locate in this sample. Removing every import also removes useful locations
+that even an exact module name cannot recover through scoped orientation.
+Next, compare a mixed roster with a bounded import lookup. Include files with
+many imports, aliases and multiline imports. Require preserved relation
+sites, source prefixes and exact omission counts, then measure total task
+cost at matched answer quality before considering a runtime change.
+
+## Paired replay
+
+The default renders up to ten other top-level symbols in source order.
+The offline candidate replaces that list before budget enforcement with up
+to three other top-level non-imports sorted by absolute start-line distance,
+line and stable ID. A bounded result does not imply a bounded SQLite scan.
+Both arms run the normal renderer. The prototype still performs the original
+roster read. It changes no installed code.
+
+The sample uses indexed production declarations with callers in both
+production and tests, singly and in consecutive non-overlapping triples.
+The last target has no complete triple. All costs below count tool
+response text only, excluding prompts, tool inputs and model reasoning.
+
+| Requests | Roster | Tokens | Selected | Visible | Imports | Non-imports | Repeats | Omitted |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 232 singles | Default | 291,133 | 2,200 | 2,200 | 1,741 | 459 | 0 | 4,603 |
+| 232 singles | Nearest | 245,507 | 639 | 639 | 0 | 639 | 0 | 6,164 |
+| 77 triples | Default | 231,846 | 2,196 | 1,419 | 1,057 | 362 | 689 | 5,380 |
+| 77 triples | Nearest | 204,512 | 637 | 455 | 0 | 455 | 105 | 6,344 |
+
+Inspection tokens fell 15.7% for singles and 11.8% for triples. Selected
+counts precede normal budget drops. Repeats count visible handles already
+shown as siblings for an earlier anchor in that batch. The replay checks
+each visible list and exact omitted count against all eligible same-file
+symbols, including filtered imports. That independent check loads the
+pinned index's declaration metadata in memory.
+
+All 2,911 single and 2,873 triple relation sites survived with the same
+multiplicity, endpoints, direction, file paths, lines, resolution, confidence
+and usage. All 232 and 231 source prefixes survived respectively. The
+42 single hypotheses remained unchanged. Triples gained nine hypotheses
+(33 to 42) and no relation sites. The replay compares file paths after
+expanding local file-table indices.
+
+## Labeled discovery
+
+[The 12 probes](probes.csv) are hand-picked examples, each starting with
+one known anchor. Success means a followable target handle appears in the
+response. A missed target gets one extra `orient` with its exact indexed name
+and the known file path. This generously assumes the target name is known.
+A repeated anchor counts separately for each question. These are frozen
+evidence checks. They do not measure autonomous search or answer quality.
+
+| Targets | Roster | Visible on inspect | Extra calls | Unresolved | Inspect tokens | Recovery tokens | Total tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Functions and constants | Default | 3/8 | 5 | 0 | 11,094 | 869 | 11,963 |
+| Functions and constants | Nearest | 6/8 | 2 | 0 | 9,389 | 342 | 9,731 |
+| Imports | Default | 4/4 | 0 | 0 | 6,694 | 0 | 6,694 |
+| Imports | Nearest | 0/4 | 4 | 4 | 5,865 | 480 | 6,345 |
+
+Five additional functions became visible and two constants disappeared.
+For example, starting at `project_snippet` exposes `global_snippet` with
+nearest selection. Starting at `enforce_budget` loses `CHARS_PER_TOKEN`.
+The four import probes cover hashing, parser entry points, tree-sitter
+and the gitignore pattern type. Even with the exact indexed module names,
+scoped orientation returned none of those four handles.
+
+### Bounded fallback for import lines
+
+For each import question, use the inspected file path in the pinned
+checkout and run this command once (ripgrep 15.2.0).
+
+```sh
+rg -n --no-heading --no-filename --color never -m 10 --max-columns 160 '^(from|import)\s' "$path"
+```
+
+With no hint about the module name this returned all four expected import
+lines. Raw stdout, including the final newline, cost 16 tokens for
+`handles.py:14`, 98 for `pipeline.py:21`, 102 for `parser.py:10` and 86
+for `ignores.py:23`. Going directly to this fallback costs four shell
+calls and 302 response tokens. It recovers locations only. A module beyond
+the first ten matches, a long line or a multiline binding can still be
+missing. A matching line carries no Synapse handle or resolution evidence.
+
+Across the four import probes, candidate inspections followed directly
+by this search cost 6,167 response tokens. Trying orientation first brings
+that to 6,647 tokens and eight extra calls. The default showed all four
+handles in the initial 6,694 tokens.
+
+## Reproduce
+
+From the repository root with development dependencies, Python grammar,
+tiktoken and its `o200k_base` data already cached, create a fresh archive
+and isolated index once. Skip this block for an existing pinned index.
+
+```sh
+export SYNAPSE_DATA_DIR="$PWD/.ai/workspaces-data"
+mkdir -p .ai
+mkdir .ai/pinned-synapse
+git archive b6ee279 | tar -xf - -C .ai/pinned-synapse
+PYTHONPATH=.ai/pinned-synapse/src .venv/bin/python -m synapse index .ai/pinned-synapse
+```
+
+Run the replay with the current renderer. The JSON includes per-probe results.
+
+```sh
+export SYNAPSE_DATA_DIR="$PWD/.ai/workspaces-data"
+PYTHONPATH=src:. uv run --offline --frozen --extra dev --with tiktoken==0.14.0 \
+  python -m research.context.replay .ai/pinned-synapse > .ai/context-replay.json
+.venv/bin/ruff check research/context
+.venv/bin/ruff format --check research/context
+MYPYPATH=src .venv/bin/mypy --strict --explicit-package-bases research/context
+.venv/bin/python -m pytest -q research/context
+```

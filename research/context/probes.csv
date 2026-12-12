@@ -1,0 +1,13 @@
+path,anchor,target,kind,question
+src/synapse/cli/adapters/instructions.py,project_snippet,global_snippet,function,Where is the corresponding global instruction snippet built?
+src/synapse/cli/adapters/instructions.py,resolve_instruction_path,resolve_global_instruction_path,function,Where is the global counterpart of the project path resolver?
+src/synapse/core/index/handles.py,symbol_handle,is_symbol_handle,function,Which helper validates a compact handle?
+src/synapse/core/indexing/pipeline.py,index_workspace,index_source_file,function,Where is the single-file indexing entry point?
+src/synapse/core/indexing/parser.py,parse_source,parse_file,function,Which wrapper parses symbols directly from a file?
+src/synapse/core/navigation/continuation.py,parse_continuation,continuation_token,function,Which function produces the serialized token that the parser accepts?
+src/synapse/core/navigation/budget.py,enforce_budget,CHARS_PER_TOKEN,constant,Where is the character-to-token conversion factor declared?
+src/synapse/core/navigation/budget.py,serialize,INSPECT_DEFAULT_TOKEN_BUDGET,constant,Where is the default inspection cap declared?
+src/synapse/core/index/handles.py,symbol_handle,hashlib,import,Where is the digest library imported in the handle implementation?
+src/synapse/core/indexing/pipeline.py,index_workspace,synapse.core.indexing.parser,import,Where does the pipeline import the parser entry points?
+src/synapse/core/indexing/parser.py,parse_source,tree_sitter,import,Where does the source parser import the syntax tree library?
+src/synapse/core/config/ignores.py,validate_ignore_pattern,pathspec.patterns.gitignore.spec,import,Where is the GitIgnoreSpecPattern dependency imported?
