@@ -899,6 +899,19 @@ class ReadProjections:
         )
         return [row[0] for row in rows]
 
+    def import_spellings(self, filename: str, *, limit: int) -> list[tuple[str, str]]:
+        """Shortlist literal imports by basename. Callers verify paths and bindings."""
+        phrase = filename.replace('"', '""')
+        rows = _fts_rows(
+            self.connection,
+            "SELECT s.file_path, s.name FROM symbols_fts "
+            "JOIN symbols AS s ON s.rowid = symbols_fts.rowid "
+            "WHERE symbols_fts MATCH ? AND likely(s.kind = ?) "
+            "ORDER BY symbols_fts.rowid LIMIT ?",
+            (f'name : "{phrase}"', str(SymbolKind.IMPORT), limit),
+        )
+        return [(row[0], row[1]) for row in rows]
+
     def files_importing(self, names: Sequence[str], candidates: set[str]) -> set[str]:
         """Candidates by literal import spelling. Verify the actual binding in source."""
         paths: set[str] = set()

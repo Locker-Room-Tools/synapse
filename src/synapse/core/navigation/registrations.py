@@ -42,6 +42,7 @@ class _Probe:
         if len(self.modules) >= _MAX_MODULES or self.remaining <= 0:
             self.skipped["limit"] += 1
             return None
+        self.modules[path] = None
         try:
             data = read_bounded_source(
                 self.root, Path(path), min(MAX_FILE_BYTES, self.remaining - 1)
@@ -58,8 +59,8 @@ class _Probe:
             self.skipped["stale"] += 1
             return None
         if contains is not None and not contains.search(data):
+            del self.modules[path]
             return None
-        self.modules[path] = None
         try:
             data.decode()
         except UnicodeDecodeError:
@@ -113,6 +114,35 @@ class _Probe:
             name = base
         return None
 
+    def _clients(self, target: str, paths: set[str]) -> set[str]:
+        specs: set[str] = set()
+        for path in paths:
+            spec = posixpath.relpath(target[:-3] + ".js", posixpath.dirname(path))
+            if not spec.startswith("../"):
+                spec = "./" + spec
+            specs.update((f"'{spec}'", f'"{spec}"'))
+        return self.reads.files_importing(sorted(specs), paths)
+
+    def _reexports(self, target: str, name: str) -> set[str]:
+        filename = posixpath.basename(target)[:-3] + ".js"
+        rows = self.reads.import_spellings(filename, limit=_MAX_ROWS + 1)
+        if len(rows) > _MAX_ROWS:
+            self.skipped["row-limit"] += 1
+        possible = {
+            path
+            for path, literal in rows[:_MAX_ROWS]
+            if path != target
+            and path.endswith(".ts")
+            and literal[1:-1].endswith(".js")
+            and import_target(path, literal[1:-1], {target}) == target
+        }
+        exported: set[str] = set()
+        for path in sorted(possible):
+            module = self.load(path, contains=re.compile(rb"export\s*\{"))
+            if module and name in module.reexports and self.imported(path, module, name) == target:
+                exported.add(path)
+        return exported
+
     def probe(self, anchor: Symbol) -> tuple[str, list[dict[str, object]]]:
         source = self.load(anchor.file_path)
         name = anchor.name
@@ -134,28 +164,40 @@ class _Probe:
         files = self.reads.invocation_files("registerSingleton", limit=_MAX_ROWS + 1)
         if len(files) > _MAX_ROWS:
             self.skipped["row-limit"] += 1
-        results: list[dict[str, object]] = []
         paths = {p for p in files[:_MAX_ROWS] if p.endswith(".ts")}
-        specs: set[str] = set()
-        for path in paths:
-            spec = posixpath.relpath(anchor.file_path[:-3] + ".js", posixpath.dirname(path))
-            if not spec.startswith("../"):
-                spec = "./" + spec
-            specs.update((f"'{spec}'", f'"{spec}"'))
-        candidates = self.reads.files_importing(sorted(specs), paths) | {anchor.file_path}
+        candidates = self._clients(anchor.file_path, paths) | {anchor.file_path}
+        targets = {anchor.file_path} if name in source.exports else set()
+        results = self._sites(anchor, paths & candidates, targets, factory, registrar)
+        if not results and targets:
+            # Search one explicit forwarding module only after a direct miss.
+            forwarded = self._reexports(anchor.file_path, name)
+            indirect: set[str] = set()
+            for target in sorted(forwarded):
+                indirect.update(self._clients(target, paths))
+            if indirect:
+                results = self._sites(anchor, indirect, forwarded, factory, registrar)
+        return ("found" if results else "not-found"), results
+
+    def _sites(
+        self, anchor: Symbol, paths: set[str], targets: set[str], factory: str, registrar: str
+    ) -> list[dict[str, object]]:
+        results: list[dict[str, object]] = []
+        name = anchor.name
         direct = re.compile(rb"registerSingleton\s*\(\s*" + re.escape(name.encode()) + rb"\s*,")
-        for path in sorted(paths & candidates):
+        for path in sorted(paths):
             module = self.load(path, contains=direct)
             if not module:
                 continue
             for site in module.sites:
                 if site.token != name:
                     continue
-                if path != anchor.file_path and (
-                    name not in source.exports
-                    or self.imported(path, module, name) != anchor.file_path
-                ):
-                    continue
+                via = None
+                if path != anchor.file_path:
+                    origin = self.imported(path, module, name)
+                    if not origin or origin not in targets:
+                        continue
+                    if origin != anchor.file_path:
+                        via = origin
                 if self.imported(path, module, "registerSingleton") != registrar:
                     continue
                 if site.descriptor:
@@ -185,10 +227,11 @@ class _Probe:
                     continue
                 if len(results) >= _MAX_RESULTS:
                     self.skipped["result-limit"] += 1
-                    return "found", results
+                    return results
                 results.append(
                     {
                         "file": path,
+                        **({"via": via} if via else {}),
                         "line": site.line,
                         **({"wrapper": "SyncDescriptor"} if site.descriptor else {}),
                         "implementation": impl,
@@ -196,7 +239,7 @@ class _Probe:
                         "declaration": [target.file_path, target.start_line],
                     }
                 )
-        return ("found" if results else "not-found"), results
+        return results
 
 
 def inspect_registrations(reads: ReadProjections, root: Path, key: str, token_budget: int) -> str:

@@ -345,3 +345,50 @@ def test_imported_refinement_cycle_cannot_prove_a_service(workspace: Path) -> No
     result = _inspect(workspace)
     assert result["status"] == "unsupported-factory"
     assert not result["candidates"]
+
+
+@pytest.mark.parametrize("suffix", ["", " from './token.js'"])
+def test_one_verified_token_reexport(workspace: Path, suffix: str) -> None:
+    bridge = workspace / "bridge.ts"
+    bridge.write_text(f"import {{ IService }} from './token.js';\nexport {{ IService }}{suffix};")
+    client = workspace / "client.ts"
+    client.write_text(_IMPORTS.replace("token.js", "bridge.js") + _LOCAL)
+    index_workspace(workspace)
+    (row,) = _inspect(workspace)["candidates"]
+    assert row["file"] == "client.ts" and row["via"] == "bridge.ts"
+    assert row["declaration"] == ["client.ts", 3]
+
+    competitor = workspace / "bridge.js"
+    competitor.write_text("")
+    assert not _inspect(workspace)["candidates"]
+    competitor.unlink()
+    bridge.write_text("import {IService} from './token.js';")
+    stale = _inspect(workspace)
+    assert not stale["candidates"] and stale["coverage"]["skipped"]["stale"]
+    WatchWorker(workspace).apply_batch(reindex_paths=["bridge.ts"], remove_paths=[])
+    assert not _inspect(workspace)["candidates"]
+
+
+def test_reexport_fallback_checks_paths_and_stops_at_one_hop(workspace: Path) -> None:
+    nested = workspace / "nested"
+    nested.mkdir()
+    (nested / "token.ts").write_text((workspace / "token.ts").read_text())
+    (nested / "bridge.ts").write_text("import {IService} from './token.js'; export {IService};")
+    client = workspace / "client.ts"
+    client.write_text(_IMPORTS.replace("token.js", "nested/bridge.js") + _LOCAL)
+    index_workspace(workspace)
+    key = next(
+        s.id
+        for s in SymbolIndex(db_path(workspace)).get_definition("IService")
+        if s.file_path == "token.ts"
+    )
+    assert not _inspect(workspace, key)["candidates"]
+    (workspace / "first.ts").write_text("import {IService} from './token.js'; export {IService};")
+    (nested / "bridge.ts").write_text("import {IService} from '../first.js'; export {IService};")
+    index_workspace(workspace)
+    assert not _inspect(workspace, key)["candidates"]
+    (workspace / "first.ts").write_text(
+        "import {IService} from './nested/bridge.js'; export {IService};"
+    )
+    index_workspace(workspace)
+    assert not _inspect(workspace, key)["candidates"]

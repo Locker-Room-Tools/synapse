@@ -242,8 +242,12 @@ when the wrapper resolves to the platform's exported class in the sibling
 `descriptors.ts`. Such rows include `wrapper="SyncDescriptor"`. The handle
 always opens the implementation. Descriptor arguments are never evaluated.
 The probe checks unaliased relative `.js` imports and local or directly imported
-classes. Re-exports, type assertions, other wrappers and dynamic registrations
-can be missed.
+classes. When no direct registration is found, the probe also checks one
+forwarding module. It must import the token by name and explicitly export
+the same binding under the same name. The row's optional `via` field gives
+that module's path. The probe samples up to 1,024 import rows by basename.
+It can miss additional registrations via other modules, aliases, longer
+chains, type assertions, other wrappers and dynamic registrations.
 `coverage.exhaustive` is always false, including when `payload_complete`
 is true. Check `coverage.skipped` for stale, unavailable and limited reads.
 The probe samples up to 1,024 invocation rows, parses at most 32 modules,
