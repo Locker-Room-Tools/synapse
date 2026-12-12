@@ -51,23 +51,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Catch-all directories pick up new test modules automatically.
           - shard: CLI and MCP
-            tests: tests/cli tests/mcp tests/test_smoke.py
+            tests: tests --ignore=tests/core
           - shard: core queries
             tests: >-
-              tests/core/config tests/core/index tests/core/languages
-              tests/core/test_lifecycle.py tests/core/test_models.py
-              tests/core/test_workspace.py tests/core/test_provenance.py
-          - shard: indexing lifecycle
+              tests/core --ignore=tests/core/indexing
+              --ignore=tests/core/navigation --ignore=tests/core/watch
+          - shard: navigation
+            tests: tests/core/navigation
+          - shard: indexing and resolution
             tests: >-
-              tests/core/indexing/test_pipeline.py
-              tests/core/indexing/test_crawler.py
-              tests/core/indexing/test_references.py
-              tests/core/test_multiprocess_rebuild.py
-          - shard: references and resolution
-            tests: >-
-              tests/core/indexing/test_resolution.py
-              tests/core/indexing/test_reference_trust.py
+              tests/core/indexing
+              --ignore=tests/core/indexing/test_parser.py
+              --ignore=tests/core/indexing/test_parser_edge_cases.py
+              --ignore=tests/core/indexing/test_parser_tier2.py
+              --ignore=tests/core/indexing/test_parser_tier3.py
+              --ignore=tests/core/indexing/test_parser_tier4.py
+              --ignore=tests/core/indexing/test_parser_tier5.py
           - shard: base parsers
             tests: >-
               tests/core/indexing/test_parser.py
