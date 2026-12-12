@@ -457,7 +457,19 @@ counts the tokens in the request. A continuation-only response carries no site r
 from either endpoint's declaration kind: a site counts as a call only when its stored
 `usage_kind` is one the language advertises as proving that control transfers into the
 target. Today that is `invocation` and `object-creation` for C#, TypeScript, TSX, and
-JavaScript — `new Repo()` is a constructor invocation — and `invocation` for Python.
+JavaScript — `new Repo()` is a constructor invocation — and `invocation` for Python,
+Go and Rust.
+
+For Go and Rust, only unshadowed direct calls to a unique function in
+the same file and package or lexical module qualify. Selectors, conversions
+and macros do not supply paths. Go methods include the package and
+receiver in their qualified names. Rust members include their impl type
+and trait where available. C records references without proving calls.
+
+C# checks method receivers, including generic and conditional calls. A
+matching name on a different type cannot by itself prove a call. Simple
+signature conflicts can rule out a target. Overloads, extension methods
+and dynamic receivers can still leave gaps or incorrect targets.
 
 Everything else is returned as **neutral evidence** in `refs_in`/`refs_out` with its
 usage kind verbatim. A C# `declared-type` reference (`void M(Repo repo)`) therefore never

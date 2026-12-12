@@ -144,7 +144,7 @@ package's internal decomposition, not separate import targets.
   Call semantics are evidence-based, never inferred from a declaration kind: a
   site is a call only when its stored `usage_kind` is one the language advertises
   in `LanguageSpec.call_usage_kinds` (C#, TypeScript, TSX, and JavaScript:
-  `invocation`, `object-creation`; Python: `invocation`). Everything else is
+  `invocation`, `object-creation`; Python, Go and Rust: `invocation`). Everything else is
   neutral `refs_in`/`refs_out` carrying
   its usage kind verbatim, and an endpoint with both call and non-call sites
   splits into two groups rather than upgrading the non-call ones. Because call
@@ -233,7 +233,13 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 22 and extractor 15 track lexical evidence for direct
+  Writer 23 and extractor 16 check C# method receivers and simple signatures.
+  An overloaded direct base can prevent an override from winning on name
+  alone. Watch rechecks callers after method signature changes. Go and Rust
+  capture qualified owners and use `core.indexing.local_calls` to validate
+  bare calls against unshadowed same-file functions. C tag uses no longer
+  define symbols. Pointer-returning functions can own references.
+  For TypeScript, writer 22 and extractor 15 introduced lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
   tree. Direct nested helpers use the nearest containing statement block.

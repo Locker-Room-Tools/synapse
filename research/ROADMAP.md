@@ -4,17 +4,24 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
-## Cross-language audit before 0.8
+## Twelfth cycle · 2026-12-12
 
-The [C#, Rust, C and Go audit](navigation/POLYGLOT.md) found identical
-symbol and relation tables on four frozen roots from v0.7.0 to cycle 11.
-The new path feature exposes pre-existing C# scoped-target errors.
-Prioritize receiver-aware C# resolution and correct direct local calls
-before publishing. Retain the compiler comparison as a regression check.
-For C, separate tag uses from definitions and test pointer returns.
-For Go and Rust, preserve package, receiver and impl identities before
-enabling call edges. These are research findings. Neither query probe
-has been applied to the runtime.
+Started from the [four-language audit](navigation/POLYGLOT.md) at
+`900d9f7`. Schema 7, writer 23 and extractor 16. Both default tools stay
+in place. Rebuild once and refresh handles after owner changes.
+
+- [C#](navigation/CSHARP12.md) eliminated the 260 wrong trusted invocation
+  targets in the Scriban compiler comparison, retaining all 327 previously
+  correct sites and matching 1,736 in total. FastMember matched 16 with
+  zero disagreements. Many calls remain unresolved or ambiguous.
+- [C](navigation/C12.md) gained 297 functions in curl and stopped treating
+  type uses as declarations. References remain neutral.
+- [Go and Rust](navigation/OWNERS12.md) gained qualified owners and
+  same-file call evidence. All 82 tested active Go targets agreed with
+  go/types. Rust lacks a compiler comparison.
+- [Paired navigation replay](benchmarks/PRIMARY.md) checks four projects
+  per language. Keep the four controls separate while changing the engine.
+  Recheck Rust target accuracy and context cost before considering an RC.
 
 ## Eleventh cycle · 2026-12-12
 

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Follow unshadowed direct calls to same-file functions in Go and Rust
+  through callers, callees and call paths.
 - Pass `[start, via, end]` to `synapse_inspect(mode="path")` to require a known
   intermediate. Both legs share one search budget.
 - Follow one explicit named token re-export when direct TypeScript DI inspection
@@ -40,10 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- **Breaking:** Go and Rust now include more owner information in qualified
+  names. Re-run orientation for affected handles and for C tags previously
+  returned at type uses. Writer 23 rebuilds the index once on upgrade.
 - Extract declarations and references in one tree-sitter query during indexing.
   Resolve enclosing declarations in source order.
 - Skip reparsing TypeScript `super` callers when the imported method bindings
-  are unchanged. Writer 22 requires a one-time index rebuild.
+  are unchanged.
 - Reuse repository map bridges for equivalent calls retargeted within the same
   unedited external file.
 - Build full-text search once from staged symbols during a forced rebuild.
@@ -82,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence priorities stay the same.
 
 ### Fixed
+- Check C# method receivers, explicit generic calls, conditional access and
+  simple signatures. Reject unsupported inherited overload matches and
+  refresh callers when indexed method signatures change.
+- Keep C tag uses out of declaration lists. Index functions returning
+  pointers and attach references to their enclosing functions.
 - Retry a transient SQLite reader conflict during forced index replacement.
   On POSIX, protect publication against a writer switching the old database
   back to WAL mode.
