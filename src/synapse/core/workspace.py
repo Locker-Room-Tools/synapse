@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -86,6 +87,17 @@ def watch_idle_timeout_s() -> float:
     return seconds if math.isfinite(seconds) and seconds >= 0 else 86400
 
 
+def touch_cache_file(path: Path) -> None:
+    """Refresh a private cache file on platforms with or without no-follow utime."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OSError("Expected a private cache file")
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(path, follow_symlinks=False)
+    else:
+        os.utime(path)
+
+
 def record_workspace_use(path: Path) -> None:
     """Coalesce foreground use independently of watch sweeps."""
     marker = data_dir_path(path) / "last-used"
@@ -97,7 +109,7 @@ def record_workspace_use(path: Path) -> None:
         else:
             timeout = watch_idle_timeout_s()
             if age >= (min(3600, timeout / 24) if timeout else 3600) or age < 0:
-                os.utime(marker, follow_symlinks=False)
+                touch_cache_file(marker)
     except (OSError, NotImplementedError):
         pass  # Cache bookkeeping must never block navigation.
 

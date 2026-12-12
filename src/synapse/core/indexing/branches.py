@@ -22,7 +22,7 @@ from synapse.core.indexing import worktrees
 from synapse.core.indexing.crawler import hash_file, iter_source_files
 from synapse.core.indexing.seed_checksum import copy_verified_rows
 from synapse.core.languages import detect_language
-from synapse.core.workspace import data_dir_path, db_file_path, read_metadata
+from synapse.core.workspace import data_dir_path, db_file_path, read_metadata, touch_cache_file
 
 _MAX_BYTES = 128 * 1024**2
 _CACHE_ERRORS = (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError)
@@ -276,7 +276,7 @@ def try_branch_switch(root: Path, previous: str | IdleBranch, current: str) -> b
         tree = _tree(root, current)
         candidate = _candidate(root, _label(current), tree)
         if candidate:
-            os.utime(candidate[0], follow_symlinks=False)
+            touch_cache_file(candidate[0])
         with suppress(*_CACHE_ERRORS):
             _capture(root, previous, metadata.languages)
         if candidate is None:

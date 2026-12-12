@@ -97,6 +97,30 @@ def test_missing_checkout_can_return_during_grace_period(project: Path) -> None:
     assert (moved / "main.py").is_file()
 
 
+def test_recent_use_without_no_follow_utime(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _age(project, 35)
+    old = list_indexes()[0]
+    real_utime = os.utime
+
+    def plain_utime(path: Path) -> None:
+        real_utime(path)
+
+    monkeypatch.setattr(os, "utime", plain_utime)
+    record_workspace_use(project)
+    assert not list_indexes()[0].eligible
+    assert not prune_index(old)
+
+
+def test_use_marker_cannot_touch_a_linked_file(project: Path) -> None:
+    _age(project, 35)
+    marker = data_dir_path(project) / "last-used"
+    alias = project / "alias"
+    alias.hardlink_to(marker)
+    before = alias.stat().st_mtime_ns
+    record_workspace_use(project)
+    assert alias.stat().st_mtime_ns == before
+
+
 def test_recent_use_overrides_old_snapshot(project: Path) -> None:
     _age(project, 35)
     old = list_indexes()[0]

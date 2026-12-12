@@ -53,6 +53,8 @@ for branch snapshots, cache limits, idle shutdown and optional updates.
   `--apply` to delete eligible SQLite indexes.
 
 ### Fixed
+- Refresh cache timestamps on Windows so recently used indexes stay protected
+  from cleanup and branch snapshots remain available across switches.
 - Preserve verified branch reuse when switching between revisions that
   add or remove a programming language.
 - Retry opening SQLite by path when an atomic index replacement temporarily
