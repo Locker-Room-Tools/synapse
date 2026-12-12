@@ -160,6 +160,28 @@ def _call_sites(
     return sorted(calls)
 
 
+def _mutations(path: str, imports: Sequence[Import], writes: set[str]) -> set[str]:
+    mutations: set[str] = set()
+    for site in imports:
+        for alias in site.names:
+            if _alias_name(site, alias) not in writes:
+                continue
+            if isinstance(site, ast.Import):
+                parts = tuple(alias.name.split("."))
+                mutations.update(".".join(parts[:end]) for end in range(1, len(parts) + 1))
+            else:
+                imported = tuple(site.module.split(".")) if site.module else ()
+                if site.level == 0:
+                    mutations.add(".".join((*imported, alias.name)))
+                    continue
+                for relative_path in {path, path.removeprefix("src/")}:
+                    package = PurePosixPath(relative_path).parts[:-1]
+                    if len(package) >= site.level:
+                        base = package[: len(package) - site.level + 1]
+                        mutations.add(".".join((*base, *imported, alias.name)))
+    return mutations
+
+
 def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite], set[str]]:
     blocked_module = _Bindings(declarations={}, imports={}, names=[], blocked=True)
     # shortcut: large modules receive ordinary resolution, revisit after measuring parser costs.
@@ -194,8 +216,41 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             bindings[node.rest].append(node)
 
     blocked = "*" in bindings
+    import_sites: list[Import] = []
+    writes: set[str] = set()
+    aliases: dict[str, set[str]] = defaultdict(set)
+    mutators = {"setattr", "delattr", "builtins.setattr", "builtins.delattr"}
+    calls: list[ast.Call] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Global):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            import_sites.append(node)
+            for alias in node.names:
+                if isinstance(node, ast.Import) and alias.name == "builtins":
+                    mutators.update(
+                        f"{_alias_name(node, alias)}.{op}" for op in ("setattr", "delattr")
+                    )
+                elif (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module == "builtins"
+                    and alias.name in ("setattr", "delattr")
+                ):
+                    mutators.add(_alias_name(node, alias))
+        elif (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and node.value is not None
+            and (origin := _dotted(node.value))
+        ):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    aliases[target.id].add(origin.split(".", 1)[0])
+        elif (
+            isinstance(node, ast.Call)
+            and node.args
+            and isinstance(node.args[0], (ast.Name, ast.Attribute))
+        ):
+            calls.append(node)
+        elif isinstance(node, ast.Global):
             for name in node.names:
                 bindings[name].append(node)
         elif isinstance(node, ast.Name) and node.id in _REFLECTIVE_NAMES:
@@ -208,35 +263,27 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             ):
                 blocked = True
             if isinstance(node.ctx, (ast.Store, ast.Del)) and (chain := _dotted(node)):
-                bindings[chain.split(".", 1)[0]].append(node)
+                writes.add(chain.split(".", 1)[0])
+
+    for call in calls:
+        if _dotted(call.func) in mutators and (chain := _dotted(call.args[0])):
+            writes.add(chain.split(".", 1)[0])
+
+    # Follow simple aliases backwards. A cycle or repeated assignment cannot hide a write.
+    pending = list(writes)
+    while pending:
+        for name in aliases.get(pending.pop(), set()):
+            if name not in writes:
+                writes.add(name)
+                pending.append(name)
+    mutations = _mutations(path, import_sites, writes)
 
     declarations: dict[str, tuple[int, str]] = {}
     imports: dict[str, _Imported] = {}
     call_nodes: dict[str, CallBinding] = {}
-    mutations: set[str] = set()
     top_level = set(tree.body)
     for name, sites in bindings.items():
-        if any(isinstance(site, ast.Attribute) for site in sites):
-            for site in sites:
-                if not isinstance(site, (ast.Import, ast.ImportFrom)):
-                    continue
-                for alias in site.names:
-                    if _alias_name(site, alias) != name:
-                        continue
-                    if isinstance(site, ast.Import):
-                        parts = tuple(alias.name.split("."))
-                        mutations.update(".".join(parts[:end]) for end in range(1, len(parts) + 1))
-                    else:
-                        imported = tuple(site.module.split(".")) if site.module else ()
-                        if site.level == 0:
-                            mutations.add(".".join((*imported, alias.name)))
-                            continue
-                        for relative_path in {path, path.removeprefix("src/")}:
-                            package = PurePosixPath(relative_path).parts[:-1]
-                            if len(package) >= site.level:
-                                base = package[: len(package) - site.level + 1]
-                                mutations.add(".".join((*base, *imported, alias.name)))
-        if len(sites) != 1 or sites[0] not in top_level:
+        if name in writes or len(sites) != 1 or sites[0] not in top_level:
             continue
         candidate = sites[0]
         if isinstance(candidate, _DECLARATIONS) and not candidate.decorator_list:
@@ -256,7 +303,10 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             call_nodes[name] = candidate
 
     facts = _Bindings(
-        declarations=declarations, imports=imports, names=sorted(bindings), blocked=blocked
+        declarations=declarations,
+        imports=imports,
+        names=sorted(bindings.keys() | writes),
+        blocked=blocked,
     )
     return (
         facts,

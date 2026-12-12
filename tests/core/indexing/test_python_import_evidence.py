@@ -300,3 +300,35 @@ def test_class_suite_keeps_its_own_binding(tmp_path: Path) -> None:
             """
         ).fetchall()
     assert calls == [("C.run",)]
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_module_mutations_through_aliases_invalidate_unchanged_callers(
+    tmp_path: Path, writer: str
+) -> None:
+    _write(tmp_path, {"consumer.py": "def run(): return 1\ndef use(): return run()"})
+    index_workspace(tmp_path)
+    scoped = [("run", "scoped", "consumer.py:run")]
+    heuristic = [("run", "unique-name", "consumer.py:run")]
+    assert _calls(tmp_path) == scoped
+
+    def refresh() -> list[tuple[str, str, str | None]]:
+        if writer == "watch":
+            reconcile_workspace(tmp_path)
+        else:
+            index_workspace(tmp_path)
+        return _calls(tmp_path)
+
+    for patch in (
+        "import consumer\nsetattr(consumer, 'run', replacement)",
+        "import consumer as api\ndelattr(api, 'run')",
+        "import builtins as b\nimport consumer\nb.setattr(consumer, 'run', replacement)",
+        "from builtins import delattr as remove\nimport consumer\nremove(consumer, 'run')",
+        "import consumer\nmodule = consumer\nmodule.run = replacement",
+        "import consumer as api\nmodule = api\nother = module\nmodule = other\ndel other.run",
+        "def change():\n import consumer as api\n api.run = replacement",
+    ):
+        _write(tmp_path, {"patch.py": f"def replacement(): return 2\n{patch}"})
+        assert refresh() == heuristic, patch
+        (tmp_path / "patch.py").unlink()
+        assert refresh() == scoped, patch
