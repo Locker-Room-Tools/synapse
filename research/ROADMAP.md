@@ -4,6 +4,14 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirty-second cycle · Shared watcher prototype
+
+- [Independent sessions, crash recovery and private memory](engine/CYCLE32.md).
+  On six roots including VS Code, median post-edit watcher USS fell
+  from 200.67 to 77.24 MiB. Two slots worked well in this sample.
+  Keep the prototype isolated. Next verify multi-client control,
+  legacy PID safety and retirement after the final workspace sleeps.
+
 ## Thirty-first cycle · Concurrent wake and memory
 
 - [Launch coordination, shared memory and event loss](engine/CYCLE31.md).
