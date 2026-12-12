@@ -78,6 +78,19 @@ and verification against forced rebuilds. Local checkpoint
 | `perf/context-cycle-6` | `10b14d8` | `synapse-context` | Compiler validation of VS Code DI bindings |
 | `feat/navigation-cycle-6` | `fed831a` | `synapse-navigation` | Module functions, named imports and method audit |
 
+## Seventh cycle
+
+Started from `checkpoint/optimization-cycle-6` (`105fa8b`). Integration owns
+the expanded compiler audit, deeper parameter shadow fix, MCP schema budget,
+blinded trials and final validation. Use `checkpoint/optimization-cycle-7`
+for further comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-7` | `61eb33f` | `synapse-engine` | Resolution reads and conditional watch map refresh |
+| `perf/context-cycle-7` | `ede6a01` | `synapse-context` | Caller excerpts and 64-question comparison |
+| `feat/navigation-cycle-7` | `b1024b4` | `synapse-navigation` | Nested helpers and method labels |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

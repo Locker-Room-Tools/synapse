@@ -4,6 +4,19 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Seventh cycle · 2026-12-12
+
+Started from `105fa8b`. Keep two default tools, full handles and schema 7.
+Writer 18 and extractor 12 require a one-time rebuild.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Engine](engine/CYCLE7.md) | The integrated watch body revert fell from 390 to 176 ms. Stream resolution facts and reuse a valid map only for verified unchanged graphs. | Profile multi-file watch bursts and the cost of global resolution facts. Include cold-build and memory measurements. |
+| [B · Graph](navigation/TYPESCRIPT7.md) | 2,011 more scoped call sites in VS Code base, including 1,909 nested helpers. Most were tests. | Start with explicit super calls on a unique local class. Keep dynamic overrides separate. |
+| [B · DI](context/DI.md#cycle-7--implementation-targets) | Joined 883 registration sites in the filtered compiler inventory. 131 of 614 base declarations had multiple classes. Keep the compiler offline. | Evaluate a bounded core probe against these labels with wrong-factory and dynamic-binding controls. |
+| [C · Source](context/PATH7.md) | Keep path excerpts opt-in for explanations. Fixed replay cost 14.5% less than separate line lookups. | Investigate why agents still fetch entire functions after a successful path. |
+| [C · Agent trials](benchmarks/TRIAL7.md) | Across two rounds cycle 6 used 0.5% fewer visible tokens than cycle 5. Excerpts saved 5.2% on aggregate versus cycle 6, with high run-to-run variation. | Use harder held-out questions, more projects and independent repetitions. Avoid inferring billing savings from visible text. |
+
 ## Sixth cycle · 2026-12-12
 
 Started from `83a67ea`. Keep schema 7, full handles and the same two default

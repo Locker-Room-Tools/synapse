@@ -40,3 +40,8 @@ Use the indexed roots and environment from the
 uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.path_source py "$d/py"
 uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.path_source ts "$d/ts/src/vs/base"
 ```
+
+The integrated lexical resolver retained all 60 routes and 120 site
+checks. Its totals were 43,304 plain, 58,418 focused and 68,323 with
+separate line lookups. [Repeated agent sessions](../benchmarks/TRIAL7.md)
+measure how often callers actually chose to continue reading.

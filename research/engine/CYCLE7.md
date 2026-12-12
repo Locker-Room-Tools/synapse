@@ -87,3 +87,27 @@ the first one. Check graph and map after the tenth update. All four final
 snapshots matched the original. Per-process wall medians in execution order
 were 160, 397, 401 and 163 ms. Pooled median CPU fell from 390 to 157 ms.
 The ten edits in one process share warm caches and are correlated.
+
+## Integrated watch replay
+
+The combined engine and TypeScript changes use writer 18. We compared
+`105fa8b` and `5f74e1f` on separate copies of the same archive with their own
+forced seeds. We ran four fresh processes per build in A B B A B A A B
+order using the cycle 6 integrated procedure. The first run of each build
+is included. Keep within-run comparisons separate from the absolute times
+in the earlier cycle and the engine-only experiment above.
+
+| Step | Median wall ms, 6 → 7 | Median CPU ms, 6 → 7 |
+| --- | ---: | ---: |
+| Unchanged scan | 237 → 93 | 107 → 92 |
+| Body edit via scan | 508 → 392 | 496 → 387 |
+| Body revert via watch | 390 → 176 | 385 → 172 |
+| Append function via scan | 489 → 409 | 476 → 394 |
+| Remove function via watch | 404 → 321 | 391 → 312 |
+
+The single-file watch revert ranged from 383–438 ms before and 161–192 ms
+after. Unchanged scans varied from 92–431 and 89–384 ms respectively.
+The host was shared and some verification jobs ran concurrently. The
+consistent improvement is the watch body update. A follow-up check after
+the inner parameter fix at `6bb4805` matched both ordered graph and map
+digests against forced indexing in the original, body and addition states.

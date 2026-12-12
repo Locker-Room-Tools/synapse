@@ -68,3 +68,12 @@ Start with explicit `super` and a single local class declaration. Check
 for shadowed base names, computed members, mixins, accessors and static
 versus instance methods before promoting a target. A `this` call can
 reach an override even when the base declaration is known.
+
+## Integration follow-up
+
+A parameter also hid a helper declared in a deeper block of its body.
+The final resolver compares the nearest block with the parameter's own
+body. A deeper declaration wins only within that block. The same-body
+collision remains ambiguous. The test also exercises a closure and an
+inner function whose own parameter hides the helper. The frozen audit
+retained the same 2,011 newly scoped sites and all previous scoped targets.
