@@ -126,6 +126,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz \
+          flags=()
+          if [[ "$GITHUB_REF_NAME" =~ (a|b|rc|[.]dev)[0-9]+$ ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz "${flags[@]}" \
             --title "Synapse $GITHUB_REF_NAME" \
             --notes-file release-notes.md
