@@ -248,3 +248,49 @@ def test_import_only_bridge_changes_on_watch_edit(
     with worker.index.read_session() as reads:
         updated = load_repo_map(reads)
         assert updated and not updated.bridges
+
+
+def test_retarget_keeps_bridge_but_changes_trusted_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    (root / paths[1]).write_text("export function run(){}\nexport function stop(){}\n")
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    with worker.index.read_session() as reads:
+        original = load_repo_map(reads)
+        assert original and original.bridges
+    (root / paths[0]).write_text(source.replace("run", "stop"))
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            ReadProjections, "cross_file_reference_counts", lambda *_: pytest.fail("bridges")
+        )
+        result = worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+        assert result.indexed_files == 1
+    _check_rebuild(root, worker, paths)
+    with worker.index.read_session() as reads:
+        stored = load_repo_map(reads)
+        assert stored and stored.bridges == original.bridges
+        anchors = [anchor for area in stored.areas if area.path == "lib" for anchor in area.anchors]
+        assert [(a.name, a.trusted_in) for a in anchors] == [("stop", 1)]
+
+
+def test_retarget_to_other_file_moves_bridge_with_unchanged_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    paths.append("other/other.ts")
+    (root / "other").mkdir()
+    (root / paths[2]).write_text("export function stop(){}\n")
+    source = "import {stop} from '../other/other.js';\n" + source
+    (root / paths[0]).write_text(source)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    with worker.index.read_session() as reads:
+        original = load_repo_map(reads)
+        assert original and original.bridges[0].to_area == "lib"
+    (root / paths[0]).write_text(source.replace("run();", "stop();"))
+    worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    with worker.index.read_session() as reads:
+        stored = load_repo_map(reads)
+        assert stored and stored.bridges[0].to_area == "other"
+        assert stored.bridges[0].examples == ("app/client.ts:3",)

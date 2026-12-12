@@ -23,7 +23,29 @@ EDITS = (
 )
 
 
-def replay(root: Path, seed: Path, verify: bool, declarations: bool = False) -> None:
+SCREEN_READER = "editor/browser/controller/editContext/native/screenReaderContent"
+CROSS_FILE_EDITS = (
+    (SCREEN_READER + "Rich.ts", b"getActiveWindow", b"getActiveDocument"),
+    (SCREEN_READER + "Simple.ts", b"getActiveWindow", b"mainWindow"),
+)
+
+
+def retarget(content: bytes, before: bytes, after: bytes) -> bytes:
+    assert content.count(before + b"().document") == 4
+    if after == b"mainWindow":
+        content = content.replace(
+            b", getActiveWindow } from '../../../../../base/browser/dom.js';",
+            b" } from '../../../../../base/browser/dom.js';\n"
+            b"import { mainWindow } from '../../../../../base/browser/window.js';",
+        )
+        assert b"import { mainWindow }" in content
+        return content.replace(before + b"()", after)
+    return content.replace(before + b"().document", after + b"()").replace(before, after)
+
+
+def replay(
+    root: Path, seed: Path, verify: bool, declarations: bool = False, cross_file: bool = False
+) -> None:
     database = db_path(root)
     if not seed.exists():
         assert not index_workspace(root, force=True).failed_files
@@ -33,19 +55,22 @@ def replay(root: Path, seed: Path, verify: bool, declarations: bool = False) -> 
     database.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(seed, database)
     original: dict[str, bytes] = {}
-    for path, _, _ in EDITS:
+    cases = CROSS_FILE_EDITS if cross_file else EDITS
+    for path, _, _ in cases:
         target = root / path
         if target.resolve() != target or not target.is_file():
             raise ValueError(f"Expected regular file within the copy: {path}")
         original[path] = target.read_bytes()
     worker = WatchWorker(root)
-    for count in (1, len(EDITS)):
-        edits = EDITS[:count]
+    for count in (1, len(cases)):
+        edits = cases[:count]
         paths = [path for path, _, _ in edits]
         for forward in (True, False):
             for path, before, after in edits:
                 content = original[path]
-                if forward and declarations:
+                if forward and cross_file:
+                    content = retarget(content, before, after)
+                elif forward and declarations:
                     name = f"watchProbe_{Path(path).stem}"
                     content += (
                         f"\nexport function {name}(n: number): number {{ "
@@ -89,7 +114,9 @@ def main() -> None:
         "seed", type=Path, help="Create seed on first run, replay on subsequent runs"
     )
     parser.add_argument("--verify", action="store_true")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cross-file", action="store_true", help="Retarget calls and switch imports")
+    mode.add_argument(
         "--declarations", action="store_true", help="Add and delete exported recursive functions"
     )
     args = parser.parse_args()
@@ -99,7 +126,7 @@ def main() -> None:
         os.environ["SYNAPSE_DATA_DIR"] = str(Path(temp) / "data")
         os.environ["SYNAPSE_NO_IGNORE_BOOTSTRAP"] = "1"
         root = shutil.copytree(args.corpus, Path(temp) / "tree", symlinks=True).resolve()
-        replay(root, args.seed, args.verify, args.declarations)
+        replay(root, args.seed, args.verify, args.declarations, args.cross_file)
 
 
 if __name__ == "__main__":

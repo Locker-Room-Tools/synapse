@@ -169,7 +169,7 @@ class WatchWorker:
                     if before == after:
                         continue
                     changed = True
-                    if not reads.bridge_inputs_unchanged(path, before, after):
+                    if not reads.bridge_inputs_unchanged(path, before, after, edited=prior_graphs):
                         bridges = None
                         break
                 if changed:

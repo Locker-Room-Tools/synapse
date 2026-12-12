@@ -1,7 +1,8 @@
 """SQLite read projections and the symbol-index facade implementation."""
 
 import sqlite3
-from collections.abc import Iterable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -832,7 +833,9 @@ class ReadProjections:
             ).fetchall(),
         )
 
-    def bridge_inputs_unchanged(self, path: str, before: FileGraph, after: FileGraph) -> bool:
+    def bridge_inputs_unchanged(
+        self, path: str, before: FileGraph, after: FileGraph, *, edited: Collection[str] = ()
+    ) -> bool:
         """Compare bridge evidence for one file in a batch with stable membership."""
 
         def outgoing(graph: FileGraph) -> list[sqlite3.Row]:
@@ -845,12 +848,35 @@ class ReadProjections:
                 or (
                     row["kind"] == RelationKind.REFERENCES
                     and row["resolution"] in (ResolutionMethod.EXACT, ResolutionMethod.SCOPED)
+                    and row["to_symbol_id"] is not None
                     and row["to_symbol_id"] not in local
                 )
             ]
 
-        if outgoing(before) != outgoing(after):
-            return False
+        old, new = outgoing(before), outgoing(after)
+        if old != new:
+            if not edited or len(old) != len(new):
+                return False
+            if [r for r in old if r["kind"] == RelationKind.IMPORTS] != [
+                r for r in new if r["kind"] == RelationKind.IMPORTS
+            ]:
+                return False
+            # A retarget within an unedited file preserves the file pair.
+            # Examples depend on resolution and line, including multiplicity.
+            ids = {r["to_symbol_id"] for r in old + new if r["kind"] == RelationKind.REFERENCES}
+            targets = self.get_symbols_by_ids(sorted(ids))
+            if len(targets) != len(ids) or any(t.file_path in edited for t in targets.values()):
+                return False
+
+            def sites(rows: list[sqlite3.Row]) -> Counter[tuple[str, str, int | None]]:
+                return Counter(
+                    (targets[r["to_symbol_id"]].file_path, r["resolution"], r["start_line"])
+                    for r in rows
+                    if r["kind"] == RelationKind.REFERENCES
+                )
+
+            if sites(old) != sites(new):
+                return False
         # A previously dangling edge can gain a target (or lose one) without
         # any change to the referring row. Check even the deleted IDs.
         changed = {row["id"] for row in before[0]} ^ {row["id"] for row in after[0]}
