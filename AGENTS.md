@@ -115,7 +115,10 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   is absent when zero. A truncated source slice
   carries `src.next`, a continuation token accepted back as a `symbols` entry for the
   next non-overlapping window (`remaining_lines` gives the exact unreturned count;
-  stale tokens land in `continuation_rejected`). Both tools return one
+  stale tokens land in `continuation_rejected`). For a known use line, pass
+  `line` and just the containing symbol to open a verified source-only window
+  in the current snapshot. Check `window_rejected` and both omission counts.
+  Both tools return one
   compact JSON string so the budget binds the exact wire payload (orient: 800
   estimated tokens, inspect: 2400), always report `payload_complete` and bounded
   `coverage`, and never claim task completeness. The MCP tools expose no

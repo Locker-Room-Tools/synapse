@@ -60,3 +60,12 @@ def test_navigation_schema_offers_no_budget_override() -> None:
         properties = tool.inputSchema.get("properties", {})
         assert "token_budget" not in properties, f"{tool.name} still exposes token_budget"
         assert "token_budget" not in (tool.description or "")
+
+
+def test_inspect_line_is_optional_and_positive_without_a_null_default() -> None:
+    schema = next(t.inputSchema for t in _default_tools() if t.name == "synapse_inspect")
+    line = schema["properties"]["line"]
+    assert "line" not in schema["required"]
+    assert line["type"] == "integer"
+    assert line["exclusiveMinimum"] == 0
+    assert "default" not in line

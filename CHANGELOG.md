@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Open source around a known use with `synapse_inspect(symbols=[handle], line=42)`.
+  Use the containing symbol and a one-based file line. The window reports
+  skipped lines on each side and checks the file against the current index.
+
 ### Changed
 - Skip a redundant JSON serialization when a navigation response already exceeds
   its size limit before the token estimate is filled in. The response format and

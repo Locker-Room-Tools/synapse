@@ -65,7 +65,7 @@ SKILL_CONTRACT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "relation follow-up",
-        ("specific open facet", "Do not inspect the same handle twice"),
+        ("specific open facet", "Do not inspect the same handle twice", "line=use_line"),
     ),
     (
         "bounded gap closing",

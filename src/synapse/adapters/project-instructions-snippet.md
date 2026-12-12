@@ -20,6 +20,8 @@ Canonical flow:
    (`exact|scoped|unique-name|ambiguous|unresolved`), confidence, and usage kind
    verbatim, plus unresolved hypotheses. Read endpoint rows by `group_fields`.
    Read nested `sites` and `hypotheses` by `site_fields` for locations of uses.
+   For a known use outside visible source, inspect its containing symbol alone
+   with `line` set to the one-based use line.
 4. Synthesize the answer from that evidence. Mark each facet verified, partial, or
    missing; close a partial/missing facet by following 1-2 returned relation handles,
    one refined `synapse_orient`, or one facet-scoped read, then report it verified or

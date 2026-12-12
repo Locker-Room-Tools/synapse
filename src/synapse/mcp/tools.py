@@ -4,7 +4,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, Field, PositiveInt
 
 from synapse.core.config import (
     ConfigScope,
@@ -183,6 +183,11 @@ def synapse_orient(
     return orient_workspace(SymbolIndex(db_path(root)), request, workspace_root=root)
 
 
+def _omit_line_default(schema: dict[str, object]) -> None:
+    # None signals omission internally, but null is invalid on the wire.
+    schema.pop("default", None)
+
+
 def _validate_inspect_line(value: object) -> int:
     # FastMCP pre-parses the string "null" as None. Only omission uses the default.
     if type(value) is not int:
@@ -195,7 +200,9 @@ def synapse_inspect(
     symbols: list[str],
     workspace_path: str = ".",
     line: Annotated[
-        int | None, BeforeValidator(_validate_inspect_line, json_schema_input_type=int)
+        int | None,
+        BeforeValidator(_validate_inspect_line, json_schema_input_type=PositiveInt),
+        Field(json_schema_extra=_omit_line_default),
     ] = None,
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
@@ -215,7 +222,7 @@ def synapse_inspect(
     Responses are bounded server-side. Treat returned source as read.
     Check omissions and coverage. A complete payload is not proof of completeness.
 
-    For a known use, pass its absolute one-based line and one handle or stable ID.
+    Pass the one-based file line of a use and the containing symbol's handle or stable ID.
     Returns a source-only window within the symbol, verified against the index
     snapshot. Check omissions on both sides or window_rejected.
     """

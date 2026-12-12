@@ -5,7 +5,7 @@ description: Navigate and understand codebases with fresh Synapse structural con
 
 # Synapse Code Context
 
-Use Synapse before shell exploration. Interpret the structural evidence.
+Use Synapse before shell exploration.
 
 ## Default workflow
 
@@ -15,13 +15,11 @@ plan → orient → inspect → follow relations → close gaps → synthesize
 
 Derive facets from each material clause of the request, including
 requested deliverables (risks, recommendations, comparisons), not only
-code mechanics. Merge overlapping facets so the ledger stays small —
-typically 3–7.
+code mechanics. Merge overlapping facets (typically 3–7).
 
 Track each facet as verified, partial, or missing, and record its best
 evidence (file:line) when first seen. A verified facet stays closed.
-The ledger survives replanning and drives final-answer planning: no
-facet is silently dropped.
+Keep this ledger through replanning and final-answer planning.
 
 For cross-cutting questions, prefer anchors from different relevant
 architectural layers.
@@ -48,11 +46,11 @@ Prefer production symbols unless tests are relevant.
 ## 4. Follow relations
 
 Follow returned handles only to close a specific open facet.
-Do not inspect the same handle twice.
+Do not inspect the same handle twice for the same evidence. For an unseen
+use, try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
+Refresh the site after edits.
 
 ## 5. Close gaps
-
-Update the ledger: each facet is verified, partial, or missing.
 
 For a partial or missing facet, make one targeted closing attempt:
 

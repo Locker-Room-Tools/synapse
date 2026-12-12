@@ -19,8 +19,8 @@ Workflow:
    refs_in/refs_out (every other reference), each carrying stored resolution,
    confidence, and usage kind verbatim. Decode endpoints by group_fields,
    sites and hypotheses by site_fields. Missing trailing more means zero.
-   Follow 1-2 returned relation handles
-   for facets still open.
+   Follow 1-2 returned relation handles for facets still open. To see a known
+   use, inspect its containing symbol alone with line set to the use line.
 4. Synthesize the answer yourself from that evidence. Mark each facet verified,
    partial, or missing; give a partial/missing facet one bounded close attempt (a
    returned relation handle, a refined orientation, or one facet-scoped exact
