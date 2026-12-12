@@ -8,10 +8,28 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from research.benchmarks.chains import questions, score_path
+from research.benchmarks.chains import Chain, questions, score_path
 from synapse.core.index import SymbolIndex
 from synapse.core.navigation import InspectRequest, OrientRequest, inspect_symbols, orient_workspace
 from synapse.core.workspace import db_path
+
+
+def orient_pair(
+    root: Path, index: SymbolIndex, case: Chain, count: Callable[[str], int]
+) -> tuple[tuple[str, str], int]:
+    case.check_source(root)
+    terms = (case.start, case.end)
+    raw = orient_workspace(index, OrientRequest(terms), workspace_root=root)
+    orientation = count(json.dumps({"terms": terms}, separators=(",", ":"))) + count(raw)
+    data = json.loads(raw)
+    handles = {
+        (s["n"], data["files"][s["f"]]): s["h"]
+        for key in ("matches", "weak")
+        for s in data.get(key, [])
+        if s.get("k") == "function"
+    }
+    pair = (handles[case.start, case.start_file], handles[case.end, case.end_file])
+    return pair, orientation
 
 
 def replay(root: Path, language: str, count: Callable[[str], int]) -> Counter[str]:
@@ -26,18 +44,7 @@ def replay(root: Path, language: str, count: Callable[[str], int]) -> Counter[st
         return json.loads(raw), cost(args, raw)
 
     for case in questions(language):
-        case.check_source(root)
-        terms = (case.start, case.end)
-        raw = orient_workspace(index, OrientRequest(terms), workspace_root=root)
-        orientation = cost({"terms": terms}, raw)
-        data = json.loads(raw)
-        handles = {
-            (s["n"], data["files"][s["f"]]): s["h"]
-            for key in ("matches", "weak")
-            for s in data.get(key, [])
-            if s.get("k") == "function"
-        }
-        pair = (handles[case.start, case.start_file], handles[case.end, case.end_file])
+        pair, orientation = orient_pair(root, index, case, count)
         plain, route = inspect(symbols=pair, mode="path")
         rich, excerpts = inspect(symbols=pair, mode="path", focus="source")
         status = score_path(case, plain)

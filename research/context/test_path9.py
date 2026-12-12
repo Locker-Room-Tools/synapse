@@ -1,10 +1,12 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from research.context import path9
-from synapse.core.navigation import estimate_tokens
+from research.context import path9, path9_replay
+from synapse.core.index import SymbolIndex
+from synapse.core.navigation import InspectRequest, estimate_tokens
 
 
 def reply(*indexes: int | None) -> str:
@@ -67,3 +69,42 @@ def test_only_focused_path_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert path9.selective_inspect(mode="path") == raw
     assert path9.selective_inspect(focus="source") == raw
     assert path9.selective_inspect(mode="path", focus="source") == path9.project(raw, "last")
+
+
+def test_scenario_replay_tracks_key_overlap_and_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = path9_replay.owner_case()
+    path = tmp_path / case.start_file
+    path.parent.mkdir(parents=True)
+    path.write_text("x\n" * 155)
+    data = json.loads(reply(0, 1))
+    data["status"] = "found"
+    data["nodes"] = [
+        {"n": name, "file": file, "h": name}
+        for name, file in [
+            (case.start, case.start_file),
+            (case.via, case.via_file),
+            (case.end, case.end_file),
+        ]
+    ]
+    for i, line in enumerate([case.first, case.second]):
+        data["hops"][i].update(file=case.start_file, line=line, use="invocation")
+        data["src"][i].update(lines=[line, line], text="x")
+
+    def inspect(index: SymbolIndex, request: InspectRequest, workspace_root: Path) -> str:
+        if request.mode == "path":
+            return json.dumps(data)
+        assert request.line in (case.first, case.second)
+        return json.dumps({"window": {"lines": [request.line, request.line], "text": "x"}})
+
+    monkeypatch.setattr(path9_replay, "orient_pair", lambda *args: (("a", "b"), 3))
+    monkeypatch.setattr(path9_replay, "inspect_symbols", inspect)
+    result = path9_replay.measure(tmp_path, SymbolIndex(tmp_path / "test.db"), case, len)
+    assert result["verified"] == 1
+    assert result["all_hits"] == 2
+    assert result["first_hits"] == result["last_hits"] == 1
+    assert result["first_extra"] > 0 and result["last_extra"] > 0
+    data["hops"][0]["line"] = 169
+    with pytest.raises(ValueError, match="Unexpected route"):
+        path9_replay.measure(tmp_path, SymbolIndex(tmp_path / "test.db"), case, len)
