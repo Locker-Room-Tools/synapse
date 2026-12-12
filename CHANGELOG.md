@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0rc1] - 2026-12-12
+
+**Release candidate.** Install with
+`uv tool install --force locker-room-tools-synapse-mcp==0.8.0rc1` or pin
+the same version in your existing environment. Run `synapse grammars install`,
+refresh managed instructions with `synapse install <agent>` and restart the
+MCP client. The first navigation request rebuilds older indexes. Run
+`synapse_orient` again to refresh handles for changed declarations.
+
+See the [navigation guide](https://github.com/Locker-Room-Tools/synapse/blob/v0.8.0rc1/docs/tools.md)
+for source windows, call paths and dependency registrations.
+
 ### Added
 - Follow direct C calls to earlier definitions in the same file and
   direct recursion in callers, callees and call paths. Macro expansion,
