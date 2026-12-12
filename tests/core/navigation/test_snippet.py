@@ -32,9 +32,17 @@ def _index_source(workspace: Path, source: bytes, *, file: str = FILE) -> Symbol
 
 
 def _inspect(
-    workspace: Path, index: SymbolIndex, line: int, *, key: str = KEY, token_budget: int = 2400
+    workspace: Path,
+    index: SymbolIndex,
+    line: int,
+    *,
+    key: str = KEY,
+    token_budget: int = 2400,
+    column: int | None = None,
 ) -> str:
-    request = InspectRequest((key,), mode="snippet", line=line, token_budget=token_budget)
+    request = InspectRequest(
+        (key,), mode="snippet", line=line, token_budget=token_budget, column=column
+    )
     return inspect_symbols(index, request, workspace_root=workspace)
 
 
@@ -226,10 +234,65 @@ def test_rejections_include_coverage(tmp_path: Path, body: bytes, reason: str) -
     assert len(wire) <= 2400 * CHARS_PER_TOKEN
 
 
+def test_column_selects_identifier_in_original_utf8_bytes(tmp_path: Path) -> None:
+    source = "def caller():\r\n\tπ = client.send(read('é'), fetch())\r\n"
+    index = _index_source(tmp_path, source.encode())
+    row = source.splitlines()[1].encode()
+    columns = [row.index(name) + 1 for name in (b"send", b"read", b"fetch")]
+    ambiguous = json.loads(_inspect(tmp_path, index, 2))
+    assert ambiguous["snippet_rejected"] == "ambiguous-call"
+    assert ambiguous["columns"] == columns
+    assert ambiguous["columns_omitted"] == 0
+    expected = ["client.send(read('é'), fetch())", "read('é')", "fetch()"]
+    for column, text in zip(columns, expected, strict=True):
+        response = json.loads(_inspect(tmp_path, index, 2, column=column, key=HANDLE))
+        assert response["snippet"]["column"] == column
+        assert response["snippet"]["call"]["text"] == text
+    for invalid in (columns[0] - 1, row.index(b"client") + 1, len(row) + 1):
+        result = json.loads(_inspect(tmp_path, index, 2, column=invalid))
+        assert result["snippet_rejected"] == "no-call"
+        assert "snippet" not in result
+
+
+def test_ambiguous_columns_are_bounded_and_exclude_dynamic_targets(tmp_path: Path) -> None:
+    source = b"def caller():\n    " + b"f(); " * 10 + b"registry[k]()\n"
+    index = _index_source(tmp_path, source)
+    wire = _inspect(tmp_path, index, 2, token_budget=INSPECT_MIN_TOKEN_BUDGET)
+    assert len(wire) <= CHARS_PER_TOKEN * INSPECT_MIN_TOKEN_BUDGET
+    result = json.loads(wire)
+    assert result["columns"] == list(range(5, 45, 5))
+    assert result["columns_omitted"] == 2
+    assert json.loads(_inspect(tmp_path, index, 2, column=50))["snippet"]["column"] == 50
+    assert json.loads(_inspect(tmp_path, index, 2, column=55))["snippet_rejected"] == "no-call"
+
+
+def test_column_selects_only_direct_call_in_factory_chain(tmp_path: Path) -> None:
+    index = _index_source(tmp_path, b"def caller():\n    factory()()\n")
+    assert json.loads(_inspect(tmp_path, index, 2))["columns"] == [5]
+    result = json.loads(_inspect(tmp_path, index, 2, column=5))
+    assert result["snippet"]["call"]["text"] == "factory()"
+
+
+@pytest.mark.parametrize("column", [0, -1, True])
+def test_column_requires_positive_integer(column: int) -> None:
+    with pytest.raises(ValueError, match="column"):
+        InspectRequest((KEY,), line=2, mode="snippet", column=column)
+
+
+def test_column_requires_snippet_and_line() -> None:
+    with pytest.raises(ValueError, match="column"):
+        InspectRequest((KEY,), line=2, column=5)
+    with pytest.raises(ValueError, match="column"):
+        InspectRequest((KEY, HANDLE), mode="path", column=5)
+    with pytest.raises(ValueError, match="line"):
+        InspectRequest((KEY,), mode="snippet", column=5)
+
+
 def test_changed_source_is_rejected_before_parse(tmp_path: Path) -> None:
     index = _index_source(tmp_path, b"def caller():\n    send(a)\n")
     (tmp_path / FILE).write_bytes(b"def caller():\n    send(b)\n")
     assert json.loads(_inspect(tmp_path, index, 2))["snippet_rejected"] == "stale"
+    assert json.loads(_inspect(tmp_path, index, 2, column=5))["snippet_rejected"] == "stale"
     assert json.loads(_inspect(tmp_path, index, 3))["snippet_rejected"] == "out-of-range"
     assert (
         json.loads(_inspect(tmp_path, index, 2, key="py:unknown"))["snippet_rejected"]

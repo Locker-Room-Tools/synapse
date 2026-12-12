@@ -11,6 +11,7 @@ from synapse.core.navigation.budget import DropStep, enforce_budget
 from synapse.core.navigation.preview import read_bounded_source
 
 _MAX_FILE_BYTES = 128 * 1024
+_MAX_COLUMNS = 8
 _BRANCH_BODIES = {
     "if_statement": "consequence",
     "elif_clause": "consequence",
@@ -46,10 +47,10 @@ def _rejected(meta: dict[str, object], reason: str) -> dict[str, object]:
     return {"snippet_rejected": reason, **_payload(meta, returned=False)}
 
 
-def _calls_at_line(root: Node, row: int) -> list[tuple[Node, bool]]:
-    calls: list[tuple[Node, bool]] = []
+def _calls_at_line(root: Node, row: int, column: int | None) -> list[tuple[Node, int | None]]:
+    calls: list[tuple[Node, int | None]] = []
     pending = [root]
-    while pending and len(calls) < 2:
+    while pending:
         node = pending.pop()
         if not node.start_point.row <= row <= node.end_point.row:
             continue
@@ -59,7 +60,10 @@ def _calls_at_line(root: Node, row: int) -> list[tuple[Node, bool]]:
             if target is not None and target.type == "attribute":
                 target = target.child_by_field_name("attribute")
             if target is not None and target.start_point.row == row:
-                calls.append((node, target.type == "identifier"))
+                # Unsupported targets still make a line ambiguous, but have no selector.
+                offset = target.start_point.column + 1 if target.type == "identifier" else None
+                if column is None or column == offset:
+                    calls.append((node, offset))
         pending.extend(node.named_children)
     return calls
 
@@ -91,17 +95,28 @@ def _span(data: bytes, start: Node, end: Node) -> dict[str, object]:
 
 
 def inspect_snippet(
-    reads: ReadProjections, workspace_root: Path, key: str, line: int, token_budget: int
+    reads: ReadProjections,
+    workspace_root: Path,
+    key: str,
+    line: int,
+    token_budget: int,
+    *,
+    column: int | None = None,
 ) -> str:
     """Return a call and optional branch header from the caller's index snapshot.
 
+    ``column`` is the one-based UTF-8 byte column of the callee identifier.
     ``omitted_lines`` counts whole symbol lines touched by neither slice. Text
     outside the exact AST spans can also be absent on the returned lines.
     """
 
-    def rejected(reason: str) -> str:
+    def rejected(reason: str, columns: list[int] | None = None) -> str:
         def assemble(meta: dict[str, object]) -> dict[str, object]:
-            return _rejected(meta, reason)
+            result = _rejected(meta, reason)
+            if columns is not None:
+                result["columns"] = columns[:_MAX_COLUMNS]
+                result["columns_omitted"] = max(0, len(columns) - _MAX_COLUMNS)
+            return result
 
         return enforce_budget(assemble, (), assemble, token_budget=token_budget)
 
@@ -142,13 +157,20 @@ def inspect_snippet(
         return rejected("grammar-unavailable")
     if root.has_error:
         return rejected("malformed-source")
-    calls = _calls_at_line(root, line - 1)
+    calls = _calls_at_line(root, line - 1, column)
     if not calls:
         return rejected("no-call")
     if len(calls) > 1:
-        return rejected("ambiguous-call")
-    call, indexed_target = calls[0]
-    if not indexed_target:
+        columns = sorted(
+            offset
+            for candidate, offset in calls
+            if offset is not None
+            and candidate.start_point.row + 1 >= symbol.start_line
+            and candidate.end_point.row + 1 <= symbol.end_line
+        )
+        return rejected("ambiguous-call", columns)
+    call, offset = calls[0]
+    if offset is None:
         return rejected("no-call")
     if call.start_point.row + 1 < symbol.start_line or call.end_point.row + 1 > symbol.end_line:
         return rejected("call-out-of-range")
@@ -169,6 +191,8 @@ def inspect_snippet(
             "symbol_lines": [symbol.start_line, symbol.end_line],
             "call": call_span,
         }
+        if column is not None:
+            snippet["column"] = column
         if header is not None and not header_omitted:
             snippet["header"] = header_span
             # A single-line suite can share the last header line with the call.

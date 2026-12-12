@@ -96,10 +96,16 @@ class InspectRequest:
     line: int | None = None
     focus: InspectFocus = "default"
     mode: InspectMode = "default"
+    column: int | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in get_args(InspectMode):
             raise ValueError("invalid inspection mode")
+        if self.column is not None:
+            if self.mode != "snippet":
+                raise ValueError("column requires snippet mode")
+            if type(self.column) is not int or self.column < 1:
+                raise ValueError("column must be a positive integer")
         if self.mode == "path" and (
             len(self.symbols) != 2
             or self.focus != "default"
@@ -652,8 +658,10 @@ def inspect_symbols(
         if request.mode == "path":
             return inspect_call_path(reads, request.symbols[0], request.symbols[1], token_budget)
         if request.line is not None:
-            render = inspect_snippet if request.mode == "snippet" else inspect_line_window
-            return render(reads, workspace_root, request.symbols[0], request.line, token_budget)
+            args = reads, workspace_root, request.symbols[0], request.line, token_budget
+            if request.mode == "snippet":
+                return inspect_snippet(*args, column=request.column)
+            return inspect_line_window(*args)
         return _inspect_in_session(reads, request, workspace_root, token_budget)
 
 
