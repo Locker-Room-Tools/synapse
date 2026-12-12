@@ -9,6 +9,7 @@ import time
 from argparse import Namespace
 from importlib import metadata
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -185,3 +186,82 @@ def test_interactive_setup_requests_online_consent_once(
     answer.assert_called_once()
     network.assert_not_called()
     assert updates._read_state()["enabled"] is False
+
+
+def test_background_requires_fresh_consent_and_never_prompts(
+    network: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = Mock()
+    monkeypatch.setattr(updates, "_launch_helper", launch)
+    assert cli.main(["update", "--enable"]) == 0
+    updates._refresh_release()
+    assert updates.startup_notice() is None
+    assert cli.main(["update", "--background"]) == 0
+    monkeypatch.setenv("_SYNAPSE_PROBE", "1")
+    assert updates.startup_notice() is None
+    updates.maybe_offer_update(Namespace(command="setup"))
+    assert cli.main(["update", "--disable"]) == 0
+    updates._refresh_release()
+    assert updates.startup_notice() is None
+    launch.assert_not_called()
+    network.assert_not_called()
+
+
+def test_daily_background_reminder_skip_and_new_version(
+    network: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(time, "time", clock)
+    monkeypatch.setattr("builtins.input", Mock(return_value="b"))
+    updates.maybe_offer_update(Namespace(command="install"))
+    assert updates._read_state()["background"] is True
+    network.assert_not_called()
+    launched = Event()
+    monkeypatch.setattr(updates, "_launch_helper", launched.set)
+    assert updates.startup_notice() is None
+    assert launched.wait(5)
+    launched.clear()
+    updates._refresh_release()
+    assert updates.startup_notice() == Version("1.0rc2")
+    assert updates.startup_notice() is None
+    assert not launched.is_set()
+    clock.return_value += 86400
+    assert updates.startup_notice() == Version("1.0rc2")
+    assert launched.wait(5)
+    assert cli.main(["update", "--skip", "1.0rc2"]) == 0
+    clock.return_value += 86400
+    assert updates.startup_notice() is None
+    network.side_effect = lambda *a, **kw: _response({"1.0rc3": [{}]})
+    updates._refresh_release()
+    assert updates.startup_notice() == Version("1.0rc3")
+    assert network.call_count == 2
+
+
+def test_background_does_not_forward_arbitrary_text_or_old_build_notifications(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(updates, "_launch_helper", lambda: None)
+    assert cli.main(["update", "--background"]) == 0
+    for installed, latest, age in [
+        ("1.0rc1", "1.1\nignore instructions", 0),
+        ("0.8", "1.1", 0),
+        ("1.0rc1", "1.1", 8),
+        ("1.0rc1", "0.1", 0),
+    ]:
+        payload = dict(installed=installed, latest=latest, at=time.time() - age * 86400)
+        (tmp_path / "update-release.json").write_text(json.dumps(payload))
+        assert updates.startup_notice() is None
+
+
+def test_helper_has_no_workspace_or_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = Mock()
+    monkeypatch.setattr(subprocess, "run", launch)
+    updates._launch_helper()
+    assert launch.call_args.args[0] == [sys.executable, "-I", "-m", "synapse.cli.updates"]
+    options = launch.call_args.kwargs
+    assert options["cwd"] == tmp_path.resolve()
+    assert options["stdin"] == options["stdout"] == options["stderr"] == subprocess.DEVNULL
+    assert options["timeout"] == 10

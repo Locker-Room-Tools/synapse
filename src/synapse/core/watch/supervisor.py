@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Any, Literal
 
 from synapse.core.config import load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
@@ -38,7 +38,6 @@ from synapse.core.workspace import (
     require_workspace_path,
     retry_windows_sharing_violation,
     watch_idle_timeout_s,
-    watch_lock_path,
     workspace_id,
 )
 
@@ -61,7 +60,7 @@ class WatchLock:
         self.root = (normalize_workspace_path if allow_missing else require_workspace_path)(
             workspace_path
         )
-        self.path = watch_lock_path(self.root)
+        self.path = data_dir_path(self.root) / "watch.lock"
         self._fd: int | None = None
 
     @classmethod
@@ -72,10 +71,10 @@ class WatchLock:
         return lock
 
     @classmethod
-    def for_cache_gc(cls, root: Path) -> WatchLock:
-        """Serialize cache collection across workspaces sharing the same data root."""
-        lock = cls(root)
-        lock.path = data_root() / "cache-gc.lock"
+    def for_maintenance(cls, task: Literal["cache-gc", "updates"]) -> WatchLock:
+        """Serialize a maintenance task across workspaces sharing the same data root."""
+        lock = cls(data_root())
+        lock.path = lock.root / f"{task}.lock"
         return lock
 
     def acquire(self) -> None:

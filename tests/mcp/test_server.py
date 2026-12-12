@@ -5,6 +5,8 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from mcp.server.fastmcp import FastMCP
+from packaging.version import Version
 
 from synapse.core.cache import CachePolicy
 from synapse.mcp import server
@@ -167,3 +169,18 @@ def test_daily_collection_runs_off_stdio_and_skips_doctor(
     monkeypatch.setattr(server.mcp, "run", lambda **kwargs: called.wait(5))
     server.run(tmp_path)
     assert called.is_set()
+
+
+def test_update_reminder_is_limited_to_one_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instructions = []
+
+    def capture(self: FastMCP, *, transport: str) -> None:
+        instructions.append(self.instructions or "")
+
+    monkeypatch.setattr(FastMCP, "run", capture)
+    server.run(tmp_path, available_update=Version("1.2"))
+    server.run(tmp_path)
+    assert "synapse update --skip 1.2" in instructions[0]
+    assert "synapse update" not in instructions[1]

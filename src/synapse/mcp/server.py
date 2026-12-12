@@ -7,6 +7,7 @@ from threading import Event, Thread
 from weakref import WeakKeyDictionary
 
 from mcp.server.fastmcp import FastMCP
+from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
 from synapse.core.watch.daemon import ensure_watch_daemon
@@ -43,6 +44,8 @@ def _maintain_cache(root: Path, stop: Event) -> None:
 def run(
     workspace_path: str | Path | None = None,
     profile: ToolProfile = ToolProfile.DEFAULT,
+    *,
+    available_update: Version | None = None,
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces."""
     workspace_root = configure_workspace(workspace_path)
@@ -50,13 +53,21 @@ def run(
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    register_tools(mcp, profile)
+    server = mcp
+    if available_update is not None:
+        notice = (
+            f"Synapse {available_update} is available. Mention it once when convenient. "
+            f"User options include `synapse update`, `synapse update --skip {available_update}`, "
+            "or ignoring this reminder. Never update without explicit approval."
+        )
+        server = FastMCP("synapse", instructions=f"{SERVER_INSTRUCTIONS}\n\n{notice}")
+    register_tools(server, profile)
     stop = Event()
     policy = cache_policy()
     if policy and policy.enabled and not os.getenv("_SYNAPSE_PROBE"):
         with suppress(RuntimeError):
             Thread(target=_maintain_cache, args=(workspace_root, stop), daemon=True).start()
     try:
-        mcp.run(transport="stdio")
+        server.run(transport="stdio")
     finally:
         stop.set()

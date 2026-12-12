@@ -227,7 +227,7 @@ def test_daily_collection_is_opt_in_and_global(project: Path) -> None:
     assert not stamp.exists() and db_file_path(project).exists()
     assert main(["cache", "auto", "--enable", "--max-gb", "8"]) == 0
     assert cache_policy() == CachePolicy(enabled=True, max_gb=8)
-    with WatchLock.for_cache_gc(project), pytest.raises(WatchAlreadyRunning):
+    with WatchLock.for_maintenance("cache-gc"), pytest.raises(WatchAlreadyRunning):
         collect_cache(current)
     assert not stamp.exists()
     collect_cache(current)

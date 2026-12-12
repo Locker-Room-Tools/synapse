@@ -1,10 +1,12 @@
 """Explicit checks and opt-in interactive update offers for the CLI."""
 
 import json
+import os
 import platform
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from argparse import Namespace
 from contextlib import suppress
@@ -18,16 +20,17 @@ from packaging.version import InvalidVersion, Version
 
 from synapse import __version__
 from synapse.core.provenance import DISTRIBUTION_NAME
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import atomic_write_text, data_root
 
 _DAY = 24 * 60 * 60
 _PYPI = f"https://pypi.org/pypi/{DISTRIBUTION_NAME}/json"
 
 
-def _read_state() -> dict[str, object]:
+def _read_state(filename: str = "updates.json") -> dict[str, object]:
     try:
-        state = json.loads((data_root() / "updates.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        state = json.loads((data_root() / filename).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return {}
     return state if isinstance(state, dict) else {}
 
@@ -167,10 +170,17 @@ def run_update(args: Namespace) -> int:
     """Handle an explicit update request, bypassing the daily interval and skipped version."""
     state = _read_state()
     try:
-        if args.enable or args.disable:
-            state["enabled"] = args.enable
+        if args.skip is not None:
+            state["skipped"] = str(Version(args.skip))
             _save(state)
-            print("Daily update checks " + ("enabled." if args.enable else "disabled."))
+            print(f"Skipping {state['skipped']} in automatic checks.")
+            return 0
+        if args.enable or args.disable or args.background:
+            state["enabled"] = args.enable
+            state["background"] = args.background
+            _save(state)
+            mode = "interactive" if args.enable else "background" if args.background else "disabled"
+            print(f"Daily update checks are {mode}.")
             return 0
         return _check(state, automatic=False, report_only=args.check)
     except (OSError, HTTPException, ValueError) as exc:
@@ -188,9 +198,81 @@ def maybe_offer_update(args: Namespace) -> None:
         state = _read_state()
         if "enabled" not in state and getattr(args, "command", "") in {"install", "setup"}:
             try:
-                reply = input("Allow daily checks for Synapse updates on PyPI? [y/N] ")
+                reply = input(
+                    "Allow daily Synapse checks on PyPI? [y] interactive CLI only, "
+                    "[b] background on MCP startup with agent reminders, [Enter] off: "
+                )
             except (EOFError, KeyboardInterrupt):
                 return
             state["enabled"] = reply.strip().lower() in {"y", "yes"}
+            state["background"] = reply.strip().lower() == "b"
             _save(state)
         _check(state, automatic=True)
+
+
+def _refresh_release() -> None:
+    """Run only in the isolated helper. Never install packages or write preferences."""
+    if _read_state().get("background") is not True:
+        return
+    latest = _latest(Version(__version__))
+    result = {"installed": __version__, "latest": str(latest), "at": time.time()}
+    atomic_write_text(data_root() / "update-release.json", json.dumps(result) + "\n")
+
+
+def _launch_helper() -> None:
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            [sys.executable, "-I", "-m", "synapse.cli.updates"],
+            cwd=data_root(),
+            env=dict(os.environ, SYNAPSE_DATA_DIR=str(data_root())),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+
+
+def _recent(timestamp: object, days: int = 1) -> bool:
+    return isinstance(timestamp, (int, float)) and 0 <= time.time() - timestamp < days * _DAY
+
+
+def startup_notice() -> Version | None:
+    """Schedule an opted-in check and return only previously cached version data."""
+    if os.getenv("_SYNAPSE_PROBE") or _read_state().get("background") is not True:
+        return None
+    with (
+        suppress(OSError, ValueError, OverflowError, RuntimeError, WatchAlreadyRunning),
+        WatchLock.for_maintenance("updates"),
+    ):
+        state = _read_state()
+        if state.get("background") is not True:
+            return None
+        schedule = _read_state("update-schedule.json")
+        release = _read_state("update-release.json")
+        due = not _recent(schedule.get("checked"))
+        notice = None
+        if release.get("installed") == __version__ and _recent(release.get("at"), 7):
+            try:
+                latest = Version(str(release.get("latest")))
+            except InvalidVersion:
+                latest = Version(__version__)
+            if (
+                latest > Version(__version__)
+                and state.get("skipped") != str(latest)
+                and (schedule.get("version") != str(latest) or not _recent(schedule.get("shown")))
+            ):
+                notice = latest
+                schedule.update(version=str(latest), shown=time.time())
+        if due:
+            schedule["checked"] = time.time()
+        if due or notice:
+            atomic_write_text(data_root() / "update-schedule.json", json.dumps(schedule) + "\n")
+        if due:
+            threading.Thread(target=_launch_helper, daemon=True).start()
+        return notice
+    return None
+
+
+if __name__ == "__main__":
+    _refresh_release()

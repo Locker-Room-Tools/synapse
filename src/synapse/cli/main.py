@@ -435,7 +435,11 @@ def _handle_setup(args: Namespace) -> int:
 
 
 def _handle_serve(args: Namespace) -> int:
-    run(workspace_path=args.workspace, profile=ToolProfile(args.profile))
+    run(
+        workspace_path=args.workspace,
+        profile=ToolProfile(args.profile),
+        available_update=updates.startup_notice(),
+    )
     return 0
 
 
@@ -644,6 +648,12 @@ def build_parser() -> ArgumentParser:
     options = update_parser.add_mutually_exclusive_group()
     options.add_argument("--check", action="store_true", help="Report only, without prompting")
     options.add_argument("--enable", action="store_true", help="Enable daily interactive checks")
+    options.add_argument(
+        "--background",
+        action="store_true",
+        help="Check daily on MCP launch and notify the agent on a later connection",
+    )
+    options.add_argument("--skip", metavar="VERSION", help="Skip automatic offers for this version")
     options.add_argument("--disable", action="store_true", help="Disable automatic checks")
     update_parser.set_defaults(func=updates.run_update)
 

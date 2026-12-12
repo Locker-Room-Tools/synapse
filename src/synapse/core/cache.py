@@ -214,7 +214,7 @@ def collect_cache(root: Path) -> None:
     if not policy or not policy.enabled:
         return
     stamp = data_root() / "cache-last-run.json"
-    with WatchLock.for_cache_gc(root):
+    with WatchLock.for_maintenance("cache-gc"):
         previous = _regular(stamp)
         if previous and 0 <= time.time() - previous.st_mtime < _DAY:
             return
