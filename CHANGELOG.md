@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0rc2] - 2026-12-13
+
+**Release candidate.** Install with
+`uv tool install --force locker-room-tools-synapse-mcp==0.8.0rc2` or pin
+the same version in your existing environment. Run `synapse grammars install`
+and restart your MCP client. The first navigation request rebuilds older
+indexes for writer contract 27.
+
+See the [installation guide](https://github.com/Locker-Room-Tools/synapse/blob/v0.8.0rc2/docs/installation.md#worktrees-branch-switches-and-index-cleanup)
+for branch snapshots, cache limits, idle shutdown and optional updates.
+
 ### Changed
 - Reuse branch snapshots after automatic idle shutdown, skip small independent
   changes and try copy-on-write restoration on supported macOS and Linux
