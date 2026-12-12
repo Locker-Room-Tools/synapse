@@ -549,6 +549,120 @@ def test_startup_journal_reconcile_truncates_unfinished_intents(
     assert not watch_journal_path(workspace_root).exists()
 
 
+@pytest.mark.slow
+def test_watch_tracks_branch_switch_and_exits_when_git_removes_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "main"
+    repo.mkdir()
+    checkout = tmp_path / "linked"
+
+    def git(root: Path, *args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    git(repo, "init", "-b", "main")
+    source = repo / "app.py"
+    source.write_text("def original(): pass\n", encoding="utf-8")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-m", "original")
+    git(repo, "worktree", "add", "-b", "feature", str(checkout))
+    source.write_text("def replacement(): pass\n", encoding="utf-8")
+    git(repo, "commit", "-am", "replacement")
+    lock = watch_lock_path(checkout)
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "synapse",
+            "watch",
+            "start",
+            "--foreground",
+            "--workspace",
+            str(checkout),
+            "--poll-interval",
+            "1",
+        ],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    def wait_for_symbol(name: str) -> None:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and process.poll() is None:
+            if read_watch_status(checkout).last_full_sweep_ts and SymbolIndex(
+                db_path(checkout)
+            ).search_symbols(name):
+                return
+            time.sleep(0.05)
+        pytest.fail(f"watch did not index {name}: {read_watch_status(checkout)}")
+
+    try:
+        wait_for_symbol("original")
+        git(checkout, "checkout", "--detach", "main")
+        wait_for_symbol("replacement")
+        assert not SymbolIndex(db_path(checkout)).search_symbols("original")
+        assert lock.exists()
+        git(repo, "worktree", "remove", str(checkout))
+        _, stderr = process.communicate(timeout=15)
+        assert process.returncode == 0, stderr
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+    status = read_watch_status(checkout)
+    assert not status.running and status.stopped_at
+    assert status.errors_count == 0
+    assert not lock.exists()
+    assert not checkout.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds the lock file open")
+def test_removal_during_reconcile_does_not_recreate_local_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(root / "cache"))
+
+    def remove_workspace(path: Path) -> None:
+        path.rename(tmp_path / "removed")
+        raise FileNotFoundError("source removed during reconcile")
+
+    monkeypatch.setattr("synapse.core.watch.supervisor.reconcile_workspace", remove_workspace)
+    status = run_watch_foreground(root, once=True)
+    assert not status.running and status.errors_count == 0
+    assert not root.exists()
+
+
+def test_watch_does_not_hide_directory_errors_in_existing_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_root: Path) -> None:
+        raise NotADirectoryError("bad child path")
+
+    monkeypatch.setattr("synapse.core.watch.supervisor.reconcile_workspace", fail)
+    with pytest.raises(NotADirectoryError, match="bad child path"):
+        run_watch_foreground(tmp_path, once=True)
+    assert read_watch_status(tmp_path).errors_count == 1
+    assert not watch_lock_path(tmp_path).exists()
+
+
 def test_run_watch_foreground_once_writes_stopped_status(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

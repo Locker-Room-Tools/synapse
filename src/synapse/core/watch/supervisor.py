@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import sys
 import threading
 import time
@@ -138,6 +139,13 @@ class WatchLock:
         self.release()
 
 
+def _workspace_gone(root: Path) -> bool:
+    try:
+        return not stat.S_ISDIR(root.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+
+
 def run_watch_foreground(
     workspace_path: str | Path = ".",
     *,
@@ -182,6 +190,8 @@ def run_watch_foreground(
         write_watch_status(root, status)
         _replay_startup_journal(root)
         while not signal_stop and not local_stop.is_set():
+            if _workspace_gone(root):
+                break
             started = utc_now()
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
@@ -195,6 +205,10 @@ def run_watch_foreground(
                     last_reconcile_finished_at=finished,
                 )
             except Exception as exc:
+                # Git can remove a linked checkout during the sweep.
+                vanished = isinstance(exc, (FileNotFoundError, NotADirectoryError))
+                if vanished and _workspace_gone(root):
+                    break
                 status = _status_with_error(status, str(exc))
                 write_watch_status(root, status)
                 raise
@@ -214,8 +228,12 @@ def run_watch_foreground(
         if acquired:
             stopped = utc_now()
             status = _replace_status(status, running=False, stopped_at=stopped, pending=0)
-            write_watch_status(root, status)
-            lock.release()
+            try:
+                # A workspace-local data directory may have disappeared with the checkout.
+                if lock.path.parent.is_dir():
+                    write_watch_status(root, status)
+            finally:
+                lock.release()
         _restore_signal_handler(previous_sigterm)
     return status
 
