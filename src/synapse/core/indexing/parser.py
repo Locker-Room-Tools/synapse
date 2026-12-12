@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from functools import lru_cache
 from heapq import heappop, heappush
 from pathlib import Path
@@ -110,6 +110,14 @@ class FileScope:
 
     module: ModuleBindings | None = None
 
+    _by_name: dict[str, list[TypeBinding]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        for binding in self.bindings:
+            self._by_name.setdefault(binding.name, []).append(binding)
+
     def return_type_of(self, callable_name: str) -> str | None:
         """Return the explicit annotated return type of a same-file callable."""
         for name, type_name in self.return_types:
@@ -137,11 +145,13 @@ class FileScope:
         proving scope within the same frame (a conditional/loop body is not a real
         frame, so a rebinding there may have executed before the use).
         """
+        bindings = self._by_name.get(name)
+        if not bindings:
+            return None
         covering = [
             binding
-            for binding in self.bindings
-            if binding.name == name
-            and binding.scope_start_byte <= start_byte <= binding.scope_end_byte
+            for binding in bindings
+            if binding.scope_start_byte <= start_byte <= binding.scope_end_byte
         ]
         if not covering:
             return None
@@ -160,8 +170,8 @@ class FileScope:
         }
         if distinct != {innermost.type_name}:
             return None
-        for binding in self.bindings:
-            if binding.name != name or binding is innermost:
+        for binding in bindings:
+            if binding is innermost:
                 continue
             nested = (
                 binding.scope_start_byte >= span[0]
@@ -179,9 +189,8 @@ class FileScope:
     def binds_name_at(self, name: str, start_byte: int) -> bool:
         """Return whether any binding (typed or not) covers the offset for this name."""
         return any(
-            binding.name == name
-            and binding.scope_start_byte <= start_byte <= binding.scope_end_byte
-            for binding in self.bindings
+            binding.scope_start_byte <= start_byte <= binding.scope_end_byte
+            for binding in self._by_name.get(name, ())
         )
 
     def rebinds_name_at(self, name: str, start_byte: int) -> bool:
@@ -191,10 +200,9 @@ class FileScope:
         a conventional receiver spelling (`self`, `cls`) no longer holds the instance.
         """
         return any(
-            binding.name == name
-            and not binding.parameter
+            not binding.parameter
             and binding.scope_start_byte <= start_byte <= binding.scope_end_byte
-            for binding in self.bindings
+            for binding in self._by_name.get(name, ())
         )
 
 
@@ -385,15 +393,34 @@ type _Matches = list[tuple[int, dict[str, list[Node]]]]
 
 
 @lru_cache(maxsize=128)
-def _combined_query(grammar: Language, symbols: str, references: str) -> tuple[Query, int]:
-    """Partition by pattern origin, independent of language-specific capture names."""
-    query = _compiled_query(grammar, symbols + "\n" + references)
+def _combined_query(
+    grammar: Language, symbols: str, references: str, syntax: ReferenceSyntax | None
+) -> tuple[Query, int, int]:
+    """Collect declarations, usages and scope nodes in one cursor traversal."""
+    scope_types: set[str] = set()
+    if syntax is not None:
+        scope_types.update(
+            syntax.namespace_types,
+            syntax.import_types,
+            syntax.alias_import_types,
+            syntax.untyped_binder_types,
+            syntax.callable_types,
+            syntax.parameter_list_types,
+            syntax.binder_types,
+            syntax.declarator_parent_types,
+        )
+    text = symbols + "\n" + references
+    if scope_types:
+        # A single shallow pattern matches in preorder, including nested binders.
+        kinds = " ".join(f"({kind})" for kind in sorted(scope_types))
+        text += f"\n[{kinds}] @scope"
+    query = _compiled_query(grammar, text)
     boundary = len(symbols.encode())
     split = next(
         (i for i in range(query.pattern_count) if query.start_byte_for_pattern(i) >= boundary),
         query.pattern_count,
     )
-    return query, split
+    return query, split, query.pattern_count - 1 if scope_types else query.pattern_count
 
 
 def _reference_query(language: str) -> str:
@@ -777,8 +804,8 @@ def _parameter_name(child: Node, source_bytes: bytes, syntax: ReferenceSyntax) -
     """Return the bound name of one parameter-list child, typed or not."""
     if child.type in syntax.binder_name_child_types:
         return _node_text(source_bytes, child)
-    for field in syntax.binder_name_fields:
-        found = _field_child(child, field)
+    for name_field in syntax.binder_name_fields:
+        found = _field_child(child, name_field)
         if found is not None:
             return _node_text(source_bytes, found)
     for sub in child.named_children:
@@ -864,21 +891,16 @@ def _structural_self(
     return False
 
 
-def _walk(node: Node) -> Iterator[Node]:
-    yield node
-    for child in node.children:
-        yield from _walk(child)
-
-
 def _build_file_scope(
-    language: str,
+    syntax: ReferenceSyntax | None,
     source_bytes: bytes,
     tree: Tree,
+    nodes: Sequence[Node],
+    module: ModuleBindings | None,
 ) -> FileScope:
     """Collect namespaces, imports, and declared-type bindings from one syntax tree."""
-    syntax = get_reference_syntax(language)
     if syntax is None:
-        return FileScope()
+        return FileScope(module=module)
 
     namespaces: list[tuple[str, int, int]] = []
     imported: list[str] = []
@@ -887,7 +909,7 @@ def _build_file_scope(
     return_types: dict[str, str] = {}
     conflicting_returns: set[str] = set()
 
-    for node in _walk(tree.root_node):
+    for node in nodes:
         if node.type in syntax.namespace_types:
             name_node = _field_child(node, syntax.name_field)
             if name_node is not None:
@@ -1098,6 +1120,7 @@ def _build_file_scope(
             if name not in conflicting_returns
         ),
         self_receivers=syntax.self_receivers,
+        module=module,
     )
 
 
@@ -1256,13 +1279,20 @@ def parse_source(
     """Extract declarations and references from a shared source snapshot."""
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     tree = Parser(tree_sitter_language).parse(source_bytes)
-    query, split = _combined_query(
-        tree_sitter_language, load_query(language, "symbols"), _reference_query(language)
+    syntax = get_reference_syntax(language)
+    query, split, scope_pattern = _combined_query(
+        tree_sitter_language, load_query(language, "symbols"), _reference_query(language), syntax
     )
     definitions: _Matches = []
     usages: _Matches = []
+    scope_nodes: list[Node] = []
     for match in QueryCursor(query).matches(tree.root_node, _symbol_query_predicate):
-        (definitions if match[0] < split else usages).append(match)
+        if match[0] == scope_pattern:
+            scope_nodes.extend(match[1]["scope"])
+        elif match[0] < split:
+            definitions.append(match)
+        else:
+            usages.append(match)
     symbols = _extract_symbols(path, language, source_bytes, definitions, workspace_root)
     references = _extract_references(
         language,
@@ -1275,8 +1305,11 @@ def parse_source(
     return ParsedSource(
         symbols=symbols,
         references=references,
-        scope=replace(
-            _build_file_scope(language, source_bytes, tree),
+        scope=_build_file_scope(
+            syntax,
+            source_bytes,
+            tree,
+            scope_nodes,
             module=None
             if language == "typescript" and path.is_symlink()
             else module_bindings(language, tree_sitter_language, tree, source_bytes, symbols),

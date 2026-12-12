@@ -341,3 +341,44 @@ def test_csharp_watch_rechecks_overrides_when_base_overloads_change(
         )
         assert len(worker.index.get_references(target.id)) == (0 if extra else 1)
         _check_rebuild(root, worker, paths)
+
+
+@pytest.mark.parametrize(
+    ("filename", "source"),
+    [
+        (
+            "lib.py",
+            "class Alpha:\n    def save(self): pass\n"
+            "class Bravo:\n    def save(self): pass\n"
+            "def run(item: TYPE):\n    item.save()\n",
+        ),
+        (
+            "Lib.cs",
+            "class Alpha { public void save() {} }\n"
+            "class Bravo { public void save() {} }\n"
+            "class Use { void Run(TYPE item) { item.save(); } }\n",
+        ),
+    ],
+)
+def test_watch_updates_receiver_binding_at_unchanged_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, source: str
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    path = root / filename
+    path.write_text(source.replace("TYPE", "Alpha"))
+    assert not index_workspace(root, force=True).failed_files
+    worker = WatchWorker(root)
+    for name in ("Bravo", "Alpha"):
+        path.write_text(source.replace("TYPE", name))
+        result = worker.apply_batch(reindex_paths=[filename], remove_paths=[])
+        assert result.indexed_files == 1 and not result.failed_files
+        with worker.index.read_session() as reads:
+            symbols, relations = reads.file_graph(filename)
+        (target,) = [s for s in symbols if s["qualified_name"] == f"{name}.save"]
+        (call,) = [
+            r for r in relations if r["to_name"] == "save" and r["usage_kind"] == "invocation"
+        ]
+        assert call["to_symbol_id"] == target["id"]
+        _check_rebuild(root, worker, [filename])

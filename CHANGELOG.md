@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Speed up C# and Python indexing by collecting scope information in the
+  existing syntax-tree query and grouping local bindings by name per file.
 - Speed up C indexing by checking indirect contexts only for candidate
   calls and reusing syntax trees during conditional declaration recovery.
   Skip redundant scope checks for references with only name evidence.
