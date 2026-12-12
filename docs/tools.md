@@ -160,6 +160,62 @@ One batch inspection of the selected symbols under one read snapshot.
   references whose target is unresolved keep their target name and stored
   resolution instead of a handle.
 
+#### Following a call path
+
+Pass two handles or stable IDs in caller-to-callee order. Omit `line`,
+`focus` and continuation tokens.
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w","s_4LY9cJcbF4dqlUAlrKDGdA"],"mode":"path"}
+```
+
+With `status="found"`, read the ordered `nodes` array for declarations
+(handle, name, file, line). Each `hops[i]` connects `nodes[i]` to
+`nodes[i+1]`. Its `file` and `line` locate the use. The stored usage
+kind (`use`), resolution (`res`) and confidence (`conf`) describe that site.
+To see its source, inspect the **caller** handle with the use line.
+
+This search follows only references whose recorded usage proves a call in
+the indexed language and whose resolution is `exact` or `scoped`. It
+excludes neutral references, name-based guesses and unresolved targets.
+The chain supplies structural evidence. It cannot prove runtime execution.
+
+Breadth-first search returns the first chain found within one index snapshot.
+The search allows five hops and 64 distinct symbols, reserving room for
+the destination. Each expansion samples up to 128 outgoing rows in SQLite
+rowid order before filtering and ranking. Coverage reports `visited` and
+`limits_hit` (`depth`, `nodes`, `fanout`). A missing intermediate declaration
+can set `missing_endpoint`. Search coverage is always non-exhaustive.
+`not-found` means no chain was established under these constraints.
+`same-symbol` skips the search. `unknown-symbol` names missing endpoints
+in `missing`. `over-budget` withholds the entire chain.
+
+#### Reading a Python call
+
+On POSIX, use the containing symbol and the one-based file line where
+the invoked identifier starts. This also applies to the final name of
+a multiline attribute call.
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w"],"line":21,"mode":"snippet"}
+```
+
+`snippet.call` is the complete expression. An optional `snippet.header`
+gives the nearest enclosing `if`, `elif` or `else` header for the branch
+body. Each span has exact `text` and inclusive `lines`. The two spans can
+be disjoint. `omitted_lines` counts whole symbol lines touched by neither
+span. Other text on a returned line can be absent. A header can be dropped
+for space (`coverage.header_omitted`). This mode shows syntax at a location
+and makes no claim about the target or ownership of a nested call.
+
+Synapse verifies a regular Python file of up to 128 KiB against the
+current index hash before parsing with the installed grammar. Refresh
+site coordinates after reindexing. Multiple calls on the requested line
+can produce `snippet_rejected="ambiguous-call"`. For that case, missing
+context, unsupported platforms, or a call too large to fit, omit `mode`
+and use the [ordinary line window](#opening-a-known-line). A stale source
+requires a fresh index.
+
 #### Choosing an inspection focus
 
 Use `focus` when you know which evidence matters most. For example, to find

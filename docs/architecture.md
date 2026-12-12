@@ -121,6 +121,10 @@ package's internal decomposition, not separate import targets.
   An optional focus changes projection order and defers reductions to selected
   sections. A single anchor can double the relevant section cap under the
   same wire budget. See [inspection focus](tools.md#choosing-an-inspection-focus).
+  Two opt-in [inspection modes](tools.md#following-a-call-path) share the same
+  read snapshot and output budget. Call-path traversal reads a bounded
+  adjacency prefix from the caller index. Python snippets parse a bounded
+  hash-verified file using a locally installed grammar.
   Inspection renders each relation group as an endpoint row under `group_fields`.
   Nested sites and standalone hypotheses use `site_fields`. Each header appears
   only while a corresponding row survives budget trimming. Missing fields occupy

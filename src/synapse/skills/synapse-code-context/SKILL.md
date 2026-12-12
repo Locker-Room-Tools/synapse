@@ -13,9 +13,8 @@ plan → orient → inspect → follow relations → close gaps → synthesize
 
 ## 1. Plan
 
-Derive facets from each material clause of the request, including
-requested deliverables (risks, recommendations, comparisons), not only
-code mechanics. Merge overlapping facets (typically 3–7).
+Cover each material clause and requested deliverables, including risks.
+Merge overlapping facets (typically 3–7).
 
 Track each facet as verified, partial, or missing, and record its best
 evidence (file:line) when first seen. A verified facet stays closed.
@@ -38,8 +37,8 @@ Use `synapse_orient` with 4–8 discriminative terms.
 ## 3. Inspect
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
-For a specific gap, set `focus` to `source`, `callers`, `callees`, `impact`
-(incoming uses) or `structure`. Omit it with line or continuation requests.
+Set `focus` for priority. Use `mode="path"` with two ordered symbols
+for a bounded call chain. Check `limits_hit`.
 
 Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
 Sites locate uses. `null` means unknown.
@@ -50,7 +49,7 @@ Prefer production symbols unless tests are relevant.
 Follow returned handles only to close a specific open facet.
 Do not inspect the same handle twice for the same evidence. For an unseen
 use, try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
-Refresh the site after edits.
+Add `mode="snippet"` for a Python call. Refresh sites after edits.
 
 ## 5. Close gaps
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded
+  chain of indexed calls with evidence at each site.
+- Ask for `mode="snippet"` with one symbol and a line to read the Python call
+  expression and optional enclosing branch header on POSIX.
 - Choose `focus` on ordinary `synapse_inspect` requests to prioritize `source`,
   `callers`, `callees`, `impact` or `structure` within the existing response
   budget. The default projection stays the same.
@@ -15,13 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
-- Batch relation inserts during indexing, respecting SQLite's parameter limit.
+- Batch relation inserts during indexing using seven reusable statement
+  sizes within SQLite's parameter limit.
   This keeps the same schema and writer contract.
 - Skip a redundant JSON serialization when a navigation response already exceeds
   its size limit before the token estimate is filled in. The response format and
   evidence priorities stay the same.
 
 ### Fixed
+- Retry a transient SQLite reader conflict during forced index replacement.
+  On POSIX, protect publication against a writer switching the old database
+  back to WAL mode.
 - Keep source spans aligned with parser line numbers when string literals
   contain Unicode separators or a window ends on a blank line.
 - An older MCP process now leaves a live daemon with a newer writer contract

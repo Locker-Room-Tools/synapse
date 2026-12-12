@@ -6,11 +6,9 @@ structural evidence with file:line locations from a local AST index. Both tools
 initialize the workspace automatically — no setup call is needed.
 
 Workflow:
-1. List the evidence facets the task needs (entrypoint, configuration, invocation,
-   persistence, error handling, and requested deliverables such as risks or
-   recommendations), then translate them into likely repository vocabulary:
-   identifiers, file names, path fragments (including translations of non-English
-   task words).
+1. List the evidence facets and requested deliverables, including risks and
+   recommendations. Translate the task into repository vocabulary such as identifiers
+   and file paths.
 2. Call synapse_orient with 4-8 discriminative terms (or no terms for a repository
    map). It returns ranked production-first matches with compact handles, weak
    candidates, crowded/unmatched terms, and coverage counts.
@@ -21,7 +19,8 @@ Workflow:
    sites and hypotheses by site_fields. Missing trailing more means zero.
    Use focus to prioritize source, callers, callees, impact or structure.
    Follow 1-2 returned relation handles for facets still open. To see a known
-   use, inspect its containing symbol alone with line set to the use line.
+   use, inspect its containing symbol with line. Add mode=snippet for a Python
+   call. Use mode=path with two symbols for a bounded chain of calls.
 4. Synthesize the answer yourself from that evidence. Mark each facet verified,
    partial, or missing; give a partial/missing facet one bounded close attempt (a
    returned relation handle, a refined orientation, or one facet-scoped exact
