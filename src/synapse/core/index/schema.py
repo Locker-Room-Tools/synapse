@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic, sleep
 
 from synapse.core.index.contract import SCHEMA_VERSION
 from synapse.core.index.handles import handle_check_sql
@@ -304,19 +305,43 @@ def cleanup_database_files(db_path: Path) -> None:
 def prepare_database_for_replacement(db_path: Path) -> None:
     """Checkpoint WAL content into the main file and close all handles."""
     with connection_scope(create_connection(db_path)) as connection:
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-        connection.execute("PRAGMA journal_mode = DELETE").fetchone()
-    for sidecar_path in _sidecar_paths(db_path):
-        sidecar_path.unlink(missing_ok=True)
+        busy, _, _ = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if busy:
+            raise sqlite3.OperationalError("database is locked during WAL checkpoint")
+        # A concurrent reader can make the journal switch fail immediately
+        # without honoring SQLite's busy timeout. Retry only this transition.
+        deadline = monotonic() + 1.0
+        while True:
+            try:
+                mode = connection.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
+            except sqlite3.OperationalError as error:
+                if (
+                    getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
+                    or monotonic() >= deadline
+                ):
+                    raise
+                sleep(0.01)
+            else:
+                if mode != "delete":
+                    raise sqlite3.OperationalError("failed to leave WAL mode during replacement")
+                break
 
 
 def atomic_replace_database(source_db_path: Path, target_db_path: Path) -> None:
-    """Atomically replace a database after checkpointing both file sets."""
+    """Publish a checkpointed database while the workspace writer lock is held."""
     prepare_database_for_replacement(source_db_path)
     if target_db_path.exists():
         prepare_database_for_replacement(target_db_path)
+        if os.name == "posix":
+            # A reserved lock permits readers but prevents a late WAL switch.
+            # POSIX keeps the lock on the old inode until we close it.
+            with connection_scope(sqlite3.connect(target_db_path)) as guard:
+                guard.execute("BEGIN IMMEDIATE")
+                if guard.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                    raise sqlite3.OperationalError(
+                        "journal mode changed before database replacement"
+                    )
+                os.replace(source_db_path, target_db_path)
+            return
+    # Windows requires the target handles to be closed before replacement.
     os.replace(source_db_path, target_db_path)
-    for sidecar_path in _sidecar_paths(source_db_path):
-        sidecar_path.unlink(missing_ok=True)
-    for sidecar_path in _sidecar_paths(target_db_path):
-        sidecar_path.unlink(missing_ok=True)

@@ -1,6 +1,8 @@
 """Regression tests for SQLite ownership and atomic index replacement."""
 
+import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -168,3 +170,77 @@ def test_forced_rebuild_rejects_a_live_workspace_watcher(
 
     with WatchLock(workspace), pytest.raises(WatchAlreadyRunning):
         index_workspace(workspace, force=True)
+
+
+def test_replacement_waits_for_a_transient_wal_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.index import schema
+
+    path = tmp_path / "index.sqlite"
+    SymbolIndex(path)
+    reader = sqlite3.connect(path)
+    retries: list[float] = []
+
+    def release(delay: float) -> None:
+        retries.append(delay)
+        reader.close()
+
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM symbols").fetchone()
+        monkeypatch.setattr(schema, "sleep", release)
+        schema.prepare_database_for_replacement(path)
+        assert len(retries) == 1
+    finally:
+        reader.close()
+
+
+def test_replacement_respects_persistent_reader_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.index import schema
+
+    path = tmp_path / "index.sqlite"
+    SymbolIndex(path)
+    reader = sqlite3.connect(path)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM symbols").fetchone()
+        ticks = iter([1.0, 3.0])
+        monkeypatch.setattr(schema, "monotonic", lambda: next(ticks))
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            schema.prepare_database_for_replacement(path)
+        assert reader.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert path.with_name(path.name + "-wal").exists()
+    finally:
+        reader.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX rename across a reserved lock")
+def test_replacement_blocks_late_wal_switch_without_blocking_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.index import schema
+
+    target = tmp_path / "live.sqlite"
+    staged = tmp_path / "new.sqlite"
+    for path, version in ((target, "old"), (staged, "new")):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE state (version TEXT)")
+            db.execute("INSERT INTO state VALUES (?)", (version,))
+            db.commit()
+
+    rename = os.replace
+
+    def publish(source: Path, destination: Path) -> None:
+        with closing(sqlite3.connect(destination, timeout=0)) as late:
+            assert late.execute("SELECT version FROM state").fetchone() == ("old",)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                late.execute("PRAGMA journal_mode = WAL")
+            rename(source, destination)
+
+    monkeypatch.setattr(os, "replace", publish)
+    schema.atomic_replace_database(staged, target)
+    with closing(sqlite3.connect(target)) as reader:
+        assert reader.execute("SELECT version FROM state").fetchone() == ("new",)
