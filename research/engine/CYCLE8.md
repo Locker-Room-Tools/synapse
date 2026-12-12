@@ -97,3 +97,36 @@ Compare every `graph` and `repo_map` pair to the seed. Next measure the
 remaining SQL pass and referring-file lookup on a full checkout, including
 large files and mixed separators. Check the crossover for the 16-file
 cutoffs before expanding them.
+
+## Integrated comparison
+
+We repeated the same burst replay on the 1,447-file VS Code subset with
+cycle 7 (`53ce918`) and cycle 8 (runtime at `ed7231a`). Use separate
+seeds for the two writer contracts. The new [TypeScript resolution
+rules](../navigation/TYPESCRIPT8.md) change the baseline graph. All 32
+timed steps matched their own seed for graph and repository map. A separate
+cycle 8 run with `--verify` matched a fresh build after each of four steps.
+
+| Median per batch | One file A → B | Four files A → B |
+| --- | ---: | ---: |
+| Wall, ms | 192.8 → 119.5 | 365.1 → 131.5 |
+| CPU, ms | 184.2 → 116.1 | 355.8 → 126.2 |
+| Process peak RSS, decimal MB | 89.6 → 57.1 | 90.4 → 57.5 |
+
+These samples cover edits and reverts that preserve the graph. The 38%
+and 64% time reductions apply to synchronous watch processing on this
+workload. The isolated and integrated runs had different host load.
+
+Four forced index builds in fresh processes and empty data directories
+used the same files. We timed `index_workspace(root, force=True)`, excluding
+digest checks. Each graph and map matched its corresponding seed.
+
+| Order | Wall, s | CPU, s | Peak RSS, decimal MB |
+| --- | ---: | ---: | ---: |
+| A1 | 8.79 | 8.23 | 171.9 |
+| B1 | 11.92 | 11.17 | 168.5 |
+| B2 | 12.11 | 11.53 | 170.8 |
+| A2 | 18.95 | 17.12 | 168.1 |
+
+The baseline wall times differ by more than a factor of two. This sample
+cannot establish a cold-build speed change. Repeat on a quiet machine.

@@ -91,6 +91,18 @@ for further comparisons.
 | `perf/context-cycle-7` | `ede6a01` | `synapse-context` | Caller excerpts and 64-question comparison |
 | `feat/navigation-cycle-7` | `b1024b4` | `synapse-navigation` | Nested helpers and method labels |
 
+## Eighth cycle
+
+Started from `checkpoint/optimization-cycle-7` (`53ce918`). Integration owns
+the DI probe and compiler comparison, blind sessions, integrated engine replay
+and final checks. Use `checkpoint/optimization-cycle-8` for the next comparison.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-8` | `8a8c4cd` | `synapse-engine` | Incremental symbol buckets and batched map reuse |
+| `perf/context-cycle-8` | `76df3da` | `synapse-context` | Six conditional questions and blind scoring key |
+| `feat/navigation-cycle-8` | `57390cc` | `synapse-navigation` | Local TypeScript base methods and invocation audit |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

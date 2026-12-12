@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Eighth cycle · 2026-12-12
+
+Started from `53ce918`. Keep the two default tools, full handles and schema 7.
+Writer 19 and extractor 13 require one rebuild.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Engine](engine/CYCLE8.md#integrated-comparison) | On 1,447 VS Code files the median watch batch fell from 193 to 120 ms for one edit and 365 to 132 ms for four. Cold results were inconclusive. | Profile the remaining exceptional-name scan and referring-file lookup on a full checkout. Repeat cold builds on a quiet host. |
+| [B · Graph](navigation/TYPESCRIPT8.md) | 32 of 115 explicit super calls gained scoped targets. No other invocation changed. | Check imported bases with unambiguous relative module bindings and watch invalidation. |
+| [B · DI](context/DI8.md) | Opt-in DI inspection matched 833 of 883 compiler labels in a selected subset, including call lines. Coverage is always partial. | Run on the full tree, classify misses and measure descriptor support against negative controls. |
+| [C · Agent trials](benchmarks/TRIAL8.md) | Both arms scored 18/18. Excerpts saved four calls across six questions at 7.4% more visible tokens. Keep them optional. | Compare selective source at individual hops on repeated trials, including alternate routes. |
+
 ## Seventh cycle · 2026-12-12
 
 Started from `105fa8b`. Keep two default tools, full handles and schema 7.
