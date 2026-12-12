@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0rc1] - 2026-12-12
+
+This is the first release candidate for Synapse 1.0. Install it explicitly with
+`uv tool install locker-room-tools-synapse-mcp==1.0.0rc1` in a test environment.
+Run `synapse grammars install` before indexing. Restart your MCP client to load
+the new tool descriptions. Existing indexes rebuild on first use.
+
 ### Added
 - Request `synapse_orient(terms=[...], preview=True)` on a new POSIX workspace
   to open a partial source window while the full index builds in the background.
@@ -17,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as rows under `group_fields` (`h`, `n`, `f`, `l`, `sites`, `more`). Nested sites and
   unresolved hypotheses use `site_fields` (`f`, `l`, `res`, `conf`, `use`). Missing
   values are `null`. Only the trailing `more` count drops when zero. Request
-  parameters are unchanged. See [the example](docs/tools.md#reading-site-rows).
+  parameters are unchanged. See [the example](https://github.com/Locker-Room-Tools/synapse/blob/v1.0.0rc1/docs/tools.md#reading-site-rows).
 - **Breaking:** Custom Python index writers must pass the same `PythonImportBatch(index,
   connection)` as `python_imports=` to `index_source_file` and
   `reconcile_affected_references` in a transaction. Call its `remove(paths)` before
