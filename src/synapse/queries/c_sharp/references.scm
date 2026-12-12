@@ -6,15 +6,30 @@
 
 ; `nameof` is a compiler operator, not a callable symbol, so it never counts as a usage.
 (invocation_expression
-  function: (identifier) @reference.invocation
+  function: [(identifier) @reference.invocation
+             (generic_name (identifier) @reference.invocation
+                           (type_argument_list) @type_args)]
+  arguments: (argument_list) @dispatch.method
   (#not-eq? @reference.invocation "nameof"))
 
-; A call through a receiver is an invocation, not a member read. Without this pattern
-; `r.Save(1)` and `r.Total` are both captured as member accesses, which would leave the
-; overwhelming majority of C# calls indistinguishable from field reads.
+; Capture the receiver separately, including anonymous this/base nodes and the
+; condition of a null-conditional call. Anchor generic calls on the method name.
 (invocation_expression
   function: (member_access_expression
-    name: (identifier) @reference.invocation))
+    expression: _ @receiver
+    name: [(identifier) @reference.invocation
+           (generic_name (identifier) @reference.invocation
+                         (type_argument_list) @type_args)])
+  arguments: (argument_list) @dispatch.method)
+
+(invocation_expression
+  function: (conditional_access_expression
+    condition: _ @receiver
+    (member_binding_expression
+      name: [(identifier) @reference.invocation
+             (generic_name (identifier) @reference.invocation
+                           (type_argument_list) @type_args)]))
+  arguments: (argument_list) @dispatch.method)
 
 (member_access_expression
   name: (identifier) @reference.member_access)

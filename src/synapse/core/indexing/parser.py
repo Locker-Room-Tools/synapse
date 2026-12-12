@@ -1,7 +1,7 @@
 """Tree-sitter parsing into normalized symbols."""
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from heapq import heappop, heappush
@@ -12,8 +12,10 @@ from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
 from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
+    MethodCall,
     ResolutionFacts,
     ResolvedReference,
+    resolve_method_call,
     resolve_reference,
 )
 from synapse.core.languages import (
@@ -87,9 +89,7 @@ class TypeBinding:
 class FileScope:
     """Per-file syntactic facts a structural resolver may rely on.
 
-    Everything here is read directly off the syntax tree. Nothing is inferred: a
-    `var` local or an implicitly typed lambda parameter contributes no binding, which
-    is what keeps such receivers honestly ambiguous.
+    Bindings without type evidence still shadow outer declarations.
     """
 
     namespaces: tuple[tuple[str, int, int], ...] = ()
@@ -138,14 +138,15 @@ class FileScope:
             if binding.name == name
             and binding.scope_start_byte <= start_byte <= binding.scope_end_byte
         ]
-        typed = [binding for binding in covering if binding.type_name is not None]
-        if not typed:
+        if not covering:
             return None
         # Inner scopes shadow outer ones; this is language semantics, not proximity.
         innermost = min(
-            typed,
+            covering,
             key=lambda binding: binding.scope_end_byte - binding.scope_start_byte,
         )
+        if innermost.type_name is None:
+            return None
         span = (innermost.scope_start_byte, innermost.scope_end_byte)
         distinct = {
             binding.type_name
@@ -217,6 +218,7 @@ class RawReference:
     external_member_call: bool = False
     self_member_call: bool = False
     lexical_lookup: bool = False
+    method_call: MethodCall | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,8 +514,8 @@ _USAGE_KIND_PRIORITY: tuple[str, ...] = (
     "return-type",
     "declared-type",
     "type-argument",
-    "generic-type",
     "invocation",
+    "generic-type",
     "member-access",
 )
 
@@ -657,10 +659,32 @@ def _base_type_name(source_bytes: bytes, node: Node, syntax: ReferenceSyntax) ->
             return text.split(".")[-1]
         return None
     if node.type in syntax.qualified_types or node.type in syntax.alias_qualified_types:
-        name_node = _field_child(node, syntax.name_field)
-        return _node_text(source_bytes, name_node) if name_node is not None else None
+        return _dotted_name(source_bytes, node, syntax)
     if node.type == "identifier":
         return _node_text(source_bytes, node)
+    return None
+
+
+def _receiver_type(source: bytes, receiver: Node, syntax: ReferenceSyntax) -> str | None:
+    """Read an explicit cast, construction or direct base without evaluating expressions."""
+    if receiver.type == syntax.base_receiver:
+        owner = receiver.parent
+        while owner is not None:
+            if owner.type in syntax.method_owners:
+                bases = next(
+                    (c for c in owner.named_children if c.type == syntax.base_list_type), None
+                )
+                if bases is None or not bases.named_children:
+                    return None
+                return _base_type_name(source, bases.named_children[0], syntax)
+            owner = owner.parent
+        return None
+    while receiver.type in syntax.expression_wrappers and len(receiver.named_children) == 1:
+        receiver = receiver.named_children[0]
+    if receiver.type in syntax.typed_expressions:
+        declared = _field_child(receiver, syntax.type_field)
+        if declared is not None:
+            return _base_type_name(source, declared, syntax)
     return None
 
 
@@ -1007,13 +1031,17 @@ def _build_file_scope(
                 if name_node is None or scope is None:
                     continue
                 frame = _binder_frame(node, syntax, tree.root_node)
+                declared = type_name
+                if type_node is not None and type_node.type in syntax.implicit_types:
+                    value = child.named_children[-1]
+                    declared = _receiver_type(source_bytes, value, syntax)
                 bindings.append(
                     TypeBinding(
                         name=_node_text(source_bytes, name_node),
-                        type_name=type_name,
+                        type_name=declared,
                         scope_start_byte=scope[0],
                         scope_end_byte=scope[1],
-                        annotated=type_name is not None,
+                        annotated=declared is not None,
                         frame_start_byte=frame[0],
                         frame_end_byte=frame[1],
                     )
@@ -1045,6 +1073,7 @@ def _extract_references(
 
     # One usage per source span; the highest-priority matching capture names its kind.
     anchors: dict[tuple[int, int], tuple[Node, str | None, str | None]] = {}
+    method_calls: dict[int, dict[str, list[Node]]] = {}
     for _, captures in matches:
         dispatch = next((key for key in captures if key.startswith("dispatch.")), None)
         for capture_name, nodes in captures.items():
@@ -1061,6 +1090,8 @@ def _extract_references(
                 ):
                     continue
                 anchors[span] = (node, usage_kind, dispatch)
+                if dispatch == "dispatch.method":
+                    method_calls[node.start_byte] = captures
 
     raw_refs: list[RawReference] = []
     spans = sorted(anchors)
@@ -1083,7 +1114,25 @@ def _extract_references(
         receiver_text: str | None = None
         receiver_call: str | None = None
         receiver_is_self = False
-        if syntax is not None:
+        method_call: MethodCall | None = None
+        if syntax is not None and dispatch == "dispatch.method":
+            captures = method_calls[node.start_byte]
+            receiver = captures["receiver"][0] if "receiver" in captures else None
+            if receiver is not None:
+                receiver_text = _node_text(source_bytes, receiver)
+                receiver_is_self = receiver.type in syntax.self_receivers
+            method_call = MethodCall(
+                language=language,
+                arguments=sum(not child.is_extra for child in captures[dispatch][0].named_children),
+                type_arguments=sum(
+                    not child.is_extra for child in captures["type_args"][0].named_children
+                )
+                if "type_args" in captures
+                else 0,
+                receiver_type=_receiver_type(source_bytes, receiver, syntax) if receiver else None,
+                base=receiver is not None and receiver.type == syntax.base_receiver,
+            )
+        elif syntax is not None:
             receiver_text, receiver_call = _receiver_parts(source_bytes, node, syntax)
             if receiver_text is not None and receiver_text in syntax.self_receivers:
                 receiver_is_self = _structural_self(node, receiver_text, source_bytes, syntax)
@@ -1106,6 +1155,7 @@ def _extract_references(
                 external_member_call=dispatch == "dispatch.external",
                 self_member_call=dispatch == "dispatch.self",
                 lexical_lookup=lexical_lookup,
+                method_call=method_call,
             )
         )
     return raw_refs
@@ -1220,6 +1270,7 @@ def build_reference_relations(
     facts: ResolutionFacts | None = None,
     scope: FileScope | None = None,
     resolved_calls: Mapping[tuple[int, int, str], ResolvedReference] | None = None,
+    lookup: Callable[[str], Symbol | None] | None = None,
 ) -> list[Relation]:
     """Resolve raw references into deterministic reference relations.
 
@@ -1241,6 +1292,26 @@ def build_reference_relations(
         has_override = resolved is not None
         if resolved is None and facts is None:
             resolved = _unique_name_resolution(raw_ref, name_to_symbol_ids)
+        elif resolved is None and facts is not None and raw_ref.method_call:
+            receiver = raw_ref.receiver_text
+            binding = (
+                file_scope.declared_type_at(receiver, raw_ref.start_byte) if receiver else None
+            )
+            resolved = resolve_method_call(
+                name=raw_ref.name,
+                receiver=receiver,
+                call=raw_ref.method_call,
+                lookup=lookup,
+                receiver_type=raw_ref.method_call.receiver_type
+                or (binding.type_name if binding else None),
+                receiver_is_self=raw_ref.receiver_is_self,
+                bound=file_scope.binds_name_at(
+                    (receiver or raw_ref.name).partition(".")[0], raw_ref.start_byte
+                ),
+                enclosing=raw_ref.from_symbol.qualified_name if raw_ref.from_symbol else None,
+                aliases=dict(file_scope.aliases),
+                facts=facts,
+            )
         elif resolved is None and facts is not None:
             separator = name_separator(raw_ref.language)
             declared_type_of: dict[str, tuple[str, bool]] = {}

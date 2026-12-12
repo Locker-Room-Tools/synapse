@@ -17,10 +17,11 @@ Two honesty rules shape the whole module:
 Nothing is ever promoted because it is nearby, in the same file, or popular.
 """
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from synapse.core.models import Confidence, ResolutionMethod, SymbolKind
+from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
 
 # Declarations that can own members addressable through a receiver.
 _TYPE_KINDS: frozenset[str] = frozenset(
@@ -308,4 +309,83 @@ def resolve_reference(
 
     # 7. Nothing proven: stay honestly ambiguous or unresolved.
     resolution = ResolutionMethod.AMBIGUOUS if candidates else ResolutionMethod.UNRESOLVED
+    return ResolvedReference(None, Confidence.LOW, resolution)
+
+
+@dataclass(frozen=True, slots=True)
+class MethodCall:
+    """An invocation with explicit receiver and argument evidence."""
+
+    language: str
+    arguments: int
+    type_arguments: int
+    receiver_type: str | None = None
+    base: bool = False
+
+    def compatible(self, method: Symbol) -> bool:
+        """Reject conflicts visible in a simple indexed first-line signature.
+
+        Complex parameters, defaults and incomplete signatures do not establish
+        arity. Never use a matching count to select among overloads.
+        """
+        if method.language != self.language:
+            return False
+        signature = method.signature or ""
+        header = re.search(
+            rf"\b{re.escape(method.name)}\s*(?:<([\w,\s]+)>\s*)?\(([^()]*)\)", signature
+        )
+        if header is None:
+            return not self.type_arguments
+        generics, parameters = header.groups()
+        if self.type_arguments and (not generics or self.type_arguments != generics.count(",") + 1):
+            return False
+        if not parameters.strip():
+            return self.arguments == 0
+        if not re.fullmatch(r"[\w.,?\s]+", parameters) or "params" in parameters.split():
+            return True
+        return self.arguments == parameters.count(",") + 1
+
+
+def resolve_method_call(
+    *,
+    name: str,
+    call: MethodCall,
+    lookup: Callable[[str], Symbol | None] | None,
+    receiver: str | None,
+    receiver_type: str | None,
+    receiver_is_self: bool,
+    bound: bool,
+    enclosing: str | None,
+    aliases: Mapping[str, str],
+    facts: ResolutionFacts,
+) -> ResolvedReference:
+    """A method must belong to the selected receiver, even for a unique name."""
+    own = receiver is None or receiver_is_self
+    method_id: str | None = None
+    if own:
+        if receiver_is_self or not bound:
+            owner = _enclosing_type_qualified_name(enclosing, facts)
+            if owner is not None:
+                method_id = _resolve_member_on_type(owner, name, facts)
+    elif receiver is not None and (receiver_type or (not bound and not call.base)):
+        root, sep, rest = (receiver_type or receiver).partition(facts.separator)
+        type_name = aliases.get(root, root) + sep + rest
+        # Resolve the full pair. A partial type can appear several times while
+        # only one declaration in it provides this method.
+        method_id = _unique(facts.targets_for(f"{type_name}{facts.separator}{name}"))
+        if method_id is not None:
+            owner = facts.qualified_names[method_id].rpartition(facts.separator)[0]
+            allowed = {SymbolKind.CLASS} if call.base else _TYPE_KINDS
+            if not any(
+                facts.kinds.get(symbol) in allowed for symbol in facts.exact_targets_for(owner)
+            ) or (call.base and owner == _enclosing_type_qualified_name(enclosing, facts)):
+                method_id = None
+    if (
+        method_id is not None
+        and facts.kinds.get(method_id) == SymbolKind.METHOD
+        and (lookup is None or ((method := lookup(method_id)) and call.compatible(method)))
+    ):
+        return _scoped(method_id) if own or call.base else _exact(method_id)
+    candidates = facts.targets_for(name)
+    resolution = ResolutionMethod.AMBIGUOUS if len(candidates) > 1 else ResolutionMethod.UNRESOLVED
     return ResolvedReference(None, Confidence.LOW, resolution)

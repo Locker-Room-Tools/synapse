@@ -3,6 +3,7 @@
 import hashlib
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from itertools import chain
 from pathlib import Path
 from urllib.parse import quote
@@ -95,7 +96,14 @@ def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> 
         return {(s.id, s.name, s.qualified_name, s.kind): s for s in symbols}
 
     old, new = bindings(before), bindings(after)
-    names: set[str] = set()
+    names: set[str] = {
+        symbol.name
+        for key, symbol in new.items()
+        if symbol.language == "csharp"
+        and symbol.kind == SymbolKind.METHOD
+        and key in old
+        and old[key].signature != symbol.signature
+    }
     for key in old.keys() ^ new.keys():
         symbol = old[key] if key in old else new[key]
         if (
@@ -268,6 +276,7 @@ def reconcile_affected_references(
     else:
         kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
 
+    lookup = lru_cache(maxsize=1024)(reads.get_symbol)
     competing: dict[str, bool] = {}
     fingerprints: dict[str, str] = {}
 
@@ -382,6 +391,7 @@ def reconcile_affected_references(
                 facts=facts,
                 scope=scope,
                 resolved_calls=resolved_calls,
+                lookup=lookup,
             ),
             connection=connection,
         )

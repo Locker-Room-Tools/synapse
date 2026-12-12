@@ -63,6 +63,13 @@ class ReferenceSyntax:
     dotted_type_types: tuple[str, ...] = ()
     # Receiver spellings that denote the enclosing type instance (`self`, `cls`).
     self_receivers: tuple[str, ...] = ()
+    # Explicit type evidence on expressions and on the first direct base.
+    typed_expressions: tuple[str, ...] = ()
+    expression_wrappers: tuple[str, ...] = ()
+    method_owners: tuple[str, ...] = ()
+    implicit_types: tuple[str, ...] = ()
+    base_receiver: str = ""
+    base_list_type: str = ""
     # Type wrappers to unwrap when reading a declared type (nullable, array, generic).
     type_wrapper_types: tuple[str, ...] = ()
     # Generic type applications whose first child names the constructed type.
@@ -143,7 +150,25 @@ CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
     declarator_parent_types=("variable_declaration",),
     declarator_type="variable_declarator",
     binder_name_fields=("name", "left"),
-    type_wrapper_types=("nullable_type", "array_type"),
+    self_receivers=("this",),
+    base_receiver="base",
+    base_list_type="base_list",
+    typed_expressions=("cast_expression", "object_creation_expression"),
+    expression_wrappers=("parenthesized_expression",),
+    method_owners=(
+        "class_declaration",
+        "record_declaration",
+        "struct_declaration",
+        "interface_declaration",
+    ),
+    implicit_types=("implicit_type",),
+    type_wrapper_types=("nullable_type",),
+    untyped_binder_types=(
+        "implicit_parameter",
+        "local_function_statement",
+        "declaration_expression",
+    ),
+    binder_name_child_types=("identifier", "implicit_parameter"),
     generic_types=("generic_name",),
     opaque_type_types=("implicit_type", "predefined_type"),
     scope_types=(

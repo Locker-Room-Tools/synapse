@@ -294,3 +294,24 @@ def test_retarget_to_other_file_moves_bridge_with_unchanged_imports(
         stored = load_repo_map(reads)
         assert stored and stored.bridges[0].to_area == "other"
         assert stored.bridges[0].examples == ("app/client.ts:3",)
+
+
+def test_csharp_watch_rechecks_unchanged_callers_after_signature_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    paths = ["Hub.cs", "Sink.cs", "Other.cs"]
+    (root / paths[0]).write_text("class Hub { void Run(Sink sink) { sink?.Save(1); } }")
+    (root / paths[1]).write_text("class Sink { public void Save(int n) {} }")
+    (root / paths[2]).write_text("class Other { public void Save(int n) {} }")
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    save = next(s for s in worker.index.get_definition("Save") if s.qualified_name == "Sink.Save")
+    assert len(worker.index.get_references(save.id)) == 1
+    for parameters, expected in [("int x, int y", 0), ("int x", 1)]:
+        (root / paths[1]).write_text(f"class Sink {{ public void Save({parameters}) {{}} }}")
+        worker.apply_batch(reindex_paths=[paths[1]], remove_paths=[])
+        assert len(worker.index.get_references(save.id)) == expected
+        _check_rebuild(root, worker, paths)

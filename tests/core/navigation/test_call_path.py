@@ -8,8 +8,10 @@ from typing import Any
 import pytest
 
 from synapse.core.index import SymbolIndex, symbol_handle
+from synapse.core.indexing import index_workspace
 from synapse.core.models import Relation, ResolutionMethod
 from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.workspace import db_path
 from tests.core.navigation.builders import add_file, build_index, make_reference, make_symbol
 
 FILE = "path.py"
@@ -344,3 +346,35 @@ def test_intermediate_over_budget_withholds_both_legs(tmp_path: Path) -> None:
     data = search(graph(tmp_path, [edge("a", huge), edge(huge, "c")]), "a", "c", 500, via=huge)
     assert data["status"] == "over-budget"
     assert "nodes" not in data and "hops" not in data
+
+
+def test_csharp_call_paths_require_receiver_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "ArrayFunctions.cs").write_text(
+        "class ArrayFunctions {\n"
+        "  void Add() {}\n"
+        "  void Any(dynamic arguments) { arguments.Add(); }\n"
+        "  void Start() { Add(); }\n"
+        "}\n"
+    )
+    index_workspace(root)
+    index = SymbolIndex(db_path(root))
+    add = index.get_definition("Add")[0].id
+    any_id = index.get_definition("Any")[0].id
+    start = index.get_definition("Start")[0].id
+    assert search(index, any_id, add)["status"] == "not-found"
+    result = search(index, start, add)
+    assert result["status"] == "found"
+    assert result["hops"] == [
+        {
+            "file": "ArrayFunctions.cs",
+            "line": 4,
+            "use": "invocation",
+            "res": "scoped",
+            "conf": "medium",
+        }
+    ]
