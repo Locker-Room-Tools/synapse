@@ -121,8 +121,8 @@ class _Probe:
             module = self.load(path, contains=direct)
             if not module:
                 continue
-            for line, token, impl in module.sites:
-                if token != name:
+            for site in module.sites:
+                if site.token != name:
                     continue
                 if path != anchor.file_path and (
                     name not in source.exports
@@ -131,6 +131,22 @@ class _Probe:
                     continue
                 if self.imported(path, module, "registerSingleton") != registrar:
                     continue
+                if site.descriptor:
+                    wrapper = self.imported(path, module, "SyncDescriptor")
+                    if not wrapper or wrapper != posixpath.join(
+                        posixpath.dirname(factory), "descriptors.ts"
+                    ):
+                        self.skipped["descriptor"] += 1
+                        continue
+                    definition = self.load(wrapper)
+                    if (
+                        not definition
+                        or "SyncDescriptor" not in definition.classes
+                        or "SyncDescriptor" not in definition.exports
+                    ):
+                        self.skipped["descriptor"] += 1
+                        continue
+                impl = site.implementation
                 target = module.classes.get(impl)
                 if target is None:
                     imported = self.imported(path, module, impl)
@@ -146,7 +162,8 @@ class _Probe:
                 results.append(
                     {
                         "file": path,
-                        "line": line,
+                        "line": site.line,
+                        **({"wrapper": "SyncDescriptor"} if site.descriptor else {}),
                         "implementation": impl,
                         "h": symbol_handle(target.id),
                         "declaration": [target.file_path, target.start_line],

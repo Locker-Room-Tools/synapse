@@ -8,6 +8,14 @@ from synapse.core.indexing.module_calls import _module_query, _names, module_bin
 from synapse.core.models import Symbol, SymbolKind
 
 
+@dataclass(frozen=True, slots=True)
+class RegistrationSite:
+    line: int
+    token: str
+    implementation: str
+    descriptor: bool
+
+
 @dataclass(slots=True)
 class RegistrationModule:
     imports: dict[str, str]
@@ -16,7 +24,7 @@ class RegistrationModule:
     classes: dict[str, Symbol]
     services: dict[str, Symbol]
     interfaces: set[str]
-    sites: list[tuple[int, str, str]]
+    sites: list[RegistrationSite]
 
 
 def _arguments(call: Node) -> list[Node]:
@@ -54,12 +62,29 @@ def registration_module(
             if call.type != "call_expression" or fn is None or fn.text != b"registerSingleton":
                 continue
             args = _arguments(call)
-            if len(args) in (2, 3) and args[0].type == args[1].type == "identifier":
+            if len(args) not in (2, 3) or args[0].type != "identifier":
+                continue
+            target = args[1]
+            descriptor = target.type == "new_expression"
+            if descriptor:
+                ctor = target.child_by_field_name("constructor")
+                params = _arguments(target)
+                if (
+                    len(args) != 2
+                    or ctor is None
+                    or ctor.type != "identifier"
+                    or ctor.text != b"SyncDescriptor"
+                    or not 1 <= len(params) <= 3
+                ):
+                    continue
+                target = params[0]
+            if target.type == "identifier":
                 result.sites.append(
-                    (
+                    RegistrationSite(
                         fn.start_point.row + 1,
                         data[args[0].start_byte : args[0].end_byte].decode(),
-                        data[args[1].start_byte : args[1].end_byte].decode(),
+                        data[target.start_byte : target.end_byte].decode(),
+                        descriptor,
                     )
                 )
         elif declaration.type == "class_declaration":

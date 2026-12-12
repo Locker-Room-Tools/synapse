@@ -161,3 +161,64 @@ def test_pending_competitor_vetoes_remote_class(workspace: Path) -> None:
     assert _inspect(workspace)["candidates"][0]["implementation"] == "Remote"
     (workspace / "remote.js").write_text("export class Remote {}")
     assert not _inspect(workspace)["candidates"]
+
+
+_DESCRIPTOR = "import {SyncDescriptor} from './instantiation/common/descriptors.js';\n"
+_WRAPPED = "registerSingleton(IService, new SyncDescriptor(Remote, [false], true));"
+_CLASS = "export class SyncDescriptor<T> {}"
+
+
+def test_descriptor_target_and_watch_retarget(workspace: Path) -> None:
+    descriptor = workspace / "instantiation/common/descriptors.ts"
+    descriptor.write_text(_CLASS)
+    client = workspace / "client.ts"
+    client.write_text(_IMPORTS + _DESCRIPTOR + "import {Remote} from './remote.js';\n" + _WRAPPED)
+    index_workspace(workspace)
+    result = _inspect(workspace)
+    assert result["payload_complete"]
+    (candidate,) = result["candidates"]
+    assert candidate["wrapper"] == "SyncDescriptor"
+    assert candidate["line"] == 5
+    assert candidate["declaration"] == ["remote.ts", 1]
+    assert candidate["h"] == symbol_handle(
+        SymbolIndex(db_path(workspace)).get_definition("Remote")[0].id
+    )
+
+    descriptor.write_text("export class Other {}")
+    stale = _inspect(workspace)
+    assert stale["coverage"]["skipped"]["stale"] == 1
+    assert not stale["candidates"]
+    worker = WatchWorker(workspace)
+    worker.apply_batch(reindex_paths=["instantiation/common/descriptors.ts"], remove_paths=[])
+    assert not _inspect(workspace)["candidates"]
+
+    descriptor.write_text(_CLASS)
+    client.write_text(_IMPORTS + _DESCRIPTOR + "class Remote {}\n" + _WRAPPED)
+    worker.apply_batch(
+        reindex_paths=["instantiation/common/descriptors.ts", "client.ts"], remove_paths=[]
+    )
+    assert _inspect(workspace)["candidates"][0]["declaration"] == ["client.ts", 4]
+    (workspace / "wrong.ts").write_text(_CLASS)
+    client.write_text(client.read_text().replace("instantiation/common/descriptors.js", "wrong.js"))
+    worker.apply_batch(reindex_paths=["client.ts", "wrong.ts"], remove_paths=[])
+    assert not _inspect(workspace)["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("binding", "call"),
+    [
+        ("class SyncDescriptor {}", _WRAPPED),
+        (_DESCRIPTOR.replace("import {", "import type {"), _WRAPPED),
+        (_DESCRIPTOR + "SyncDescriptor = other;", _WRAPPED),
+        (_DESCRIPTOR, _WRAPPED.replace("new SyncDescriptor", "new fake.SyncDescriptor")),
+        (_DESCRIPTOR, _WRAPPED.replace("Remote", "resolve()")),
+        (_DESCRIPTOR, _WRAPPED.replace("Remote", "...args")),
+        (_DESCRIPTOR, _WRAPPED.replace("Remote, [false], true", "")),
+        (_DESCRIPTOR, _WRAPPED.replace("true));", "true), 1);")),
+    ],
+)
+def test_unproven_descriptor(workspace: Path, binding: str, call: str) -> None:
+    (workspace / "instantiation/common/descriptors.ts").write_text(_CLASS)
+    (workspace / "client.ts").write_text(_IMPORTS + binding + "class Remote {}\n" + call)
+    index_workspace(workspace)
+    assert not _inspect(workspace)["candidates"]
