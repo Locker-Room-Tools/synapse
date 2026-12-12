@@ -102,6 +102,34 @@ batching for integration review and repeat with a memory budget on a
 larger graph. The experiments have different controls and both reduce
 write cost, so their savings cannot be added.
 
+## Integration repeat
+
+Another AB / BA pair on the same host used integrated writer `3c0c498`.
+The repeat again passed cold and edited logical parity. Results varied
+under shared load, including one slower batched Synapse run.
+
+| Corpus | Additional A times (s) | Additional B times (s) | Median A → B across all four observations (s) |
+| --- | ---: | ---: | ---: |
+| VS Code base | 7.084, 5.585 | 2.762, 4.385 | 5.764 → 3.833 |
+| Synapse | 2.018, 2.112 | 3.464, 1.695 | 2.204 → 1.778 |
+
+The median reductions were 33.5% and 19.3% respectively. Summed times
+fell 37.4% and 3.1%. Keep batching and revisit statement cache memory on
+larger workspaces. Treat these small samples as diagnostics.
+
+The independent `--after-bulk` comparison keeps batching in both arms
+and defers secondary indexes in B alone. All cold and edited parity
+checks passed. The two samples disagree on the Synapse build gain and
+show variable edit costs. Keep deferral offline pending a larger corpus,
+failure recovery and watch tests.
+
+| Corpus / arm | Fresh s | Peak RSS MB | Edit ms |
+| --- | ---: | ---: | ---: |
+| VS Code A | 2.921, 4.973 | 107.8, 102.1 | 156, 389 |
+| VS Code B | 2.567, 2.338 | 103.4, 107.6 | 207, 298 |
+| Synapse A | 1.535, 1.841 | 72.8, 73.0 | 653, 766 |
+| Synapse B | 1.389, 1.910 | 74.5, 74.5 | 732, 1,086 |
+
 ## Reproduce
 
 Use the [worktree setup](../COORDINATION.md#worktree-setup) and the two
@@ -112,13 +140,13 @@ assertions enabled and FTS5 available.
 
 ```sh
 export SYNAPSE_NO_IGNORE_BOOTSTRAP=1
-for mode in '' --bulk
+for mode in '' --bulk --after-bulk
 do
   for order in '' --reverse
   do
     for root in .ai/vscode-pin/src/vs/base .ai/pinned-synapse
     do
-      .venv/bin/python research/engine/defer_indexes.py "$root" ${mode:+--bulk} ${order:+--reverse}
+      .venv/bin/python research/engine/defer_indexes.py "$root" $mode $order
     done
   done
 done

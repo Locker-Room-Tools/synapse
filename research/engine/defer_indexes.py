@@ -178,7 +178,13 @@ def main() -> None:
         "--edit-file", type=Path, help="Workspace-relative Python or TypeScript file"
     )
     parser.add_argument("--reverse", action="store_true", help="Run B before A")
-    parser.add_argument("--bulk", action="store_true", help="Compare 64-row relation inserts")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--bulk", action="store_true", help="Compare 64-row relation inserts")
+    variant.add_argument(
+        "--after-bulk",
+        action="store_true",
+        help="Compare index deferral with batching in both arms",
+    )
     parser.add_argument("--arm", choices=("A", "B"), help=argparse.SUPPRESS)
     options = parser.parse_args()
     root = options.workspace.resolve(strict=True)
@@ -193,7 +199,9 @@ def main() -> None:
         ):
             parser.error("Benchmark arms require the scratch workspace created by the driver")
         target = root / options.edit_file
-        if options.bulk and options.arm == "B":
+        if options.after_bulk:
+            result = run_arm(root, target, options.arm)
+        elif options.bulk and options.arm == "B":
             result = run_arm(root, target, "A")
             result["arm"] = "B"
         else:
@@ -221,6 +229,8 @@ def main() -> None:
             command.extend(("--arm", arm))
             if options.bulk:
                 command.append("--bulk")
+            if options.after_bulk:
+                command.append("--after-bulk")
             process = subprocess.run(
                 command,
                 env={
@@ -240,6 +250,7 @@ def main() -> None:
         report = {
             "workspace": str(root),
             "candidate": "bulk" if options.bulk else "deferred-indexes",
+            "batched_control": options.after_bulk,
             "parity": parity,
             "results": results,
         }
