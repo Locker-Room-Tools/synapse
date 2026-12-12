@@ -31,6 +31,51 @@ from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import db_path, read_metadata
 
 
+def test_unchanged_scan_reuses_graph_and_repairs_missing_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "sample.py").write_text("def helper(): pass\n")
+    index_workspace(root)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(SymbolIndex, "symbol_name_index", lambda *a, **kw: pytest.fail("graph"))
+        scoped.setattr(pipeline, "refresh_repo_map", lambda *a: pytest.fail("map"))
+        assert index_workspace(root).skipped_files == 1
+    with closing(sqlite3.connect(db_path(root))) as connection, connection:
+        connection.execute("DELETE FROM index_meta WHERE key != ?", (REFERENCE_FINGERPRINT_KEY,))
+    assert index_workspace(root).skipped_files == 1
+    with SymbolIndex(db_path(root)).read_session() as reads:
+        assert load_repo_map(reads) is not None
+
+
+def test_scan_reconciles_callers_only_when_bindings_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / "target.py"
+    target.write_text("def helper(): return 1\n")
+    (root / "caller.py").write_text("helper()\n")
+    index_workspace(root)
+    index = SymbolIndex(db_path(root))
+    original = index.get_definition("helper")[0]
+    target.write_text("def helper(): return len(())\n")
+    with monkeypatch.context() as scoped:
+        scoped.setattr(references, "parse_source", lambda *a, **kw: pytest.fail("dependent"))
+        assert index_workspace(root).indexed_files == 1
+    assert len(index.get_references(original.id)) == 1
+    assert len(index.get_references_by_name("len")) == 1
+    target.write_text("\ndef helper(): return len(())\n")
+    index_workspace(root)
+    moved = index.get_definition("helper")[0]
+    assert original.id != moved.id
+    assert not index.get_references(original.id)
+    assert len(index.get_references(moved.id)) == 1
+
+
 def test_index_workspace_tracks_new_unchanged_changed_and_deleted_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

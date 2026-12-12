@@ -74,6 +74,11 @@ def reference_index_is_stale(root: Path) -> bool:
     return row is None or str(row[0]) != reference_extraction_fingerprint()
 
 
+def binding_keys(symbols: Iterable[Symbol]) -> set[tuple[str, str, str | None, str]]:
+    """Project the fields consumed by workspace-wide reference resolution."""
+    return {(symbol.id, symbol.name, symbol.qualified_name, str(symbol.kind)) for symbol in symbols}
+
+
 def symbol_names(symbols: Iterable[Symbol]) -> set[str]:
     """Return simple and qualified names that can affect reference resolution."""
     names: set[str] = set()
@@ -115,6 +120,8 @@ def reconcile_affected_references(
     dependent_paths = index.reference_source_files(names, connection=connection)
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
+    if not dependent_paths:
+        return
     name_index = index.symbol_name_index(connection=connection)
     kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
     known_scopes = scopes_by_file or {}

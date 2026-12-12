@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from synapse.core.index import (
+    ReadProjections,
     SymbolIndex,
     index_maintenance_reason,
     install_relation_index,
+    load_repo_map,
     refresh_repo_map,
 )
 from synapse.core.index.schema import (
@@ -29,6 +31,7 @@ from synapse.core.indexing.parser import (
 from synapse.core.indexing.python_imports import PythonImportBatch
 from synapse.core.indexing.references import (
     REFERENCE_FINGERPRINT_KEY,
+    binding_keys,
     reconcile_affected_references,
     reference_extraction_fingerprint,
     reference_index_is_stale,
@@ -135,6 +138,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
     raw_references_by_file: dict[str, list[RawReference]] = {}
     scopes_by_file: dict[str, FileScope] = {}
     affected_names: set[str] = set()
+    bindings_changed = force
     indexed_files = 0
     skipped_files = 0
     failed_files = 0
@@ -164,15 +168,12 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                         seen_paths.add(relative_path)
                         skipped_files += 1
                         continue
+                    old_symbols = []
                     if existing is not None:
-                        affected_names.update(
-                            symbol_names(
-                                index.list_symbols_for_file(
-                                    relative_path,
-                                    connection=connection,
-                                )
-                            )
+                        old_symbols = index.list_symbols_for_file(
+                            relative_path, connection=connection
                         )
+                        affected_names.update(symbol_names(old_symbols))
                     parsed_source = index_source_file(
                         index,
                         connection,
@@ -196,6 +197,10 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 seen_paths.add(relative_path)
                 raw_references_by_file[relative_path] = parsed_source.references
                 scopes_by_file[relative_path] = parsed_source.scope
+                if not bindings_changed:
+                    bindings_changed = binding_keys(old_symbols) != binding_keys(
+                        parsed_source.symbols
+                    )
                 affected_names.update(symbol_names(parsed_source.symbols))
                 indexed_files += 1
 
@@ -222,7 +227,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 root,
                 index,
                 connection,
-                affected_names=affected_names,
+                affected_names=affected_names if bindings_changed or removed_paths else (),
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
                 removed_paths=removed_paths,
@@ -235,7 +240,13 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
             )
             if temporary_db_path is not None:
                 create_secondary_indexes(connection)
-            refresh_repo_map(connection)
+            if (
+                force
+                or indexed_files
+                or removed_files
+                or load_repo_map(ReadProjections(connection)) is None
+            ):
+                refresh_repo_map(connection)
             current_files = index.list_indexed_files(connection=connection)
             languages = sorted({source_file.language for source_file in current_files})
             workspace_stats = index.workspace_stats(connection=connection)

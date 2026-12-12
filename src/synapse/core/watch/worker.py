@@ -13,6 +13,7 @@ from synapse.core.indexing import (
     FileScope,
     PythonImportBatch,
     RawReference,
+    binding_keys,
     hash_source,
     index_source_file,
     reconcile_affected_references,
@@ -96,7 +97,7 @@ class WatchWorker:
             for path in sorted(set(remove_paths) | set(reindex_paths)):
                 symbols = self.index.list_symbols_for_file(path, connection=connection)
                 affected_names.update(symbol_names(symbols))
-                old_bindings[path] = _binding_keys(symbols)
+                old_bindings[path] = binding_keys(symbols)
             bindings_changed = any(old_bindings[path] for path in remove_paths)
 
             removed_paths = set(remove_paths)
@@ -115,9 +116,7 @@ class WatchWorker:
                 removed_files += batch_update.removed_files
                 if batch_update.symbols is not None:
                     affected_names.update(symbol_names(batch_update.symbols))
-                    bindings_changed |= old_bindings[rel_path] != _binding_keys(
-                        batch_update.symbols
-                    )
+                    bindings_changed |= old_bindings[rel_path] != binding_keys(batch_update.symbols)
                 elif batch_update.removed_files:
                     removed_paths.add(rel_path)
                     bindings_changed |= bool(old_bindings[rel_path])
@@ -198,11 +197,6 @@ class WatchWorker:
             parsed_source.references,
             parsed_source.scope,
         )
-
-
-def _binding_keys(symbols: Iterable[Symbol]) -> set[tuple[str, str, str | None, str]]:
-    """Project the fields consumed by workspace-wide reference resolution."""
-    return {(symbol.id, symbol.name, symbol.qualified_name, str(symbol.kind)) for symbol in symbols}
 
 
 @dataclass(frozen=True, slots=True)
