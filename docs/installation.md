@@ -74,15 +74,21 @@ on Windows. `SYNAPSE_DATA_DIR` overrides it.
 ### Reusing a worktree index
 
 Reuse is automatic on a cache miss. The main checkout must have a successful
-clean build made by a version that records a checksum. The main checkout
-can have a running watcher. Synapse checks the Git links in both directions,
-parser binaries, extraction rules and a sample of file hashes. It verifies
-the entire private SQLite copy against the original build checksum before
-reusing any symbols. It then scans the new worktree using its own ignore
-rules and reconciles added, edited and removed files before publishing.
+clean build made by a version that records checksums. Its watcher may keep
+running. Ordinary watch batches and incremental indexing update the evidence
+for reuse, including files whose references changed because of another edit.
 
-A missing or incompatible checksum, an index modified since the clean build,
-an unrecognized Git layout or a poor sample match causes a fresh build.
+Synapse checks the Git links in both directions, parser binaries, extraction
+rules and a sample of file hashes. For a clean index it verifies a private
+SQLite backup. After edits it copies and verifies the current rows and
+rebuilds search indexes. Both paths scan the new worktree using its own
+ignore rules and reconcile added, edited and removed files before publishing.
+
+Synapse falls back to a fresh build if verification fails. This can happen
+after an interrupted update, a change to the set of grammar binaries or a
+write by an older installation. Older checksums that cover only the clean
+database keep working until the first change. A new clean build enables
+incremental checksums. No database migration or manual setup is required.
 Worktrees with a separate Git directory, bare repositories and chains of
 copies from other linked worktrees are outside this optimization.
 The cost of a full database on disk remains per checkout.

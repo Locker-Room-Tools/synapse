@@ -530,15 +530,41 @@ config installation, and foreground watching remain explicit advanced entry poin
 Cold builds and explicit rebuilds own the destination watch lock and publish
 from a same-directory staging file. A successful full build in the main
 checkout records a local `worktree-seed.json` checksum alongside the index.
-Only that build can establish the checksum. Incremental writers cannot
-certify state inherited from earlier indexes.
+Only a successful clean build establishes the initial evidence. The sidecar
+is optional and has no effect on navigation readiness or schema migration.
+It contains a physical digest and, where SQLite supports JSON aggregation,
+a logical checksum. It records no per-file names, hashes or source text.
 
 For a new linked checkout, `core.indexing.worktrees` validates reciprocal
-Git pointers and workspace metadata. It reads a consistent SQLite snapshot
-through the backup API, including committed WAL pages. The copy must match
-the clean-build digest after normalizing mutable SQLite header fields.
-The reference fingerprint covers the writer contract, queries, extractor
-and schema. Another digest covers the installed grammar binaries.
+Git pointers and workspace metadata. The extraction fingerprint covers the
+writer contract, queries, extractor and schema. Another digest covers
+the installed grammar binaries. The fast path verifies a SQLite backup
+against the physical digest after normalizing mutable SQLite header fields.
+
+On a main checkout edit, the writer tracks direct edits, removals and
+callers whose reference rows changed. Revisited TypeScript callers also
+contribute when import facts change. Python includes all callers whose
+import dependencies were recomputed. A separate read transaction sees
+the previous commit while the writer sees its pending updates. Each
+file contributes a SHA-256 digest of ordered file, symbol, relation and
+import rows. Global index metadata contributes a separate digest.
+`core.indexing.seed_checksum` subtracts the old contributions and adds
+the new ones modulo 2^256. This preserves discrepancies in previously
+damaged rows. Only the affected files and metadata need to be read.
+A large change can still involve the whole graph.
+
+After commit the writer publishes the new logical checksum and drops the
+physical digest. The file and SQLite commit are independent. If the
+checksum is missing, incompatible or stale, the target cannot use an
+unverified snapshot. The checksum detects accidental inconsistency within
+the local data directory. It does not authenticate a writer who can
+modify both the database and sidecar.
+
+For incremental donors, a single transaction reads the attached donor in
+read-only mode, including committed WAL changes. The destination uses a new
+schema. It imports the live rows and checks their aggregate before building
+secondary indexes and full-text search data. This leaves free pages,
+obsolete search terms and donor triggers behind.
 
 The normal incremental pipeline rewrites the file roots, checks every target
 file and reconciles dependencies. It enables SQLite secure deletion and

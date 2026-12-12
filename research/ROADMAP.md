@@ -4,6 +4,17 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-fifth cycle · Reuse after edits
+
+- [Incremental checksum experiments](engine/CYCLE25.md). Check main
+  checkout edits, live WAL readers, interrupted publication and graph
+  corruption before and after a legitimate edit.
+- Evaluate the cost of copying a changed donor when the target also moves
+  widely referenced files. Compare predicted dependency fan-out with
+  measured work. Include body-only edits, renames and rejected donors.
+- Measure long-lived hit rates, including checkouts using older stamps and
+  changes to the set of indexed languages. Keep branch snapshots separate.
+
 ## Twenty-fourth cycle · Verified SQLite reuse
 
 - [Production worktree measurements and failure cases](engine/CYCLE24.md).
