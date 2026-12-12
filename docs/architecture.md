@@ -634,8 +634,14 @@ to stay within the Unix socket path limit. Both endpoints check kernel
 peer credentials. Control messages use bounded JSON over a single local
 connection per request. No index contents travel on this socket.
 
-The host owns one supervisor thread per active root. Two permits bound
-concurrent watcher work. Each supervisor publishes a fresh session ID
+The host owns one supervisor thread per active root. Two permits
+cover regular work. Startup recovery and the first sweep can borrow
+a single extra permit after waiting 50 ms for a regular one. This
+keeps navigation responsive during large background edits. Once a
+sweep succeeds with stable HEAD, subsequent polls must use the two
+regular permits. A queued stop still cancels the wait.
+
+Each supervisor publishes a fresh session ID
 with its pending status before waiting for a permit. The initiating
 client waits for that ID, then applies the normal readiness checks.
 A stop targets the canonical root, PID and session ID together. The

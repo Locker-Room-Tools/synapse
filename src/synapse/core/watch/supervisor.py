@@ -48,6 +48,7 @@ type SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handl
 
 _LOCK_OWNER_INITIALIZATION_S = 5.0
 _STOP_POLL_INTERVAL_S = 0.2
+_STARTUP_SLOT_WAIT_S = 0.05
 _WINDOWS_STOP_WAIT_MS = 5_000
 AUTO_WATCH_ENV = "_SYNAPSE_AUTO_WATCH"
 
@@ -187,18 +188,28 @@ def _resume_hint(root: Path, status: WatchStatus) -> IdleBranch | None:
 
 
 @contextmanager
-def _work_slot(slots: threading.Semaphore | None, stop: threading.Event) -> Iterator[bool]:
+def _work_slot(
+    slots: threading.Semaphore | None,
+    stop: threading.Event,
+    startup_slot: threading.Semaphore | None = None,
+) -> Iterator[bool]:
     """Bound concurrent scans without making a queued watcher wait for another root to stop."""
     if slots is None:
         yield True
         return
+    timeout = _STARTUP_SLOT_WAIT_S if startup_slot is not None else _STOP_POLL_INTERVAL_S
     while not stop.is_set():
-        if slots.acquire(timeout=_STOP_POLL_INTERVAL_S):
-            try:
-                yield not stop.is_set()
-            finally:
-                slots.release()
-            return
+        # A first scan blocks navigation. Allow one extra scan under sustained contention.
+        permit = slots
+        if not slots.acquire(timeout=timeout):
+            if startup_slot is None or not startup_slot.acquire(blocking=False):
+                continue
+            permit = startup_slot
+        try:
+            yield not stop.is_set()
+        finally:
+            permit.release()
+        return
     yield False
 
 
@@ -210,6 +221,7 @@ def run_watch_foreground(
     stop_event: threading.Event | None = None,
     work_slots: threading.Semaphore | None = None,
     shared_session: str | None = None,
+    startup_slot: threading.Semaphore | None = None,
 ) -> WatchStatus:
     """Run the watch supervisor in the current process using polling reconcile mode."""
     root = require_workspace_path(workspace_path)
@@ -247,7 +259,7 @@ def run_watch_foreground(
         acquired = True
         previous_branch: str | IdleBranch | None = _resume_hint(root, status)
         write_watch_status(root, status)
-        with _work_slot(work_slots, local_stop) as allowed:
+        with _work_slot(work_slots, local_stop, startup_slot) as allowed:
             if allowed:
                 database = db_file_path(root)
                 if index_maintenance_reason(database) == "missing-relation-index":
@@ -277,7 +289,7 @@ def run_watch_foreground(
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
             try:
-                with _work_slot(work_slots, local_stop) as allowed:
+                with _work_slot(work_slots, local_stop, startup_slot) as allowed:
                     if not allowed:
                         break
                     current_branch = branch_ref(root)
@@ -294,6 +306,7 @@ def run_watch_foreground(
                     status = _replace_status(status, needs_reconcile=True)
                     continue
                 previous_branch = current_branch
+                startup_slot = None
                 finished = utc_now()
                 status = _replace_status(
                     status,

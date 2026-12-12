@@ -1,5 +1,6 @@
 """Integration checks with real, isolated automatic watch processes."""
 
+import errno
 import os
 import signal
 import socket
@@ -7,7 +8,6 @@ import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -107,8 +107,11 @@ def test_host_crash_and_disconnected_clients(roots: tuple[Path, Path]) -> None:
         with socket.socket(socket.AF_UNIX) as peer:
             peer.connect(str(address))
             # A rejected oversized frame may close before the final byte is sent.
-            with suppress(BrokenPipeError, ConnectionResetError):
+            try:
                 peer.sendall(message)
+            except OSError as exc:
+                assert len(message) > shared._LIMIT
+                assert exc.errno in {errno.EPIPE, errno.ECONNRESET, errno.ENOTCONN}
     with pytest.raises(WatchDaemonError, match="rejected"):
         shared.stop_shared_watch(right, original)
     with pytest.raises(WatchDaemonError, match="Missing"):

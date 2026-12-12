@@ -177,8 +177,10 @@ each MCP server and CLI that should use the shared store. Restart the
 MCP servers. Windows and installations without this flag keep the
 regular per-workspace watchers.
 
-Automatic watchers sharing a data directory can run in one process with
-two concurrent scans. Each workspace sleeps independently. The process
+Automatic watchers sharing a data directory can run in one process.
+Two scans can run concurrently. During contention, a newly opened or
+waking workspace can use a third slot for startup. This can temporarily
+increase peak memory. Each workspace sleeps independently. The process
 exits shortly after the last workspace stops. Use
 `synapse watch stop --workspace PATH` with the flag set to stop one
 workspace. Sending a signal to the process affects every workspace.

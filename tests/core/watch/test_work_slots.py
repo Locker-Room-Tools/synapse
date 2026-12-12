@@ -66,3 +66,58 @@ def test_failed_sweep_returns_its_slot(tmp_path: Path, monkeypatch: pytest.Monke
         run_watch_foreground(tmp_path, once=True, work_slots=slots)
     assert slots.acquire(blocking=False)
     assert not watch_lock_path(tmp_path).exists()
+
+
+def test_one_extra_startup_scan_cannot_bypass_the_limit_after_readiness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slots = threading.BoundedSemaphore(2)
+    startup = threading.BoundedSemaphore(1)
+    first, queued = tmp_path / "first", tmp_path / "queued"
+    first.mkdir()
+    queued.mkdir()
+    entered, finish = threading.Event(), threading.Event()
+    stop_first, stop_queued = threading.Event(), threading.Event()
+    second_poll = threading.Event()
+
+    def scan(_sweep: PollingSweep, root: Path) -> None:
+        assert root == first
+        if entered.is_set():
+            second_poll.set()
+            stop_first.set()
+        else:
+            entered.set()
+            assert finish.wait(5)
+
+    def start(root: Path, stop: threading.Event) -> WatchStatus:
+        return run_watch_foreground(
+            root, poll_interval_s=1, stop_event=stop, work_slots=slots, startup_slot=startup
+        )
+
+    monkeypatch.setattr(PollingSweep, "poll", scan)
+    with ThreadPoolExecutor(2) as pool, slots, slots:
+        active = pool.submit(start, first, stop_first)
+        try:
+            assert entered.wait(3)
+            assert not startup.acquire(blocking=False)
+            waiting = pool.submit(start, queued, stop_queued)
+            deadline = time.monotonic() + 3
+            while not watch_lock_path(queued).exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            stop_queued.set()
+            assert waiting.result(timeout=2).needs_reconcile
+            finish.set()
+            assert startup.acquire(timeout=2)
+            startup.release()
+            assert not second_poll.wait(1.4)
+            slots.release()
+            try:
+                assert second_poll.wait(2)
+                assert active.result(timeout=2).last_full_sweep_ts
+            finally:
+                assert slots.acquire(timeout=2)
+        finally:
+            finish.set()
+            stop_queued.set()
+            stop_first.set()

@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirty-fourth cycle · Shared watcher contention and lifetime
+
+- [Wake latency, process lifetime and legacy migration](engine/CYCLE34.md).
+  During four concurrent edit batches a small wake fell from 2,030 to
+  182 ms on macOS and from 1,801 to 181 ms on Linux. Resource counts
+  returned to baseline across 1,000 restarts. Keep separate stores while
+  PID-only clients can stop the host. Next measure peak private memory
+  during simultaneous large wakeups and longer sessions.
+
 ## Thirty-third cycle · Multi-client automatic watcher
 
 - [Local control, legacy isolation and watcher cost](engine/CYCLE33.md).

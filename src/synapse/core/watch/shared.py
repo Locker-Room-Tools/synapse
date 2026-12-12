@@ -185,7 +185,10 @@ class _Session:
 
 
 def _dispatch(
-    request: dict[str, object], sessions: dict[Path, _Session], slots: threading.Semaphore
+    request: dict[str, object],
+    sessions: dict[Path, _Session],
+    slots: threading.Semaphore,
+    startup_slot: threading.Semaphore,
 ) -> dict[str, object]:
     raw = request.get("root")
     if (
@@ -231,6 +234,7 @@ def _dispatch(
                         poll_interval_s=interval,
                         stop_event=stop,
                         work_slots=slots,
+                        startup_slot=startup_slot,
                         shared_session=token,
                     )
                 except Exception:
@@ -248,6 +252,7 @@ def _dispatch(
 def _serve(listener: socket.socket) -> None:
     sessions: dict[Path, _Session] = {}
     slots = threading.BoundedSemaphore(2)
+    startup_slot = threading.BoundedSemaphore(1)
     exiting = False
 
     def shutdown(_signum: int, _frame: FrameType | None) -> None:
@@ -271,7 +276,7 @@ def _serve(listener: socket.socket) -> None:
             with peer:
                 try:
                     _check_peer(peer)
-                    reply = _dispatch(_receive(peer), sessions, slots)
+                    reply = _dispatch(_receive(peer), sessions, slots, startup_slot)
                     peer.sendall(json.dumps(reply).encode() + b"\n")
                 except (OSError, ValueError, RecursionError, RuntimeError):
                     continue
