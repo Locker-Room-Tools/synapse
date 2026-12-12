@@ -342,6 +342,15 @@ package's internal decomposition, not separate import targets.
 - **`cli`**: provides global `install`, workspace `init`/`status`, project-scoped `setup`,
   `serve`, grammar, watch, doctor, and uninstall commands. Global install is the canonical
   onboarding path; project setup remains an advanced compatibility path.
+- **`core.cache`** inventories the shared data store, selects expired and
+  least recently used databases, then revalidates identity, size, last use
+  and availability under the workspace writer lock. The manual CLI and the
+  opt-in MCP maintenance thread use the same selection and deletion rules.
+  Automatic passes coordinate through a global lock and a daily timestamp.
+- **`cli.updates`** owns update preferences and checks. A separate opt-in
+  lets the CLI launcher schedule a short-lived isolated helper with no
+  MCP streams. Only a cached, parsed version can reach the handshake.
+  No update logic runs inside a tool call or the indexer.
 - **`cli.ignore`**: `synapse ignore init|add|remove|list|migrate|presets`, scoped with
   `--scope project|global`; delegates every write to `core.config`.
 - **`cli.config`**: `synapse config ignored-dirs list|add|remove`, deprecated aliases that
@@ -498,14 +507,17 @@ integrations.
 The supported user path is globally configured and daemon-backed per workspace:
 
 1. `synapse install <agent>` writes a portable user MCP entry, global instruction, and skill.
-2. A new MCP process resolves the nearest Git root and starts in bootstrap mode when no
-   metadata exists.
-3. The first navigation call (or an explicit `synapse_ensure_workspace` on the full
-   profile) installs parsers, builds the initial index, and starts the detached
-   polling daemon, which becomes the incremental index writer for that workspace.
-4. Initialized MCP sessions restore a missing daemon; navigation tools repair
-   uninitialized or degraded state lazily, while full-profile query tools reject it
-   instead of exposing an empty or stale index.
+2. A new MCP process resolves the workspace. A new or evicted index stays
+   uninitialized until a request needs it.
+3. Navigation requires local grammars. Explicit setup can install missing
+   parsers. Initial indexing starts a detached polling daemon which becomes
+   the incremental writer for that workspace.
+4. The automatic daemon exits after prolonged inactivity. Its persisted
+   `needs_reconcile` flag prevents a sleeping or starting workspace from
+   advertising readiness. The next navigation or full-profile query wakes a
+   sleeping index and waits for a successful scan. Navigation can also
+   rebuild after eviction. Full-profile queries on an uninitialized workspace
+   direct the caller to ensure it first.
 
 Bare `synapse` displays global install help. Project setup, manual indexing, independent MCP
 config installation, and foreground watching remain explicit advanced entry points.

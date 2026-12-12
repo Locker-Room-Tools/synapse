@@ -70,9 +70,60 @@ on Windows. `SYNAPSE_DATA_DIR` overrides it.
   drive. Reusing the same path can reuse the previous database until the
   workspace has been reconciled.
 
-Review disk use and candidates before deleting anything. All commands below
-operate on the entire Synapse data directory, independent of the current
-working directory.
+### Idle watchers
+
+A watcher started automatically by MCP or setup exits after about 24 hours
+without foreground use. It releases its process and writer lock. Connecting
+an MCP client alone leaves a sleeping workspace asleep. The next navigation
+request starts the watcher and waits for a successful scan before returning
+indexed results. A large checkout can make that first request slower.
+
+Set `SYNAPSE_WATCH_IDLE_HOURS` in the environment of the process that
+launches the watcher. Positive values accept fractions. Zero keeps it
+running. Invalid values use the default. Watchers poll for expiry and
+coalesce usage timestamps, so the default threshold is approximate to
+within about an hour plus the polling interval. A watcher started directly
+with `synapse watch start` keeps running. Use `synapse watch restart` to
+replace an existing automatic watcher with a manual one.
+
+### Automatic index cleanup
+
+Cleanup is off by default. Interactive installation and setup offer a
+one-time choice. After you opt in, MCP sessions check for due work in the
+background at startup and hourly. One session runs cleanup per shared
+data directory every 24 hours at most. No system scheduler is installed.
+When all clients are closed, cleanup waits until a later launch.
+
+Review the policy, preview the default limit, enable it or turn it off.
+
+```console
+synapse cache auto
+synapse cache prune --max-gb 5
+synapse cache auto --enable --max-gb 5 --unused-days 30 --missing-days 7
+synapse cache auto --disable
+```
+
+The settings apply across all projects that share this data directory.
+Enable cleanup before launching the client. Disabling it also prevents
+further passes in open sessions. Settings persist in `cache-policy.json`.
+The last completed pass records aggregate counts and bytes without project
+paths in `cache-last-run.json`.
+
+1. Select indexes unused for 30 days by default, or 7 days for missing
+   paths. Both options accept positive whole days. Age measures time since
+   recorded use, including explicit indexing and foreground navigation.
+   Polling alone never resets it. For older databases without a marker,
+   Synapse uses the newer database or metadata modification time.
+2. If remaining SQLite storage exceeds the soft limit (5 decimal GB by
+   default), select additional existing projects in order of least recent
+   use. Keep the last day of recorded use and the full missing-path grace
+   period. Storage counts include SQLite sidecars.
+3. Protect live watchers, unverifiable identities and the workspace of
+   the session running cleanup. Recheck candidates under the writer lock.
+   Changed or busy databases are skipped. Protected data can leave the
+   store above the limit.
+
+### Manual cleanup
 
 ```console
 synapse cache list
@@ -80,26 +131,12 @@ synapse cache prune --missing-only
 synapse cache prune --unused-days 60 --missing-days 14 --json
 ```
 
-`prune` previews by default. Append `--apply` to remove eligible indexes.
-For example, `synapse cache prune --missing-only --apply` limits deletion
-to missing workspace paths. To run regular cleanup, schedule the reviewed
-command with your operating system under the same user and data directory.
-No scheduled task is installed by Synapse.
-
-The default minimum age since last use is 30 days for existing roots
-and 7 days for missing ones. Both options accept positive whole days.
-The age is measured from the recorded use, not the date of removal.
-Explicit indexing and foreground navigation record use at most hourly.
-Background polling alone does not refresh this marker. Older indexes
-without a marker use the newer database or metadata modification time
-as an estimate. Byte counts include SQLite sidecars.
-
-Live watchers and unverifiable workspace identities are protected. The
-cleanup command rechecks each candidate under the writer lock and skips
-busy databases. It leaves project files, metadata, logs, settings and
-grammars in place. The next navigation request can rebuild a removed
-index. Stop a running watcher explicitly with `synapse watch stop` if
-you no longer need it.
+Manual commands use their own options. Without `--max-gb`, only age
+thresholds apply. `prune` previews by default. Append `--apply` to delete
+eligible databases. For example, `synapse cache prune --missing-only --apply`
+limits deletion to missing paths. Both manual and automatic cleanup leave
+project files, metadata, logs, settings and grammars in place. Navigation
+rebuilds a removed index on demand.
 
 ## Checking for updates
 
@@ -108,16 +145,29 @@ compatible release. Use `synapse update --check` for a report without a prompt.
 Stable installations follow stable releases. Release candidates can also receive
 newer release candidates. Synapse skips yanked files and incompatible Python versions.
 
-Automatic checks are off by default. Interactive install and setup ask once
-whether to enable them. Press Enter to stay offline. Run `synapse update --enable` to allow a
-check after a successful interactive `install`, `setup`, `doctor`, or `status`.
-Use `synapse update --disable` to turn them off. These settings commands work
-offline. Checks request public package metadata from PyPI without sending
-workspace information. Indexing, MCP, watch, hooks, scripts with redirected
-input or output, and commands using `--offline`, `--dry-run`, or `--json`
-never trigger automatic checks.
+Automatic checks are off by default. Interactive install and setup ask
+once. These choices are independent of index cleanup. Settings commands
+work offline.
 
-When Synapse offers an update, choose one of the following options.
+- Press **Enter** or run `synapse update --disable` to stay offline.
+- Enter **y** or run `synapse update --enable` for interactive checks after
+  successful `install`, `setup`, `doctor` or `status` commands. Redirected
+  input or output, `--offline`, `--dry-run` and `--json` suppress prompts.
+- Enter **b** or run `synapse update --background` to authorize a separate
+  helper on MCP launch. This replaces interactive checks. Existing
+  interactive consent never enables this mode.
+
+The background helper checks public PyPI metadata at most once per 24
+hours when clients start. It receives no project argument and runs with
+its own standard streams. Startup does not wait for the result. A later
+connection can include a cached version in the agent instructions once
+per day. The client decides how to present it. A continuously open session
+does not receive new notices. Ignore the notice to defer, or run
+`synapse update --skip 0.8.0rc2` with the offered version to skip it.
+Use `synapse update` to confirm an installation. The helper cannot install.
+Doctor's internal MCP probe runs neither maintenance task.
+
+When the interactive CLI offers an update, choose one of the following options.
 
 - Press **Enter** to defer. Automatic checks run at most once every 24 hours.
 - Enter **s** to skip this version until a newer release is available.
@@ -130,7 +180,9 @@ When Synapse offers an update, choose one of the following options.
 An explicit `synapse update` bypasses both the waiting period and the skipped
 version. It only reports when input or output is redirected. Preferences, the
 last check time, and the skipped version are stored in `updates.json` in the
-Synapse data directory (overridable with `SYNAPSE_DATA_DIR`). Restart your MCP
+Synapse data directory (overridable with `SYNAPSE_DATA_DIR`). Background
+checks store timing and release information in `update-schedule.json` and
+`update-release.json`. Results expire after seven days. Restart your MCP
 client after upgrading. Run `synapse doctor` in an existing workspace to
 check the installed version and writer contract. Doctor can replace an
 older incompatible watch writer. It probes a fresh MCP process and cannot

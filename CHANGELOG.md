@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Opt into daily background index cleanup with `synapse cache auto --enable`.
+  Preview the default soft limit with `synapse cache prune --max-gb 5`.
+- Let automatic watchers exit after about 24 idle hours. Navigation wakes
+  them and waits for reconciliation. Set `SYNAPSE_WATCH_IDLE_HOURS=0` to opt out.
+- Choose `synapse update --background` for optional PyPI checks on MCP
+  startup and a version reminder on a later connection. Use
+  `synapse update --skip VERSION` to suppress a specific reminder.
 - Check PyPI with `synapse update` and opt into daily interactive checks with
   `synapse update --enable`. Approve a pinned uv tool upgrade, skip a release,
   or defer the reminder. Automatic checks are off by default.

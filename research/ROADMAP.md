@@ -4,6 +4,33 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-third cycle · Background maintenance and worktree reuse
+
+- [Index retention and idle watch](../docs/installation.md#automatic-index-cleanup).
+  Verify automatic sleep, lock release, edits while stopped, restart, optional
+  daily collection and recovery after eviction. Repeat on a long session
+  with frequent checkouts and multiple agents. Measure peak and retained
+  disk, CPU, RSS and time to the first correct result after wake.
+- [SQLite worktree experiment](engine/CYCLE23.md). Keep reuse experimental
+  until donor completeness, target identity, interruption handling and
+  atomic publication have been verified. Recheck timing on a quiet host.
+
+### Research backlog · Branch switches in one workspace
+
+Compare the existing single mutable index with a small, size-bounded
+cache of immutable snapshots. Measure repeated A → B → A switches before
+committing to extra databases. A branch name alone cannot identify content.
+Evaluate repository identity, commit tree, parser, grammar, query and writer
+versions and effective ignore rules. Reconcile uncommitted changes, staged
+files and untracked files against the actual working directory before use.
+
+Include detached HEAD, branch recreation, reset, rebase, merge conflicts,
+interrupted checkout, rapid switches during queries and simultaneous worktrees.
+Compare symbols, graph evidence, file paths and source windows against a
+clean rebuild after every settled checkout. Track wake latency, bytes written
+and disk use under the same retention budget. Discard invalid snapshots
+and preserve independent worktree locks. No per-branch storage ships today.
+
 ## Twenty-second cycle · RC2 preparation
 
 - [Workspace retention and updates](../docs/installation.md#worktrees-branch-switches-and-index-cleanup).

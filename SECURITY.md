@@ -21,11 +21,16 @@ reproduction you can manage. Expect an initial response within a week.
 Synapse indexes source code on the machine it runs on, so the boundaries worth attacking
 are narrow and worth stating explicitly:
 
-- **Local-first.** Source code is never uploaded anywhere. There are no network calls in
-  the index, watch, query, or MCP serving paths.
-- **Explicit downloads only.** The single network operation is `synapse grammars install`,
-  which fetches tree-sitter parser binaries on demand. Indexing loads only parsers already
-  present in the local cache and reports a setup error instead of downloading implicitly.
+- **Local-first.** Source code stays local. Indexing, watch, queries and MCP
+  tool execution never check the network. Missing parsers produce a setup error.
+- **Downloads and updates.** Grammar installation fetches parser binaries.
+  Explicit update checks and separately authorized automatic checks request
+  public release metadata from PyPI without sending workspace information.
+  Background mode allows the CLI to start an isolated update helper on MCP
+  launch. It runs outside the server and can only report a version. Upgrading
+  with uv requires interactive confirmation.
+- **Cleanup.** Global background cleanup requires opt-in. It can remove inactive
+  SQLite indexes across workspaces. It never deletes working files.
 - **Local data.** The SQLite index, watch state, and logs live under the workspace data
   directory and the user config directory. Nothing is written outside the workspace and
   those directories.
