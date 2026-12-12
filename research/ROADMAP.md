@@ -4,6 +4,14 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Fifteenth cycle · 2026-12-12
+
+Started from `ef552bd`. Schema 7, writer 26 and extractor 18. The
+[C recovery check](navigation/C15.md) matched 159 of 166 active zlib
+function definitions by full range, up from 144. Clang confirmed all
+31 new zlib calls and nine additional curl calls. The remaining zlib
+gaps include macro wrappers, split declarations and conditional code.
+
 ## Fourteenth cycle · 2026-12-12
 
 Started from `9d24c64`. Schema 7, writer 25 and extractor 17. The

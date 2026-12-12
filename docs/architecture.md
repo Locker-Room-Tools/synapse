@@ -233,7 +233,12 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  Writer 25 and extractor 17 add ordered calls between clean, top-level C
+  Writer 26 and extractor 18 recognize repeated modifier tokens at C
+  return and pointer type boundaries. Other syntax errors still block
+  ordered calls. For a top-level error containing a guarded expression
+  fragment, two bounded retries can add matching function declarations.
+  Both preserve offsets. Only the original tree supplies reference sites.
+  Writer 25 and extractor 17 introduced ordered calls between top-level C
   definitions. The query marks binding sites and excluded contexts. The
   resolver checks the source order, intervening includes and local macros.
   Clang is only used in the offline research comparison.

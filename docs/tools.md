@@ -470,7 +470,11 @@ a direct call match. Other function attributes can still prevent it.
 
 For C, direct calls to a unique, earlier top-level function in the same
 file and direct recursion can qualify as `scoped` with medium confidence.
-Both functions must parse cleanly. A prototype alone is insufficient.
+A prototype alone is insufficient. Syntax errors block a call unless
+every error is a single repeated modifier in a supported type position.
+A conditional expression can hide later declarations from the parser.
+Synapse can recover those declarations when two parses agree on the
+name and range. Retry trees cannot establish calls.
 Pointers, member calls, nested arguments and conditional compilation can
 leave gaps. Local macros and intervening includes can block the proof.
 Synapse does not preprocess headers or evaluate build flags. Check the
