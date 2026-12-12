@@ -4,6 +4,15 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Nineteenth cycle · 2026-12-12
+
+[TypeScript module analysis](engine/CYCLE19.md) now shares the parser
+traversal. Paired parse CPU fell 11.1% on VS Code base and editor.
+Per-caller reuse cut import path computations from 12,329 to 2,839.
+Graphs, import facts and 944 navigation responses matched. Full-build
+timing was inconclusive. Keep parse, reconciliation and write timings
+separate when investigating the remaining costs.
+
 ## Eighteenth cycle · 2026-12-12
 
 [Per-file binding lookup and scope collection](engine/CYCLE18.md)
