@@ -26,7 +26,7 @@ from synapse.core.indexing import (
 from synapse.core.watch.daemon import wait_for_watch_to_stop
 from synapse.core.watch.state import pid_is_running, read_watch_status
 from synapse.core.watch.supervisor import request_watch_stop
-from synapse.core.workspace import db_path, watch_lock_path
+from synapse.core.workspace import db_path, logs_dir, watch_lock_path
 
 # Generous: these spawn a fresh interpreter that imports tree-sitter grammars.
 _PROCESS_TIMEOUT_S = 180.0
@@ -292,12 +292,16 @@ def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
         results = [process.communicate(timeout=_PROCESS_TIMEOUT_S) for process in processes]
         codes = [process.returncode for process in processes]
 
-        assert codes == [0, 0], f"a navigation call failed the race: {results}"
+        log = logs_dir(workspace) / "watch.log"
+        diagnostics = (
+            log.read_text(encoding="utf-8", errors="replace")[-2000:] if log.exists() else ""
+        )
+        assert codes == [0, 0], f"a navigation call failed the race: {results}\n{diagnostics}"
         for stdout, _ in results:
             verdict = json.loads(stdout.strip().splitlines()[-1])
             # Each call repaired or waited for the repair, then answered from a
             # workspace it had proven current.
-            assert verdict["reason_after"] is None
+            assert verdict["reason_after"] is None, diagnostics
             assert "Thing" in verdict["names"]
 
         assert (

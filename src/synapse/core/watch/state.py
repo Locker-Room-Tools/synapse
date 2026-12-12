@@ -11,6 +11,7 @@ from typing import Any
 import synapse
 from synapse.core.index.contract import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.workspace import (
+    atomic_write_text,
     normalize_workspace_path,
     read_metadata,
     require_workspace_path,
@@ -178,15 +179,8 @@ def read_watch_status(path: str | Path) -> WatchStatus:
 
 
 def write_watch_status(path: str | Path, status: WatchStatus) -> None:
-    """Persist watch status atomically enough for read-only status checks."""
-    status_path = watch_state_path(path)
-    status_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = status_path.with_suffix(".json.tmp")
-    temporary_path.write_text(
-        json.dumps(asdict(status), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    temporary_path.replace(status_path)
+    """Publish a complete status snapshot even when other processes are polling."""
+    atomic_write_text(watch_state_path(path), json.dumps(asdict(status), indent=2, sort_keys=True))
 
 
 def watch_status_payload(path: str | Path) -> dict[str, object]:

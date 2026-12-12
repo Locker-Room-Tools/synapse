@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -136,7 +137,15 @@ def atomic_write_text(path: Path, text: str) -> Path:
     try:
         with temporary_path.open("w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        os.replace(temporary_path, path)
+        # On Windows an open reader can briefly block replacement of the old file.
+        for attempt in range(6):
+            try:
+                os.replace(temporary_path, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 5:
+                    raise
+                time.sleep(0.01 * 2**attempt)
     finally:
         temporary_path.unlink(missing_ok=True)
     return path

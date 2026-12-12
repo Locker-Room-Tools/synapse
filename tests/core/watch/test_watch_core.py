@@ -874,6 +874,66 @@ def test_request_watch_stop_signals_live_process_without_marking_stopped(
     assert seen == {"pid": 12345}
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows reader sharing mode")
+def test_watch_status_can_replace_snapshot_after_windows_reader_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    write_watch_status(tmp_path, _status(tmp_path, running=False))
+    current = _status(tmp_path, running=True, pid=os.getpid())
+    replace = os.replace
+    first = True
+
+    def overlap_reader(source: Path, target: Path) -> None:
+        nonlocal first
+        if first:
+            first = False
+            with target.open("rb"):
+                replace(source, target)
+        else:
+            replace(source, target)
+
+    monkeypatch.setattr(os, "replace", overlap_reader)
+    write_watch_status(tmp_path, current)
+    assert not first
+    assert read_watch_status(tmp_path) == current
+
+
+@pytest.mark.parametrize(("code", "failures"), [(5, 1), (32, 1), (5, 6), (None, 1)])
+def test_watch_status_retries_only_transient_windows_denials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None, failures: int
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    previous = _status(tmp_path, running=False)
+    current = _status(tmp_path, running=True, pid=os.getpid())
+    write_watch_status(tmp_path, previous)
+    replace = os.replace
+    calls = 0
+
+    class Denied(PermissionError):
+        winerror = code
+
+    def busy(source: Path, target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            assert read_watch_status(tmp_path) == previous
+            raise Denied("open reader")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", busy)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    if code is None or failures == 6:
+        with pytest.raises(Denied):
+            write_watch_status(tmp_path, current)
+        assert calls == failures
+        assert read_watch_status(tmp_path) == previous
+    else:
+        write_watch_status(tmp_path, current)
+        assert calls == failures + 1
+        assert read_watch_status(tmp_path) == current
+
+
 def test_watch_status_payload_marks_dead_running_status_as_stopped(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
