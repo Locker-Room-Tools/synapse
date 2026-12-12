@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from tree_sitter import Language, Node, Parser, QueryCursor
 
-from synapse.core.indexing.module_calls import _module_query, _names, module_bindings
+from synapse.core.indexing.module_calls import _collect_bindings, _module_query, _names
 from synapse.core.models import Symbol, SymbolKind
 
 
@@ -37,16 +37,21 @@ def registration_module(
 ) -> RegistrationModule | None:
     """Only direct top-level bindings are eligible. Reject writes and collisions."""
     tree = Parser(grammar).parse(data)
-    module = module_bindings("typescript", grammar, tree, data, symbols)
-    if module is None:
+    if tree.root_node.has_error:
         return None
     captures = QueryCursor(_module_query(grammar)).captures(tree.root_node)
+    # Property writes preserve local and imported constructor bindings.
+    # A nested assignment in a computed key has its own capture.
+    captures["binding"] = [
+        node
+        for node in captures.get("binding", ())
+        if node.type not in {"member_expression", "subscript_expression"}
+    ]
+    module = _collect_bindings(captures, data, symbols)
+    if module is None:
+        return None
     seen: dict[bytes, set[int]] = {}
-    for binding in captures.get("binding", ()):
-        # Updating a property preserves the constructor binding. Nested assignments
-        # inside a computed key have their own captures.
-        if binding.type in {"member_expression", "subscript_expression"}:
-            continue
+    for binding in captures["binding"]:
         for raw in _names(binding, data):
             seen.setdefault(raw, set()).add(binding.start_byte)
     by_start = {s.start_byte: s for s in symbols if s.container_id is None}

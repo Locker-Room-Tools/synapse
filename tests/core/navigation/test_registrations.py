@@ -235,9 +235,23 @@ def test_unproven_descriptor(workspace: Path, binding: str, call: str) -> None:
         ("({Local} = other);", False),
     ],
 )
-def test_property_writes_preserve_class_binding(workspace: Path, mutation: str, found: bool) -> None:
+def test_property_writes_preserve_class_binding(
+    workspace: Path, mutation: str, found: bool
+) -> None:
     (workspace / "client.ts").write_text(
         _IMPORTS + "class Local {}\n" + mutation + "\nregisterSingleton(IService, Local);"
     )
     index_workspace(workspace)
     assert bool(_inspect(workspace)["candidates"]) is found
+
+
+def test_property_writes_on_imported_descriptor_and_class(workspace: Path) -> None:
+    (workspace / "instantiation/common/descriptors.ts").write_text(_CLASS)
+    (workspace / "client.ts").write_text(
+        _IMPORTS + _DESCRIPTOR + "import {Remote} from './remote.js';\n"
+        "Remote.counter++; SyncDescriptor.counter = 1;\n" + _WRAPPED
+    )
+    index_workspace(workspace)
+    (candidate,) = _inspect(workspace)["candidates"]
+    assert candidate["declaration"] == ["remote.ts", 1]
+    assert candidate["wrapper"] == "SyncDescriptor"

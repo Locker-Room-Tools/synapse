@@ -264,6 +264,12 @@ def module_bindings(
     if language != "typescript" or tree.root_node.has_error:
         return None
     captures = QueryCursor(_module_query(grammar)).captures(tree.root_node)
+    return _collect_bindings(captures, source, symbols)
+
+
+def _collect_bindings(
+    captures: dict[str, list[Node]], source: bytes, symbols: Sequence[Symbol]
+) -> ModuleBindings | None:
     if "unsafe" in captures or any(
         source[n.start_byte : n.end_byte] == b"eval" for n in captures.get("call", ())
     ):
