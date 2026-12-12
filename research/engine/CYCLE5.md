@@ -205,3 +205,46 @@ do
   python -m research.engine.integer_keys "$root"
 done
 ```
+
+## Full VS Code archive
+
+One additional pair ran in B A order on the complete archive at the
+same pin, with the normal crawler filters. The cycle 4 build indexed
+16,734 files, 508,244 symbols and 2,499,492 relations. The host was
+shared with other work including smaller probes during B. The gap
+between wall and CPU time is substantial. Treat this single pair as
+a scale check. Do not extrapolate a throughput guarantee.
+
+| Engine / operation | Wall s | CPU s | Peak RSS MB | DB MB |
+| --- | ---: | ---: | ---: | ---: |
+| v0.7.0 forced | 395.42 | 310.84 | 1,602.9 | 3,282.20 |
+| Cycle 4 forced | 216.54 | 150.50 | 1,680.9 | 3,196.69 |
+| Cycle 4 unchanged | 54.20 | 10.04 | 1,680.9 | 3,196.69 |
+| Cycle 4 edit | 92.55 | 33.74 | 1,680.9 | 3,241.95 |
+| Cycle 4 watch revert | 82.46 | 39.90 | 1,680.9 | 3,243.25 |
+
+The forced builds produced identical ordered symbol and relation
+digests. Cycle 4 used 45.2% less wall time and 51.6% less CPU.
+Peak RSS rose by 78 MB (4.9%) and published database size fell 2.6%.
+Peak RSS is cumulative within a process. The edit added one declaration.
+The watch revert restored the full build's graph digest. The unchanged
+scan and the synchronous watch update both merit targeted profiling at
+this size. Run them on a dedicated host before comparing latencies.
+
+Reuse the environment and archive variables above. Run the release
+only through the build and graph verification to bound the experiment.
+
+```sh
+mkdir "$d/full"
+git -C "$VSCODE_REPO" archive "$pin" | tar -xf - -C "$d/full"
+edit=src/vs/base/browser/animatedValue.ts
+PYTHONPATH="$d/B/src" python research/engine/cycle5.py "$d/full" "$edit" > "$d/full-B.jsonl"
+PYTHONPATH="$d/A/src" python research/engine/cycle5.py "$d/full" "$edit" --forced-only > "$d/full-A.jsonl"
+python - "$d/full-B.jsonl" "$d/full-A.jsonl" <<'PY'
+import json, sys
+from pathlib import Path
+b, a = [[json.loads(row) for row in Path(p).read_text().splitlines()] for p in sys.argv[1:]]
+assert len(b) == 4 and len(a) == 1
+assert b[0]['graph'] == a[0]['graph'] == b[3]['graph'] != b[2]['graph']
+PY
+```
