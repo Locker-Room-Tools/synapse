@@ -2,7 +2,7 @@
 
 **Current decision** · Keep the full handles and character cap.
 [Cycle 3](#cycle-3) recovers missing imports given a file and module name.
-Numeric references require a way to reject stale mappings across calls.
+[Cycle 4](#cycle-4) tests session-bound integers across three calls.
 The cheaper token estimate still misses nine over-budget triples.
 
 ## Cycle 1
@@ -340,3 +340,85 @@ average. Keep the 9,600-character inspection limit. This comparison
 does not rerender after drops or test estimator CPU. Next, replay the
 drop loop on held-out languages and orientations, measuring retained
 evidence and CPU with the hard character ceiling enforced independently.
+
+## Cycle 4
+
+2026-12-12 · Numeric handles across calls, offline only. Renderer
+`61bed23`, pinned Synapse archive `b6ee279`, same index and tokenizer as
+[cycle 3](#cycle-3). From this worktree with the pinned setup, run
+
+```sh
+. .ai/env.sh
+export SYNAPSE_NO_IGNORE_BOOTSTRAP=1 PYTHONPATH=src:.
+uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.trajectories .ai/pinned-synapse
+python -m pytest -q research/context
+```
+
+### Cross-call protocol
+
+A single process keeps a workspace table of up to 8,192 aliases. Each
+number names one full handle and stable ID. A session nonce accompanies
+each response and each numeric inspection. Only visible handles enter the
+table. Check the full identity under the same SQLite transaction as the
+inspection. Unrelated additions and deletions need no global rebuild.
+Changed source with the same stable ID is allowed. Existing continuation
+tokens carry their own freshness checks and stay untouched.
+
+[Temporary SQLite tests](test_aliases.py) replace a declaration while a
+reader holds a WAL snapshot. The old selector still resolves to its original
+target in that transaction. The next transaction rejects it, even when the
+old handle is forced onto a different stable ID. A new session, a cloned
+workspace with identical rows, an evicted alias, and malformed or mixed
+batches also fail closed. Evicted integers are never reassigned in-session.
+
+### Paired trajectories
+
+For each of 232 production targets with both production and test callers,
+orient by its exact name. Pick its known handle only if visible in matches
+or weak results. Inspect it, then inspect the first visible non-self callee,
+falling back to the first non-self caller. This uses known identities to
+disambiguate results. Agent accuracy remains unmeasured.
+Each call opens a fresh read-only SQLite transaction. Compare the numeric
+inspection with an independent full-handle inspection under that snapshot.
+After restoring aliases, require byte-for-byte identical responses.
+
+| Step | Calls | Full input | Full response | Numeric input | Numeric response |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Orient | 232 | 1,853 | 69,290 | 1,853 | 60,991 |
+| Inspect | 232 | 5,001 | 291,134 | 5,444 | 222,086 |
+| Follow | 232 | 5,046 | 264,238 | 5,413 | 200,847 |
+| Total | 696 | 11,900 | 624,662 | 12,710 | 483,924 |
+
+All 232 targets and 232 follow-ups resolved. All 696 responses round-tripped
+and stayed within the existing character limits. The replay substitutes
+integers after normal budget drops. It keeps existing budget metadata for
+comparison. Other payloads with few handles could exceed the cap once the
+nonce is added. A runtime implementation would need to budget that field.
+
+Compact JSON arguments and responses cost 636,562 tokens with full handles
+and 496,634 with aliases, down 22.0%. The session increases request cost.
+For repeatability, the measurement fixes one 22-character nonce using the
+cycle 3 digest as sample text. The actual codec uses a random 128-bit nonce.
+A sample instruction adds 26 tokens, or 6,032 if repeated per task. Excludes
+MCP envelopes, schemas, model reasoning and other prompts. As a sensitivity
+check, one rejection before every first inspection adds 69,912 tokens.
+This charges each failed request, a compact alias error and a repeat of the
+original numeric orientation at the same token cost. It models retries and
+does not estimate their frequency.
+
+### Cost and decision
+
+A warm scan of all 3,779 handle and ID pairs, validation, sorting, reverse
+lookup construction and hashing took 3.469 ms median across 31 runs.
+Median alias encoding took 139 µs across 696 calls. Decoding took 226 µs
+across 464 calls, including the first SQLite lookup in a new transaction.
+Timers exclude rendering and connection setup. These operations cover
+different work and do not predict end-to-end latency. The table scales with
+recent visible identities up to capacity. The full rebuild scales with the
+entire symbol set. This corpus is smaller than the table limit.
+
+Keep installed full handles. A valid selector is the pair of session and
+integer. Transplanting an integer into another valid session can name
+another symbol. The server cannot infer the original session from a bare
+number. Before adopting a stateful protocol, measure larger repositories,
+eviction and session mix-ups with real clients and include schema overhead.
