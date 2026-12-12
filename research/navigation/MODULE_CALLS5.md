@@ -34,7 +34,7 @@ invalidate stale reference fingerprints. Reindexing the baseline without
 both incremental writers through edits, mutation and submodule creation
 and removal.
 
-## Frozen comparison
+## Forward search on the frozen graph
 
 Under `src/`, the trusted Python graph grew from 834 to 1,496 call sites.
 Of the 662 newly scoped sites, 610 had been heuristic and 52 ambiguous.
@@ -61,12 +61,40 @@ the 64-node limit on 16 previously found paths. An offline 80-node retry
 recovered ten and 96 recovered all sixteen. Across all new pairs, 3,148
 misses reported the node limit and 918 reported depth, with overlap.
 
-Keep the production bound at 64 for now. Single shared-host runs measured
+Keep the production bound at 64. Single shared-host runs measured
 6.54 ms p95 at 64 and 11.02 ms at 96 with the same expanded graph.
-Concurrent work makes this a cost signal only. Next compare a bounded
-reverse search from the target with 96-node forward search on larger,
-mixed-language graphs, including unrelated endpoints and independent
-path labels.
+Concurrent work makes this a cost signal only.
+
+## Bidirectional traversal
+
+The integrated implementation (`7f9fd92`) expands the smaller frontier
+and batches symbol reads for the entire next layer. Incoming relations
+are validated in the caller's language, file and line range. Each
+direction uses its existing endpoint index. The two sides share the same
+five-hop and 64-symbol limits, with at most 128 raw rows plus a truncation
+sentinel per expanded node. A reverse layer that would consume over half
+the remaining slots, or encounters a truncated list, is discarded before
+loading any symbols. The search reports `fanin` and continues forward.
+A regression fixture covers a wide second set of callers that would
+otherwise strand a five-hop witness.
+
+| Same graph and cap | Forward | Bidirectional |
+| --- | ---: | ---: |
+| Direct pairs | 1,290 | 1,290 |
+| Multi-hop pairs | 5,150 | 5,650 |
+| Total found within five hops | 6,440 / 6,968 | 6,940 / 6,968 |
+| Verified hop records | 17,759 | 20,108 |
+
+Pairwise checks retained all 6,440 forward hits and all 1,615 hits from
+cycle 4. Of 9,716 reachable pairs, 2,748 were beyond depth five and 28
+were within depth but missed. Every returned chain matched the reference
+shortest length in this sample. A single shared-host pass over all pairs
+measured 1.16 ms median and 3.69 ms p95, excluding MCP and readiness.
+The reference is restricted to production Python nodes. The runtime can
+also encounter test callers, which consume search capacity. These results
+cannot guarantee a shortest chain on other graphs.
+See [independent source labels](../benchmarks/CHAINS.md) for a separate
+check of extraction and lookup.
 
 ## Reproduction
 
@@ -82,7 +110,7 @@ root="$scratch/repo"
 mkdir "$root"
 git archive a018c8e | tar -x -C "$root"
 PYTHONPATH="$root/src" python -m synapse index "$root"
-python -m research.navigation.path_replay "$root"
+PYTHONPATH="$root/src:." python -m research.navigation.path_replay "$root"
 python - "$root" "$scratch/base.sqlite" <<'PY'
 import sqlite3
 import sys
@@ -93,6 +121,9 @@ with sqlite3.connect(db_path(Path(sys.argv[1]))) as db, sqlite3.connect(sys.argv
 PY
 python -m synapse index "$root"
 python -m research.navigation.module_calls "$root" "$scratch/base.sqlite"
+mkdir "$scratch/forward"
+git archive 40a2aa9 src | tar -xf - -C "$scratch/forward"
+PYTHONPATH="$scratch/forward/src:." python -m research.navigation.path_replay "$root"
+PYTHONPATH="$scratch/forward/src:." python -m research.navigation.path_replay "$root" --nodes 96
 python -m research.navigation.path_replay "$root"
-python -m research.navigation.path_replay "$root" --nodes 96
 ```
