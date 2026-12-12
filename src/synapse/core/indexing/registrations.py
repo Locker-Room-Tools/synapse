@@ -43,6 +43,10 @@ def registration_module(
     captures = QueryCursor(_module_query(grammar)).captures(tree.root_node)
     seen: dict[bytes, set[int]] = {}
     for binding in captures.get("binding", ()):
+        # Updating a property preserves the constructor binding. Nested assignments
+        # inside a computed key have their own captures.
+        if binding.type in {"member_expression", "subscript_expression"}:
+            continue
         for raw in _names(binding, data):
             seen.setdefault(raw, set()).add(binding.start_byte)
     by_start = {s.start_byte: s for s in symbols if s.container_id is None}

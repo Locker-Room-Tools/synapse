@@ -222,3 +222,22 @@ def test_unproven_descriptor(workspace: Path, binding: str, call: str) -> None:
     (workspace / "client.ts").write_text(_IMPORTS + binding + "class Remote {}\n" + call)
     index_workspace(workspace)
     assert not _inspect(workspace)["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("mutation", "found"),
+    [
+        ("Local.counter++;", True),
+        ("Local.counter = 1;", True),
+        ("cache[Local.key] = 1;", True),
+        ("cache[Local = other] = 1;", False),
+        ("Local = other;", False),
+        ("({Local} = other);", False),
+    ],
+)
+def test_property_writes_preserve_class_binding(workspace: Path, mutation: str, found: bool) -> None:
+    (workspace / "client.ts").write_text(
+        _IMPORTS + "class Local {}\n" + mutation + "\nregisterSingleton(IService, Local);"
+    )
+    index_workspace(workspace)
+    assert bool(_inspect(workspace)["candidates"]) is found
