@@ -4,6 +4,13 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Sixteenth cycle · 2026-12-12
+
+Started from `6be0c0f`. The [C indexing comparison](engine/C16.md) found
+5.3% lower CPU time and 4.5% lower elapsed time across the four C roots.
+Cycle 15 symbols, relations and all 512 navigation responses matched.
+The aggregate is back near cycle 14, with a remaining zlib recovery cost.
+
 ## Fifteenth cycle · 2026-12-12
 
 Started from `ef552bd`. Schema 7, writer 26 and extractor 18. The
