@@ -55,3 +55,30 @@ def test_blind_output_omits_session_data(
         "question": trial.TASKS["link"],
         "answer": "Answer",
     }
+
+
+@pytest.mark.parametrize(
+    ("enabled", "params", "expected"),
+    [
+        (True, {"mode": "path"}, {"mode": "path", "focus": "source"}),
+        (True, {"mode": "path", "focus": "impact"}, {"mode": "path", "focus": "impact"}),
+        (True, {}, {}),
+        (False, {"mode": "path"}, {"mode": "path"}),
+    ],
+)
+def test_path_source_arm_logs_the_actual_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    params: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    log = tmp_path / "session"
+    flags = ["--path-source"] if enabled else []
+    argv = ["trial", *flags, str(tmp_path), str(log), "link", "inspect", json.dumps(params)]
+    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.setattr(trial, "synapse_inspect", lambda **kwargs: json.dumps(kwargs))
+    trial.main()
+    event = json.loads(log.read_text())
+    assert event["args"] == expected
+    assert json.loads(event["output"]) == {"workspace_path": str(tmp_path), **expected}

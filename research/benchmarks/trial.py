@@ -101,6 +101,9 @@ def summarize(log: Path, task: str, count: Callable[[str], int]) -> dict[str, in
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--path-source", action="store_true", help="Request excerpts for plain path calls"
+    )
     parser.add_argument("workspace", type=Path)
     parser.add_argument("log", type=Path)
     parser.add_argument("task", choices=TASKS)
@@ -122,6 +125,8 @@ def main() -> None:
         data = {"text": args.argument} if args.action == "answer" else json.loads(args.argument)
         if not isinstance(data, dict):
             parser.error("Use a JSON object")
+        if args.path_source and args.action == "inspect" and data.get("mode") == "path":
+            data.setdefault("focus", "source")
         print(record(args.workspace.resolve(strict=True), args.log, args.action, data))
 
 
