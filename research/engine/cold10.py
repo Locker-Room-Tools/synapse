@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from time import perf_counter, process_time
 
+import synapse
 from research.engine.cycle5 import graph, phases
 from research.engine.incremental import map_digest
 from synapse.core.indexing import index_workspace
@@ -47,6 +48,7 @@ def measure(root: Path) -> None:
         print(
             json.dumps(
                 dict(
+                    source=str(Path(synapse.__file__).resolve().parents[1]),
                     files=stats.indexed_files,
                     wall=wall,
                     cpu=used,
