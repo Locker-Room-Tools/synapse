@@ -9,6 +9,7 @@ import pytest
 
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace, parse_source, references
+from synapse.core.indexing.module_calls import import_target
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
 
@@ -547,3 +548,30 @@ def test_pending_parent_clears_super_fingerprint(tmp_path: Path) -> None:
     assert _calls(tmp_path) == []
     worker.apply_batch(reindex_paths=["parent.ts"], remove_paths=[])
     assert _calls(tmp_path) == [(1, "Parent.run", 1)]
+
+
+def test_repeated_imports_keep_super_dependencies_across_watch_batches(tmp_path: Path) -> None:
+    main = tmp_path / "main.ts"
+    main.write_text(
+        "import { Base, helper } from './lib.js';\n"
+        "function local() { helper(); helper(); }\n"
+        "class Child extends Base { run() { super.run(); super.run(); } }"
+    )
+    with patch.object(references, "import_target", wraps=import_target) as lookup:
+        assert not index_workspace(tmp_path, force=True).failed_files
+    # The missing target must be tracked for super even after a bare lookup failed.
+    assert lookup.call_count == 2
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert db.execute(
+            "SELECT value FROM python_import_facts WHERE file_id='main.ts' AND kind='dep:path'"
+        ).fetchall() == [("lib.ts",)]
+    assert not _calls(tmp_path)
+
+    lib = tmp_path / "lib.ts"
+    lib.write_text("export function helper() {}\nexport class Base { run() {} }")
+    worker = WatchWorker(tmp_path)
+    worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    assert _calls(tmp_path) == [(3, "Base.run", 2)] * 2
+    lib.unlink()
+    worker.apply_batch(reindex_paths=[], remove_paths=["lib.ts"])
+    assert not _calls(tmp_path)

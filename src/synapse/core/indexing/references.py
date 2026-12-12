@@ -281,7 +281,13 @@ def reconcile_affected_references(
     fingerprints: dict[str, str] = {}
 
     def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
-        target = import_target(path, call.spec, current_files, dependencies if call.base else None)
+        # A super call records its dependency even when a bare call used the same import.
+        key = (path, call.spec, call.base is not None)
+        if key not in targets:
+            targets[key] = import_target(
+                path, call.spec, current_files, dependencies if call.base is not None else None
+            )
+        target = targets[key]
         if target is None or (call.inherited and target in (path, relative_path)):
             return None
         if target not in competing:
@@ -358,6 +364,7 @@ def reconcile_affected_references(
         elif indexed_snapshot and scope.module is not None:
             module = scope.module
             modules[relative_path] = module
+            targets: dict[tuple[str, str, bool], str | None] = {}
             for ref in raw_references:
                 if ref.start_byte not in module.calls:
                     continue
