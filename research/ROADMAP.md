@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-sixth cycle · TypeScript invalidation
+
+- [Imported calls and incremental edits](engine/CYCLE26.md). Writer 27
+  tracks named calls by module path alongside base-class calls. Keep
+  name-based invalidation for actual changes to declaration identities.
+- Next, measure the cost of reconciling divergent worktrees with the new
+  dependency tracking. Compare body edits, changed exports and file moves.
+  Include cold builds, copied databases, rejected copies and disk usage.
+- Keep the [branch-switch study](#research-backlog--branch-switches-in-one-workspace)
+  independent of worktree reuse. Compare repeated switches against the
+  existing mutable index before introducing any persistent snapshots.
+
 ## Twenty-fifth cycle · Reuse after edits
 
 - [Incremental checksum experiments](engine/CYCLE25.md). Check main
