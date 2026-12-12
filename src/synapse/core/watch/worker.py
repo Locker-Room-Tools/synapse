@@ -8,7 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from synapse.core.index import ReadProjections, SymbolIndex, load_repo_map, refresh_repo_map
+from synapse.core.index import (
+    MapBridge,
+    ReadProjections,
+    SymbolIndex,
+    load_repo_map,
+    refresh_repo_map,
+)
 from synapse.core.indexing import (
     FileScope,
     PythonImportBatch,
@@ -152,12 +158,22 @@ class WatchWorker:
                 prior_graphs is None
                 or removed_files
                 or dependents_changed
-                or any(
-                    reads.file_graph(path) != prior_graphs[path] for path in raw_references_by_file
-                )
-                or load_repo_map(reads) is None
+                or (previous := load_repo_map(reads)) is None
             ):
                 refresh_repo_map(connection)
+            else:
+                changed = False
+                bridges: tuple[MapBridge, ...] | None = previous.bridges
+                for path in raw_references_by_file:
+                    before, after = prior_graphs[path], reads.file_graph(path)
+                    if before == after:
+                        continue
+                    changed = True
+                    if not reads.bridge_inputs_unchanged(path, before, after):
+                        bridges = None
+                        break
+                if changed:
+                    refresh_repo_map(connection, unchanged_bridges=bridges)
 
             current_files_list = self.index.list_indexed_files(connection=connection)
             languages = sorted({source_file.language for source_file in current_files_list})

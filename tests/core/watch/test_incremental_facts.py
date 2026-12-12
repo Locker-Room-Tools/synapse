@@ -164,3 +164,87 @@ def test_watch_resolution_uses_name_and_exception_indexes(tmp_path: Path) -> Non
     (root / "other.ts").write_text("export function call() {return 2;}\n")
     assert worker.apply_batch(reindex_paths=["other.ts"], remove_paths=[]).indexed_files == 1
     _check_rebuild(root, worker, paths)
+
+
+def _typescript_bridge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, WatchWorker, list[str], str]:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    (root / "app").mkdir(parents=True)
+    (root / "lib").mkdir()
+    paths = ["app/client.ts", "lib/lib.ts"]
+    target = root / paths[0]
+    source = "import {run} from '../lib/lib.js';\nfunction go(){ run(); }\n"
+    target.write_text(source)
+    (root / paths[1]).write_text("export function run(){}\n")
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    return root, worker, paths, source
+
+
+def test_local_declarations_reuse_bridges_but_refresh_anchors_and_entrypoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    target = root / paths[0]
+    with worker.index.read_session() as reads:
+        original = load_repo_map(reads)
+        assert original and original.bridges
+
+    for suffix in ("export function main(n: number){ return n ? main(n - 1) : 0; }\n", ""):
+        target.write_text(source + suffix)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                ReadProjections, "cross_file_reference_counts", lambda *_: pytest.fail("bridges")
+            )
+            worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+        _check_rebuild(root, worker, paths)
+        with worker.index.read_session() as reads:
+            stored = load_repo_map(reads)
+            assert stored and stored.bridges == original.bridges
+            assert bool(suffix) == any(item.name == "main" for item in stored.entrypoints)
+            assert (stored == original) == (not suffix)
+
+
+def test_bridge_examples_move_and_dangling_incoming_rows_block_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    (root / paths[0]).write_text("\n" + source)
+    worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    with worker.index.transaction() as connection:
+        reads = ReadProjections(connection)
+        stored = load_repo_map(reads)
+        assert stored and stored.bridges[0].examples == ("app/client.ts:3",)
+        path = paths[1]
+        before = reads.file_graph(path)
+        # Simulate a missing endpoint without rewriting its caller's reference.
+        connection.execute("DELETE FROM symbols WHERE file_id = ?", [path])
+        after = reads.file_graph(path)
+        assert not reads.bridge_inputs_unchanged(path, before, after)
+        assert not reads.bridge_inputs_unchanged(path, after, before)
+
+
+def test_import_only_bridge_changes_on_watch_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    (root / "app").mkdir(parents=True)
+    (root / "lib").mkdir()
+    paths = ["app/client.py", "lib/store.py"]
+    (root / paths[0]).write_text("import lib.store\n")
+    (root / paths[1]).write_text("class Store: pass\n")
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    with worker.index.read_session() as reads:
+        original = load_repo_map(reads)
+        assert original and original.bridges[0].imports == 1
+    (root / paths[0]).write_text("import lib.missing\n")
+    worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    with worker.index.read_session() as reads:
+        updated = load_repo_map(reads)
+        assert updated and not updated.bridges

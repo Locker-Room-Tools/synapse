@@ -23,7 +23,7 @@ EDITS = (
 )
 
 
-def replay(root: Path, seed: Path, verify: bool) -> None:
+def replay(root: Path, seed: Path, verify: bool, declarations: bool = False) -> None:
     database = db_path(root)
     if not seed.exists():
         assert not index_workspace(root, force=True).failed_files
@@ -44,10 +44,17 @@ def replay(root: Path, seed: Path, verify: bool) -> None:
         paths = [path for path, _, _ in edits]
         for forward in (True, False):
             for path, before, after in edits:
-                assert before in original[path]
-                (root / path).write_bytes(
-                    original[path].replace(before, after, 1) if forward else original[path]
-                )
+                content = original[path]
+                if forward and declarations:
+                    name = f"watchProbe_{Path(path).stem}"
+                    content += (
+                        f"\nexport function {name}(n: number): number {{ "
+                        f"return n > 0 ? {name}(n - 1) : 0; }}\n"
+                    ).encode()
+                elif forward:
+                    assert before in content
+                    content = content.replace(before, after, 1)
+                (root / path).write_bytes(content)
             with phases(True) as costs:
                 start, cpu = perf_counter(), process_time()
                 result = worker.apply_batch(reindex_paths=paths, remove_paths=[])
@@ -82,6 +89,9 @@ def main() -> None:
         "seed", type=Path, help="Create seed on first run, replay on subsequent runs"
     )
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument(
+        "--declarations", action="store_true", help="Add and delete exported recursive functions"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Enable assertions")
@@ -89,7 +99,7 @@ def main() -> None:
         os.environ["SYNAPSE_DATA_DIR"] = str(Path(temp) / "data")
         os.environ["SYNAPSE_NO_IGNORE_BOOTSTRAP"] = "1"
         root = shutil.copytree(args.corpus, Path(temp) / "tree", symlinks=True).resolve()
-        replay(root, args.seed, args.verify)
+        replay(root, args.seed, args.verify, args.declarations)
 
 
 if __name__ == "__main__":

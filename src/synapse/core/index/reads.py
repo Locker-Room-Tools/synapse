@@ -23,6 +23,8 @@ from synapse.core.models import (
     SymbolKind,
 )
 
+FileGraph = tuple[list[sqlite3.Row], list[sqlite3.Row]]
+
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200
 IN_CLAUSE_BATCH_SIZE = 500
@@ -819,7 +821,7 @@ class ReadProjections:
             rows = self.connection.execute(query + "name = ?", (name,))
         yield from rows
 
-    def file_graph(self, file_id: str) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+    def file_graph(self, file_id: str) -> FileGraph:
         """Snapshot every persisted map input belonging to one existing file."""
         return (
             self.connection.execute(
@@ -829,6 +831,38 @@ class ReadProjections:
                 "SELECT * FROM relations WHERE file_id = ? ORDER BY id", (file_id,)
             ).fetchall(),
         )
+
+    def bridge_inputs_unchanged(self, path: str, before: FileGraph, after: FileGraph) -> bool:
+        """Compare bridge evidence for one file in a batch with stable membership."""
+
+        def outgoing(graph: FileGraph) -> list[sqlite3.Row]:
+            symbols, relations = graph
+            local = {row["id"] for row in symbols}
+            return [
+                row
+                for row in relations
+                if row["kind"] == RelationKind.IMPORTS
+                or (
+                    row["kind"] == RelationKind.REFERENCES
+                    and row["resolution"] in (ResolutionMethod.EXACT, ResolutionMethod.SCOPED)
+                    and row["to_symbol_id"] not in local
+                )
+            ]
+
+        if outgoing(before) != outgoing(after):
+            return False
+        # A previously dangling edge can gain a target (or lose one) without
+        # any change to the referring row. Check even the deleted IDs.
+        changed = {row["id"] for row in before[0]} ^ {row["id"] for row in after[0]}
+        for batch in _sorted_batches(changed):
+            placeholders = ", ".join("?" for _ in batch)
+            if self.connection.execute(
+                f"SELECT 1 FROM relations WHERE to_symbol_id IN ({placeholders}) "
+                "AND from_file_path != ? LIMIT 1",
+                [*batch, path],
+            ).fetchone():
+                return False
+        return True
 
     def invocation_files(self, name: str, *, limit: int) -> list[str]:
         """Sample files by indexed invocation, retaining repeated paths for the row cap."""

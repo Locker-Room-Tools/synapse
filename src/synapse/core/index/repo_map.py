@@ -546,7 +546,9 @@ def _collect_bridges(
     return bridges
 
 
-def compute_repo_map(reads: ReadProjections) -> RepoMap:
+def compute_repo_map(
+    reads: ReadProjections, *, unchanged_bridges: tuple[MapBridge, ...] | None = None
+) -> RepoMap:
     """Derive the bounded repository map from one consistent index snapshot."""
     file_paths = sorted(source_file.path for source_file in reads.list_indexed_files())
     partition = _area_partition(file_paths)
@@ -585,7 +587,11 @@ def compute_repo_map(reads: ReadProjections) -> RepoMap:
         version=REPO_MAP_DERIVATION_VERSION,
         areas=areas,
         entrypoints=tuple(_entrypoint_candidates(reads, file_paths)),
-        bridges=tuple(_collect_bridges(reads, resolver, file_paths)),
+        bridges=(
+            unchanged_bridges
+            if unchanged_bridges is not None
+            else tuple(_collect_bridges(reads, resolver, file_paths))
+        ),
     )
 
 
@@ -706,8 +712,10 @@ def load_repo_map(reads: ReadProjections) -> RepoMap | None:
     return repo_map
 
 
-def refresh_repo_map(connection: sqlite3.Connection) -> None:
+def refresh_repo_map(
+    connection: sqlite3.Connection, *, unchanged_bridges: tuple[MapBridge, ...] | None = None
+) -> None:
     """Recompute and store the map on the caller's write connection."""
-    repo_map = compute_repo_map(ReadProjections(connection))
+    repo_map = compute_repo_map(ReadProjections(connection), unchanged_bridges=unchanged_bridges)
     set_meta(connection, REPO_MAP_KEY, serialize_repo_map(repo_map))
     set_meta(connection, REPO_MAP_VERSION_KEY, str(REPO_MAP_DERIVATION_VERSION))
