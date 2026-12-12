@@ -4,6 +4,14 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirty-fifth cycle · Peak memory and first use after upgrading
+
+- [Simultaneous wakeups and verified database clones](engine/CYCLE35.md).
+  Four edited VS Code partitions reached a median peak of 179.95 MiB
+  USS with the startup reserve versus 169.38 MiB without it. A private
+  APFS clone reused 1,447 of 1,448 files after an offline edit. Next
+  check the longer soak and Linux native cloning on supported storage.
+
 ## Thirty-fourth cycle · Shared watcher contention and lifetime
 
 - [Wake latency, process lifetime and legacy migration](engine/CYCLE34.md).

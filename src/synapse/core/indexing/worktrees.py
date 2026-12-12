@@ -1,15 +1,17 @@
-"""Private, verified SQLite snapshots for new Git linked worktrees."""
+"""Verified private SQLite snapshots for linked worktrees and shared watch startup."""
 
 import hashlib
 import json
 import os
 import sqlite3
 import stat
+import sys
 from contextlib import closing, suppress
 from itertools import islice
 from pathlib import Path
 from time import monotonic
 
+from synapse.core.index.contract import SCHEMA_VERSION
 from synapse.core.index.schema import cleanup_database_files
 from synapse.core.indexing.crawler import hash_file, iter_source_files
 from synapse.core.indexing.references import (
@@ -24,10 +26,14 @@ from synapse.core.indexing.seed_checksum import (
 from synapse.core.languages import grammar_fingerprint
 from synapse.core.models import RelationKind
 from synapse.core.workspace import (
+    DEFAULT_DB_NAME,
     atomic_write_text,
     data_dir_path,
+    data_root,
     db_file_path,
     read_metadata,
+    read_metadata_file,
+    shared_watch_enabled,
     workspace_id,
 )
 
@@ -84,8 +90,10 @@ def _compatibility(root: Path, languages: list[str]) -> dict[str, str]:
     }
 
 
-def _read_stamp(root: Path, languages: list[str]) -> dict[str, str] | None:
-    path = data_dir_path(root) / _STAMP
+def _read_stamp(
+    root: Path, languages: list[str], *, directory: Path | None = None
+) -> dict[str, str] | None:
+    path = (directory or data_dir_path(root)) / _STAMP
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         return None
@@ -222,6 +230,16 @@ def _expensive_removals(copy: sqlite3.Connection, root: Path) -> bool:
     return total > 0 and affected * 100 >= total * 60
 
 
+def _validate_donor(donor: sqlite3.Connection, root: Path | None) -> None:
+    fingerprint = donor.execute(
+        "SELECT value FROM index_meta WHERE key=?", (REFERENCE_FINGERPRINT_KEY,)
+    ).fetchone()
+    if fingerprint != (reference_extraction_fingerprint(),):
+        raise ValueError("Incompatible index")
+    if root is not None and not _worth_copying(donor, root):
+        raise ValueError("Checkouts have too few matching files")
+
+
 def _backup(source: Path, target: Path, root: Path | None) -> None:
     deadline = monotonic() + 30
 
@@ -234,13 +252,7 @@ def _backup(source: Path, target: Path, root: Path | None) -> None:
         closing(sqlite3.connect(target)) as copy,
     ):
         donor.execute("BEGIN")
-        fingerprint = donor.execute(
-            "SELECT value FROM index_meta WHERE key=?", (REFERENCE_FINGERPRINT_KEY,)
-        ).fetchone()
-        if fingerprint != (reference_extraction_fingerprint(),):
-            raise ValueError("Incompatible index")
-        if root is not None and not _worth_copying(donor, root):
-            raise ValueError("Checkouts have too few matching files")
+        _validate_donor(donor, root)
         donor.backup(copy, pages=512, progress=progress)
 
 
@@ -287,6 +299,72 @@ def seed_worktree(root: Path, staging: Path) -> bool:
             raise ValueError("Unverified snapshot")
         return True
     except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        cleanup_database_files(staging)
+        staging.touch(mode=0o600, exist_ok=False)
+        return False
+
+
+def _reflink(source: Path, staging: Path) -> None:
+    """Require a private copy-on-write file. Never fall back to a full copy or hard link."""
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Invalid source index")
+        if sys.platform == "darwin":
+            import ctypes
+
+            clone = ctypes.CDLL(None, use_errno=True).fclonefileat
+            staging.unlink()
+            if clone(fd, -2, os.fsencode(staging), 0):  # AT_FDCWD, absolute destination
+                raise OSError(ctypes.get_errno(), "Cannot clone index")
+            staging.chmod(0o600)
+        elif sys.platform == "linux":
+            import fcntl
+
+            with staging.open("r+b") as output:
+                fcntl.ioctl(output, fcntl.FICLONE, fd)
+        else:
+            raise OSError("Unsupported filesystem")
+    finally:
+        os.close(fd)
+
+
+def seed_shared_store(root: Path, staging: Path) -> bool:
+    """Reuse only a certified, self-contained index from the PID-only store."""
+    if not shared_watch_enabled() or os.getenv("SYNAPSE_WORKTREE_REUSE") == "0":
+        return False
+    directory = data_root() / "workspaces" / workspace_id(root)
+    source = directory / DEFAULT_DB_NAME
+    try:
+        if not directory.is_dir() or directory.parent.is_symlink() or directory.is_symlink():
+            return False
+        metadata_path = directory / "metadata.json"
+        info = metadata_path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        metadata = read_metadata_file(metadata_path)
+        if not metadata or metadata.path != str(root) or metadata.workspace_id != directory.name:
+            return False
+        stamp = _read_stamp(root, metadata.languages, directory=directory)
+        if not stamp or "sha256" not in stamp:
+            return False
+        if any(
+            os.path.lexists(directory / name)
+            for name in ("watch.lock", "watch-handoff.lock", "watch.journal")
+        ):
+            return False
+        if any(os.path.lexists(str(source) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+            return False
+        _reflink(source, staging)
+        if _digest(staging) != stamp["sha256"]:
+            raise ValueError("Unverified snapshot")
+        with closing(sqlite3.connect(staging.as_uri() + "?immutable=1", uri=True)) as copy:
+            if copy.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+                raise ValueError("Incompatible schema")
+            _validate_donor(copy, root)
+        return True
+    except (OSError, sqlite3.Error, ValueError, RuntimeError, AttributeError):
         cleanup_database_files(staging)
         staging.touch(mode=0o600, exist_ok=False)
         return False

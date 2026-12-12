@@ -651,7 +651,16 @@ release each supervisor's own lock. After a process crash, the normal
 stale-lock and journal recovery paths run on demand.
 
 The shared store is isolated from PID-only clients. Both modes use the
-same SQLite format and writer contract. See the [operating
+same SQLite format and writer contract. A cold, unforced build in the
+shared store can seed a private staging file using a filesystem clone
+of the original store's database. Only a matching workspace, grammar
+fingerprint, extractor, schema and full seed digest qualify. Lock,
+journal and SQLite sidecar files disqualify a donor. The clone is
+validated before reconciliation. No watch state is copied. If cloning
+or verification fails, the normal worktree or cold build path applies.
+The original cache stays under its own retention policy. The two
+files can consume additional blocks as their contents diverge.
+See the [operating
 instructions](installation.md#shared-automatic-watcher-experimental).
 
 ### Branch snapshots in a running watcher

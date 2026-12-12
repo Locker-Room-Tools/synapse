@@ -227,3 +227,109 @@ def test_divergence_skips_the_copy(
         assert not worktrees._worth_copying(conn, linked)
     monkeypatch.setattr(worktrees, "_digest", lambda path: pytest.fail("copied"))
     assert index_workspace(linked).indexed_files == 3
+
+
+def test_shared_seed_reconciles_without_changing_original(
+    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _ = checkouts
+    donor = db_file_path(main)
+    before = donor.read_bytes()
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    if donor == db_file_path(main):
+        pytest.skip("Shared watch unavailable")
+    # Exercise reconciliation even on CI filesystems without a native clone operation.
+    monkeypatch.setattr(worktrees, "_reflink", shutil.copyfile)
+    (main / "lib.py").write_text("def helper(): return 10\n")
+    (main / "private.py").unlink()
+    (main / "extra.py").write_text("def extra(): pass\n")
+    stats = index_workspace(main)
+    assert (stats.skipped_files, stats.indexed_files, stats.removed_files) == (1, 2, 1)
+    assert not db_file_path(main).samefile(donor)
+    assert donor.read_bytes() == before
+    assert b"donoronlysecret" not in db_file_path(main).read_bytes()
+    snapshot = _rows(main)
+    assert index_workspace(main, force=True).indexed_files == 3
+    assert _rows(main) == snapshot
+
+
+def test_native_shared_clone_is_private(
+    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    main, _ = checkouts
+    source = db_file_path(main)
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    if source == db_file_path(main):
+        pytest.skip("Shared watch unavailable")
+    target = tmp_path / "probe"
+    target.touch(mode=0o600)
+    try:
+        worktrees._reflink(source, target)
+    except (OSError, AttributeError):
+        pytest.skip("Filesystem cannot clone files")
+    assert not target.samefile(source)
+    assert target.read_bytes() == source.read_bytes()
+    assert index_workspace(main).skipped_files == 3
+    assert not db_file_path(main).samefile(source)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "lock",
+        "wal",
+        "symlink",
+        "link",
+        "stale",
+        "identity",
+        "logical-only",
+        "unsupported",
+        "disabled",
+        "force",
+    ],
+)
+def test_shared_seed_falls_back_to_rebuild(
+    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    main, _ = checkouts
+    source = db_file_path(main)
+    directory = source.parent
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    if source == db_file_path(main):
+        pytest.skip("Shared watch unavailable")
+    if reason == "lock":
+        (directory / "watch.lock").touch()
+    elif reason == "wal":
+        (directory / "index.sqlite-wal").touch()
+    elif reason == "symlink":
+        source.symlink_to(source.rename(directory / "other"))
+    elif reason == "link":
+        (directory / "other").hardlink_to(source)
+    elif reason == "stale":
+        with source.open("ab") as stream:
+            stream.write(b"changed")
+    elif reason == "identity":
+        (directory / "metadata.json").write_text("{}")
+    elif reason == "logical-only":
+        path = directory / "worktree-seed.json"
+        stamp = json.loads(path.read_text())
+        del stamp["sha256"]
+        path.write_text(json.dumps(stamp))
+    elif reason == "disabled":
+        monkeypatch.setenv("SYNAPSE_WORKTREE_REUSE", "0")
+
+    def clone(src: Path, dest: Path) -> None:
+        if reason == "unsupported":
+            dest.write_bytes(b"partial")
+            raise OSError("No clone support")
+        if reason == "stale":
+            shutil.copyfile(src, dest)
+        elif reason in {"symlink", "link"}:
+            native(src, dest)
+        else:
+            pytest.fail("Unsafe or disabled clone attempted")
+
+    native = worktrees._reflink
+    monkeypatch.setattr(worktrees, "_reflink", clone)
+    assert index_workspace(main, force=reason == "force").indexed_files == 3
+    assert _rows(main)

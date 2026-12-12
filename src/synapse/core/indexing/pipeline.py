@@ -43,6 +43,7 @@ from synapse.core.indexing.worktrees import (
     certify_build,
     prepare_seed_stamp,
     publish_seed_stamp,
+    seed_shared_store,
     seed_worktree,
 )
 from synapse.core.languages import detect_language
@@ -164,7 +165,11 @@ def _index_workspace(
 
     try:
         seeded = (
-            allow_seed and temporary_db_path is not None and seed_worktree(root, temporary_db_path)
+            allow_seed
+            and temporary_db_path is not None
+            and (
+                seed_shared_store(root, temporary_db_path) or seed_worktree(root, temporary_db_path)
+            )
         )
         if branch is not None:
             assert temporary_db_path is not None and not allow_seed
@@ -176,7 +181,10 @@ def _index_workspace(
             if seeded:
                 connection.execute("PRAGMA secure_delete=ON")
                 if branch is None:
-                    connection.execute("UPDATE files SET project_root=?", (str(root),))
+                    connection.execute(
+                        "UPDATE files SET project_root=? WHERE project_root<>?",
+                        (str(root), str(root)),
+                    )
             python_imports = PythonImportBatch(index, connection)
             existing_files = (
                 {}

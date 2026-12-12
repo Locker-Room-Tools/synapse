@@ -194,8 +194,14 @@ navigation request restarts the watcher and reconciles that workspace.
 
 Older installations can stop a watcher by PID. To isolate them, this
 mode stores its indexes in `workspaces-shared-v1` under the Synapse data
-directory. The first visit can require a full index. Unset the flag and
-restart clients to return to the original store. Both stores remain on
+directory. On first use, Synapse can clone a verified index from the
+original store on filesystems supporting copy-on-write, such as APFS.
+The original stays in place. Synapse checks the current checkout for
+edits before publishing the new index. An active writer, missing full
+checksum or unavailable clone support can require a fresh index.
+Set `SYNAPSE_WORKTREE_REUSE=0` to skip this optimization as well as
+worktree reuse. Unset `SYNAPSE_SHARED_WATCH` and restart clients to
+return to the original store. Both stores remain on
 disk. They share a cleanup policy, with separate size limits and daily
 runs. Cache commands and automatic collection only see the selected
 store. Stop unwanted watchers before switching modes to avoid duplicate
