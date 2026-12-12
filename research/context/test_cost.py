@@ -21,6 +21,7 @@ def test_handle_encodings_preserve_payload_and_source() -> None:
                 "h": second,
                 "parent": {"h": first},
                 "children": [{"h": second}],
+                "class_peers": [{"h": first}],
                 "callers": [[first, "caller", 0, 3, [[0, 4]]], [None, "unknown"]],
                 "src": source,
             }
@@ -31,6 +32,7 @@ def test_handle_encodings_preserve_payload_and_source() -> None:
     local = encode_local(payload)
     assert local["handles_by_index"] == [second, first]
     assert local["symbols"][0]["callers"] == [[1, "caller", 0, 3, [[0, 4]]], [None, "unknown"]]
+    assert local["symbols"][0]["class_peers"] == [{"h": 1}]
     assert local["symbols"][0]["src"] == source
     assert local["continuations"][0]["src"] == source
     assert local["coverage"]["source_shortened"] == [0]

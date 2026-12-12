@@ -35,7 +35,7 @@ def map_handles(payload: Payload, replace: Callable[[Any], Any]) -> Payload:
         result = {**entry, "h": replace(entry["h"])}
         if "parent" in entry:
             result["parent"] = declaration(entry["parent"])
-        for key in ("children", "siblings"):
+        for key in ("children", "siblings", "class_peers"):
             if key in entry:
                 result[key] = [declaration(child) for child in entry[key]]
         for key in _GROUPS:
