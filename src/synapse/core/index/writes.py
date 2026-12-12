@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterable, Sequence
-from itertools import chain, islice
+from itertools import chain, islice, zip_longest
 
 from synapse.core.index.handles import symbol_handle
 from synapse.core.models import Relation, RelationKind, SourceFile, Symbol
@@ -31,14 +31,12 @@ def _relation_rows(file_id: str, relations: Iterable[Relation]) -> list[tuple[ob
     ]
 
 
-_RELATION_INSERT = """
-INSERT OR REPLACE INTO relations (
+_RELATION_COLUMNS = """
     id, file_id, kind, from_symbol_id, to_symbol_id, from_file_path,
     to_file_path, to_name, source, confidence, start_line, start_byte_col, resolution,
     usage_kind, to_qualified_name
-)
-VALUES
 """
+_RELATION_INSERT = f"INSERT OR REPLACE INTO relations ({_RELATION_COLUMNS}) VALUES "
 _RELATION_COLUMN_COUNT = 15
 _RELATION_PLACEHOLDERS = "(" + ", ".join("?" * _RELATION_COLUMN_COUNT) + ")"
 # Reuse the same prepared statements across files with different relation counts.
@@ -154,10 +152,19 @@ def add_relations_for_file(
 ) -> None:
     """Refresh reference relations for one file without replacing symbols."""
     relation_rows = _relation_rows(file_id, relations)
-    connection.execute(
-        "DELETE FROM relations WHERE file_id = ? AND kind = ?",
-        (file_id, str(RelationKind.REFERENCES)),
-    )
+    scope = (file_id, str(RelationKind.REFERENCES))
+    # Resolution can revisit many unchanged dependents. Compare all persisted
+    # fields under the batch's transaction before rewriting their indexes.
+    if connection.in_transaction:
+        existing = connection.execute(
+            f"SELECT {_RELATION_COLUMNS} FROM relations "
+            "WHERE file_id = ? AND kind = ? ORDER BY rowid",
+            scope,
+        )
+        if all(old == new for old, new in zip_longest(map(tuple, existing), relation_rows)):
+            return
+        existing.close()
+    connection.execute("DELETE FROM relations WHERE file_id = ? AND kind = ?", scope)
     _insert_relation_rows(connection, relation_rows)
 
 

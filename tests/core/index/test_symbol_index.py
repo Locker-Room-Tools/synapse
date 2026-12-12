@@ -905,6 +905,33 @@ def test_relation_writes_batch_within_active_variable_limit(
     ]
 
 
+def test_reference_refresh_skips_only_identical_rows(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    reference = _reference_relation(
+        relation_id="reference",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="saved",
+    )
+    second = replace(reference, id="second", start_line=2)
+    with index.transaction() as connection:
+
+        def refresh(*rows: Relation) -> int:
+            before = connection.total_changes
+            index.add_relations_for_file("sample.py", rows, connection=connection)
+            return connection.total_changes - before
+
+        assert refresh(reference, second) == 2
+        assert refresh(reference, second) == 0
+        updated = replace(second, usage_kind="invocation")
+        assert refresh(reference, updated) > 0
+        assert refresh(reference, updated) == 0
+        assert refresh(reference) > 0
+        assert refresh(reference, updated) > 0
+        assert refresh() == 2
+        assert refresh() == 0
+
+
 def test_relation_refresh_rolls_back_after_a_later_batch_fails(tmp_path: Path) -> None:
     index, symbols = _build_index(tmp_path)
     previous = _reference_relation(
