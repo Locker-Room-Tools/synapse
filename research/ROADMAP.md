@@ -4,17 +4,19 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
-## Next session
+## First cycle · 2026-12-12
 
-1. **E1. Profile the engine.** Pin the corpus, environment and query set. Record
-   cold and warm runs, slow queries, query plans, allocations and stage timings.
-   Start with Synapse and VS Code. Find the largest contributor to p95 latency.
-2. **E2. Replay the slowest inspections.** Compare the existing budget loop
-   with one change at a time. Verify identical wire output before claiming speedups.
-3. **C1. Validate the sibling pilot.** Run it separately from E2. Measure whether
-   agents can still find same-file declarations and imports without extra calls.
-4. **N1. Test direct line access.** Compare sequential source windows against
-   opening the known use line. Include long functions and stale source.
+See [coordination](COORDINATION.md) for branch ownership and the
+[benchmark protocol](benchmarks/BASELINE.md) for integration checks.
+
+| Track | Decision | Next experiment |
+| --- | --- | --- |
+| [E1/E2 · Engine](engine/STATUS.md) | Keep the early rejection in integration. The 310 inspection responses matched. Total warm wall time fell 7.9% across eight repetitions of this mix. | Profile cold and warm runs on VS Code. Investigate assembly costs, slow SQL and query plans under E3. |
+| [C1 · Context](context/STATUS.md) | Keep the original roster. Three nearest non-imports exposed six of eight labeled declarations but hid four of four import handles. | Compare a mixed roster and bounded import recovery. Count every follow-up call. |
+| [N1 · Navigation](navigation/STATUS.md) | Keep direct opening offline. Three real caller examples needed two inspections versus one simulated source-only lookup. | Bind line requests to the original indexed snapshot. Compare block-aware context on tasks that require a guard or argument. |
+
+Only E2 changes installed behavior in this cycle. C1 and N1 remain in
+`research/`. The rest of the backlog below is open.
 
 Keep stable IDs below when updating this file. For each completed experiment
 record the date, commit, corpus, baseline, candidate, regressions, decision and
