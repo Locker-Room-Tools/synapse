@@ -4,6 +4,16 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-eighth cycle · Branch snapshots under watch
+
+- [Production branch returns](engine/CYCLE28.md). Cache two recent trees
+  per checkout within the global budget. Include staged and untracked
+  files in the current crawl. The first return paid for both captures in
+  five high-impact move workloads. Keep measuring naturally occurring
+  branch switches, especially one-way switches and low-impact moves.
+- The [branch-switch study](#research-backlog--branch-switches-in-one-workspace)
+  continues with restart behavior, disk traffic and selection criteria.
+
 ## Twenty-seventh cycle · Adaptive reuse and branch returns
 
 - [Worktree decisions and branch snapshots](engine/CYCLE27.md). For an
@@ -66,19 +76,14 @@ engine performance. Keep the other two tracks visible when prioritizing work.
 
 ### Research backlog · Branch switches in one workspace
 
-Compare the existing single mutable index with a small, size-bounded
-cache of immutable snapshots. Measure repeated A → B → A switches before
-committing to extra databases. A branch name alone cannot identify content.
-Evaluate repository identity, commit tree, parser, grammar, query and writer
-versions and effective ignore rules. Reconcile uncommitted changes, staged
-files and untracked files against the actual working directory before use.
-
-Include detached HEAD, branch recreation, reset, rebase, merge conflicts,
-interrupted checkout, rapid switches during queries and simultaneous worktrees.
-Compare symbols, graph evidence, file paths and source windows against a
-clean rebuild after every settled checkout. Track wake latency, bytes written
-and disk use under the same retention budget. Discard invalid snapshots
-and preserve independent worktree locks. No per-branch storage ships today.
+Cycle 28 covers repeated transitions observed by one running watcher,
+including changed ignore rules, staged edits and untracked files. Continue
+with natural traces across long checkouts, merges, conflicts, rebases,
+frequent resets and branch recreation. Assess whether persisting the last
+settled ref across idle shutdown can repay the cost and complexity. Track
+temporary bytes and write amplification alongside CPU and wake latency.
+Check the admission rule on small moves and large but independent edits
+before adjusting thresholds. Keep clean rebuilds as the reference.
 
 ## Twenty-second cycle · RC2 preparation
 
