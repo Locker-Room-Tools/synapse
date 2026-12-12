@@ -1,9 +1,12 @@
 """Bidirectional breadth-first search over a bounded sample of directed calls."""
 
+from pathlib import Path
+
 from synapse.core.index import ReadProjections, is_symbol_handle, symbol_handle
 from synapse.core.languages import is_call_usage
 from synapse.core.models import Relation, RelationKind, Symbol
-from synapse.core.navigation.budget import enforce_budget
+from synapse.core.navigation.budget import DropStep, enforce_budget
+from synapse.core.navigation.path_source import path_excerpts
 from synapse.core.navigation.traversal import edge_sort_key, edge_trust
 
 MAX_HOPS = 5
@@ -127,7 +130,12 @@ def _search(
 
 
 def inspect_call_path(
-    reads: ReadProjections, start_key: str, end_key: str, token_budget: int
+    reads: ReadProjections,
+    start_key: str,
+    end_key: str,
+    token_budget: int,
+    *,
+    source_root: Path | None = None,
 ) -> str:
     """Return one witnessed chain, never a partial chain or a claim of absence."""
     start = _resolve(reads, start_key)
@@ -142,6 +150,8 @@ def inspect_call_path(
         "limits_hit": [],
     }
     result: dict[str, object]
+    enriched: dict[str, object] = {}
+    steps: list[DropStep] = []
     if start is None or end is None:
         result = {
             "status": "unknown-symbol",
@@ -150,6 +160,17 @@ def inspect_call_path(
     elif start.id == end.id:
         result = {"status": "same-symbol"}
     elif path := _search(reads, start, end, coverage):
+        nodes = [start, *(node for node, _ in path)]
+        hops: list[dict[str, object]] = [
+            {
+                "file": site.from_file_path,
+                "line": site.start_line,
+                "use": site.usage_kind,
+                "res": site.resolution,
+                "conf": site.confidence,
+            }
+            for _, site in path
+        ]
         result = {
             "status": "found",
             "nodes": [
@@ -159,26 +180,45 @@ def inspect_call_path(
                     "file": node.file_path,
                     "line": node.start_line,
                 }
-                for node in [start, *(node for node, _ in path)]
+                for node in nodes
             ],
-            "hops": [
-                {
-                    "file": site.from_file_path,
-                    "line": site.start_line,
-                    "use": site.usage_kind,
-                    "res": site.resolution,
-                    "conf": site.confidence,
-                }
-                for _, site in path
-            ],
+            "hops": hops,
         }
+        if source_root is not None:
+            sites = [(caller, site) for caller, (_, site) in zip(nodes[:-1], path, strict=True)]
+            detailed = [hop.copy() for hop in hops]
+            excerpts = path_excerpts(reads, source_root, sites, detailed)
+            omitted = sum("src" not in hop for hop in detailed)
+            enriched = {
+                "hops": detailed,
+                "src": excerpts,
+                "coverage": {**coverage, "source_omitted": omitted},
+                "payload_complete": not omitted,
+            }
+
+            def drop_source() -> bool:
+                enriched.clear()
+                coverage["source_omitted"] = len(hops)
+                return True
+
+            steps.append(DropStep("source", drop_source))
     else:
         result = {"status": "not-found"}
 
     def assemble(meta: dict[str, object]) -> dict[str, object]:
-        return {**result, "coverage": coverage, "payload_complete": True, "budget": meta}
+        return {
+            **result,
+            "coverage": coverage,
+            "payload_complete": meta["complete"],
+            **enriched,
+            "budget": meta,
+        }
+
+    over_budget = False
 
     def minimal(meta: dict[str, object]) -> dict[str, object]:
+        nonlocal over_budget
+        over_budget = True
         meta["complete"] = False
         return {
             "status": "over-budget",
@@ -187,4 +227,10 @@ def inspect_call_path(
             "budget": meta,
         }
 
-    return enforce_budget(assemble, (), minimal, token_budget=token_budget)
+    wire = enforce_budget(assemble, steps, minimal, token_budget=token_budget)
+    if steps and over_budget:
+        # Even the drop metadata can crowd out a route that fits on its own.
+        del coverage["source_omitted"]
+        enriched["payload_complete"] = False
+        return enforce_budget(assemble, (), minimal, token_budget=token_budget)
+    return wire

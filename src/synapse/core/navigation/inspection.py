@@ -108,12 +108,12 @@ class InspectRequest:
                 raise ValueError("column must be a positive integer")
         if self.mode == "path" and (
             len(self.symbols) != 2
-            or self.focus != "default"
+            or self.focus not in ("default", "source")
             or self.line is not None
             or any(looks_like_continuation(key) for key in self.symbols)
         ):
             raise ValueError(
-                "path requires two ordered symbols without focus, line or continuation"
+                "path requires two ordered symbols and accepts only optional source focus"
             )
         if self.mode == "snippet" and self.line is None:
             raise ValueError("snippet requires a one-based call line")
@@ -656,7 +656,13 @@ def inspect_symbols(
 
     with index.read_session() as reads:
         if request.mode == "path":
-            return inspect_call_path(reads, request.symbols[0], request.symbols[1], token_budget)
+            return inspect_call_path(
+                reads,
+                request.symbols[0],
+                request.symbols[1],
+                token_budget,
+                source_root=workspace_root if request.focus == "source" else None,
+            )
         if request.line is not None:
             args = reads, workspace_root, request.symbols[0], request.line, token_budget
             if request.mode == "snippet":

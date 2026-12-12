@@ -148,10 +148,14 @@ def test_inspect_options_on_the_mcp_request_handler(
     assert anyio.run(call, {"mode": "snippet", "line": 2, "focus": "source"}).isError
     assert not anyio.run(call, {"mode": "snippet", "line": 2}).isError
     assert passed[7:] == [(None, "default", "path"), (2, "default", "snippet")]
+    path_args = {"symbols": ["a", "b"], "mode": "path"}
+    assert not anyio.run(call, {**path_args, "focus": "source"}).isError
+    assert passed[-1] == (None, "source", "path")
+    assert anyio.run(call, {**path_args, "focus": "impact"}).isError
     assert columns == [None] * len(passed)
     assert anyio.run(call, {"line": 2, "column": 1}).isError
     snippet = {"mode": "snippet", "line": 2}
     for invalid in (True, False, 6.0, 6.5, "6", "null", [6], None, 0, -1):
         assert anyio.run(call, {**snippet, "column": invalid}).isError, repr(invalid)
     assert not anyio.run(call, {**snippet, "column": 6}).isError
-    assert columns[9:] == [6]
+    assert columns == [None] * (len(passed) - 1) + [6]

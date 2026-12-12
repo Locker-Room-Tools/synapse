@@ -21,6 +21,7 @@ Workflow:
    Follow 1-2 returned relation handles for facets still open. To see a known
    use, inspect its containing symbol with line. Add mode=snippet for a Python
    call. Use mode=path with two symbols for a bounded chain of calls.
+   Add focus=source for verified caller excerpts on POSIX.
 4. Synthesize the answer yourself from that evidence. Mark each facet verified,
    partial, or missing; give a partial/missing facet one bounded close attempt (a
    returned relation handle, a refined orientation, or one facet-scoped exact
