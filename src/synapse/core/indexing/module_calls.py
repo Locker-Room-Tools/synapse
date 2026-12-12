@@ -314,6 +314,17 @@ def _class_bindings(
     return exported
 
 
+def module_query_text(language: str, tree: Tree, path: Path | None = None) -> str:
+    """Only clean, non-symlinked TypeScript sources can supply module proofs."""
+    if (
+        language != "typescript"
+        or tree.root_node.has_error
+        or (path is not None and path.is_symlink())
+    ):
+        return ""
+    return load_query(language, "module")
+
+
 def module_bindings(
     language: str,
     grammar: Language,
@@ -321,7 +332,8 @@ def module_bindings(
     source: bytes,
     symbols: Sequence[Symbol],
 ) -> ModuleBindings | None:
-    if language != "typescript" or tree.root_node.has_error:
+    """Extract bindings independently when no joint query results are available."""
+    if not module_query_text(language, tree):
         return None
     captures = QueryCursor(_module_query(grammar)).captures(tree.root_node)
     return _collect_bindings(captures, source, symbols)

@@ -5,8 +5,18 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from tree_sitter import Parser
 
-from synapse.core.indexing import ParsedSource, index_workspace, parse_source, references
+from synapse.core.indexing import (
+    ParsedSource,
+    extract_references,
+    index_workspace,
+    parse_file,
+    parse_source,
+    references,
+)
+from synapse.core.indexing.module_calls import module_bindings
+from synapse.core.languages.grammars import get_installed_language
 from synapse.core.watch import WatchWorker, reconcile_workspace
 from synapse.core.workspace import db_path
 
@@ -259,3 +269,39 @@ def test_pending_sibling_blocks_import_proof_before_its_watch_event(tmp_path: Pa
     competitor.unlink()
     worker.apply_batch(reindex_paths=[], remove_paths=["lib.js"])
     assert _trusted(tmp_path) == [("run", "lib.ts")]
+
+
+def test_joint_query_preserves_module_and_usage_partitions(tmp_path: Path) -> None:
+    path = tmp_path / "main.ts"
+    source = """import { run } from './lib.js';
+export function café() {
+    function inner() { return run(); }
+    const wrapper = (run: () => void) => run();
+    return inner();
+}
+export class Base { go() {} }
+class Child extends Base { go() { super.go(); this.next(); } }
+Object.defineProperty(other, 'go', {});
+""".encode()
+    path.write_bytes(source)
+    parsed = parse_source(path, "typescript", source, tmp_path)
+    grammar = get_installed_language("typescript")
+    tree = Parser(grammar).parse(source)
+    assert parsed.scope.module is not None
+    assert parsed.scope.module == module_bindings(
+        "typescript", grammar, tree, source, parsed.symbols
+    )
+    assert parsed.symbols == parse_file(path, "typescript", tmp_path)
+    assert parsed.references == extract_references(path, "typescript", parsed.symbols, tmp_path)
+    assert parsed.scope.module.imports == {"run": "./lib.js"}
+    assert len(parsed.scope.module.calls) == 3
+
+
+def test_incomplete_typescript_keeps_symbols_without_module_proofs(tmp_path: Path) -> None:
+    path = tmp_path / "main.ts"
+    code = b"export function run() {} function go() { run(); }"
+    for suffix in (b"", b" function broken(", b""):
+        parsed = parse_source(path, "typescript", code + suffix, tmp_path)
+        assert any(symbol.name == "run" for symbol in parsed.symbols)
+        assert any(site.name == "run" for site in parsed.references)
+        assert (parsed.scope.module is None) == bool(suffix)

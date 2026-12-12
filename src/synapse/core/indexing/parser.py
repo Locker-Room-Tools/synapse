@@ -1,6 +1,7 @@
 """Tree-sitter parsing into normalized symbols."""
 
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -12,7 +13,12 @@ from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
 from synapse.core.indexing.conditional_recovery import recover_functions
 from synapse.core.indexing.local_calls import local_function_targets, ordered_function_targets
-from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
+from synapse.core.indexing.module_calls import (
+    ImportedCall,
+    ModuleBindings,
+    _collect_bindings,
+    module_query_text,
+)
 from synapse.core.indexing.resolution import (
     MethodCall,
     ResolutionFacts,
@@ -394,9 +400,9 @@ type _Matches = list[tuple[int, dict[str, list[Node]]]]
 
 @lru_cache(maxsize=128)
 def _combined_query(
-    grammar: Language, symbols: str, references: str, syntax: ReferenceSyntax | None
-) -> tuple[Query, int, int]:
-    """Collect declarations, usages and scope nodes in one cursor traversal."""
+    grammar: Language, symbols: str, references: str, syntax: ReferenceSyntax | None, module: str
+) -> tuple[Query, int, int, int]:
+    """Collect declarations, usages, scope nodes and module bindings in one cursor traversal."""
     scope_types: set[str] = set()
     if syntax is not None:
         scope_types.update(
@@ -414,13 +420,18 @@ def _combined_query(
         # A single shallow pattern matches in preorder, including nested binders.
         kinds = " ".join(f"({kind})" for kind in sorted(scope_types))
         text += f"\n[{kinds}] @scope"
-    query = _compiled_query(grammar, text)
-    boundary = len(symbols.encode())
-    split = next(
-        (i for i in range(query.pattern_count) if query.start_byte_for_pattern(i) >= boundary),
-        query.pattern_count,
-    )
-    return query, split, query.pattern_count - 1 if scope_types else query.pattern_count
+    query = _compiled_query(grammar, text + "\n" + module if module else text)
+
+    def first_pattern_after(prefix: str) -> int:
+        boundary = len(prefix.encode())
+        return next(
+            (i for i in range(query.pattern_count) if query.start_byte_for_pattern(i) >= boundary),
+            query.pattern_count,
+        )
+
+    module_start = first_pattern_after(text) if module else query.pattern_count
+    scope_start = module_start - 1 if scope_types else module_start
+    return query, first_pattern_after(symbols), scope_start, module_start
 
 
 def _reference_query(language: str) -> str:
@@ -1280,19 +1291,28 @@ def parse_source(
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     tree = Parser(tree_sitter_language).parse(source_bytes)
     syntax = get_reference_syntax(language)
-    query, split, scope_pattern = _combined_query(
-        tree_sitter_language, load_query(language, "symbols"), _reference_query(language), syntax
+    module_query = module_query_text(language, tree, path)
+    query, split, scope_start, module_start = _combined_query(
+        tree_sitter_language,
+        load_query(language, "symbols"),
+        _reference_query(language),
+        syntax,
+        module_query,
     )
     definitions: _Matches = []
     usages: _Matches = []
     scope_nodes: list[Node] = []
+    module_captures: dict[str, list[Node]] = defaultdict(list)
     for match in QueryCursor(query).matches(tree.root_node, _symbol_query_predicate):
-        if match[0] == scope_pattern:
-            scope_nodes.extend(match[1]["scope"])
-        elif match[0] < split:
+        if match[0] < split:
             definitions.append(match)
-        else:
+        elif match[0] < scope_start:
             usages.append(match)
+        elif match[0] < module_start:
+            scope_nodes.extend(match[1]["scope"])
+        else:
+            for key, nodes in match[1].items():
+                module_captures[key].extend(nodes)
     symbols = _extract_symbols(path, language, source_bytes, definitions, workspace_root)
     references = _extract_references(
         language,
@@ -1310,9 +1330,9 @@ def parse_source(
             source_bytes,
             tree,
             scope_nodes,
-            module=None
-            if language == "typescript" and path.is_symlink()
-            else module_bindings(language, tree_sitter_language, tree, source_bytes, symbols),
+            module=_collect_bindings(module_captures, source_bytes, symbols)
+            if module_query
+            else None,
         ),
     )
 
