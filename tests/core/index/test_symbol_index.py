@@ -855,11 +855,14 @@ def _reference_relation(
     )
 
 
-@pytest.mark.parametrize(("variable_limit", "statements"), [(15, 131), (45, 44), (999, 3)])
+@pytest.mark.parametrize(
+    ("variable_limit", "batch_sizes"),
+    [(15, [1] * 191), (45, [2] * 95 + [1]), (999, [64, 64, 32, 16, 8, 4, 2, 1])],
+)
 def test_relation_writes_batch_within_active_variable_limit(
     tmp_path: Path,
     variable_limit: int,
-    statements: int,
+    batch_sizes: list[int],
 ) -> None:
     index, symbols = _build_index(tmp_path)
     reference = _reference_relation(
@@ -868,7 +871,7 @@ def test_relation_writes_batch_within_active_variable_limit(
         from_file_path="sample.py",
         to_name="earliest",
     )
-    distinct = [replace(reference, id=f"relation-{i}") for i in range(129)]
+    distinct = [replace(reference, id=f"relation-{i}") for i in range(189)]
     trace: list[str] = []
     with index.transaction() as connection:
         connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, variable_limit)
@@ -883,7 +886,7 @@ def test_relation_writes_batch_within_active_variable_limit(
         ).fetchall()
 
     inserts = [statement for statement in trace if "INSERT OR REPLACE INTO relations" in statement]
-    assert len(inserts) == statements
+    assert [statement.count("), (") + 1 for statement in inserts] == batch_sizes
     assert [tuple(row) for row in saved] == [
         ("duplicate", "latest"),
         *((relation.id, "earliest") for relation in sorted(distinct, key=lambda row: row.id)),

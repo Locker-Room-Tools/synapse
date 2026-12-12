@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterable, Sequence
-from itertools import batched, chain
+from itertools import chain, islice
 
 from synapse.core.index.handles import symbol_handle
 from synapse.core.models import Relation, RelationKind, SourceFile, Symbol
@@ -41,7 +41,11 @@ VALUES
 """
 _RELATION_COLUMN_COUNT = 15
 _RELATION_PLACEHOLDERS = "(" + ", ".join("?" * _RELATION_COLUMN_COUNT) + ")"
-_MAX_RELATION_BATCH = 64
+# Reuse the same prepared statements across files with different relation counts.
+_RELATION_BATCH_STATEMENTS = tuple(
+    (size, _RELATION_INSERT + ", ".join([_RELATION_PLACEHOLDERS] * size))
+    for size in (64, 32, 16, 8, 4, 2, 1)
+)
 
 
 def _insert_relation_rows(
@@ -51,13 +55,20 @@ def _insert_relation_rows(
     if not rows:
         return
     variable_limit = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
-    batch_size = min(_MAX_RELATION_BATCH, variable_limit // _RELATION_COLUMN_COUNT)
-    if batch_size < 2:
+    max_batch_size = variable_limit // _RELATION_COLUMN_COUNT
+    if max_batch_size < 2:
         connection.executemany(_RELATION_INSERT + _RELATION_PLACEHOLDERS, rows)
         return
-    for batch in batched(rows, batch_size):
-        statement = _RELATION_INSERT + ", ".join([_RELATION_PLACEHOLDERS] * len(batch))
-        connection.execute(statement, tuple(chain.from_iterable(batch)))
+    remaining = len(rows)
+    pending = iter(rows)
+    for batch_size, statement in _RELATION_BATCH_STATEMENTS:
+        if batch_size > max_batch_size:
+            continue
+        batch_count, remaining = divmod(remaining, batch_size)
+        for _ in range(batch_count):
+            connection.execute(statement, tuple(chain.from_iterable(islice(pending, batch_size))))
+        if remaining == 0:
+            break
 
 
 def set_meta(connection: sqlite3.Connection, key: str, value: str) -> None:
