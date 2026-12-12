@@ -1,0 +1,131 @@
+# Synapse optimization roadmap
+
+Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog.
+Track engine speed, context cost and navigation quality separately. Start with
+engine performance. Keep the other two tracks visible when prioritizing work.
+
+## Next session
+
+1. **E1. Profile the engine.** Pin the corpus, environment and query set. Record
+   cold and warm runs, slow queries, query plans, allocations and stage timings.
+   Start with Synapse and VS Code. Find the largest contributor to p95 latency.
+2. **E2. Replay the slowest inspections.** Compare the existing budget loop
+   with one change at a time. Verify identical wire output before claiming speedups.
+3. **C1. Validate the sibling pilot.** Run it separately from E2. Measure whether
+   agents can still find same-file declarations and imports without extra calls.
+4. **N1. Test direct line access.** Compare sequential source windows against
+   opening the known use line. Include long functions and stale source.
+
+Keep stable IDs below when updating this file. For each completed experiment
+record the date, commit, corpus, baseline, candidate, regressions, decision and
+link to the report. Keep negative results so later sessions can build on them.
+
+## E. Engine performance
+
+**Goal** — lower latency, CPU, peak memory and disk cost for equivalent evidence.
+Measure core operations separately from MCP startup, transport and model time.
+
+| ID | Experiment | What to check |
+| --- | --- | --- |
+| E1 | Instrument discovery, hashing, parsing, resolution, SQLite reads and writes, projection and serialization. | Cold full build, unchanged reindex, first source, first usable graph, warm orient and inspect p50/p95/p99, SQL count, peak RSS, DB size. |
+| E2 | Avoid rebuilding and serializing the entire response after each drop. Try cached section costs and batched drops with a final exact size check. | Count assembly calls, bytes serialized and CPU. Compare exact JSON, drop order, file tables, coverage and continuation tokens at budget boundaries. |
+| E3 | Capture slow SQL with `EXPLAIN QUERY PLAN` on large graphs. Test covering and partial indexes, batched reads, integer join keys and materialized counts. | Rows scanned, queries per call, p95 and worst queries, index size, write amplification and migration cost. Test high fan-in, common names and huge files. |
+| E4 | Compare connection reuse, WAL, cache and page sizes, mmap and `WITHOUT ROWID` where applicable. Profile readiness probes and repeated filesystem checks. | Concurrent throughput, lock waits, reader snapshots, cold start and stale detection. Change one variable per run. |
+| E5 | Pipeline crawl, read, parse, resolve and write with bounded queues. Try parallel parsing, fewer AST walks, cheaper fingerprints and batched transactions. | Time by stage, files per second, peak RSS, deterministic IDs, edges and failed-file accounting. |
+| E6 | Compare incremental parsing, content-addressed parse reuse across Git worktrees and selective invalidation. | No-op, body edit, signature change, rename, delete, import retarget and branch switch. Compare with clean rebuilds. Include grammar, query and parser versions in cache validity. Keep path-dependent resolution workspace-local. |
+| E7 | Profile idle watch CPU, event bursts and concurrent agents. Reproduce old MCP processes competing with upgraded writers. | Edit-to-visible latency, missed events, lock recovery and startup after upgrade. A stale runtime should identify the mismatch without repeatedly displacing a newer writer. |
+| E8 | If profiles justify it, prototype an immutable base plus deltas, compact in-memory adjacency, lazy resolution or a native hot loop. | Compare against tuned SQLite and Python first. Include build cost, memory, invalidation, recovery and packaging. |
+
+### Evidence to reproduce
+
+- [Large repository measurements](https://github.com/Locker-Room-Tools/synapse/blob/v0.7.0/docs/research/large-lookup.md)
+  recorded full builds of 140 s for CPython and 367 s for VS Code, running
+  concurrently. One CPython preview returned source in 129 ms. The graph still
+  took 140 s. Two VS Code triples improved from 16–22 s to 15–77 ms with matching
+  output hashes. Across 40 updated triples the median was 44 ms, p95 584 ms and
+  maximum 1,884 ms. Re-profile the tail before choosing the next index.
+- In a local profile of 77 Synapse triples, `enforce_budget` accounted for about
+  43% of profiled inspection time. The budget loop assembled 945 candidates.
+  One request serialized roughly 1.18 MB cumulatively for a 9,600-character cap.
+  This is a CPU lead on a small corpus. Measure end-to-end effects separately.
+- A long-lived MCP process reporting writer contract 13 failed twice against a
+  workspace using contract 15. Reproduce the upgrade in isolation before choosing
+  a recovery strategy. Preserve writer compatibility checks.
+
+## C. Context efficiency
+
+**Goal** — explore a 25–35% reduction in total task input tokens at equal answer
+quality. This is a target. Savings from overlapping experiments cannot be added.
+
+| ID | Experiment | What to check |
+| --- | --- | --- |
+| C1 | Compare the first ten top-level siblings with import filtering, the three nearest non-import declarations, structural ranking and a mixed strategy. | Same-file discovery, missing imports, duplicate peers, exact omitted counts, extra calls and total task tokens. Keep import evidence accessible. |
+| C2 | Compare shorter unambiguous handle prefixes, numeric IDs and response-local references. | Count tokens including the legend. Reject ambiguous and stale handles. Test collisions, rebuilds and cross-call navigation. Keep stable internal identities. |
+| C3 | Compare the current character estimate with a cheap calibrated estimate and optional exact tokenizers. | Error by language, payload type and tokenizer, estimation CPU and evidence retained. Preserve a deterministic hard size limit. |
+| C4 | Deduplicate shared file rosters and repeated projections within a batch. Test omission of signatures already visible in source. | Include decoder instructions in cost. Test sparse results, truncated signatures and agents following relation handles. |
+
+### Sibling pilot
+
+Local offline replay on the Synapse `b6ee279` corpus using the v0.7.0 renderer.
+The baseline takes up to ten top-level peers in source order. Of 2,200 sibling
+entries across 232 singles, 1,741 were imports. In 101 responses all were imports.
+The candidate selects up to three other top-level non-import declarations in the
+same file, ordered by absolute distance from the selected start line, then line
+and stable ID. Apply the selection **before** normal budget enforcement.
+
+| Requests | Baseline tokens | Candidate tokens | Reduction |
+| --- | ---: | ---: | ---: |
+| 232 singles with both production and test callers | 291,133 | 245,507 | 15.7% |
+| 77 consecutive triples from that set | 231,846 | 204,512 | 11.8% |
+| 120 random singles | 122,593 | 98,850 | 19.4% |
+| 40 consecutive triples from the random set | 107,229 | 85,447 | 20.3% |
+
+Counts use `o200k_base` on inspection responses only. Across all 469 requests,
+the relation sites matched after file-index normalization and every previously
+visible source prefix survived. The pilot did not test agent decisions or query
+speed. The prototype loaded full rosters. A production query must stay bounded.
+
+Use the [inspection replay](https://github.com/Locker-Room-Tools/synapse/blob/v0.7.0/docs/research/inspection.md)
+for the caller sample. For the random sample, select methods, functions and
+classes ordered by stable ID and use `random.Random(42).sample(rows, 120)`.
+Discard incomplete triples. On the 77 baseline triples the median estimate was
+2,329 tokens versus 3,135 measured. 74 exceeded 2,400 measured tokens.
+The current cap is in characters. Shortening the handle digest from 22 to 11
+characters in saved responses suggested 11–13% savings before collision handling.
+That simulation did not verify round trips.
+
+## N. Navigation quality
+
+**Goal** — reduce the calls needed to verify a claim while keeping its provenance.
+Try extensions to the existing two tools before expanding the default surface.
+
+| ID | Experiment | What to check |
+| --- | --- | --- |
+| N1 | Let inspect open a bounded window around a line within a selected symbol. Prefer complete AST blocks where practical. | Compare with sequential `src.next` calls. Check line bounds, stale hashes, overlapping windows and recovery of omitted context. |
+| N2 | Include a few source lines around important use sites. Merge overlapping windows and skip already visible code. | Can an agent identify the guard, argument or error path without opening an entire caller? Measure displaced evidence. |
+| N3 | Find bounded paths between two selected symbols with file, line, usage, confidence and resolution per hop. | Cap depth and nodes. Separate proven calls, neutral references and heuristic links. Report incomplete searches and cycles. |
+| N4 | Resolve both the registrar and the implementation in DI registrations. Explore interface-to-implementation links and cross-file aliases. | Measure precision and recall on labeled positives and lookalikes. Keep registrations separate from calls. Extend language coverage only with fixtures. |
+
+The [DI experiment](https://github.com/Locker-Room-Tools/synapse/blob/v0.7.0/docs/research/registrations.md)
+matched TypeScript bindings on 320/320 selected VS Code sites. An unrelated local
+`registerSingleton` also matched the spelling probe. Recall remains unknown.
+Registration detection stays offline pending further validation.
+
+## Shared evaluation protocol
+
+- Start with Synapse and the pinned CPython and VS Code snapshots. Add FastAPI
+  for imports, Roslyn for C# and Kubernetes for Go. Record commits, hardware,
+  Python and grammar versions, cache state, sample sizes and repetitions. Report
+  individual slow cases when there are too few samples for reliable percentiles.
+- For engine-only changes, replay identical requests against the same snapshot.
+  Compare serialized bytes where deterministic, plus index integrity and watch
+  parity after edits. Preserve local-only indexing, explicit coverage, safe
+  migrations and stable handle resolution.
+- For agent-facing changes, update MCP descriptions, managed instructions,
+  examples and contract tests together. Keep the response self-describing.
+  Preserve distinctions between unknown, ambiguous, omitted and absent evidence.
+- Build 50–100 tasks with known answers across repositories. Compare paired runs
+  with identical model settings. Track correctness, unsupported claims, time to
+  first useful evidence, tool calls, input tokens across the full conversation,
+  and fallback file reads or searches. Separate frozen transcript checks from
+  autonomous agent runs. Record trade-offs before promoting a candidate.

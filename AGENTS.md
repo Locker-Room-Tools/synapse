@@ -50,6 +50,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
 - `src/synapse/skills/synapse-code-context/` — the managed cross-agent workflow skill
   (packaged data; the CI wheel gate asserts it ships).
 - `docs/architecture.md` — read this before changing structure.
+- [Optimization roadmap](research/ROADMAP.md) — start here for engine performance,
+  context cost or navigation work. Record experiment results and the next step there.
 
 ## Architecture rules
 - Keep core logic separate from presentation: `mcp` may import `core`; `core` never imports `mcp`.
