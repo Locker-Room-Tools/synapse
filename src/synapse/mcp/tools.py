@@ -181,33 +181,37 @@ def synapse_orient(
     return orient_workspace(SymbolIndex(db_path(root)), request, workspace_root=root)
 
 
-def _omit_line_default(schema: dict[str, object]) -> None:
+def _omit_coordinate_default(schema: dict[str, object]) -> None:
     # None signals omission internally, but null is invalid on the wire.
     schema.pop("default", None)
 
 
-def _validate_inspect_line(value: object) -> int:
+def _validate_coordinate(value: object) -> int:
     # FastMCP pre-parses the string "null" as None. Only omission uses the default.
     if type(value) is not int:
-        raise ValueError("line must be an integer")
+        raise ValueError("coordinate must be an integer")
     return value
+
+
+_Coordinate = Annotated[
+    int | None,
+    BeforeValidator(_validate_coordinate, json_schema_input_type=PositiveInt),
+    Field(json_schema_extra=_omit_coordinate_default),
+]
 
 
 @tool(ToolProfile.DEFAULT, structured_output=False)
 def synapse_inspect(
     symbols: list[str],
     workspace_path: str = ".",
-    line: Annotated[
-        int | None,
-        BeforeValidator(_validate_inspect_line, json_schema_input_type=PositiveInt),
-        Field(json_schema_extra=_omit_line_default),
-    ] = None,
+    line: _Coordinate = None,
     focus: InspectFocus = "default",
     mode: InspectMode = "default",
+    column: _Coordinate = None,
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with diverse anchors, normally 2-3. Returns definitions, source and
+    Start with 2-3 diverse anchors. Returns definitions, source and
     one-hop evidence. focus sets priority. impact favors callers and refs_in.
     Omit focus with line, src.next or mode.
     mode=path takes [start,end] alone for a bounded exact/scoped call path.
@@ -223,12 +227,15 @@ def synapse_inspect(
     and missing. Responses are bounded server-side. Treat source as read.
     Check coverage. A complete payload is not proof of completeness.
 
-    For a known use, pass its one-based file line and one containing handle or ID.
+    Pass a one-based line with one containing handle or ID.
     Check the verified window, omissions or window_rejected.
     mode=snippet with line returns a Python call and optional branch header
-    on POSIX. On snippet_rejected retry line alone.
+    on POSIX. For ambiguity choose column from columns (1-based UTF-8 bytes).
+    On snippet_rejected retry line alone.
     """
-    request = InspectRequest(symbols=tuple(symbols), line=line, focus=focus, mode=mode)
+    request = InspectRequest(
+        symbols=tuple(symbols), line=line, focus=focus, mode=mode, column=column
+    )
     root = _navigation_workspace(workspace_path)
     return inspect_symbols(SymbolIndex(db_path(root)), request, workspace_root=root)
 

@@ -62,10 +62,11 @@ def test_navigation_schema_offers_no_budget_override() -> None:
         assert "token_budget" not in (tool.description or "")
 
 
-def test_inspect_line_is_optional_and_positive_without_a_null_default() -> None:
+def test_inspect_coordinates_are_optional_and_positive_without_a_null_default() -> None:
     schema = next(t.inputSchema for t in _default_tools() if t.name == "synapse_inspect")
-    line = schema["properties"]["line"]
-    assert "line" not in schema["required"]
-    assert line["type"] == "integer"
-    assert line["exclusiveMinimum"] == 0
-    assert "default" not in line
+    for name in ("line", "column"):
+        coordinate = schema["properties"][name]
+        assert name not in schema["required"]
+        assert coordinate["type"] == "integer"
+        assert coordinate["exclusiveMinimum"] == 0
+        assert "default" not in coordinate
