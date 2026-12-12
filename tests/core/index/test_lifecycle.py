@@ -147,7 +147,8 @@ def test_forced_rebuild_cleans_temporary_database_when_initialization_fails(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    def fail_index_initialization(_path: Path) -> SymbolIndex:
+    def fail_index_initialization(_path: Path, *, defer_secondary_indexes: bool) -> SymbolIndex:
+        assert defer_secondary_indexes
         raise sqlite3.DatabaseError("schema failed")
 
     monkeypatch.setattr("synapse.core.indexing.pipeline.SymbolIndex", fail_index_initialization)
