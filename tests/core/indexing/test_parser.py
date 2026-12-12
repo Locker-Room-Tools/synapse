@@ -1821,8 +1821,8 @@ def test_concurrent_parses_reuse_queries_with_independent_cursors(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(parse_file, range(workers)))
 
-    assert len({id(query) for query in queries}) == 2
-    assert len({id(cursor) for cursor in cursors}) == 2 * workers
+    assert len({id(query) for query in queries}) == 1
+    assert len({id(cursor) for cursor in cursors}) == workers
 
 
 @pytest.mark.parametrize("language, extension", [("typescript", "ts"), ("tsx", "tsx")])
@@ -1853,3 +1853,34 @@ def test_exported_class_span_includes_its_own_decorators(
     assert span.splitlines() == source.encode().splitlines()[1:8]
     assert symbols["run"].container_id == commands.id
     assert (symbols["Before"].end_line, symbols["After"].start_line) == (1, 9)
+
+
+def test_ordered_usage_sweep_preserves_ties_and_crossing_spans(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    original = parser.parse_source(tmp_path / "source.py", "python", b"def f(): pass").symbols[0]
+    intervals = [(8, 12), (3, 10), (1, 8), (3, 10), (16, 16), (4, 6)]
+    symbols = [
+        replace(original, id=str(i), start_byte=a, end_byte=b) for i, (a, b) in enumerate(intervals)
+    ]
+    spans = [(i, i + 1) for i in range(18)]
+    expected = [
+        min(
+            (s for s in symbols if s.start_byte <= pos <= s.end_byte),
+            key=lambda s: s.end_byte - s.start_byte,
+            default=None,
+        )
+        for pos, _ in spans
+    ]
+    assert list(parser._enclosing_symbols(symbols, spans)) == expected
+    assert list(parser._enclosing_symbols(symbols, [])) == []
+
+
+def test_joint_query_preserves_single_purpose_extractions(tmp_path: Path) -> None:
+    path = tmp_path / "sample.py"
+    source = "import os, re\nclass Café:\n    def go(self): return self.work()\n".encode()
+    path.write_bytes(source)
+    parsed = parser.parse_source(path, "python", source, tmp_path)
+    assert parsed.symbols == parse_file(path, "python", tmp_path)
+    assert parsed.references == extract_references(path, "python", parsed.symbols, tmp_path)
+    assert parsed.references and any(s.container_id for s in parsed.symbols)

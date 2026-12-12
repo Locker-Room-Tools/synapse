@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from heapq import heappop, heappush
 from pathlib import Path
 from typing import Literal
 
@@ -280,23 +281,23 @@ def _signature_for_range(source_bytes: bytes, start_byte: int, end_byte: int) ->
 
 
 def _assign_containers(items: list[_ExtractedSymbol]) -> None:
+    # Sorted by start, longest first on ties. Crossing ranges can coexist
+    # (e.g. widened declarations), so a single stack top is insufficient.
+    active: list[int] = []
     for index, item in enumerate(items):
-        enclosing_indexes = [
-            candidate_index
-            for candidate_index, candidate in enumerate(items)
-            if candidate_index != index
-            and candidate.start_byte <= item.start_byte
-            and candidate.end_byte >= item.end_byte
-            and (candidate.start_byte < item.start_byte or candidate.end_byte > item.end_byte)
-        ]
-        if not enclosing_indexes:
-            continue
-        item.container_index = min(
-            enclosing_indexes,
-            key=lambda candidate_index: (
-                items[candidate_index].end_byte - items[candidate_index].start_byte
-            ),
-        )
+        active = [i for i in active if items[i].end_byte >= item.start_byte]
+        best = None
+        for i in active:
+            candidate = items[i]
+            if candidate.end_byte < item.end_byte or (
+                candidate.start_byte == item.start_byte and candidate.end_byte == item.end_byte
+            ):
+                continue
+            width = candidate.end_byte - candidate.start_byte
+            if best is None or width < best:
+                item.container_index = i
+                best = width
+        active.append(index)
 
 
 def _qualified_name(items: list[_ExtractedSymbol], index: int, separator: str = ".") -> str:
@@ -325,15 +326,24 @@ def _stored_file_path(path: Path, workspace_root: Path | None) -> str:
     return path.as_posix()
 
 
-def _enclosing_symbol(symbols: Sequence[Symbol], start_byte: int) -> Symbol | None:
-    candidates = [
-        symbol
-        for symbol in symbols
-        if symbol.start_byte <= start_byte and symbol.end_byte >= start_byte
-    ]
-    if not candidates:
-        return None
-    return min(candidates, key=lambda symbol: symbol.end_byte - symbol.start_byte)
+def _enclosing_symbols(
+    symbols: Sequence[Symbol], spans: Sequence[tuple[int, int]]
+) -> Iterator[Symbol | None]:
+    """Sweep ordered usages, preserving input order for equal-width declarations."""
+    if not spans:
+        return
+    ordered = sorted(enumerate(symbols), key=lambda pair: pair[1].start_byte)
+    active: list[tuple[int, int, int]] = []
+    cursor = 0
+    for start, _ in spans:
+        while cursor < len(ordered) and ordered[cursor][1].start_byte <= start:
+            index, symbol = ordered[cursor]
+            cursor += 1
+            if symbol.end_byte >= start:
+                heappush(active, (symbol.end_byte - symbol.start_byte, index, symbol.end_byte))
+        while active and active[0][2] < start:
+            heappop(active)
+        yield symbols[active[0][1]] if active else None
 
 
 def _symbol_query_predicate(
@@ -362,16 +372,35 @@ def _compiled_query(language: Language, query_text: str) -> Query:
     return Query(language, query_text)
 
 
-def _extract_symbols_from_tree(
+type _Matches = list[tuple[int, dict[str, list[Node]]]]
+
+
+@lru_cache(maxsize=128)
+def _combined_query(grammar: Language, symbols: str, references: str) -> tuple[Query, int]:
+    """Partition by pattern origin, independent of language-specific capture names."""
+    query = _compiled_query(grammar, symbols + "\n" + references)
+    boundary = len(symbols.encode())
+    split = next(
+        (i for i in range(query.pattern_count) if query.start_byte_for_pattern(i) >= boundary),
+        query.pattern_count,
+    )
+    return query, split
+
+
+def _reference_query(language: str) -> str:
+    try:
+        return load_query(language, "references")
+    except FileNotFoundError:
+        return ""
+
+
+def _extract_symbols(
     path: Path,
     language: str,
     source_bytes: bytes,
-    tree_sitter_language: Language,
-    tree: Tree,
+    matches: _Matches,
     workspace_root: Path | None,
 ) -> list[Symbol]:
-    query = _compiled_query(tree_sitter_language, load_query(language, "symbols"))
-    matches = QueryCursor(query).matches(tree.root_node, _symbol_query_predicate)
     stored_file_path = _stored_file_path(path, workspace_root)
     separator = name_separator(language)
     uppercase_constants = uses_uppercase_constants(language)
@@ -451,7 +480,9 @@ def _extract_symbols_from_tree(
                 name=item.name,
                 qualified_name=item.qualified_name,
                 file_path=item.file_path,
-                container_id=None,
+                container_id=symbols[item.container_index].id
+                if item.container_index is not None
+                else None,
                 start_line=item.start_line,
                 end_line=item.end_line,
                 start_byte=item.start_byte,
@@ -461,10 +492,6 @@ def _extract_symbols_from_tree(
                 confidence=Confidence.HIGH,
             )
         )
-    for index, item in enumerate(extracted):
-        if item.container_index is None:
-            continue
-        symbols[index] = replace(symbols[index], container_id=symbols[item.container_index].id)
     return symbols
 
 
@@ -491,6 +518,7 @@ _USAGE_KIND_PRIORITY: tuple[str, ...] = (
 )
 
 
+@lru_cache(maxsize=128)
 def _usage_kind_for_capture(capture_name: str) -> str | None:
     """Map a `reference.<suffix>` capture to a usage-kind id, or None if unlabelled.
 
@@ -1005,21 +1033,14 @@ def _build_file_scope(
     )
 
 
-def _extract_references_from_tree(
+def _extract_references(
     language: str,
     source_bytes: bytes,
-    tree_sitter_language: Language,
+    matches: _Matches,
     tree: Tree,
     symbols: Sequence[Symbol],
     file_path: str,
 ) -> list[RawReference]:
-    try:
-        query_text = load_query(language, "references")
-    except FileNotFoundError:
-        return []
-
-    query = _compiled_query(tree_sitter_language, query_text)
-    matches = QueryCursor(query).matches(tree.root_node)
     syntax = get_reference_syntax(language)
 
     # One usage per source span; the highest-priority matching capture names its kind.
@@ -1042,11 +1063,11 @@ def _extract_references_from_tree(
                 anchors[span] = (node, usage_kind, dispatch)
 
     raw_refs: list[RawReference] = []
-    for span in sorted(anchors):
+    spans = sorted(anchors)
+    for span, from_symbol in zip(spans, _enclosing_symbols(symbols, spans), strict=True):
         node, usage_kind, dispatch = anchors[span]
         # Usages outside any indexed declaration (C# top-level statements) are still
         # real usages; they are anchored to the file rather than dropped.
-        from_symbol = _enclosing_symbol(symbols, node.start_byte)
         # Default arguments run in the defining scope, outside the method body.
         lexical_lookup = dispatch == "dispatch.lexical_only"
         if (
@@ -1099,18 +1120,18 @@ def parse_source(
     """Extract symbols and references from one in-memory parse of a source file."""
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     tree = Parser(tree_sitter_language).parse(source_bytes)
-    symbols = _extract_symbols_from_tree(
-        path,
-        language,
-        source_bytes,
-        tree_sitter_language,
-        tree,
-        workspace_root,
+    query, split = _combined_query(
+        tree_sitter_language, load_query(language, "symbols"), _reference_query(language)
     )
-    references = _extract_references_from_tree(
+    definitions: _Matches = []
+    usages: _Matches = []
+    for match in QueryCursor(query).matches(tree.root_node, _symbol_query_predicate):
+        (definitions if match[0] < split else usages).append(match)
+    symbols = _extract_symbols(path, language, source_bytes, definitions, workspace_root)
+    references = _extract_references(
         language,
         source_bytes,
-        tree_sitter_language,
+        usages,
         tree,
         symbols,
         _stored_file_path(path, workspace_root),
@@ -1132,14 +1153,9 @@ def parse_file(path: Path, language: str, workspace_root: Path | None = None) ->
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     source_bytes = path.read_bytes()
     tree = Parser(tree_sitter_language).parse(source_bytes)
-    return _extract_symbols_from_tree(
-        path,
-        language,
-        source_bytes,
-        tree_sitter_language,
-        tree,
-        workspace_root,
-    )
+    query = _compiled_query(tree_sitter_language, load_query(language, "symbols"))
+    matches = QueryCursor(query).matches(tree.root_node, _symbol_query_predicate)
+    return _extract_symbols(path, language, source_bytes, matches, workspace_root)
 
 
 def extract_references(
@@ -1152,10 +1168,14 @@ def extract_references(
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     source_bytes = path.read_bytes()
     tree = Parser(tree_sitter_language).parse(source_bytes)
-    return _extract_references_from_tree(
+    query_text = _reference_query(language)
+    if not query_text:
+        return []
+    query = _compiled_query(tree_sitter_language, query_text)
+    return _extract_references(
         language,
         source_bytes,
-        tree_sitter_language,
+        QueryCursor(query).matches(tree.root_node),
         tree,
         symbols,
         _stored_file_path(path, workspace_root),
