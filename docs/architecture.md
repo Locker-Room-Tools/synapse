@@ -589,6 +589,21 @@ rebuilds changed full-text search data to avoid carrying obsolete terms.
 No lock, watcher state or usage marker is copied. A sample can rule out
 reuse early but cannot exempt any file from verification.
 
+### Concurrent watcher startup
+
+Clients share the per-workspace handoff lock during startup. This covers
+the interval between launching Python and the child acquiring the writer
+lock. A contender can join an initial scan and must wait for the watch
+status to report readiness. A failed launcher releases the handoff lock.
+The normal writer lock, compatibility checks and startup timeouts still
+apply. Unrelated workspaces use different locks.
+
+Navigation reads one metadata record and one watch status per readiness
+probe. The same status supplies both liveness and writer identity. The
+public status and setup commands still build runtime diagnostics and
+index summaries where requested. Navigation skips those projections and
+rechecks readiness after repair.
+
 ### Polling and upgrades
 
 A polling supervisor owns one in-memory table of POSIX file identities.

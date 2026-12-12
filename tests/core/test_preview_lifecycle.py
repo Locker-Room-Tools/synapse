@@ -39,9 +39,16 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setattr(
         lifecycle,
-        "workspace_status_payload",
-        lambda root: {"state": "ready" if db_file_path(root).exists() else "uninitialized"},
+        "read_watch_status",
+        lambda root: SimpleNamespace(
+            running=db_file_path(root).exists(),
+            degraded=False,
+            needs_reconcile=False,
+            pid=1,
+            writer_contract_version=1,
+        ),
     )
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
     return root
 
 

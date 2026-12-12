@@ -205,10 +205,49 @@ def ensure_watch_daemon(
         else:
             _stop_incompatible_writer(root, status, writer_reason, timeout_s=timeout_s)
 
-    spawned_pid = starting_pid or start_detached_watch(
-        root, poll_interval_s=poll_interval_s, automatic=automatic
-    )
+    # The child acquires watch.lock only after importing Python modules. Elect
+    # one launcher across MCP hosts during that gap, leaving other roots independent.
+    handoff = WatchLock.for_handoff(root)
     deadline = time.monotonic() + timeout_s
+    while not starting_pid:
+        try:
+            handoff.acquire()
+        except WatchAlreadyRunning:
+            status = read_watch_status(root)
+            if _is_reusable(status):
+                return status
+            if status.running and pid_is_running(status.pid):
+                reject_newer_writer(status)
+                if watch_writer_reason(status) is None and status.needs_reconcile:
+                    starting_pid = status.pid
+                    break
+            if time.monotonic() >= deadline:
+                raise WatchDaemonError(f"Timed out waiting for watch startup for {root}") from None
+            time.sleep(_POLL_INTERVAL_S)
+        else:
+            break
+
+    try:
+        spawned_pid = starting_pid or start_detached_watch(
+            root, poll_interval_s=poll_interval_s, automatic=automatic
+        )
+        return _await_watch_start(
+            root, spawned_pid, deadline, timeout_s, wait_for_sweep, poll_interval_s, automatic
+        )
+    finally:
+        if not starting_pid:
+            handoff.release()
+
+
+def _await_watch_start(
+    root: Path,
+    spawned_pid: int,
+    deadline: float,
+    timeout_s: float,
+    wait_for_sweep: bool,
+    poll_interval_s: int | None,
+    automatic: bool,
+) -> WatchStatus:
     recoveries = 0
     racing_reason: str | None = None
     while time.monotonic() < deadline:

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Coordinate concurrent wake requests across MCP clients so one workspace
+  starts one watcher. Skip setup diagnostics on the navigation path.
 - Reduce watch CPU by skipping unused index summaries and reusing file
   hashes on POSIX between periodic content checks. Set the global
   `watch.reconcile_interval_s` to 1 to rehash at each poll.

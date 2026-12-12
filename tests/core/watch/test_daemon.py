@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,7 +14,7 @@ from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.watch import daemon
 from synapse.core.watch.daemon import WatchDaemonError
 from synapse.core.watch.state import WatchStatus
-from synapse.core.watch.supervisor import WatchLock
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import workspace_id
 
 
@@ -481,3 +482,65 @@ def test_join_initial_sweep_without_spawning_duplicate(
     monkeypatch.setattr(daemon, "read_watch_status", lambda root: next(states))
     monkeypatch.setattr(daemon, "start_detached_watch", lambda *a, **k: pytest.fail("duplicate"))
     assert daemon.ensure_watch_daemon(tmp_path) is ready
+
+
+def test_concurrent_launchers_share_a_single_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped = _status(tmp_path, running=False)
+    ready = _status(tmp_path, running=True, pid=222)
+    spawned = threading.Event()
+    contended = threading.Event()
+    published = threading.Event()
+    launches: list[object] = []
+    acquire = WatchLock.acquire
+
+    def observe(lock: WatchLock) -> None:
+        try:
+            acquire(lock)
+        except WatchAlreadyRunning:
+            contended.set()
+            raise
+
+    monkeypatch.setattr(WatchLock, "acquire", observe)
+
+    def read(path: Path) -> WatchStatus:
+        return ready if published.is_set() else stopped
+
+    def spawn(command: list[str], **kwargs: object) -> SimpleNamespace:
+        launches.append(command)
+        spawned.set()
+        assert contended.wait(5)
+        published.set()
+        return SimpleNamespace(pid=222, wait=lambda: 0)
+
+    monkeypatch.setattr(daemon, "read_watch_status", read)
+    monkeypatch.setattr("synapse.core.watch.daemon.subprocess.Popen", spawn)
+    monkeypatch.setattr(daemon, "pid_is_running", lambda pid: pid == 222)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(daemon.ensure_watch_daemon, tmp_path)
+        assert spawned.wait(5)
+        second = pool.submit(daemon.ensure_watch_daemon, tmp_path)
+        assert first.result() is ready and second.result() is ready
+    assert len(launches) == 1
+    assert not WatchLock.for_handoff(tmp_path).path.exists()
+
+
+def test_startup_waiter_cannot_release_another_launchers_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(daemon, "start_detached_watch", lambda *a, **k: pytest.fail("duplicate"))
+    with WatchLock.for_handoff(tmp_path) as handoff:
+        with pytest.raises(WatchDaemonError, match="waiting for watch startup"):
+            daemon.ensure_watch_daemon(tmp_path, timeout_s=0)
+        assert handoff.path.exists()
+
+
+def test_failed_spawn_releases_launch_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(root: Path, **kwargs: object) -> int:
+        raise WatchDaemonError("spawn failed")
+
+    monkeypatch.setattr(daemon, "start_detached_watch", fail)
+    with pytest.raises(WatchDaemonError, match="spawn failed"):
+        daemon.ensure_watch_daemon(tmp_path)
+    assert not WatchLock.for_handoff(tmp_path).path.exists()

@@ -167,7 +167,7 @@ def read_watch_status(path: str | Path) -> WatchStatus:
         writer_package_version=_parse_optional_text(payload.get("writer_package_version")),
         writer_package_location=_parse_optional_text(payload.get("writer_package_location")),
         workspace_path=str(payload.get("workspace_path", root)),
-        workspace_id=str(payload.get("workspace_id", workspace_id(root))),
+        workspace_id=str(payload.get("workspace_id", status_path.parent.name)),
         running=bool(payload.get("running", False)),
         idle_branch=_parse_optional_text(payload.get("idle_branch")),
         needs_reconcile=payload.get("needs_reconcile") is True,

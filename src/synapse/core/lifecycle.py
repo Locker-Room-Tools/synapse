@@ -80,19 +80,27 @@ class EnsureWorkspaceResult:
         return asdict(self)
 
 
+def _workspace_state(
+    initialized: bool, running: bool, degraded: bool, needs_reconcile: bool
+) -> WorkspaceState:
+    if not initialized or (running and needs_reconcile):
+        return WorkspaceState.INITIALIZING if running else WorkspaceState.UNINITIALIZED
+    if running and not degraded:
+        return WorkspaceState.READY
+    return WorkspaceState.DEGRADED
+
+
 def workspace_status_payload(workspace_path: str | Path) -> dict[str, object]:
     """Return read-only initialization and daemon health for a workspace."""
     root = require_workspace_path(workspace_path)
     initialized = read_metadata(root) is not None
     watch = watch_status_payload(root)
-    running = bool(watch["running"])
-    degraded = bool(watch["degraded"])
-    if not initialized or (running and watch.get("needs_reconcile")):
-        state = WorkspaceState.INITIALIZING if running else WorkspaceState.UNINITIALIZED
-    elif running and not degraded:
-        state = WorkspaceState.READY
-    else:
-        state = WorkspaceState.DEGRADED
+    state = _workspace_state(
+        initialized,
+        bool(watch["running"]),
+        bool(watch["degraded"]),
+        bool(watch.get("needs_reconcile")),
+    )
     return {
         "workspace_path": str(root),
         "state": state.value,
@@ -150,23 +158,31 @@ def navigation_repair_reason(workspace_path: str | Path) -> str | None:
         # Metadata can outlive a deleted cache, and the staleness probe reads such a
         # workspace as fresh because it has no stored fingerprint to disagree with.
         return "no-index"
-    if workspace_status_payload(root)["state"] != WorkspaceState.READY:
+    metadata = read_metadata(root)
+    watch = read_watch_status(root)
+    state = _workspace_state(
+        metadata is not None,
+        watch.running and pid_is_running(watch.pid),
+        watch.degraded,
+        watch.needs_reconcile,
+    )
+    if state != WorkspaceState.READY:
         return "not-ready"
-    # READY implies a live, non-degraded daemon, so whether anything it writes from here
-    # on can be trusted is now the decisive question — and it costs one status read.
-    if watch_writer_reason(read_watch_status(root)) is not None:
+    if watch_writer_reason(watch) is not None:
         return "stale-writer"
     missing = missing_grammars()
-    if missing:
-        # The watcher checks new paths asynchronously. Use its indexed language
-        # inventory here so an unrelated missing parser does not require a crawl.
-        metadata = read_metadata(root)
-        if metadata is not None and any(
+    # The watcher checks new paths asynchronously. An unrelated missing
+    # parser should not require a crawl.
+    if (
+        missing
+        and metadata is not None
+        and any(
             LANGUAGES[language].tree_sitter_name in missing
             for language in metadata.languages
             if language in LANGUAGES
-        ):
-            return "missing-grammars"
+        )
+    ):
+        return "missing-grammars"
     if reference_index_is_stale(root):
         return "stale-references"
     return index_maintenance_reason(db_file_path(root))
@@ -355,7 +371,9 @@ def ensure_workspace(
 
     if missing:
         install_grammars()
-    return _prepare_workspace(root, force=force, reindex=bool(missing))
+    result = _prepare_workspace(root, force=force, reindex=bool(missing))
+    assert result is not None
+    return result
 
 
 def _prepare_workspace(
@@ -364,7 +382,7 @@ def _prepare_workspace(
     force: bool = False,
     reindex: bool = False,
     navigation: bool = False,
-) -> EnsureWorkspaceResult:
+) -> EnsureWorkspaceResult | None:
     initialized_before = read_metadata(root) is not None
     bootstrap = None
     if navigation:
@@ -424,6 +442,9 @@ def _prepare_workspace(
             "languages": indexed.languages,
         }
     daemon = ensure_watch_daemon(root)
+    if navigation:
+        # Navigation rechecks readiness and never consumes setup diagnostics.
+        return None
     if not should_index:
         stats = SymbolIndex(db_path(root)).workspace_stats()
         index_payload = {

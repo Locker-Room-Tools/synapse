@@ -26,6 +26,15 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "synapse-data"))
 
 
+def _watch(state: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        running=state != "stopped",
+        pid=42,
+        degraded=state == "degraded",
+        needs_reconcile=state == "initializing",
+    )
+
+
 def _healthy(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -41,20 +50,26 @@ def _healthy(
     monkeypatch.setattr(
         lifecycle, "db_file_path", lambda root: root / ("index.sqlite" if db_exists else "absent")
     )
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": state})
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: state != "dead")
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: missing)
     monkeypatch.setattr(
-        lifecycle, "read_metadata", lambda root: SimpleNamespace(languages=indexed_languages)
+        lifecycle,
+        "read_metadata",
+        lambda root: (
+            None if state == "uninitialized" else SimpleNamespace(languages=indexed_languages)
+        ),
     )
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale)
-    monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: None)
+    monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: _watch(state))
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: writer_reason)
     monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: handle_reason)
 
 
 def _trusted_writer_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the writer and handle probes for tests that state a different condition."""
-    monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: None)
+    monkeypatch.setattr(lifecycle, "read_metadata", lambda root: SimpleNamespace(languages=()))
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
+    monkeypatch.setattr(lifecycle, "read_watch_status", lambda root: _watch("ready"))
     monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda status: None)
     monkeypatch.setattr(lifecycle, "index_maintenance_reason", lambda path: None)
 
@@ -81,6 +96,7 @@ def test_ready_and_current_workspace_is_never_ensured_or_reindexed(
     workspace = _workspace(tmp_path)
     _healthy(monkeypatch)
     _forbid_repair(monkeypatch)
+    monkeypatch.setattr(lifecycle, "runtime_provenance", lambda: pytest.fail("built diagnostics"))
 
     assert navigation_repair_reason(workspace) is None
     assert ensure_navigation_ready(workspace) == workspace
@@ -92,6 +108,9 @@ def test_ready_and_current_workspace_is_never_ensured_or_reindexed(
         ({"db_exists": False}, "no-index"),
         ({"state": "uninitialized"}, "not-ready"),
         ({"state": "degraded"}, "not-ready"),
+        ({"state": "initializing"}, "not-ready"),
+        ({"state": "stopped"}, "not-ready"),
+        ({"state": "dead"}, "not-ready"),
         ({"writer_reason": "writer-contract-unknown"}, "stale-writer"),
         ({"writer_reason": "writer-contract-mismatch"}, "stale-writer"),
         ({"missing": ("python",)}, "missing-grammars"),
@@ -127,7 +146,6 @@ def test_stale_fingerprint_on_a_ready_daemon_repairs_before_navigating(
 
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": "ready"})
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
 
@@ -181,7 +199,9 @@ def test_degraded_workspace_still_initializes_lazily(
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
     monkeypatch.setattr(
-        lifecycle, "workspace_status_payload", lambda root: {"state": state["value"]}
+        lifecycle,
+        "read_metadata",
+        lambda root: None if state["value"] == "uninitialized" else SimpleNamespace(languages=()),
     )
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: False)
@@ -206,7 +226,6 @@ def test_lost_repair_race_converges_on_the_winners_fresh_index(
 
     monkeypatch.setattr(lifecycle, "db_file_path", lambda root: root / "index.sqlite")
     _trusted_writer_and_handles(monkeypatch)
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": "ready"})
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     monkeypatch.setattr(lifecycle, "reference_index_is_stale", lambda root: stale["value"])
 
@@ -282,15 +301,15 @@ def test_concurrent_repair_wait_is_bounded_and_polls_until_ready(
     monkeypatch.setattr(lifecycle, "NAVIGATION_REPAIR_TIMEOUT_S", 5.0)
     monkeypatch.setattr(lifecycle, "_NAVIGATION_POLL_INTERVAL_S", 0.01)
 
-    def status(root: Path) -> dict[str, object]:
+    def status(root: Path) -> SimpleNamespace:
         # The winner has stopped the daemon to take the watch lock, so the workspace
         # reads as not-ready until its atomic swap lands.
         if remaining["polls"] > 0:
             remaining["polls"] -= 1
-            return {"state": "degraded"}
-        return {"state": "ready"}
+            return _watch("stopped")
+        return _watch("ready")
 
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", status)
+    monkeypatch.setattr(lifecycle, "read_watch_status", status)
 
     def losing_ensure(root: Path, **kwargs: object) -> None:
         raise WatchAlreadyRunning(f"watch daemon already running for {root} (pid 1)")
@@ -334,9 +353,10 @@ def test_cold_navigation_indexes_python_without_installing_other_grammars(
     )
     monkeypatch.setattr(
         lifecycle,
-        "workspace_status_payload",
-        lambda root: {"state": "ready" if db_file_path(root).exists() else "uninitialized"},
+        "read_watch_status",
+        lambda root: _watch("ready" if db_file_path(root).exists() else "stopped"),
     )
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: True)
 
     oriented = json.loads(synapse_orient(["offline_example"], workspace_path=str(workspace)))
     match = next(item for item in oriented["matches"] if item["n"] == "offline_example")
@@ -347,7 +367,7 @@ def test_cold_navigation_indexes_python_without_installing_other_grammars(
     # a fresh check of the source tree on the next navigation request.
     (workspace / "added.cs").write_text("class Added {}\n")
     assert navigation_repair_reason(workspace) is None
-    monkeypatch.setattr(lifecycle, "workspace_status_payload", lambda root: {"state": "degraded"})
+    monkeypatch.setattr(lifecycle, "pid_is_running", lambda pid: False)
     with pytest.raises(WorkspaceNotReadyError, match=r"csharp.*synapse grammars install"):
         synapse_orient(["Added"], workspace_path=str(workspace))
 
