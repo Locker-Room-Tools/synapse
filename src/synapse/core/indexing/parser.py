@@ -10,6 +10,7 @@ from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
+from synapse.core.indexing.conditional_recovery import recover_functions
 from synapse.core.indexing.local_calls import local_function_targets, ordered_function_targets
 from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
@@ -44,7 +45,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 17
+REFERENCE_EXTRACTOR_VERSION = 18
 
 
 @dataclass(slots=True)
@@ -432,6 +433,11 @@ def _extract_symbols(
     uppercase_constants = uses_uppercase_constants(language)
     file_scoped_types = get_file_scoped_container_types(language)
     prefix_field = LANGUAGES[language].signature_prefix_field
+
+    if any("recover.conditional" in m for _, m in matches):
+        grammar = get_installed_language(to_treesitter_name(language))
+        query = _compiled_query(grammar, load_query(language, "symbols"))
+        matches = matches + recover_functions(source_bytes, grammar, query, matches)
 
     extracted: list[_ExtractedSymbol] = []
     for _, captures in matches:
@@ -1242,7 +1248,7 @@ def parse_source(
     source_bytes: bytes,
     workspace_root: Path | None = None,
 ) -> ParsedSource:
-    """Extract symbols and references from one in-memory parse of a source file."""
+    """Extract declarations and references from a shared source snapshot."""
     tree_sitter_language = get_installed_language(to_treesitter_name(language))
     tree = Parser(tree_sitter_language).parse(source_bytes)
     query, split = _combined_query(

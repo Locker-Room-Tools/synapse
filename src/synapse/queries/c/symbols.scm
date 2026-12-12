@@ -69,3 +69,6 @@
   (declaration
     declarator: (init_declarator
       declarator: (identifier) @name)) @definition.variable)
+
+; A conditional inside an expression can consume subsequent functions.
+(translation_unit (ERROR) @recover.conditional)

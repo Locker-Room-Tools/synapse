@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 
 from tree_sitter import Node
@@ -85,6 +85,53 @@ def local_function_targets(
     return targets
 
 
+def _modifier_gaps(captures: Sequence[tuple[int, dict[str, list[Node]]]]) -> set[int]:
+    """Recognize repeated identifiers in modifier slots, never an arbitrary ERROR."""
+    candidates: dict[int, tuple[str, bytes]] = {}
+    prefixes: dict[int, tuple[bytes, bytes]] = {}
+    types: set[bytes] = set()
+    for _, match in captures:
+        if "extra_word" not in match:
+            continue
+        slot = "header_gap" if "header_gap" in match else "pointer_gap"
+        gap = match[slot][0]
+        extra = match["extra_word"][0]
+        if gap.byte_range != extra.byte_range or extra.has_error:
+            continue
+        word = extra.text or b""
+        if re.fullmatch(rb"[A-Z_][A-Z_0-9]+", word):
+            candidates[gap.id] = (slot, word)
+            if "return_word" in match:
+                types.add(match["return_word"][0].text or b"")
+        elif slot == "header_gap" and "return_word" in match:
+            leading = match["return_word"][0]
+            if leading.type == "type_identifier":
+                prefixes[gap.id] = (leading.text or b"", word)
+    counts = Counter(candidates.values())
+    accepted = {key for key, token in candidates.items() if counts[token] >= 2}
+    # A prefix can displace the real return type into an error node.
+    builtins = {b"int", b"void", b"char", b"float", b"double"}
+    known = Counter(prefix for prefix, word in prefixes.values() if word in builtins)
+    for key, (prefix, word) in prefixes.items():
+        if known[prefix] >= 2 and (word in builtins or word in types):
+            accepted.add(key)
+    return accepted
+
+
+def _only_modifiers(node: Node, allowed: set[int]) -> bool:
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.is_missing:
+            return False
+        if current.is_error:
+            if current.id not in allowed:
+                return False
+        else:
+            pending.extend(child for child in current.children if child.has_error)
+    return True
+
+
 def ordered_function_targets(
     symbols: Sequence[Symbol],
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
@@ -100,6 +147,10 @@ def ordered_function_targets(
         for key, group in match.items():
             nodes[key].extend(group)
     eligible = {n.start_byte: n for n in nodes["top_function"] if not n.has_error}
+    if nodes.get("extra_word") and (allowed := _modifier_gaps(captures)):
+        for fn in nodes["top_function"]:
+            if fn.has_error and _only_modifiers(fn, allowed):
+                eligible[fn.start_byte] = fn
     if not eligible:
         return {}
 

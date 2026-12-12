@@ -23,3 +23,24 @@
 [(argument_list) (preproc_if) (preproc_ifdef)
  (sizeof_expression) (alignof_expression) (generic_expression)
  (type_descriptor) (attribute_specifier) (function_declarator)] @indirect
+
+; A modifier may be parsed as a stray identifier in a return type or
+; directly before a pointer. Verify the whole error span in the resolver.
+(translation_unit
+  (function_definition
+    type: [(primitive_type) (type_identifier)] @return_word
+    . (ERROR (identifier) @extra_word) @header_gap
+    . declarator: (_)))
+(translation_unit
+  (function_definition
+    declarator: (pointer_declarator
+      (ERROR (identifier) @extra_word) @header_gap
+      . declarator: (function_declarator))))
+[
+  (declaration type: (_) . (ERROR (identifier) @extra_word) @pointer_gap
+    . declarator: (pointer_declarator))
+  (type_descriptor type: (_) . (ERROR (identifier) @extra_word) @pointer_gap
+    . declarator: (abstract_pointer_declarator))
+  (parameter_declaration type: (_) . (ERROR (identifier) @extra_word) @pointer_gap
+    . declarator: (pointer_declarator))
+]
