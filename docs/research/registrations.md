@@ -93,3 +93,26 @@ byte column gave 320 observed sites across 295 files, including `CommandService`
 at `src/vs/workbench/services/commands/common/commandService.ts:113`.
 This sample excludes alternate spellings and files without a local class.
 Counts measure spelling matches. They cannot establish binding identity or recall.
+
+### Independent TypeScript binding check
+
+We repeated the scan at the same VS Code commit and recovered the same 320
+expressions, paths, lines and class names. A TypeScript 6.0.3 compiler program
+loaded the 295 matching files and `src/vs/platform/instantiation/common/extensions.ts`
+with bundler module resolution, `noResolve`, `noLib` and no ambient type packages.
+We checked two bindings per site without executing VS Code.
+
+1. Locate the second argument at the recorded UTF-8 byte column converted to a
+   UTF-16 offset. Check that the identifier belongs to the expected call. Its
+   symbol's value declaration must be a top-level class in that file with the
+   selected name and start line.
+2. Follow the callee's import alias and compare its symbol with the symbol of
+   the `registerSingleton` implementation in the platform module.
+
+Both checks passed at **320 of 320** sites. This measures agreement on the
+returned sample only. It excludes unsupported declarations, missing sites
+and other repositories. A nested call with a shadowing parameter produced no
+candidate, as expected for a top-level query. A local, unrelated function
+named `registerSingleton` did produce a candidate. The class check passed
+there, but the callee check rejected it. The standalone probe therefore stays
+outside the MCP surface. Checking only the class would admit false positives.
