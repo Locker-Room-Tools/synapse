@@ -117,7 +117,15 @@ def test_start_detached_watch_builds_posix_foreground_child_command(
     command = seen["command"]
     assert pid == 4321
     assert isinstance(command, list)
-    assert command[-3:] == ["--foreground", "--poll-interval", "2"]
+    assert command[1:] == [
+        "-P",
+        "-m",
+        "synapse.core.watch",
+        "--workspace",
+        str(tmp_path),
+        "--poll-interval",
+        "2",
+    ]
     assert seen["cwd"] == str(tmp_path)
     assert seen["start_new_session"] is True
     assert "creationflags" not in seen

@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--apply` to delete eligible SQLite indexes.
 
 ### Fixed
+- Start detached watchers without importing the MCP server and diagnostic
+  CLI, reducing startup timeouts on busy hosts.
 - Stop the watch process cleanly when its checkout disappears.
 - Coordinate older watch writer replacement during doctor and setup.
   Report the writer contract and distinguish fresh MCP diagnostics from

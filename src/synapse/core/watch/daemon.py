@@ -58,13 +58,11 @@ def start_detached_watch(
 
     command = [
         sys.executable,
+        "-P",
         "-m",
-        "synapse",
-        "watch",
-        "start",
+        "synapse.core.watch",
         "--workspace",
         str(root),
-        "--foreground",
     ]
     if poll_interval_s is not None:
         command.extend(["--poll-interval", str(poll_interval_s)])

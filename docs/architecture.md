@@ -512,7 +512,10 @@ The supported user path is globally configured and daemon-backed per workspace:
 3. Navigation requires local grammars. Explicit setup can install missing
    parsers. Initial indexing starts a detached polling daemon which becomes
    the incremental writer for that workspace.
-4. The automatic daemon exits after prolonged inactivity. Its persisted
+4. The detached child runs `python -P -m synapse.core.watch` with an explicit
+   workspace path. This avoids importing CLI diagnostics and the MCP server
+   during startup. Foreground watch commands use the same supervisor.
+5. The automatic daemon exits after prolonged inactivity. Its persisted
    `needs_reconcile` flag prevents a sleeping or starting workspace from
    advertising readiness. The next navigation or full-profile query wakes a
    sleeping index and waits for a successful scan. Navigation can also
