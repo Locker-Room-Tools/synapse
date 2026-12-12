@@ -63,3 +63,30 @@ The instrumented pass measures calls and bytes and warms the index before
 timing. This is a core-only replay. Cold builds, MCP transport, other languages,
 memory and large-repository tails remain open. Next run quiet paired timing,
 then profile assembly on a larger pinned corpus before changing drop order.
+
+## Integration replay
+
+On 2026-12-12 the coordinator compared `v0.7.0` with `7e3dcb5` on a separate
+index of the same snapshot. Both arms ran sequentially in the same environment
+described above. The order was baseline, candidate, candidate, baseline with
+`--iterations 4` per process after its instrumented warmup. No other benchmark
+ran concurrently. The host was not dedicated to benchmarking.
+
+The 310 full response digests matched on all four passes through the instrumented
+replay. A second check compared 224 serialized orientation, inspection and
+continuation results verbatim at several budgets with no differences.
+
+| Warm requests | Baseline wall p50 / p95 (ms) | Candidate wall p50 / p95 (ms) |
+| --- | ---: | ---: |
+| 232 singles × 8 | 0.959 / 1.689 | 0.956 / 1.691 |
+| 77 triples × 8 | 2.428 / 13.198 | 2.495 / 11.849 |
+
+Across eight repetitions of all 310 requests per arm, including the wide case,
+total wall time fell from 4,849 to 4,466 ms and CPU time from 4,742 to 4,365 ms.
+These totals depend on the batch mix. Single-symbol median time was essentially
+flat and the median triple was slightly slower. The one wide input is a stress
+case, with median wall time of 37.1 ms before and 26.9 ms after.
+
+Retain the change in integration. Next investigate repeated assembly and
+large-repository reads under E1/E3. The measurements do not establish the
+latency of the MCP transport or whole agent tasks.
