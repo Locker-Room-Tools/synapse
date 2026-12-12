@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Use `synapse_inspect(mode="di")` on POSIX with a TypeScript service token
   or matching interface to find direct VS Code `registerSingleton` sites
-  and inspect candidate classes.
+  and inspect candidate classes, including constructors passed to the
+  platform's `SyncDescriptor`. Updating static fields preserves the binding.
 - Resolve explicit TypeScript `super.method()` calls to eligible, unambiguous
   direct bases in the same file or via relative named `.js` imports of
   exported TypeScript classes. Direct `Object` and `Reflect` mutations of a

@@ -40,6 +40,7 @@ Contract 20 invariants:
   - TypeScript direct calls track module bindings and competing relative import paths;
   - TypeScript bare calls use block-scoped function declarations, never member narrowing;
   - TypeScript super calls can bind methods of one local or directly imported base class;
+  - imported base calls retain their explicit super qualifier for watch invalidation;
   - Dart new expressions use the grammar's type_identifier node.
 """
 

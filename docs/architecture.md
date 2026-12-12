@@ -248,8 +248,14 @@ package's internal decomposition, not separate import targets.
   class. Static and instance implementations are checked separately.
   Modifier and sibling edits revisit method users whose indexed imports
   point at the changed module, even when declaration IDs stay the same.
+  The relation stores `super.name` in `to_qualified_name` for direct imported
+  base calls, including pending targets. This lets watch avoid reparsing
+  unrelated calls with the same method name. Direct writes and recognized
+  Object or Reflect mutations of a base can veto resolution.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
+  A descriptor must resolve to the platform's exported `SyncDescriptor`.
+  The import probe uses the name index for quoted relative paths.
   Registration candidates never enter the stored call graph.
 
   Full builds stream symbol facts once. For incremental batches with at most

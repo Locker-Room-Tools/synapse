@@ -845,7 +845,10 @@ class ReadProjections:
         for batch in _sorted_batches(names):
             slots = ",".join("?" for _ in batch)
             rows = self.connection.execute(
-                f"SELECT DISTINCT file_path FROM symbols WHERE name IN ({slots}) AND kind = ?",
+                # Quoted relative paths are selective. Scanning every import for
+                # each batch makes this lookup scale with the whole workspace.
+                f"SELECT DISTINCT file_path FROM symbols WHERE name IN ({slots}) "
+                "AND likely(kind = ?)",
                 (*batch, str(SymbolKind.IMPORT)),
             )
             paths.update(row[0] for row in rows if row[0] in candidates)

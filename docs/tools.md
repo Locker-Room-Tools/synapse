@@ -223,8 +223,13 @@ selection and execution depend on the application.
 
 The probe recognizes direct platform `createDecorator` tokens and top-level
 `registerSingleton(token, Class)` calls with an optional third argument.
-It checks named relative imports and local or directly imported classes.
-Aliases, re-exports, descriptors and dynamic registration can be missed.
+It also follows `registerSingleton(token, new SyncDescriptor(Class, ...))`
+when the wrapper resolves to the platform's exported class in the sibling
+`descriptors.ts`. Such rows include `wrapper="SyncDescriptor"`. The handle
+always opens the implementation. Descriptor arguments are never evaluated.
+The probe checks unaliased relative `.js` imports and local or directly imported
+classes. Re-exports, type assertions, other wrappers and dynamic registrations
+can be missed.
 `coverage.exhaustive` is always false, including when `payload_complete`
 is true. Check `coverage.skipped` for stale, unavailable and limited reads.
 The probe samples up to 1,024 invocation rows, parses at most 32 modules,
