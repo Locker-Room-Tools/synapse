@@ -17,7 +17,7 @@ Two honesty rules shape the whole module:
 Nothing is ever promoted because it is nearby, in the same file, or popular.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from synapse.core.models import Confidence, ResolutionMethod, SymbolKind
@@ -52,13 +52,18 @@ class ResolutionFacts:
     exact_qualified: Mapping[str, tuple[str, ...]]
     suffix_index: Mapping[str, tuple[str, ...]]
     separator: str
+    load_candidates: Callable[[str], None] | None = None
 
     def targets_for(self, dotted_name: str) -> tuple[str, ...]:
         """Return candidate ids whose qualified name ends at this dotted name."""
+        if self.load_candidates is not None:
+            self.load_candidates(dotted_name)
         return self.suffix_index.get(dotted_name, ())
 
     def exact_targets_for(self, qualified_name: str) -> tuple[str, ...]:
         """Return candidate ids whose qualified name is exactly this name."""
+        if self.load_candidates is not None:
+            self.load_candidates(qualified_name)
         return self.exact_qualified.get(qualified_name, ())
 
 

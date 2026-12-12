@@ -808,6 +808,27 @@ class ReadProjections:
             qualified_names[symbol_id] = qualified_name
         return kinds, qualified_names
 
+    def resolution_candidates(self, name: str | None = None) -> Iterator[sqlite3.Row]:
+        """Yield one indexed simple name, or all exceptions to the dotted-name shortcut."""
+        query = "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols WHERE "
+        if name is None:
+            # One SQL pass catches dotted names, foreign separators and nonstandard
+            # qualified names. Never assume a declaration ends in its simple name.
+            rows = self.connection.execute(
+                query
+                + """
+                kind NOT IN (?, ?) AND (
+                    instr(name, '.') OR instr(name, char(0)) OR
+                    (qualified_name IS NOT NULL AND qualified_name != name AND
+                     (instr(qualified_name, char(0)) OR
+                      substr(qualified_name, -length(name)-1) != '.' || name))
+                )""",
+                (SymbolKind.IMPORT, SymbolKind.NAMESPACE),
+            )
+        else:
+            rows = self.connection.execute(query + "name = ?", (name,))
+        yield from rows
+
     def file_graph(self, file_id: str) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
         """Snapshot every persisted map input belonging to one existing file."""
         return (

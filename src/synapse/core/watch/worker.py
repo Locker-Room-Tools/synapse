@@ -88,19 +88,20 @@ class WatchWorker:
         affected_names: set[str] = set()
 
         with self.index.transaction() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             python_imports = PythonImportBatch(self.index, connection)
             existing_files = {
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
             }
-            # Bound comparison to a single existing file. Larger batches and
-            # path changes take the ordinary full map refresh.
+            # Bound retained snapshots. A membership change or larger batch
+            # always takes the ordinary full map refresh.
             reads = ReadProjections(connection)
-            prior_graph = (
-                reads.file_graph(reindex_paths[0])
+            prior_graphs = (
+                {path: reads.file_graph(path) for path in reindex_paths}
                 if not remove_paths
-                and len(reindex_paths) == 1
-                and reindex_paths[0] in existing_files
+                and len(reindex_paths) <= 16
+                and all(path in existing_files for path in reindex_paths)
                 else None
             )
             old_symbols = {
@@ -148,10 +149,12 @@ class WatchWorker:
                 python_imports=python_imports,
             )
             if (
-                prior_graph is None
+                prior_graphs is None
                 or removed_files
                 or dependents_changed
-                or (indexed_files and reads.file_graph(reindex_paths[0]) != prior_graph)
+                or any(
+                    reads.file_graph(path) != prior_graphs[path] for path in raw_references_by_file
+                )
                 or load_repo_map(reads) is None
             ):
                 refresh_repo_map(connection)

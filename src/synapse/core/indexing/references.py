@@ -3,10 +3,16 @@
 import hashlib
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import chain
 from pathlib import Path
 from urllib.parse import quote
 
-from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SCHEMA_VERSION, SymbolIndex
+from synapse.core.index import (
+    INDEX_WRITER_CONTRACT_VERSION,
+    SCHEMA_VERSION,
+    ReadProjections,
+    SymbolIndex,
+)
 from synapse.core.indexing.crawler import hash_source
 from synapse.core.indexing.module_calls import (
     ModuleBindings,
@@ -110,6 +116,37 @@ def symbol_names(symbols: Iterable[Symbol]) -> set[str]:
     return names
 
 
+def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> ResolutionFacts:
+    """Load complete dotted-name buckets on demand within this transaction."""
+    exceptions: dict[str, list[sqlite3.Row]] = {}
+    for row in reads.resolution_candidates():
+        exceptions.setdefault(row[2].rpartition(".")[2], []).append(row)
+    loaded: set[str] = set()
+    qualified_names: dict[str, str] = {}
+    exact: dict[str, tuple[str, ...]] = {}
+    suffixes: dict[str, tuple[str, ...]] = {}
+
+    def load(name: str) -> None:
+        terminal = name.rpartition(".")[2]
+        if terminal in loaded:
+            return
+        loaded.add(terminal)
+        bucket: dict[str, str] = {}
+        for symbol_id, kind, qualified in chain(
+            reads.resolution_candidates(terminal),
+            exceptions.pop(terminal, ()),
+        ):
+            if qualified.rpartition(".")[2] == terminal:
+                kinds[symbol_id] = kind
+                bucket[symbol_id] = qualified
+        facts = build_resolution_facts(kinds=kinds, qualified_names=bucket)
+        qualified_names.update(bucket)
+        exact.update(facts.exact_qualified)
+        suffixes.update(facts.suffix_index)
+
+    return ResolutionFacts(kinds, qualified_names, exact, suffixes, ".", load)
+
+
 def reconcile_affected_references(
     root: Path,
     index: SymbolIndex,
@@ -146,10 +183,28 @@ def reconcile_affected_references(
     if not dependent_paths:
         return False
     dependents_changed = False
-    kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
     known_scopes = scopes_by_file or {}
     # One facts table per language separator, shared by every file in the batch.
     facts_by_separator: dict[str, ResolutionFacts] = {}
+
+    # Full builds can defer the name index. Keep their single streaming read,
+    # and bound point lookups to small incremental batches.
+    sparse = (
+        len(dependent_paths) <= 16
+        and len(dependent_paths) < len(current_files)
+        and all(
+            name_separator(current_files[path].language) == "."
+            for path in dependent_paths
+            if path in current_files
+        )
+    )
+    reads = ReadProjections(connection)
+    if sparse:
+        kinds: dict[str, str] = {}
+        qualified_names: dict[str, str] = {}
+        facts_by_separator["."] = _incremental_facts(reads, kinds)
+    else:
+        kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
 
     modules: dict[str, ModuleBindings | None] = {
         path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
@@ -222,6 +277,14 @@ def reconcile_affected_references(
                 target_id = module.calls[ref.start_byte]
                 if target_id is None and (spec := module.imports.get(ref.name)):
                     target_id = exported_function(relative_path, spec, ref.name)
+                # An alias or lexical call can resolve by ID before any name lookup.
+                if (
+                    target_id is not None
+                    and sparse
+                    and target_id not in kinds
+                    and (declaration := reads.get_symbol(target_id))
+                ):
+                    kinds[target_id] = declaration.kind
                 if target_id is not None and target_id in kinds:
                     resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
                         ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
