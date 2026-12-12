@@ -76,7 +76,7 @@ def test_rejects_non_call_or_untrusted_routes(tmp_path: Path) -> None:
     for target in "bcdef":
         data = search(index, "a", target)
         assert data["status"] == "not-found"
-        assert data["coverage"]["visited"] <= 2
+        assert data["coverage"]["visited"] == 1
         assert "hops" not in data
 
 
@@ -102,7 +102,12 @@ def test_finds_narrow_incoming_path_across_wide_outgoing_frontier(tmp_path: Path
         (3, "exact"),
     ]
     assert data["coverage"]["visited"] <= 64
-    small = search(index, "start", "end", budget=160)
+
+
+def test_reverse_search_omits_oversized_witness(tmp_path: Path) -> None:
+    name = "x" * 2500
+    index = graph(tmp_path, [edge("start", name), edge("start", "unused"), edge(name, "end")])
+    small = search(index, "start", "end", budget=500)
     assert small["status"] == "over-budget"
     assert "nodes" not in small and "hops" not in small
 
@@ -179,8 +184,60 @@ def test_call_path_reports_incoming_truncation(tmp_path: Path) -> None:
     )
 
     data = search(index, "start", "end")
+    assert data["status"] == "found"
     assert "fanin" in data["coverage"]["limits_hit"]
     assert data["coverage"]["visited"] <= 64
+
+
+def test_many_callers_leave_room_to_expand_the_forward_chain(tmp_path: Path) -> None:
+    incoming = [edge(f"noise{i:03}", "end") for i in range(60)]
+    path = [
+        edge("start", "bridge"),
+        edge("bridge", "next"),
+        edge("next", "caller"),
+        edge("caller", "end"),
+    ]
+    index = graph(tmp_path, [*incoming, *path, edge("start", "unused")])
+    data = search(index, "start", "end")
+    assert [node["n"] for node in data["nodes"]] == ["start", "bridge", "next", "caller", "end"]
+    assert data["coverage"]["limits_hit"] == ["fanin"]
+    assert data["coverage"]["visited"] <= 6
+
+
+def test_reverse_search_checks_later_sites_for_the_same_caller(tmp_path: Path) -> None:
+    index = graph(
+        tmp_path,
+        [
+            edge("start", "bridge"),
+            edge("start", "unused"),
+            replace(edge("bridge", "end", line=1), from_file_path="wrong.py"),
+            edge("bridge", "end", line=3),
+        ],
+    )
+    data = search(index, "start", "end")
+    assert [site["line"] for site in data["hops"]] == [2, 3]
+
+
+def test_wide_second_caller_set_discards_entire_reverse_layer(tmp_path: Path) -> None:
+    edges = [
+        edge("end_a", "end"),
+        edge("end_b", "end"),
+        edge("leaf00", "next"),
+        edge("next", "end_b"),
+    ]
+    for i in range(20):
+        edges.extend(
+            [
+                edge("start", f"fork{i:02}"),
+                edge(f"fork{i:02}", f"leaf{i:02}"),
+                edge(f"noise_a{i}", "end_a"),
+                edge(f"noise_b{i}", "end_b"),
+            ]
+        )
+    data = search(graph(tmp_path, edges), "start", "end")
+    assert [n["n"] for n in data["nodes"]] == ["start", "fork00", "leaf00", "next", "end_b", "end"]
+    assert data["coverage"]["visited"] <= 64
+    assert "fanin" in data["coverage"]["limits_hit"]
 
 
 def test_search_caps_and_empty_branches(tmp_path: Path) -> None:

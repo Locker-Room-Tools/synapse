@@ -162,7 +162,7 @@ One batch inspection of the selected symbols under one read snapshot.
 
 #### Following a call path
 
-Pass two handles or stable IDs in caller-to-callee order. Omit `line`,
+Pass two handles or stable IDs in caller-to-callee order. Omit `line`, `column`,
 `focus` and continuation tokens.
 
 ```json
@@ -180,11 +180,15 @@ the indexed language and whose resolution is `exact` or `scoped`. It
 excludes neutral references, name-based guesses and unresolved targets.
 The chain supplies structural evidence. It cannot prove runtime execution.
 
-Breadth-first search returns the first chain found within one index snapshot.
-The search allows five hops and 64 distinct symbols, reserving room for
-the destination. Each expansion samples up to 128 outgoing rows in SQLite
-rowid order before filtering and ranking. Coverage reports `visited` and
-`limits_hit` (`depth`, `nodes`, `fanout`). A missing intermediate declaration
+Bidirectional breadth-first search returns the first chain found within
+one index snapshot. It expands the smaller frontier, preferring forward
+on ties. Both directions share a limit of five hops and 64 distinct symbols.
+Each expansion samples up to 128 rows in SQLite rowid order before filtering
+and ranking. An extra row detects truncation. Coverage reports `visited` and
+`limits_hit` (`depth`, `nodes`, `fanout`, `fanin`). The search switches to
+forward expansion if the incoming list is truncated or the new reverse layer
+would consume more than half the remaining symbol slots. Both cases report
+`fanin`. A missing intermediate declaration
 can set `missing_endpoint`. Search coverage is always non-exhaustive.
 `not-found` means no chain was established under these constraints.
 `same-symbol` skips the search. `unknown-symbol` names missing endpoints

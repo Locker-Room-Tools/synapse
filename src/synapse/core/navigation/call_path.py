@@ -1,6 +1,4 @@
-"""Directed breadth-first search over a bounded sample of indexed call sites."""
-
-from collections import deque
+"""Bidirectional breadth-first search over a bounded sample of directed calls."""
 
 from synapse.core.index import ReadProjections, is_symbol_handle, symbol_handle
 from synapse.core.languages import is_call_usage
@@ -12,6 +10,8 @@ MAX_HOPS = 5
 MAX_NODES = 64
 MAX_ROWS = 128
 
+type Chain = list[tuple[Symbol, Relation]]
+
 
 def _resolve(reads: ReadProjections, key: str) -> Symbol | None:
     if is_symbol_handle(key):
@@ -19,62 +19,111 @@ def _resolve(reads: ReadProjections, key: str) -> Symbol | None:
     return reads.get_symbols_by_ids([key]).get(key)
 
 
+def _neighbors(
+    reads: ReadProjections, node: Symbol, reverse: bool, languages: dict[str, str], limits: set[str]
+) -> list[Relation]:
+    fetch = reads.incoming_prefix if reverse else reads.outgoing_prefix
+    rows = fetch(node.id, limit=MAX_ROWS + 1)
+    if len(rows) > MAX_ROWS:
+        limits.add("fanin" if reverse else "fanout")
+    eligible = [
+        row
+        for row in rows[:MAX_ROWS]
+        if row.kind is RelationKind.REFERENCES
+        and edge_trust(row) in ("exact", "scoped")
+        and row.start_line is not None
+    ]
+    missing = {row.from_file_path for row in eligible if row.from_file_path not in languages}
+    if missing:
+        languages.update(reads.languages_by_path(sorted(missing)))
+    return [
+        edge
+        for edge in sorted(eligible, key=edge_sort_key)
+        if is_call_usage(languages.get(edge.from_file_path), edge.usage_kind)
+    ]
+
+
+def _inside(edge: Relation, caller: Symbol) -> bool:
+    return (
+        edge.from_file_path == caller.file_path
+        and edge.start_line is not None
+        and caller.start_line <= edge.start_line <= caller.end_line
+    )
+
+
 def _search(
     reads: ReadProjections, start: Symbol, end: Symbol, coverage: dict[str, object]
-) -> list[tuple[Symbol, Relation]]:
-    queue = deque([start])
-    seen: dict[str, list[tuple[Symbol, Relation]]] = {start.id: []}
+) -> Chain:
+    # Each entry stores a forward-oriented path, even on the destination side.
+    left: dict[str, Chain] = {start.id: []}
+    right: dict[str, Chain] = {end.id: []}
+    symbols = {start.id: start, end.id: end}
+    forward, backward = [start], [end]
     limits: set[str] = set()
     languages: dict[str, str] = {}
-    while queue:
-        caller = queue.popleft()
-        path = seen[caller.id]
-        if len(path) == MAX_HOPS:
-            limits.add("depth")
-            continue
-        rows = reads.outgoing_prefix(caller.id, limit=MAX_ROWS + 1)
-        if len(rows) > MAX_ROWS:
-            limits.add("fanout")
-        if caller.file_path not in languages:
-            languages.update(reads.languages_by_path([caller.file_path]))
-        language = languages.get(caller.file_path)
-        candidates: dict[str, Relation] = {}
-        for edge in sorted(rows[:MAX_ROWS], key=edge_sort_key):
-            target = edge.to_symbol_id
-            if (
-                target
-                and target not in seen
-                and edge.kind is RelationKind.REFERENCES
-                and edge_trust(edge) in ("exact", "scoped")
-                and edge.from_file_path == caller.file_path
-                and edge.start_line is not None
-                and caller.start_line <= edge.start_line <= caller.end_line
-                and is_call_usage(language, edge.usage_kind)
-            ):
-                candidates.setdefault(target, edge)
-        if end.id in candidates:
-            seen[end.id] = [*path, (end, candidates[end.id])]
+    result: Chain = []
+    end_visited = False
+    depth = 0
+    while depth < MAX_HOPS:
+        reverse = "fanin" not in limits and len(backward) < len(forward)
+        layer = backward if reverse else forward
+        other = left if reverse else right
+        end_visited |= reverse
+        remaining = MAX_NODES - len(symbols)
+        pending: dict[str, list[tuple[Symbol, Relation]]] = {}
+        for node in layer:
+            for edge in _neighbors(reads, node, reverse, languages, limits):
+                key = edge.from_symbol_id if reverse else edge.to_symbol_id
+                if not key or (not reverse and not _inside(edge, node)):
+                    continue
+                if key in other:
+                    caller, callee = (symbols[key], node) if reverse else (node, symbols[key])
+                    if _inside(edge, caller):
+                        result = [*left[caller.id], (callee, edge), *right[callee.id]]
+                        break
+                elif key not in symbols:
+                    pending.setdefault(key, []).append((node, edge))
+            if result:
+                break
+            # Discard the whole speculative layer before loading any symbols.
+            # A popular callee must leave room to continue from the source.
+            if reverse and ("fanin" in limits or len(pending) > remaining // 2):
+                limits.add("fanin")
+                break
+        if result:
             break
-        if not candidates:
+        if reverse and "fanin" in limits:
             continue
-        # Reserve one slot for the destination even when the frontier is full.
-        capacity = MAX_NODES - 1 - len(seen)
-        if len(candidates) > capacity:
+        if len(pending) > remaining:
             limits.add("nodes")
-        ids = list(candidates)[:capacity]
+        ids = list(pending)[:remaining]
         if not ids:
-            continue
-        symbols = reads.get_symbols_by_ids(ids)
+            break
+        batch = reads.get_symbols_by_ids(ids)
+        layer.clear()
         for key in ids:
-            symbol = symbols.get(key)
-            if symbol is None:
+            neighbor = batch.get(key)
+            if neighbor is None:
                 coverage["missing_endpoint"] = True
                 continue
-            seen[key] = [*path, (symbol, candidates[key])]
-            queue.append(symbol)
-    coverage["visited"] = len(seen)
+            for node, edge in pending[key]:
+                if reverse:
+                    if not _inside(edge, neighbor):
+                        continue
+                    right[key] = [(node, edge), *right[node.id]]
+                else:
+                    left[key] = [*left[node.id], (neighbor, edge)]
+                symbols[key] = neighbor
+                layer.append(neighbor)
+                break
+        if not layer:
+            break
+        depth += 1
+    else:
+        limits.add("depth")
+    coverage["visited"] = len(symbols) - int(not end_visited and not result)
     coverage["limits_hit"] = sorted(limits)
-    return seen.get(end.id, [])
+    return result
 
 
 def inspect_call_path(

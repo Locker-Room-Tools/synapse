@@ -964,6 +964,19 @@ class ReadProjections:
         )
         return [_map_relation(row) for row in rows]
 
+    def incoming_prefix(self, symbol_id: str, *, limit: int) -> list[Relation]:
+        """Read a bounded index prefix before any filtering or evidence ranking."""
+        if limit < 1:
+            raise ValueError("incoming prefix requires a positive limit")
+        rows = self.connection.execute(
+            """
+            SELECT * FROM relations INDEXED BY idx_relations_to_symbol_id
+            WHERE to_symbol_id = ? ORDER BY rowid LIMIT ?
+            """,
+            (symbol_id, limit),
+        )
+        return [_map_relation(row) for row in rows]
+
     def relations_from_symbols(
         self,
         symbol_ids: Sequence[str],

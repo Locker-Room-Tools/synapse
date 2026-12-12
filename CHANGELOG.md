@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded
-  chain of indexed calls with evidence at each site.
+  chain of indexed calls with evidence at each site. Search can start from
+  both ends while retaining the direction of every call.
 - Ask for `mode="snippet"` with one symbol and a line to read the Python call
   expression and optional enclosing branch header on POSIX. If several calls
   share a line, use `column` to select the callee by its one-based UTF-8 byte

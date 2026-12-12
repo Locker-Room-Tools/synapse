@@ -123,7 +123,9 @@ package's internal decomposition, not separate import targets.
   same wire budget. See [inspection focus](tools.md#choosing-an-inspection-focus).
   Two opt-in [inspection modes](tools.md#following-a-call-path) share the same
   read snapshot and output budget. Call-path traversal reads a bounded
-  adjacency prefix from the caller index. Python snippets parse a bounded
+  adjacency prefix from the caller or callee index. Both searches share
+  the node and depth limits. Reverse reads verify each site against the
+  caller's file, language and declaration span before joining paths. Python snippets parse a bounded
   hash-verified file using a locally installed grammar. Optional one-based
   UTF-8 byte columns distinguish callee identifiers on the same line.
   Inspection renders each relation group as an endpoint row under `group_fields`.
