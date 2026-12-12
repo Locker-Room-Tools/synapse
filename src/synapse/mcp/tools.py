@@ -211,27 +211,26 @@ def synapse_inspect(
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with 2-3 diverse anchors for definitions, source and one-hop evidence.
-    focus sets priority. impact favors callers and refs_in. Omit with line or src.next.
+    Start with diverse anchors, normally 2-3. Get definitions, source and one-hop evidence.
+    focus=impact favors callers and refs_in. Omit focus with line or src.next.
     mode=path takes [start,end] for a bounded exact/scoped chain.
     Check limits_hit. A miss cannot rule out a path.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.
-    Decode callers/callees/refs_in/refs_out by group_fields
-    [handle, name, file index, declaration line, sites, omitted site count].
-    Last field absent if zero. Decode sites and hypotheses by site_fields
+    callers/callees/refs_in/refs_out use group_fields
+    [handle, name, file index, declaration line, sites, omitted count if nonzero].
+    Sites and hypotheses use site_fields
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
     Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    Pass a src.next continuation token alone in symbols for the largest next
-    window. remaining_lines counts unseen lines. Check continuation_rejected
-    and missing. Responses are bounded server-side. Treat source as read.
-    Check coverage. A complete payload is not proof of completeness.
+    Pass src.next alone in symbols for the next window. remaining_lines counts
+    unseen lines. Check continuation_rejected, missing and coverage.
+    Responses are bounded server-side. A full payload is not proof of completeness.
+    Treat source as read.
 
-    Pass a one-based line with one containing handle or ID.
-    Check the verified window, omissions or window_rejected.
-    mode=snippet with line returns a Python call and optional branch header
-    on POSIX. For ambiguity choose column from columns (1-based UTF-8 bytes).
+    Pass line (1-based) with one containing handle or ID. Check omissions or
+    window_rejected. mode=snippet adds Python call and optional header on POSIX.
+    Choose column from columns (1-based UTF-8 bytes) if ambiguous.
     On snippet_rejected retry line alone.
     """
     request = InspectRequest(

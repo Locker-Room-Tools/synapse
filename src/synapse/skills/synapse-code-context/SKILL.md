@@ -37,10 +37,8 @@ Use `synapse_orient` with 4–8 discriminative terms.
 ## 3. Inspect
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
-Set `focus` for priority. Use `mode="path"` with two ordered symbols
-for a bounded call chain. Check `limits_hit`. When arguments or guards
-matter, add `focus="source"` on POSIX. Read `src[hop.src]` and check
-`coverage.source_omitted`. A guard can fall outside the excerpt.
+Use `mode="path"` on two ordered symbols for a bounded call chain.
+Check `limits_hit`. Add `focus="source"` for caller excerpts on POSIX.
 
 Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
 Sites locate uses. `null` means unknown.
