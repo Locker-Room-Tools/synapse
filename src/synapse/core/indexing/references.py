@@ -187,7 +187,7 @@ def reconcile_affected_references(
     # A modifier-only change can affect super calls without changing any symbol IDs.
     # Limit common method names to callers with a matching indexed import.
     if method_names:
-        candidates = reads.reference_source_files(method_names) - dependent_paths
+        candidates = reads.reference_source_files(method_names, super_only=True) - dependent_paths
         for path, specs in reads.imports_for_files(
             sorted(p for p in candidates if p.endswith(".ts"))
         ).items():

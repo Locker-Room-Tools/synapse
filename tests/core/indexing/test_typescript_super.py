@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
@@ -275,4 +276,21 @@ def test_pending_imported_base_change_cannot_add_proof(tmp_path: Path) -> None:
     worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
     assert _calls(tmp_path) == []
     worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    assert _calls(tmp_path) == [(1, "Base.run", 1)]
+
+
+def test_pending_base_sites_are_distinct_from_ordinary_member_calls(tmp_path: Path) -> None:
+    base = tmp_path / "lib.ts"
+    base.write_text("export class Base { private run() {} }")
+    for path, receiver in [("ordinary.ts", "this"), ("main.ts", "super")]:
+        (tmp_path / path).write_text(
+            "import {Base} from './lib.js'; class C extends Base { "
+            f"start() {{ {receiver}.run() }} }}"
+        )
+    index_workspace(tmp_path)
+    with SymbolIndex(db_path(tmp_path)).read_session() as reads:
+        assert reads.reference_source_files(["run"], super_only=True) == {"main.ts"}
+        assert reads.reference_source_files(["run"]) == {"main.ts", "ordinary.ts"}
+    base.write_text("export class Base { run() {} }")
+    WatchWorker(tmp_path).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
     assert _calls(tmp_path) == [(1, "Base.run", 1)]

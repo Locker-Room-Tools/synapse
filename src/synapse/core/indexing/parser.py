@@ -9,7 +9,7 @@ from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
-from synapse.core.indexing.module_calls import ModuleBindings, module_bindings
+from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
     ResolutionFacts,
     ResolvedReference,
@@ -1300,6 +1300,12 @@ def build_reference_relations(
         ):
             resolved = ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
         target = resolved.to_symbol_id or raw_ref.name
+        qualified_name = raw_ref.qualified_text
+        if file_scope.module is not None and raw_ref.usage_kind == "invocation":
+            call = file_scope.module.calls.get(raw_ref.start_byte)
+            # Even a pending base import must be revisited if a method becomes eligible.
+            if isinstance(call, ImportedCall) and call.base is not None:
+                qualified_name = f"super.{raw_ref.name}"
         relations.append(
             Relation(
                 id=(f"references:{anchor}:{target}:{raw_ref.start_line}:{raw_ref.start_byte}"),
@@ -1317,7 +1323,7 @@ def build_reference_relations(
                 start_byte_col=raw_ref.start_byte_col,
                 resolution=resolved.resolution,
                 usage_kind=raw_ref.usage_kind,
-                to_qualified_name=raw_ref.qualified_text,
+                to_qualified_name=qualified_name,
             )
         )
     return relations
