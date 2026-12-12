@@ -248,3 +248,46 @@ assert len(b) == 4 and len(a) == 1
 assert b[0]['graph'] == a[0]['graph'] == b[3]['graph'] != b[2]['graph']
 PY
 ```
+
+## Integrated cycle 5 check
+
+The full VS Code archive above was indexed again with `5a8c013`, including
+the partial index and new Python resolver. The forced-only run used the
+same measurement function with the extracted archive and a separate data
+directory. One observation per build, warm OS caches and different levels
+of host contention limit attribution. All three builds covered 16,734
+files, 508,244 symbols and 2,499,492 relations.
+
+| Engine | Forced wall s | CPU s | Peak RSS MB | Published DB MB |
+| --- | ---: | ---: | ---: | ---: |
+| 0.7.0 | 395.42 | 310.84 | 1,602.9 | 3,282.20 |
+| Cycle 4 | 216.54 | 150.50 | 1,680.9 | 3,196.69 |
+| Cycle 5 | 187.29 | 143.89 | 1,617.0 | 3,580.04 |
+
+The integrated observation used 52.6% less elapsed time and 53.7% less
+CPU than the release. The database grew by 9.1% versus the release and
+12.0% versus cycle 4. Do not attribute the time difference between cycles
+4 and 5 to adding a secondary index. The partial index has a creation cost.
+
+An ordered row comparison against cycle 4 found identical symbols.
+Exactly five Python sites changed in
+`.github/skills/agent-host-logs/scripts/extract.py`. Four unqualified
+calls kept their targets and moved from `unique-name` to `scoped`. The bare
+`main()` at line 184 acquired the module definition at line 174. This
+replaced one ambiguous relation with a scoped relation and a new row ID.
+All other relation rows matched.
+
+On the [seeded inspection workload](LOOKUPS5.md), the fresh cycle 5
+snapshot returned 318 of 320 replies byte for byte. The single and triple
+selecting the C++ fixture's `main` had 60 unresolved name hypotheses instead
+of 61. The newly bound Python site left that list, changing the visible
+page. Single p50/p95 were 4.77/24.06 ms and triple p50/p95 were
+5.52/29.17 ms immediately after graph verification. The separate SQL
+comparison holds the graph constant and produced all 320 replies unchanged.
+
+To reproduce the forced-only stage from this checkout, use the same
+source archive as above and run
+
+```sh
+PYTHONPATH=src python research/engine/cycle5.py "$d/full" "$edit" --forced-only
+```

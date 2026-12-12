@@ -25,8 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve direct Python calls to an unambiguous module function in the same
   file when lexical evidence supports it. The next index refresh rebuilds
   references and replaces an older watch writer. Restart older MCP clients.
-- Speed up forced rebuilds by creating nine secondary indexes after bulk
-  loading the temporary SQLite database. Incremental updates stay unchanged.
+- Speed up forced rebuilds by creating ten secondary indexes after bulk
+  loading the temporary SQLite database.
+- Restrict class peer queries to the declaration file and index unresolved
+  references by name. The extra SQLite index uses more disk space. Existing
+  populated databases install missing access indexes under the watch lock.
 - Batch relation inserts during indexing using seven reusable statement
   sizes within SQLite's parameter limit.
   This keeps the same schema and writer contract.

@@ -222,8 +222,9 @@ package's internal decomposition, not separate import targets.
   include direct references to unshadowed module functions in the same file.
   A unique undecorated top-level function must match a declaration by path,
   name and line. The proof checks lexical scope and recorded mutations.
-  Both full indexing and watch update these facts in the symbol transaction. Even an absent or conflicting module
-  path can change resolution when added or removed. An alias retarget can therefore
+  Both full indexing and watch update these facts in the symbol transaction.
+  Even an absent or conflicting module path can change resolution when
+  added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
@@ -309,10 +310,17 @@ package's internal decomposition, not separate import targets.
   shutdown can wait for queued work. The watch lock coordinates cross-process
   builds and the temporary database is swapped atomically. Concurrent callers
   renew their timeout on progress of the temporary database or its WAL.
-  Only a forced rebuild into a new empty staging database defers the nine
+  Only a forced rebuild into a new empty staging database defers the ten
   non-unique secondary indexes. The bulk transaction creates them before
-  refreshing the repository map. In-place initialization still creates the
-  indexes eagerly. The schema and writer contract stay unchanged.
+  refreshing the repository map. Empty databases created in place get the
+  indexes eagerly. Existing databases missing the file/kind index or the
+  partial unresolved-name index use the watch lock for installation.
+  Opening a populated database for reads skips that DDL. These optional
+  access indexes leave the table layout at schema 7.
+  Ordinary inspection checks unresolved sites for each selected name. The
+  partial index supports both the ordered page and the count. The nearest
+  class methods and their total use `idx_symbols_file_id` to avoid scanning
+  methods in other files.
   During replacement, a busy switch of the old database to DELETE journal
   mode gets a bounded retry. On POSIX, the publisher takes a `BEGIN IMMEDIATE`
   lock on the old database, rechecks journal mode and holds the lock through

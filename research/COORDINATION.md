@@ -51,6 +51,20 @@ for further comparisons.
 | `perf/context-cycle-4` | `ea5420e` | `synapse-context` | Numeric handle replay across sessions |
 | `feat/navigation-cycle-4` | `0f1dfb1` | `synapse-navigation` | AST call snippets and hand-labeled recovery |
 
+## Fifth cycle
+
+These worktrees started from `checkpoint/optimization-cycle-4` (`a018c8e`).
+The coordinator integrated the commits, measured the two SQL changes,
+added the MCP column selector, bidirectional traversal and 64 source-labeled
+questions. The branch tips are local. Use `checkpoint/optimization-cycle-5`
+for further comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-5` | `80490d2` | `synapse-engine` | Engine comparison, parse and key probes, file-scoped peers |
+| `perf/context-cycle-5` | `e537d74` | `synapse-context` | Snippet columns and session-bound selectors |
+| `feat/navigation-cycle-5` | `801b8d8` | `synapse-navigation` | Module bindings, reverse search tests and unresolved lookup index |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

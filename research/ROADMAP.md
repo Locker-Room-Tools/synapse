@@ -4,6 +4,25 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Fifth cycle · 2026-12-12
+
+Started from `checkpoint/optimization-cycle-4` (`a018c8e`). Keep two
+default tools and full handles. Schema 7 stays in place. Python module
+calls require writer 16 and extractor 10. The reference fingerprint change
+requires one rebuild when upgrading.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Engine](engine/CYCLE5.md) | Full VS Code forced build times were 395 s on 0.7.0, 217 s on cycle 4 and 187 s on cycle 5. All symbols matched and five Python call sites gained scoped evidence. Keep integer endpoint keys, parallel parsing and cross-worktree reuse offline. | Profile unchanged scans and edit propagation on large checkouts. Include the CPU and RSS cost of invalidation. |
+| [A · SQLite](engine/LOOKUPS5.md) | Keep both the file-scoped class queries and the partial unresolved-reference index. Across two full VS Code passes single-symbol p50 fell from 68–70 ms to 2–4 ms. Budget for approximately 12% additional index storage on this snapshot. | Repeat across repository sizes, measure writes and test the storage crossover. |
+| [B · Graph](navigation/MODULE_CALLS5.md) | Keep Python module resolution and bidirectional traversal. All 1,615 prior hits survived. With the new bindings, searching both ways found 6,940 of 6,968 reachable pairs within five hops, up 500 from forward search. | Audit hidden mutations, watch invalidation and unreachable endpoints on other projects. |
+| [B · Independent labels](benchmarks/CHAINS.md) | On 64 source-labeled questions, the path arm verified 28/32 Python routes up from 2/32. Both versions missed all 32 TypeScript routes. | Combine lexical binding and named-import proofs. Import-only binding could complete just one of these chains. |
+| [C · Context](context/STATUS.md#cycle-5) | Support explicit snippet byte columns. Correct selection recovered all 750 previously ambiguous cases. Keep session-bound selectors offline with only 3.4% savings. | Test real agent selection and edit recovery. Revisit import retrieval and token calibration. |
+
+The deterministic question replay scores returned evidence. It leaves
+autonomous task success, total agent context savings and DI binding
+precision open. Keep the 25–35% target for a separate blinded study.
+
 ## Fourth cycle · 2026-12-12
 
 Started from `checkpoint/optimization-cycle-3` (`61bed23`). The default
