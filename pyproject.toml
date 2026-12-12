@@ -22,6 +22,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "mcp>=1.28.1,<2",
     # Compiles .synapseignore patterns; the gitignore pattern class landed in 1.1.
+    "packaging>=24.2",
     "pathspec>=1.1.1",
     # Transitive via mcp; require the symlink-escape fixes for both secrets sources.
     "pydantic-settings>=2.16.3",

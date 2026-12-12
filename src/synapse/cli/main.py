@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from synapse import __version__
+from synapse.cli import updates
 from synapse.cli.adapters import (
     adapter_choices,
     get_adapter,
@@ -628,6 +629,12 @@ def build_parser() -> ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     add_cache_parser(subparsers.add_parser("cache", help="List or prune workspace indexes"))
+    update_parser = subparsers.add_parser("update", help="Check PyPI for Synapse updates")
+    options = update_parser.add_mutually_exclusive_group()
+    options.add_argument("--check", action="store_true", help="Report only, without prompting")
+    options.add_argument("--enable", action="store_true", help="Enable daily interactive checks")
+    options.add_argument("--disable", action="store_true", help="Disable automatic checks")
+    update_parser.set_defaults(func=updates.run_update)
 
     index_parser = subparsers.add_parser("index", help="Index a workspace")
     index_parser.add_argument("path", nargs="?", default=".")
@@ -786,7 +793,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 1
     try:
-        return int(func(namespace))
+        result = int(func(namespace))
+        if result == 0 and namespace.command in {"install", "setup", "status", "doctor"}:
+            updates.maybe_offer_update(namespace)
+        return result
     except (
         FileExistsError,
         GrammarNotInstalledError,

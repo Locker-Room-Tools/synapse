@@ -54,7 +54,8 @@ def workspace_id(path: Path | str) -> str:
     return hashlib.sha256(normalized_path.encode("utf-8")).hexdigest()
 
 
-def _data_root() -> Path:
+def data_root() -> Path:
+    """Return the shared Synapse data directory without creating it."""
     override = os.environ.get(DATA_ROOT_ENV_VAR)
     if override:
         return Path(override).expanduser().resolve()
@@ -67,7 +68,7 @@ def _data_root() -> Path:
 
 def workspaces_dir() -> Path:
     """Return the index storage root without creating it."""
-    return _data_root() / "workspaces"
+    return data_root() / "workspaces"
 
 
 def data_dir_path(path: Path | str) -> Path:

@@ -49,6 +49,37 @@ Use `--dry-run` to detect conflicts without writing files or downloading grammar
 only the mandatory instruction, `--no-hook` to skip the hook, or `--force` to
 replace an existing conflicting Synapse MCP entry or unmanaged skill.
 
+## Checking for updates
+
+Run `synapse update` to check PyPI now and choose whether to install the latest
+compatible release. Use `synapse update --check` for a report without a prompt.
+Stable installations follow stable releases. Release candidates can also receive
+newer release candidates. Synapse skips yanked files and incompatible Python versions.
+
+Automatic checks are off by default. Run `synapse update --enable` to allow a
+check after a successful interactive `install`, `setup`, `doctor`, or `status`.
+Use `synapse update --disable` to turn them off. These settings commands work
+offline. Checks request public package metadata from PyPI without sending
+workspace information. Indexing, MCP, watch, hooks, scripts with redirected
+input or output, and commands using `--offline`, `--dry-run`, or `--json`
+never trigger automatic checks.
+
+When Synapse offers an update, choose one of the following options.
+
+- Press **Enter** to defer. Automatic checks run at most once every 24 hours.
+- Enter **s** to skip this version until a newer release is available.
+- Enter **y** to approve a pinned upgrade. Synapse verifies that it runs from
+  the matching uv tool environment and that the launcher resolves inside it
+  before invoking `uv tool install --force` with the exact version.
+  Otherwise it prints a pinned manual command. For editable or project
+  installations, use your existing package manager with the displayed pin.
+
+An explicit `synapse update` bypasses both the waiting period and the skipped
+version. It only reports when input or output is redirected. Preferences, the
+last check time, and the skipped version are stored in `updates.json` in the
+Synapse data directory (overridable with `SYNAPSE_DATA_DIR`). Restart your MCP
+client after upgrading.
+
 ## Supported agents
 
 Every path below was verified against official documentation on 2026-08-17, and against upstream

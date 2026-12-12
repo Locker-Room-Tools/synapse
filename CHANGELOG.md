@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Check PyPI with `synapse update` and opt into daily interactive checks with
+  `synapse update --enable`. Approve a pinned uv tool upgrade, skip a release,
+  or defer the reminder. Automatic checks are off by default.
+
 ## [0.8.0rc1] - 2026-12-12
 
 **Release candidate.** Install with
