@@ -115,3 +115,48 @@ The pilot checks a fixed hash. A live API would also need to preserve the
 original site's provenance across reindexing. These line windows may split a
 block. A follow-up should compare block-aware windows on tasks requiring the
 guard or argument as well as the call, counting any extra recovery requests.
+
+## Cycle 2 · Direct inspection in the current snapshot
+
+The integration branch now accepts a known line and one containing symbol
+in `synapse_inspect`. The current file must match the indexed hash. If a
+caller moved during a reindex, refresh the site before requesting its new
+line. A bare coordinate cannot authenticate the original site. Windows
+still use a radius of four and can split a block.
+
+[known_sites.py](known_sites.py) exercises the actual core paths introduced
+in `d69a74c` and corrected in `56691cb`. It reads a backup of an existing
+index and compares the target line from both responses with the file.
+Use the frozen roots and tooling in [the engine report](../engine/SQL.md).
+Run from the integration worktree with the data directory belonging to
+each indexed workspace.
+
+```sh
+python -m research.navigation.known_sites "$WORKSPACE"
+```
+
+For each workspace, sample 16 caller functions or methods in each stratum
+from stable ID order with seed 822. Select the last resolved exact or scoped
+invocation in the first 40 lines or beyond them, respectively. A caller can
+qualify in both strata. Count all sequential requests until the line is
+visible, including the first inspection. The direct path includes the
+window request. Both paths start with a known handle and absolute line.
+
+| Workspace and stratum | Sequential calls | Direct calls | Sequential characters | Direct characters |
+| --- | ---: | ---: | ---: | ---: |
+| Synapse head | 16 | 16 | 51,994 | 10,910 |
+| Synapse distant | 32 | 16 | 108,550 | 10,917 |
+| VS Code base head | 16 | 16 | 52,685 | 9,318 |
+| VS Code base distant | 32 | 16 | 118,474 | 10,966 |
+
+All 64 targets matched on 2026-12-12. The 96 to 64 request reduction
+depends on this balanced sample. Direct responses omit graph evidence.
+This replay measures line access only. It excludes discovery, agent
+reasoning, extra requests for enclosing guards and full task costs.
+
+The first run exposed an omitted blank row at the end of a head window
+in `_collect_bridges`. The fix preserves blank rows and follows parser
+LF coordinates even when Unicode separators occur in literals. Against
+v0.7.0 the broader 310-case inspection replay changed two responses, both
+restoring the final blank row in the same `WatchLock` slice. One token
+estimate rose by one. The other 308 responses were byte-identical.

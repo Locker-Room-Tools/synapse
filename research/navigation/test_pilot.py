@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from research.navigation.known_sites import compare
 from research.navigation.pilot import (
     END,
     START,
@@ -90,3 +91,12 @@ def test_source_exceeding_wire_limit_is_rejected(tmp_path: Path) -> None:
     source.write_bytes(data)
     with pytest.raises(ValueError, match="exceeds the wire limit"):
         open_direct(tmp_path, symbol, hash_source(data), 8)
+
+
+@pytest.mark.parametrize(("target", "requests"), [(8, 1), (580, 4)])
+def test_known_site_replay_counts_every_request(tmp_path: Path, target: int, requests: int) -> None:
+    index, symbol, _ = make_fixture(tmp_path)
+    row = compare(index, tmp_path, symbol.id, target)
+    assert row["sequential_requests"] == requests
+    assert row["direct_requests"] == 1
+    assert row["line"] == target
