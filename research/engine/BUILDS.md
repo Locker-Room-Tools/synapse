@@ -1,0 +1,125 @@
+# E3/E5/E6 · Fresh SQLite builds · 2026-12-12
+
+The two comparisons use the [cycle 2 snapshots and host](SQL.md#inputs)
+with engine baseline `56e9c72`. VS Code here means only `src/vs/base`
+(520 files, 14,080 symbols, 70,567 relations). Synapse has 174 files,
+3,779 symbols and 14,551 relations. The runs shared the machine with other
+work. Two observations per arm show direction and variability. They do
+not establish tail latency or whole-repository speedups.
+
+## Protocol
+
+[defer_indexes.py](defer_indexes.py) uses a new process and empty data
+directory per arm, and the same temporary source copy within each pair.
+Time covers the forced core rebuild through publication, excluding source
+copying, process startup and verification. The OS page cache stays warm.
+Peak RSS is the process high-water mark immediately after the build.
+Each row lists observations in execution order for that arm, in decimal MB
+and seconds except for edits in milliseconds. Each comparison ran AB then
+BA, with one candidate per comparison.
+
+Both arms then append a function that calls itself to `browser/animatedValue.ts`
+or `src/synapse/__init__.py` and incrementally reindex the workspace.
+The harness checks for the new declaration and reference. Each edit indexed
+one file and added one symbol and one relation. This measures a synchronous
+edit path. It excludes watch event delivery.
+
+For each phase the harness compares ordered SHA-256 digests and row counts
+for files (excluding indexing time), symbols, relations, Python import facts,
+index metadata and SQL schema. It checks index presence, SQLite integrity,
+foreign keys and FTS consistency with the content table. The scratch path
+belongs to the file data so compare digests within a pair. Do not compare
+database bytes for equality across different page layouts.
+
+## Deferring nine indexes
+
+A maintains all indexes during writes. B defers four symbol and five
+relation lookup indexes until just before repository-map refresh, including
+the cost of creating them in the transaction. Both retain the file-key
+indexes used by deletes, unique handle enforcement, FTS and Python import
+indexes. Both use the baseline relation writer.
+
+| Corpus / arm | Fresh s | Peak RSS MB | DB bytes | Edit ms |
+| --- | ---: | ---: | ---: | ---: |
+| VS Code A | 4.866, 5.278 | 98.6, 93.1 | 57,384,960 | 185, 188 |
+| VS Code B | 3.030, 3.751 | 103.3, 96.9 | 55,844,864 | 186, 242 |
+| Synapse A | 2.036, 2.047 | 68.2, 68.0 | 18,186,240 | 976, 950 |
+| Synapse B | 1.572, 1.561 | 70.4, 70.5 | 17,756,160 | 1,010, 972 |
+
+All checks passed. Creating the indexes took 118 and 144 ms on VS Code
+and 25 ms twice on Synapse. The smaller database came with higher peak
+memory in both pairs. Keep deferral offline until a comparison measures
+its additional value with batched writes and exercises failed publication
+and concurrent readers.
+
+## Parse reuse probe
+
+A separate local probe ran two consecutive forced rebuilds in each process.
+The second build rereads unchanged sources. The cache arm wrapped
+`parse_source` in `functools.cache` in both `pipeline` and `references`
+before the first build. Arguments include the absolute path, language,
+source bytes and workspace root. All second-pass lookups hit (520 and
+174). Ordered symbols and relations matched the control on both passes
+and SQLite integrity checks passed.
+
+| Corpus / arm | First s | Second s | Peak RSS after second MB |
+| --- | ---: | ---: | ---: |
+| VS Code control | 4.999 | 5.135 | 95.1 |
+| VS Code cache | 5.163 | 4.337 | 107.2 |
+| Synapse control | 2.230 | 2.081 | 63.4 |
+| Synapse cache | 2.203 | 1.472 | 66.5 |
+
+This is one ideal reuse case per corpus with the original writer, observed
+once in control-then-cache order. The cache retains source and parsed
+objects without a bound. It cannot reuse another worktree's absolute paths.
+Ordinary unchanged indexing already skips unchanged files. Keep this probe
+offline. A useful follow-up would measure bounded reuse on dependent-file
+reparsing after edits, including invalidation for parser, query and grammar
+changes.
+
+## Batched relation writes
+
+A uses one-row `executemany` SQL on the prepared relation rows. The
+harness omits the original writer's redundant list copy. B runs the
+[writer](../../src/synapse/core/index/writes.py) from `00bc64d`. It
+groups up to 64 rows per `INSERT OR REPLACE` in the same transaction,
+reducing the batch size when the live connection limits SQL parameters.
+Both maintain every index from the start. In the separate probe, grouping
+by 64 within each relation write required 1,785 statements for 70,567 VS
+Code rows and 450 for 14,551 Synapse rows.
+
+| Corpus / arm | Fresh s | Peak RSS MB | DB bytes | Edit ms |
+| --- | ---: | ---: | ---: | ---: |
+| VS Code A | 5.039, 5.944 | 100.0, 93.3 | 57,384,960 | 279, 202 |
+| VS Code B | 3.856, 3.811 | 104.8, 105.3 | 57,384,960 | 209, 199 |
+| Synapse A | 2.414, 2.296 | 68.6, 68.7 | 18,186,240 | 1,169, 985 |
+| Synapse B | 1.862, 1.544 | 72.9, 72.8 | 18,186,240 | 1,138, 850 |
+
+All checks passed. Fresh wall time summed across both runs dropped by
+30% on VS Code and 28% on Synapse. Peak RSS increased by 4–12 MB.
+The edit samples cover only one synthetic change per corpus. Advance
+batching for integration review and repeat with a memory budget on a
+larger graph. The experiments have different controls and both reduce
+write cost, so their savings cannot be added.
+
+## Reproduce
+
+Use the [worktree setup](../COORDINATION.md#worktree-setup) and the two
+archive commands in [SQL.md](SQL.md#reproduce). Use the runtime with
+batched writes installed. The harness emulates the original SQL in A
+and for the deferral experiment. Run in a normal Python interpreter with
+assertions enabled and FTS5 available.
+
+```sh
+export SYNAPSE_NO_IGNORE_BOOTSTRAP=1
+for mode in '' --bulk
+do
+  for order in '' --reverse
+  do
+    for root in .ai/vscode-pin/src/vs/base .ai/pinned-synapse
+    do
+      .venv/bin/python research/engine/defer_indexes.py "$root" ${mode:+--bulk} ${order:+--reverse}
+    done
+  done
+done
+```

@@ -124,3 +124,13 @@ for common names fell from 4.14 to 1.32 ms, while overall p95 rose from
 4.26 to 4.66 ms and the backup grew 9.8%. Synapse aggregate wall time
 was nearly flat. SQLite batch writes dominated fresh VS Code builds.
 Next test full-graph reads, watch updates and deferred index creation.
+
+## E3/E5/E6 · Third cycle · 2026-12-12
+
+[Fresh rebuilds](BUILDS.md) with batched relation writes (`00bc64d`) took
+30% less wall time on VS Code base and 28% less on Synapse across two
+runs per arm. Peak RSS rose by 4–12 MB. Both the rebuild and one-file edit
+matched baseline data and passed integrity checks. Advance batching for
+review. Keep deferred indexes and the unbounded parse cache offline.
+Next measure memory on a full graph and test whether deferral still helps
+after batching.
