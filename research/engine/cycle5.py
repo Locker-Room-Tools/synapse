@@ -49,6 +49,10 @@ def phases(enabled: bool) -> Iterator[Counter[str]]:
                     "refresh_repo_map",
                     "create_secondary_indexes",
                     "build_reference_relations",
+                    "symbol_name_index",
+                    "symbol_resolution_facts",
+                    "build_resolution_facts",
+                    "reference_source_files",
                 ):
                     if hasattr(module, name):
                         stack.enter_context(
