@@ -8,7 +8,8 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import FrameType
@@ -185,12 +186,29 @@ def _resume_hint(root: Path, status: WatchStatus) -> IdleBranch | None:
     return None
 
 
+@contextmanager
+def _work_slot(slots: threading.Semaphore | None, stop: threading.Event) -> Iterator[bool]:
+    """Bound concurrent scans without making a queued watcher wait for another root to stop."""
+    if slots is None:
+        yield True
+        return
+    while not stop.is_set():
+        if slots.acquire(timeout=_STOP_POLL_INTERVAL_S):
+            try:
+                yield not stop.is_set()
+            finally:
+                slots.release()
+            return
+    yield False
+
+
 def run_watch_foreground(
     workspace_path: str | Path = ".",
     *,
     poll_interval_s: int | None = None,
     once: bool = False,
     stop_event: threading.Event | None = None,
+    work_slots: threading.Semaphore | None = None,
 ) -> WatchStatus:
     """Run the watch supervisor in the current process using polling reconcile mode."""
     root = require_workspace_path(workspace_path)
@@ -224,14 +242,17 @@ def run_watch_foreground(
     try:
         lock.acquire()
         acquired = True
-        database = db_file_path(root)
-        if index_maintenance_reason(database) == "missing-relation-index":
-            install_relation_index(database)
-        backend.start()
-        backend_started = True
-        previous_branch: str | IdleBranch | None = _resume_hint(root, status)
-        write_watch_status(root, status)
-        _replay_startup_journal(root)
+        previous_branch: str | IdleBranch | None = None
+        with _work_slot(work_slots, local_stop) as allowed:
+            if allowed:
+                database = db_file_path(root)
+                if index_maintenance_reason(database) == "missing-relation-index":
+                    install_relation_index(database)
+                backend.start()
+                backend_started = True
+                previous_branch = _resume_hint(root, status)
+                write_watch_status(root, status)
+                _replay_startup_journal(root)
         sweep = PollingSweep(config.reconcile_interval_s)
         retries = 0
         while not signal_stop and not local_stop.is_set():
@@ -254,13 +275,16 @@ def run_watch_foreground(
             status = _replace_status(status, last_reconcile_started_at=started)
             write_watch_status(root, status)
             try:
-                current_branch = branch_ref(root)
-                if previous_branch != current_branch:
-                    sweep = PollingSweep(config.reconcile_interval_s)
-                if previous_branch and current_branch and previous_branch != current_branch:
-                    reconcile_branch_change(root, previous_branch, current_branch)
-                else:
-                    sweep.poll(root)
+                with _work_slot(work_slots, local_stop) as allowed:
+                    if not allowed:
+                        break
+                    current_branch = branch_ref(root)
+                    if previous_branch != current_branch:
+                        sweep = PollingSweep(config.reconcile_interval_s)
+                    if previous_branch and current_branch and previous_branch != current_branch:
+                        reconcile_branch_change(root, previous_branch, current_branch)
+                    else:
+                        sweep.poll(root)
                 retries = 0
                 if current_branch != branch_ref(root):
                     sweep = PollingSweep(config.reconcile_interval_s)
