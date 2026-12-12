@@ -4,6 +4,16 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-first cycle · 2026-12-12
+
+[Go and Rust parsing](engine/CYCLE21.md) now rejects impossible local
+targets before walking syntax ancestors. Across eight projects parse
+CPU fell 17.1% and elapsed indexing time fell 8.7%. All 64 builds
+preserved the indexed graph. Go database growth reflects additional
+containment edges, longer IDs and a partial index. Most extra Rust
+tokens describe extraction limits or additional search candidates.
+Retain these semantics for the release candidate.
+
 ## Twentieth cycle · 2026-12-12
 
 [Six pinned builds](engine/CYCLE20.md) took 12.46 s at cycle 19 versus
