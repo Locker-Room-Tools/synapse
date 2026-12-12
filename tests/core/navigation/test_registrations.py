@@ -277,7 +277,9 @@ def _refinement_files(root: Path) -> None:
 def test_two_refinements_follow_the_same_service_api(workspace: Path) -> None:
     _refinement_files(workspace)
     index_workspace(workspace)
-    for symbol in SymbolIndex(db_path(workspace)).get_definition("IService"):
+    anchors = SymbolIndex(db_path(workspace)).get_definition("IService")
+    assert len(anchors) == 2
+    for symbol in anchors:
         assert _inspect(workspace, symbol.id)["candidates"][0]["implementation"] == "Local"
 
     base = workspace / "base.ts"
@@ -300,7 +302,11 @@ def test_two_refinements_follow_the_same_service_api(workspace: Path) -> None:
         ("token", "import {Base}", "import type {Base}"),
         ("token", "import {refineServiceDecorator}", "import type {refineServiceDecorator}"),
         ("token", "(Base);", "(IService);"),
-        ("token", "const Middle =", "const Extra = refineServiceDecorator(Base); const Middle ="),
+        (
+            "token",
+            "const Middle = refineServiceDecorator<Base, Middle>(Base);",
+            "const E = refineServiceDecorator(Base); const Middle = refineServiceDecorator(E);",
+        ),
         ("token", "import {Base} from './base.js'", "import {Base} from './token.js'"),
         ("token", "refineServiceDecorator<Middle", "other<Middle"),
     ],
@@ -310,10 +316,6 @@ def test_unproven_service_chain(workspace: Path, target: str, before: str, after
     path = workspace / f"{target}.ts"
     source = path.read_text()
     assert before in source
-    if "const Extra" in after:
-        source = source.replace(
-            "refineServiceDecorator<Base, Middle>(Base)", "refineServiceDecorator(Extra)"
-        )
     path.write_text(source.replace(before, after))
     index_workspace(workspace)
     assert not _inspect(workspace)["candidates"]
@@ -330,3 +332,16 @@ def test_refinement_cannot_mix_platforms(workspace: Path) -> None:
     token.write_text(token.read_text().replace("./instantiation/", "./other/instantiation/"))
     index_workspace(workspace)
     assert not _inspect(workspace)["candidates"]
+
+
+def test_imported_refinement_cycle_cannot_prove_a_service(workspace: Path) -> None:
+    _refinement_files(workspace)
+    (workspace / "base.ts").write_text(
+        "import {refineServiceDecorator} from './instantiation/common/instantiation.js';\n"
+        "import {IService} from './token.js';\n"
+        "export const Base = refineServiceDecorator(IService);"
+    )
+    index_workspace(workspace)
+    result = _inspect(workspace)
+    assert result["status"] == "unsupported-factory"
+    assert not result["candidates"]
