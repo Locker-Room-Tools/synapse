@@ -4,6 +4,18 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Ninth cycle · 2026-12-12
+
+Started from `db15689`. Keep both default tools and schema 7. Writer 20
+and extractor 14 require a one-time rebuild.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Engine](engine/CYCLE9.md#integrated-watch-and-cold-comparison) | Watch median fell from 197 to 157 ms for one edit and 209 to 155 ms for four. Cold time rose 5.3% on 1,447 files. | Separate parsing, base evidence collection and index construction costs on cold builds. Include graph-changing watch edits. |
+| [B · Graph](navigation/TYPESCRIPT9.md) | 91/115 scoped super calls on VS Code base, up from 32. Imported calls retain explicit qualifiers for watch. | Try one additional inheritance hop with intermediate member and changed-module barriers. |
+| [B · DI](context/DI9.md) | 856/884 confirmed sites on the full archive, including all ten descriptors. The import lookup change cut median query time from 75.9 to 20.3 ms. | Test immutable local keys and canonical refinements. Keep runtime selection outside the graph. |
+| [C · Agent trials](benchmarks/TRIAL9.md) | Both arms scored 17/18. Last-hop excerpts needed 25 calls versus 19 with all hops. Keep the existing opt-in mode. | Investigate why alternate routes trigger repeat line requests. Include multiple independent sessions per task. |
+
 ## Eighth cycle · 2026-12-12
 
 Started from `53ce918`. Keep the two default tools, full handles and schema 7.

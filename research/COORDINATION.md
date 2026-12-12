@@ -103,6 +103,19 @@ and final checks. Use `checkpoint/optimization-cycle-8` for the next comparison.
 | `perf/context-cycle-8` | `76df3da` | `synapse-context` | Six conditional questions and blind scoring key |
 | `feat/navigation-cycle-8` | `57390cc` | `synapse-navigation` | Local TypeScript base methods and invocation audit |
 
+## Ninth cycle
+
+Started from `checkpoint/optimization-cycle-8` (`db15689`). Integration owns
+the expanded archive and compiler audit, descriptor navigation, watch site
+filtering, blind trials and final validation. Use `checkpoint/optimization-cycle-9`
+for future comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-9` | `1b9d6bc` | `synapse-engine` | Partial spelling index and referring-file lookup |
+| `perf/context-cycle-9` | `56fe51d` | `synapse-context` | Selective caller excerpts and recovery costs |
+| `feat/navigation-cycle-9` | `8447dd6` | `synapse-navigation` | Imported TypeScript bases and mutation guards |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`
