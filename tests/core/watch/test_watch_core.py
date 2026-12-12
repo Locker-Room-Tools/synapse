@@ -628,6 +628,40 @@ def test_watch_lock_replaces_stale_lock_and_blocks_live_owner(
         WatchLock(workspace_root).acquire()
 
 
+@pytest.mark.parametrize("handoff", [False, True])
+def test_watch_lock_release_tolerates_a_reader_of_the_owner_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handoff: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    lock = WatchLock.for_handoff(tmp_path) if handoff else WatchLock(tmp_path)
+    lock.acquire()
+    unlink = Path.unlink
+    first = True
+
+    class SharingViolation(PermissionError):
+        winerror = 32
+
+    def overlap_reader(path: Path, missing_ok: bool = False) -> None:
+        nonlocal first
+        if path == lock.path and first:
+            first = False
+            with path.open("rb") as reader:
+                assert int(reader.read()) == os.getpid()
+                if sys.platform != "win32":
+                    raise SharingViolation
+                unlink(path, missing_ok=missing_ok)
+        else:
+            unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", overlap_reader)
+        lock.release()
+    assert not first
+    assert not lock.path.exists()
+    with lock:
+        assert lock.path.exists()
+
+
 def test_concurrent_stale_watch_lock_reclamation_has_one_owner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

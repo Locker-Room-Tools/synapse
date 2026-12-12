@@ -38,8 +38,8 @@ navigation request rebuilds older indexes. Custom clients should read the
 - Shortened the README to a project overview, Codex quickstart, and links to the detailed guides.
 
 ### Fixed
-- Retry publishing watch status and workspace metadata when a concurrent reader
-  briefly blocks file replacement on Windows.
+- Retry watch lock removal and status or metadata updates when a concurrent
+  reader briefly blocks file removal or replacement on Windows.
 - Speed up inspection of multiple symbols in large repositories by looking up
   relations by endpoint and sibling declarations by file ID.
 - Preserve existing project JSON ignores and concurrent edits when creating the

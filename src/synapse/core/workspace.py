@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -127,6 +128,19 @@ def _utc_now() -> str:
     return datetime.now(tz=UTC).isoformat()
 
 
+def retry_windows_sharing_violation(operation: Callable[[], None]) -> None:
+    """Allow a concurrent Windows reader to close before replacement or removal."""
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16):
+        try:
+            operation()
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+    operation()
+
+
 def atomic_write_text(path: Path, text: str) -> Path:
     """Write text through a pid-suffixed temporary file and os.replace.
 
@@ -137,15 +151,7 @@ def atomic_write_text(path: Path, text: str) -> Path:
     try:
         with temporary_path.open("w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        # On Windows an open reader can briefly block replacement of the old file.
-        for attempt in range(6):
-            try:
-                os.replace(temporary_path, path)
-                break
-            except PermissionError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 5:
-                    raise
-                time.sleep(0.01 * 2**attempt)
+        retry_windows_sharing_violation(lambda: os.replace(temporary_path, path))
     finally:
         temporary_path.unlink(missing_ok=True)
     return path
