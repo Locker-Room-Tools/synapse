@@ -10,7 +10,7 @@ from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
-from synapse.core.indexing.local_calls import local_function_targets
+from synapse.core.indexing.local_calls import local_function_targets, ordered_function_targets
 from synapse.core.indexing.module_calls import ImportedCall, ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
     MethodCall,
@@ -44,7 +44,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 16
+REFERENCE_EXTRACTOR_VERSION = 17
 
 
 @dataclass(slots=True)
@@ -1110,10 +1110,13 @@ def _extract_references(
     anchors: dict[tuple[int, int], tuple[Node, str | None, str | None]] = {}
     method_calls: dict[int, dict[str, list[Node]]] = {}
     has_local_calls = False
+    has_ordered_calls = False
     for _, captures in matches:
         dispatch = next((key for key in captures if key.startswith("dispatch.")), None)
         if dispatch == "dispatch.local_function":
             has_local_calls = True
+        elif dispatch == "dispatch.ordered_function":
+            has_ordered_calls = True
         for capture_name, nodes in captures.items():
             if capture_name != _REFERENCE_CAPTURE_PREFIX and not capture_name.startswith(
                 f"{_REFERENCE_CAPTURE_PREFIX}."
@@ -1131,17 +1134,19 @@ def _extract_references(
                 if dispatch == "dispatch.method":
                     method_calls[node.start_byte] = captures
 
-    local_targets = (
-        local_function_targets(symbols, matches, get_file_scoped_container_types(language))
-        if has_local_calls and not tree.root_node.has_error
-        else {}
-    )
+    local_targets: dict[int, str] = {}
+    if has_ordered_calls:
+        local_targets = ordered_function_targets(symbols, matches)
+    elif has_local_calls and not tree.root_node.has_error:
+        local_targets = local_function_targets(
+            symbols, matches, get_file_scoped_container_types(language)
+        )
     raw_refs: list[RawReference] = []
     spans = sorted(anchors)
     for span, from_symbol in zip(spans, _enclosing_symbols(symbols, spans), strict=True):
         node, usage_kind, dispatch = anchors[span]
         local_target = None
-        if dispatch == "dispatch.local_function":
+        if dispatch in ("dispatch.local_function", "dispatch.ordered_function"):
             local_target = local_targets.get(node.start_byte)
             if (
                 local_target is None

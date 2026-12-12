@@ -281,6 +281,12 @@ def test_go_requires_one_package(tmp_path: Path, package: str) -> None:
             "package q\nfunc sink(){}\n",
         ),
         (
+            "main.c",
+            "int sink(void){return 1;} int start(int (*sink)(void)){return sink();}",
+            "int sink(void){return 1;} int start(void){return sink();}",
+            "int sink(void){return 2;}",
+        ),
+        (
             "lib.rs",
             "fn start(sink: fn()){sink();} fn sink(){}",
             "fn start(){sink();} fn sink(){}",

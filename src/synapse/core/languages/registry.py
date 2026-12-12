@@ -278,6 +278,9 @@ LANGUAGES: dict[str, LanguageSpec] = {
         tree_sitter_name="c",
         extensions=(".c", ".h"),
         query_dir="c",
+        reference_usage_kinds=("invocation",),
+        call_usage_kinds=("invocation",),
+        reference_limitations=("prior-same-file-functions", "preprocessor", "indirect-calls"),
     ),
     "clojure": LanguageSpec(
         id="clojure",

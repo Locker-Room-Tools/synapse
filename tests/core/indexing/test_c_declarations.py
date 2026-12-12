@@ -108,7 +108,7 @@ void dispatch(int (*cb)(int), struct Hooks *hooks) {
         ("cb", None),
         ("cb", None),
     ]
-    assert not LANGUAGES["c"].call_usage_kinds
+    assert LANGUAGES["c"].call_usage_kinds == ("invocation",)
 
 
 def test_c_watch_reconciles_pointer_definition_in_header(

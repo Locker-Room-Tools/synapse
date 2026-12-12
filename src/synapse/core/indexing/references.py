@@ -327,9 +327,9 @@ def reconcile_affected_references(
         if raw_references is None or scope is None:
             absolute_path = root / relative_path
             source_bytes = absolute_path.read_bytes()
-            if source_file.language in {"python", "typescript", "go", "rust"}:
+            if source_file.language in {"python", "typescript", "go", "rust", "c"}:
                 indexed_snapshot = hash_source(source_bytes) == source_file.content_hash
-            if not indexed_snapshot and source_file.language in {"go", "rust"}:
+            if not indexed_snapshot and source_file.language in {"go", "rust", "c"}:
                 # Same-file proofs carry IDs from this parse. Wait for the caller's
                 # own watch batch before replacing its indexed declarations and uses.
                 continue

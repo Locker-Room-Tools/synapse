@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 24 invariants:
+Contract 25 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -47,8 +47,9 @@ Contract 24 invariants:
   - Go and Rust qualify method owners and limit call evidence to proven local functions;
   - Rust inline hints alone do not block otherwise proven same-file calls;
   - Rust signatures skip outer docs and attributes but source ranges retain them;
+  - C call evidence requires ordered same-file definitions and syntax guards;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 24
+INDEX_WRITER_CONTRACT_VERSION = 25
