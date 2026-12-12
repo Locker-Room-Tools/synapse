@@ -1,7 +1,8 @@
 """Connection-explicit SQLite index writes."""
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from itertools import batched, chain
 
 from synapse.core.index.handles import symbol_handle
 from synapse.core.models import Relation, RelationKind, SourceFile, Symbol
@@ -30,24 +31,33 @@ def _relation_rows(file_id: str, relations: Iterable[Relation]) -> list[tuple[ob
     ]
 
 
+_RELATION_INSERT = """
+INSERT OR REPLACE INTO relations (
+    id, file_id, kind, from_symbol_id, to_symbol_id, from_file_path,
+    to_file_path, to_name, source, confidence, start_line, start_byte_col, resolution,
+    usage_kind, to_qualified_name
+)
+VALUES
+"""
+_RELATION_COLUMN_COUNT = 15
+_RELATION_PLACEHOLDERS = "(" + ", ".join("?" * _RELATION_COLUMN_COUNT) + ")"
+_MAX_RELATION_BATCH = 64
+
+
 def _insert_relation_rows(
     connection: sqlite3.Connection,
-    rows: Iterable[tuple[object, ...]],
+    rows: Sequence[tuple[object, ...]],
 ) -> None:
-    row_list = list(rows)
-    if not row_list:
+    if not rows:
         return
-    connection.executemany(
-        """
-        INSERT OR REPLACE INTO relations (
-            id, file_id, kind, from_symbol_id, to_symbol_id, from_file_path,
-            to_file_path, to_name, source, confidence, start_line, start_byte_col, resolution,
-            usage_kind, to_qualified_name
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        row_list,
-    )
+    variable_limit = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    batch_size = min(_MAX_RELATION_BATCH, variable_limit // _RELATION_COLUMN_COUNT)
+    if batch_size < 2:
+        connection.executemany(_RELATION_INSERT + _RELATION_PLACEHOLDERS, rows)
+        return
+    for batch in batched(rows, batch_size):
+        statement = _RELATION_INSERT + ", ".join([_RELATION_PLACEHOLDERS] * len(batch))
+        connection.execute(statement, tuple(chain.from_iterable(batch)))
 
 
 def set_meta(connection: sqlite3.Connection, key: str, value: str) -> None:

@@ -2,8 +2,11 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
+
+import pytest
 
 from synapse.core.index import (
     SymbolIndex,
@@ -850,6 +853,68 @@ def _reference_relation(
         start_byte_col=start_byte_col,
         resolution=ResolutionMethod.UNIQUE_NAME if to_symbol_id else resolution,
     )
+
+
+@pytest.mark.parametrize(("variable_limit", "statements"), [(15, 131), (45, 44), (999, 3)])
+def test_relation_writes_batch_within_active_variable_limit(
+    tmp_path: Path,
+    variable_limit: int,
+    statements: int,
+) -> None:
+    index, symbols = _build_index(tmp_path)
+    reference = _reference_relation(
+        relation_id="duplicate",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="earliest",
+    )
+    distinct = [replace(reference, id=f"relation-{i}") for i in range(129)]
+    trace: list[str] = []
+    with index.transaction() as connection:
+        connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, variable_limit)
+        connection.set_trace_callback(trace.append)
+        index.add_relations_for_file(
+            "sample.py",
+            [reference, *distinct, replace(reference, to_name="latest")],
+            connection=connection,
+        )
+        saved = connection.execute(
+            "SELECT id, to_name FROM relations WHERE kind='references' ORDER BY id"
+        ).fetchall()
+
+    inserts = [statement for statement in trace if "INSERT OR REPLACE INTO relations" in statement]
+    assert len(inserts) == statements
+    assert [tuple(row) for row in saved] == [
+        ("duplicate", "latest"),
+        *((relation.id, "earliest") for relation in sorted(distinct, key=lambda row: row.id)),
+    ]
+
+
+def test_relation_refresh_rolls_back_after_a_later_batch_fails(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    previous = _reference_relation(
+        relation_id="previous",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="saved",
+    )
+    index.add_relations_for_file("sample.py", [previous])
+    with index.transaction() as connection:
+        connection.execute(
+            """
+            CREATE TRIGGER reject_reference BEFORE INSERT ON relations
+            WHEN NEW.to_name = 'broken'
+            BEGIN SELECT RAISE(ABORT, 'rejected relation'); END
+            """
+        )
+    new_relations = [replace(previous, id=f"relation-{i}") for i in range(128)]
+    with pytest.raises(sqlite3.IntegrityError, match="rejected relation"):
+        index.add_relations_for_file(
+            "sample.py", [*new_relations, replace(previous, id="failed", to_name="broken")]
+        )
+    with index.transaction() as connection:
+        saved = connection.execute("SELECT id FROM relations WHERE kind='references'").fetchall()
+    assert [row["id"] for row in saved] == ["previous"]
 
 
 def _servers_index(tmp_path: Path) -> tuple[SymbolIndex, list[Symbol]]:
