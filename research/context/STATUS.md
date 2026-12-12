@@ -1,12 +1,9 @@
-# C1 · Same-file evidence after sibling selection
+# Context efficiency
 
-**Current decision** · Keep the default. [Cycle 2](#cycle-2) found that
-structural selection saved 10.8% of single inspection tokens and 7.7% of
-triple inspection tokens. Two of four import handles remained unreachable
-after the allowed recovery call. Next, evaluate an indexed import lookup
-that returns handles and binding spans for aliases and multiline imports.
-Measure the extra calls and total task tokens on held-out questions before
-changing the runtime.
+**Current decision** · Keep the full handles and character cap.
+[Cycle 3](#cycle-3) recovers missing imports given a file and module name.
+Numeric references require a way to reject stale mappings across calls.
+The cheaper token estimate still misses nine over-budget triples.
 
 ## Cycle 1
 
@@ -246,3 +243,100 @@ import in `parser.py` starts at line 23 and hides its alias on the next line.
 The eleventh at line 26 is missing entirely. This sweep measures file
 contents independently of the 12 probes. Its 74 calls are separate from
 the per-probe recovery costs.
+
+## Cycle 3
+
+2026-12-12 · Renderer `56e9c72`, source archive `b6ee279`, same cached Python
+index, hardware and versions as cycle 1. Use the [pinned setup](#reproduce).
+Run from this worktree with the tokenizer and encoding cached locally.
+
+```sh
+. .ai/env.sh
+export SYNAPSE_NO_IGNORE_BOOTSTRAP=1 PYTHONPATH=src:.
+uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.recovery .ai/pinned-synapse
+uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.cost .ai/pinned-synapse
+```
+
+All figures count compact JSON response tokens with `o200k_base`. The pilots
+measure frozen evidence. They exclude prompts, tool inputs and decisions
+made by an agent. The three experiments overlap and their savings cannot be added.
+
+### C1 · Recover a complete import from a known file and module
+
+Repeat the 12 questions, starting from the same known anchors. Keep the
+scoped orientation for declaration misses. For each missing import handle,
+instead query the index directly by file and exact module. Charge one
+simulated response per miss. The response includes up to four top-level
+statements in source order, with handles, line spans, exact text, module,
+path, indexed count and omitted count. Verify the file hash before reading
+the indexed byte ranges. Omit statements over 1,024 bytes. These limits
+bound the returned rows and text. Counting matches may scan more rows.
+
+| Roster | Initial inspections | Follow-ups | Missing handles | Total tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 12 | 5 | 0 | 18,657 |
+| Nearest | 12 | 6 | 0 | 15,914 |
+| Mixed | 12 | 5 | 0 | 16,531 |
+| Structural | 12 | 4 | 0 | 16,511 |
+
+Structural recovered the parser and tree-sitter imports and saved 11.5%
+on these questions. Success here requires a followable handle. An initially
+visible handle can still lack the binding text. Agents may also lack the
+module name, which this replay supplies.
+
+Separately, query once per top-level AST import statement under `src/`.
+Require one returned statement matching the entire Python AST source
+segment and line range, plus a handle that resolves in the index. Alias
+and multiline subsets overlap. This matches the containing statement,
+including all bindings, without assigning separate identities to aliases.
+
+| Subset | Calls | Complete matches | Tokens |
+| --- | ---: | ---: | ---: |
+| All | 474 | 466 | 36,097 |
+| Multiline | 69 | 69 | 7,987 |
+| Aliased | 7 | 7 | 1,061 |
+
+All eight misses were `from __future__ import annotations`. No indexed
+statement was available for these directives. The sample comes from the
+same repository as the probes. Next, withhold module hints on unseen tasks
+and measure how often a binding name alone recovers the right import.
+
+### C2 · Identity across requests
+
+[The churn projection](CHURN.md) shows a unique prefix silently changing
+targets. Eleven digest characters happened to be unique here. Reject that
+design for cross-call use. The other two candidates replace handles with
+zero-based integers. Local numbers index a full handle legend attached to
+each response. Tagged numbers index the sorted set of 3,779 handles.
+Each tagged response carries a base64url BLAKE2b-128 digest of that set.
+Reordering inputs is harmless. A changed set invalidates the mapping.
+
+| Requests | Full handles | Eleven characters | Local legend | Tagged numbers |
+| --- | ---: | ---: | ---: | ---: |
+| 232 singles | 291,134 | 255,774 | 298,933 | 224,259 |
+| 77 triples | 231,847 | 202,991 | 219,119 | 174,557 |
+
+Tagged numbers cut response costs by 23.0% and 24.7% respectively.
+The local legend increased single costs by 2.7% and saved 5.5% on triples.
+
+All three variants decoded to the original serialized responses, preserving
+source and continuation tokens. This is post-processing after budget drops.
+The legend or digest is charged in every response. A tagged follow-up would
+need the matching digest and a mapping built under one read snapshot.
+The digest binds identities only. Source can change without altering that
+set. Before adoption, measure mapping construction, decoder instructions,
+follow-up inputs and retries after edits. Keep the installed handles.
+
+### C3 · Character estimates on the original payloads
+
+| Requests | Mean absolute error at 4 chars/token | At 3 chars/token | Actual over 2,400 | Missed at 4 | Missed at 3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 232 singles | 341.0 | 52.6 | 0 | 0 | 0 |
+| 77 triples | 858.1 | 184.2 | 74 | 74 | 9 |
+
+Both estimates round up. Dividing by three flagged 65 triples without
+false positives but still underestimated triples by 140.6 tokens on
+average. Keep the 9,600-character inspection limit. This comparison
+does not rerender after drops or test estimator CPU. Next, replay the
+drop loop on held-out languages and orientations, measuring retained
+evidence and CPU with the hard character ceiling enforced independently.
