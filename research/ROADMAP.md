@@ -4,6 +4,16 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Fourteenth cycle · 2026-12-12
+
+Started from `9d24c64`. Schema 7, writer 25 and extractor 17. The
+[C comparison](navigation/C14.md) matched both endpoints of 675 direct
+calls against Clang. A further 162 libuv calls could not be checked on
+macOS. Zlib still lacks call proofs. Investigate declaration modifiers
+and verify any recovery rule against the compiler before broadening it.
+The 64 C probes cost 1.9% more tokens. Median forced indexing time
+across the four C roots rose by 9.5%.
+
 ## Thirteenth cycle · 2026-12-12
 
 Started from `8fcfa06`. Schema 7, writer 24 and extractor 16. The

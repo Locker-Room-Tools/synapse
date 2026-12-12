@@ -138,7 +138,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   cannot enlarge a navigation payload, so gaps are closed with narrower calls.
 - Call semantics are evidence-based. `callers`/`callees` hold only sites whose stored
   usage kind proves a call (`LanguageSpec.call_usage_kinds`; C#, TypeScript, TSX, and
-  JavaScript: `invocation`, `object-creation`; Python, Go and Rust: `invocation`). A call is never
+  JavaScript: `invocation`, `object-creation`; Python, C, Go and Rust: `invocation`). A call is never
   inferred from either
   endpoint's declaration kind, so a `declared-type` or `base-type` reference is
   neutral `refs_in`/`refs_out`, and a language advertising no call kinds returns no

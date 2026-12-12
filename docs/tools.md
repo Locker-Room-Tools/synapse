@@ -458,7 +458,7 @@ from either endpoint's declaration kind: a site counts as a call only when its s
 `usage_kind` is one the language advertises as proving that control transfers into the
 target. Today that is `invocation` and `object-creation` for C#, TypeScript, TSX, and
 JavaScript — `new Repo()` is a constructor invocation — and `invocation` for Python,
-Go and Rust.
+C, Go and Rust.
 
 For Go and Rust, only unshadowed direct calls to a unique function in
 the same file and package or lexical module qualify. Selectors, conversions
@@ -467,7 +467,14 @@ receiver in their qualified names. Rust members include their impl type
 and trait where available. Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
-C records references without proving calls.
+
+For C, direct calls to a unique, earlier top-level function in the same
+file and direct recursion can qualify as `scoped` with medium confidence.
+Both functions must parse cleanly. A prototype alone is insufficient.
+Pointers, member calls, nested arguments and conditional compilation can
+leave gaps. Local macros and intervening includes can block the proof.
+Synapse does not preprocess headers or evaluate build flags. Check the
+active build before relying on a path that depends on a macro.
 
 C# checks method receivers, including generic and conditional calls. A
 matching name on a different type cannot by itself prove a call. Simple

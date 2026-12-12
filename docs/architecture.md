@@ -144,7 +144,7 @@ package's internal decomposition, not separate import targets.
   Call semantics are evidence-based, never inferred from a declaration kind: a
   site is a call only when its stored `usage_kind` is one the language advertises
   in `LanguageSpec.call_usage_kinds` (C#, TypeScript, TSX, and JavaScript:
-  `invocation`, `object-creation`; Python, Go and Rust: `invocation`). Everything else is
+  `invocation`, `object-creation`; Python, C, Go and Rust: `invocation`). Everything else is
   neutral `refs_in`/`refs_out` carrying
   its usage kind verbatim, and an endpoint with both call and non-call sites
   splits into two groups rather than upgrading the non-call ones. Because call
@@ -233,6 +233,10 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
+  Writer 25 and extractor 17 add ordered calls between clean, top-level C
+  definitions. The query marks binding sites and excluded contexts. The
+  resolver checks the source order, intervening includes and local macros.
+  Clang is only used in the offline research comparison.
   Writer 24 skips the Rust attributes field when extracting signatures.
   Source ranges and IDs still start at the outer documentation or attributes.
   Rust inline hints alone no longer block a same-file call proof.

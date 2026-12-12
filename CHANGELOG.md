@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Follow direct C calls to earlier definitions in the same file and
+  direct recursion in callers, callees and call paths. Macro expansion,
+  callbacks and conditional compilation limit coverage.
 - Follow unshadowed direct calls to same-file functions in Go and Rust
   through callers, callees and call paths.
 - Pass `[start, via, end]` to `synapse_inspect(mode="path")` to require a known
@@ -44,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Breaking:** Go and Rust now include more owner information in qualified
   names. Re-run orientation for affected handles and for C tags previously
-  returned at type uses. Writer 24 rebuilds the index once on upgrade.
+  returned at type uses. Writer 25 rebuilds the index once on upgrade.
 - Extract declarations and references in one tree-sitter query during indexing.
   Resolve enclosing declarations in source order.
 - Skip reparsing TypeScript `super` callers when the imported method bindings
