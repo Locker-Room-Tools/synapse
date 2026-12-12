@@ -6,10 +6,34 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from tree_sitter import Parser
+from tree_sitter import Node, Parser
 
 from synapse.core.languages import get_installed_language
 from synapse.core.workspace import db_path
+
+
+def _direct_base_method(call: Node, target: Node) -> bool:
+    caller: Node | None = call
+    while caller is not None and caller.type != "method_definition":
+        caller = caller.parent
+    if caller is None or caller.parent is None or target.parent is None:
+        return False
+    derived, base = caller.parent.parent, target.parent.parent
+    if derived is None or base is None or target.type != "method_definition":
+        return False
+    method = target.child_by_field_name("name")
+    name = base.child_by_field_name("name")
+    if name is None or method is None or call.text != method.text:
+        return False
+    heritage = next((c for c in derived.named_children if c.type == "class_heritage"), None)
+    if heritage is None:
+        return False
+    extends = next((c for c in heritage.named_children if c.type == "extends_clause"), None)
+    if extends is None or [n.text for n in extends.children_by_field_name("value")] != [name.text]:
+        return False
+    return any(c.type == "static" for c in caller.children) == any(
+        c.type == "static" for c in target.children
+    )
 
 
 def audit(root: Path, previous: Path) -> None:
@@ -47,17 +71,25 @@ def audit(root: Path, previous: Path) -> None:
             shape = "bare"
         elif node.type == "property_identifier":
             receiver = node.parent.child_by_field_name("object")
-            shape = "this" if receiver is not None and receiver.type == "this" else "external"
+            shape = (
+                receiver.type
+                if receiver is not None and receiver.type in {"this", "super"}
+                else "external"
+            )
         else:
             raise ValueError(f"Unexpected {node.type} at {file}:{line}:{col}")
         shapes[shape, resolution] += 1
         if resolution == "scoped" and old != "scoped":
             promoted[shape, old, kind, "local" if file == target else "import"] += 1
             scope = "import"
+            if shape == "super" and file != target:
+                raise ValueError(f"Unexpected cross-file super call at {file}:{line}:{col}")
             if file == target:
                 declaration = tree.root_node.descendant_for_byte_range(start, end)
                 if declaration is None or declaration.parent is None:
                     raise ValueError(f"Missing target at {file}:{start}")
+                if shape == "super" and not _direct_base_method(node, declaration):
+                    raise ValueError(f"Unexpected super target at {file}:{line}:{col}")
                 block = declaration.parent
                 scope = block.type
                 if scope == "statement_block" and not (
