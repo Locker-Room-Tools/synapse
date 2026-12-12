@@ -4,6 +4,26 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Active backlog · Agent navigation and engine performance
+
+Keep these eight directions visible across cycles. Cycle 36 starts A, B and C
+from `6b2181c`. Experiments need evidence before changing the default tools.
+
+| ID | Priority | Direction | Experiment and acceptance checks |
+| --- | --- | --- | --- |
+| 1 · A | P0 | Warm SQLite reads | Avoid repeated schema setup, combine readiness probes and evaluate connection reuse. Compare connections, SQL counts and p50/p95 for orient and inspect. Require identical replies, safe upgrades, stale-writer rejection and detection of replaced databases. |
+| 2 · B | P0 | Fresh results after edits | Trigger reconciliation from file events or verified stale source. Batch bursts. Target 100–300 ms from edit to correct navigation. Compare idle CPU and check overflow, lost notifications, nested directories, renames, ignore rules and periodic recovery against clean builds. |
+| 3 · C | P0 | Git diff to symbols | Map both sides of hunks to declarations, including deletion, rename, signature and body changes. Cover staged, unstaged and untracked files. Report missing evidence and measure calls, tokens and accuracy on review tasks. |
+| 4 · C | P1 | Related tests | Walk incoming proven calls from changed symbols. Rank tests by distance, confidence and independent paths. Show file and line witnesses, bound traversal and flag gaps. Check recall on known tests and false positives on unrelated tests. |
+| 5 | P1 | Cross-call context deduplication | Replay complete agent trajectories. Compare explicit known projections with full replies, including selector and retry costs. Invalidate changed projections and recover safely after context loss. |
+| 6 | P1 | Cross-file graph accuracy | Start with Go package and import targets and Rust use, mod, impl, aliases and re-exports. Follow with C# interfaces and DI, TypeScript barrels and inheritance, Python imports and methods, C headers and conditional code. Check precision and recall on several compiler-backed projects per language. |
+| 7 | P1 | Adaptive watcher scheduling | Compare per-root activity, backoff and fair scheduling under a shared CPU and memory budget. Measure idle CPU, peak USS, small wake p95 and longest wait during sustained large edits. |
+| 8 | P2 | Git-assisted branch reconciliation | Use tree differences plus staged, unstaged and untracked files to narrow scans. Test ignored files, submodules, conflicts, rebase and divergence from disk. Fall back to a complete crawl and compare graphs to clean builds. |
+
+Track correctness, unsupported claims, time to first useful evidence, total
+input tokens, calls and manual reads on the same tasks across all tracks.
+Keep structural evidence distinct from model interpretation.
+
 ## Thirty-fifth cycle · Peak memory and first use after upgrading
 
 - [Simultaneous wakeups and verified database clones](engine/CYCLE35.md).
