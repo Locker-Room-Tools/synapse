@@ -79,6 +79,9 @@ def test_overlapping_windows_and_plain_search_io(
     assert [hop["column"] for hop in result["hops"]] == [14, 9]
     assert result["coverage"]["source_omitted"] == 0
     assert result["payload_complete"]
+    via = InspectRequest(("a", "b", "c"), mode="path", focus="source")
+    assert json.loads(inspect_symbols(index, via, workspace_root=tmp_path)) == result
+    assert reads == [Path(FILE), Path(FILE)]
 
 
 @pytest.mark.parametrize("column", [None, 0, -1, 12, 300])

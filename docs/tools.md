@@ -162,8 +162,10 @@ One batch inspection of the selected symbols under one read snapshot.
 
 #### Following a call path
 
-Pass two handles or stable IDs in caller-to-callee order. Omit `line`, `column`
-and continuation tokens. Leave out `focus` for the shortest response.
+Pass two handles or stable IDs in caller-to-callee order. If you know the
+specific helper the chain must pass through, include it between the endpoints
+as `[start, via, end]`. Both legs may contain additional calls. Omit `line`,
+`column` and continuation tokens. Leave out `focus` for the shortest response.
 
 ```json
 {"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w","s_4LY9cJcbF4dqlUAlrKDGdA"],"mode":"path"}
@@ -193,7 +195,12 @@ The chain supplies structural evidence. It cannot prove runtime execution.
 
 Bidirectional breadth-first search returns the first chain found within
 one index snapshot. It expands the smaller frontier, preferring forward
-on ties. Both directions share a limit of five hops and 64 distinct symbols.
+on ties. Both directions and both legs share a limit of five hops and 64
+symbol visits. With three selectors, the first leg reserves one hop and one
+visit for the second leg. The search skips the destination on the first leg
+and excludes earlier nodes on the chosen route from the second. It counts
+the shared helper once and counts other off-route symbols again if revisited.
+It never retries a different first leg if the second fails.
 Each expansion samples up to 128 rows in SQLite rowid order before filtering
 and ranking. An extra row detects truncation. Coverage reports `visited` and
 `limits_hit` (`depth`, `nodes`, `fanout`, `fanin`). The search switches to
@@ -202,8 +209,10 @@ would consume more than half the remaining symbol slots. Both cases report
 `fanin`. A missing intermediate declaration
 can set `missing_endpoint`. Search coverage is always non-exhaustive.
 `not-found` means no chain was established under these constraints.
-`same-symbol` skips the search. `unknown-symbol` names missing endpoints
-in `missing`. `over-budget` withholds the entire chain.
+For three selectors, `coverage.failed_leg` identifies `start-via` or `via-end`
+on a miss. Neither leg is returned alone. A repeated symbol yields
+`same-symbol`. `unknown-symbol` lists the missing roles in `missing`
+(`start`, `via`, `end`). `over-budget` withholds the entire chain.
 
 #### Finding TypeScript service implementations
 

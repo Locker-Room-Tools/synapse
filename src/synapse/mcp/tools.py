@@ -213,7 +213,7 @@ def synapse_inspect(
 
     Inspect definitions, source and one-hop evidence for normally 2-3 diverse anchors.
     focus=impact favors callers and refs_in. Omit focus with line or src.next.
-    mode=path takes [start,end] for a bounded exact/scoped chain.
+    mode=path finds exact/scoped calls [start,end] or [start,via,end].
     Check limits_hit. A miss cannot rule out a path.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.

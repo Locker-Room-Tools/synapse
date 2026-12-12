@@ -34,8 +34,11 @@ def graph(root: Path, edges: list[Relation], *extra: str) -> SymbolIndex:
     return index
 
 
-def search(index: SymbolIndex, start: str, end: str, budget: int = 2400) -> dict[str, Any]:
-    request = InspectRequest((start, end), mode="path", token_budget=budget)
+def search(
+    index: SymbolIndex, start: str, end: str, budget: int = 2400, *, via: str | None = None
+) -> dict[str, Any]:
+    symbols = (start, end) if via is None else (start, via, end)
+    request = InspectRequest(symbols, mode="path", token_budget=budget)
     wire = inspect_symbols(index, request, workspace_root=Path("."))
     assert len(wire) <= budget * 4
     data = json.loads(wire)
@@ -265,8 +268,8 @@ def test_over_budget_never_returns_a_partial_chain(tmp_path: Path) -> None:
     assert not data["payload_complete"] and not data["budget"]["complete"]
 
 
-def test_path_requires_two_plain_selectors() -> None:
-    for symbols in [("a",), ("a", "b", "c"), ("a", "c_invalid@2")]:
+def test_path_requires_two_or_three_plain_selectors() -> None:
+    for symbols in [("a",), ("a", "b", "c", "d"), ("a", "c_invalid@2"), ("a", "c_invalid@2", "b")]:
         with pytest.raises(ValueError, match="path"):
             InspectRequest(symbols, mode="path")
     with pytest.raises(ValueError, match="path"):
@@ -280,3 +283,64 @@ def test_path_uses_recorded_site_language_without_inferring_calls(tmp_path: Path
     with index.transaction() as connection:
         connection.execute("UPDATE files SET language = 'unknown' WHERE path = ?", (FILE,))
     assert search(index, "a", "b")["status"] == "not-found"
+
+
+def test_required_intermediate_bypasses_direct_call_and_preserves_order(tmp_path: Path) -> None:
+    edges = [edge("a", "e"), edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e")]
+    index = graph(tmp_path, edges)
+    assert len(search(index, "a", "e")["hops"]) == 1
+    data = search(index, "a", "e", via=symbol_handle("c"))
+    assert [node["n"] for node in data["nodes"]] == list("abcde")
+    assert len(data["hops"]) == 4
+    assert data["coverage"]["visited"] == 5
+    assert data == search(index, symbol_handle("a"), symbol_handle("e"), via="c")
+    assert search(index, "a", "e", via="missing")["missing"] == ["via"]
+    assert search(index, "x", "z", via="y")["missing"] == ["start", "via", "end"]
+    for duplicate in ("a", "e"):
+        assert search(index, "a", "e", via=symbol_handle(duplicate))["status"] == "same-symbol"
+    assert search(index, "a", "a", via="c")["status"] == "same-symbol"
+
+
+@pytest.mark.parametrize(
+    ("edges", "leg"),
+    [
+        ([edge("a", "c"), edge("c", "b"), edge("b", "c")], "start-via"),
+        ([edge("a", "x"), edge("x", "b"), edge("b", "x"), edge("x", "c")], "via-end"),
+        (
+            [edge("a", "b"), replace(edge("b", "c"), resolution=ResolutionMethod.UNIQUE_NAME)],
+            "via-end",
+        ),
+        ([replace(edge("a", "b"), usage_kind="declared-type"), edge("b", "c")], "start-via"),
+    ],
+)
+def test_intermediate_never_returns_cycles_or_partial_evidence(
+    tmp_path: Path, edges: list[Relation], leg: str
+) -> None:
+    result = search(graph(tmp_path, edges), "a", "c", via="b")
+    assert result["status"] == "not-found"
+    assert result["coverage"]["failed_leg"] == leg
+    assert not {"hops", "nodes", "src"}.intersection(result)
+
+
+def test_intermediate_shares_limits_across_legs(tmp_path: Path) -> None:
+    edges = [edge(str(i), str(i + 1)) for i in range(6)]
+    edges += [edge("wide", f"x{i:03}") for i in range(128)]
+    edges += [edge("wide", "bridge", line=3), edge("x000", "bridge"), edge("bridge", "last")]
+    index = graph(tmp_path, edges)
+    assert search(index, "0", "5", via="4")["status"] == "found"
+    for via, leg in (("5", "start-via"), ("2", "via-end")):
+        result = search(index, "0", "6", via=via)
+        assert result["status"] == "not-found"
+        assert result["coverage"]["failed_leg"] == leg
+        assert result["coverage"]["limits_hit"] == ["depth"]
+    wide = search(index, "wide", "last", via="bridge")
+    assert wide["status"] == "found"
+    assert wide["coverage"]["visited"] == 64
+    assert {"nodes", "fanout"} <= set(wide["coverage"]["limits_hit"])
+
+
+def test_intermediate_over_budget_withholds_both_legs(tmp_path: Path) -> None:
+    huge = "x" * 2500
+    data = search(graph(tmp_path, [edge("a", huge), edge(huge, "c")]), "a", "c", 500, via=huge)
+    assert data["status"] == "over-budget"
+    assert "nodes" not in data and "hops" not in data

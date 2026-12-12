@@ -55,8 +55,15 @@ def _inside(edge: Relation, caller: Symbol) -> bool:
 
 
 def _search(
-    reads: ReadProjections, start: Symbol, end: Symbol, coverage: dict[str, object]
-) -> Chain:
+    reads: ReadProjections,
+    start: Symbol,
+    end: Symbol,
+    coverage: dict[str, object],
+    *,
+    max_hops: int,
+    max_nodes: int,
+    excluded: set[str],
+) -> tuple[Chain, int, set[str]]:
     # Each entry stores a forward-oriented path, even on the destination side.
     left: dict[str, Chain] = {start.id: []}
     right: dict[str, Chain] = {end.id: []}
@@ -67,17 +74,17 @@ def _search(
     result: Chain = []
     end_visited = False
     depth = 0
-    while depth < MAX_HOPS:
+    while depth < max_hops:
         reverse = "fanin" not in limits and len(backward) < len(forward)
         layer = backward if reverse else forward
         other = left if reverse else right
         end_visited |= reverse
-        remaining = MAX_NODES - len(symbols)
+        remaining = max_nodes - len(symbols)
         pending: dict[str, list[tuple[Symbol, Relation]]] = {}
         for node in layer:
             for edge in _neighbors(reads, node, reverse, languages, limits):
                 key = edge.from_symbol_id if reverse else edge.to_symbol_id
-                if not key or (not reverse and not _inside(edge, node)):
+                if not key or key in excluded or (not reverse and not _inside(edge, node)):
                     continue
                 if key in other:
                     caller, callee = (symbols[key], node) if reverse else (node, symbols[key])
@@ -124,9 +131,51 @@ def _search(
         depth += 1
     else:
         limits.add("depth")
-    coverage["visited"] = len(symbols) - int(not end_visited and not result)
+    visited = len(symbols) - int(not end_visited and not result)
+    return result, visited, limits
+
+
+def _route(
+    reads: ReadProjections,
+    start: Symbol,
+    via: Symbol | None,
+    end: Symbol,
+    coverage: dict[str, object],
+) -> Chain:
+    # Reserve one hop and one symbol for the final leg. Never cross the destination
+    # early or revisit a node on the chosen prefix.
+    reserve = int(via is not None)
+    path, visited, limits = _search(
+        reads,
+        start,
+        via or end,
+        coverage,
+        max_hops=MAX_HOPS - reserve,
+        max_nodes=MAX_NODES - reserve,
+        excluded={end.id} if via else set(),
+    )
+    if via is not None and path:
+        tail, visits, hits = _search(
+            reads,
+            via,
+            end,
+            coverage,
+            max_hops=MAX_HOPS - len(path),
+            max_nodes=MAX_NODES - visited + 1,
+            excluded={start.id, *(node.id for node, _ in path[:-1])},
+        )
+        visited += visits - 1  # The two searches share the intermediate.
+        limits.update(hits)
+        if tail:
+            path.extend(tail)
+        else:
+            coverage["failed_leg"] = "via-end"
+            path = []
+    elif via is not None:
+        coverage["failed_leg"] = "start-via"
+    coverage["visited"] = visited
     coverage["limits_hit"] = sorted(limits)
-    return result
+    return path
 
 
 def inspect_call_path(
@@ -135,10 +184,12 @@ def inspect_call_path(
     end_key: str,
     token_budget: int,
     *,
+    via_key: str | None = None,
     source_root: Path | None = None,
 ) -> str:
     """Return one witnessed chain, never a partial chain or a claim of absence."""
     start = _resolve(reads, start_key)
+    via = _resolve(reads, via_key) if via_key is not None else None
     end = _resolve(reads, end_key)
     coverage: dict[str, object] = {
         "scope": "indexed-exact-scoped-calls",
@@ -152,14 +203,18 @@ def inspect_call_path(
     result: dict[str, object]
     enriched: dict[str, object] = {}
     steps: list[DropStep] = []
-    if start is None or end is None:
+    if start is None or end is None or (via_key is not None and via is None):
+        selectors = {"start": start}
+        if via_key is not None:
+            selectors["via"] = via
+        selectors["end"] = end
         result = {
             "status": "unknown-symbol",
-            "missing": [key for key, symbol in (("start", start), ("end", end)) if symbol is None],
+            "missing": [key for key, symbol in selectors.items() if symbol is None],
         }
-    elif start.id == end.id:
+    elif start.id == end.id or (via is not None and via.id in (start.id, end.id)):
         result = {"status": "same-symbol"}
-    elif path := _search(reads, start, end, coverage):
+    elif path := _route(reads, start, via, end, coverage):
         nodes = [start, *(node for node, _ in path)]
         hops: list[dict[str, object]] = [
             {
