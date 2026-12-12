@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and inspect candidate classes, including constructors passed to the
   platform's `SyncDescriptor`. Updating static fields preserves the binding.
 - Resolve explicit TypeScript `super.method()` calls to eligible, unambiguous
-  direct bases in the same file or via relative named `.js` imports of
-  exported TypeScript classes. Direct `Object` and `Reflect` mutations of a
-  base can prevent resolution. Existing indexes rebuild once on upgrade.
+  methods up to two base classes away, locally or through relative named
+  `.js` imports. An intervening field, accessor or private method blocks
+  the inherited target. Watch updates track both imports. Direct `Object`
+  and `Reflect` mutations can prevent resolution. Existing indexes rebuild
+  once on upgrade.
 - Combine `mode="path"` and `focus="source"` to read verified caller excerpts
   along the route on POSIX. Overlapping windows share source text.
 - Ask `synapse_inspect` for `mode="path"` with two symbols to see a bounded

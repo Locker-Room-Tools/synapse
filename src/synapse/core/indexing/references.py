@@ -14,6 +14,7 @@ from synapse.core.index import (
     SymbolIndex,
 )
 from synapse.core.indexing.crawler import hash_source
+from synapse.core.indexing.import_facts import ImportFacts
 from synapse.core.indexing.module_calls import (
     ImportedCall,
     ModuleBindings,
@@ -174,28 +175,15 @@ def reconcile_affected_references(
             for suffix in (".ts", ".tsx", ".d.ts", ".js", ".jsx"):
                 if path.endswith(suffix):
                     target = path.removesuffix(suffix) + ".ts"
-                    if target in current_files and not target.endswith(".d.ts"):
+                    if not target.endswith(".d.ts"):
                         changed_modules.add(target)
-    method_names: set[str] = set()
-    for target in changed_modules:
+    for target in changed_modules.intersection(current_files):
         for symbol in index.list_symbols_for_file(target, connection=connection):
             if symbol.kind == SymbolKind.FUNCTION and symbol.container_id is None:
                 names.add(symbol.name)
-            elif symbol.kind == SymbolKind.METHOD:
-                method_names.add(symbol.name)
     dependent_paths = index.reference_source_files(names, connection=connection)
-    # A modifier-only change can affect super calls without changing any symbol IDs.
-    # Limit common method names to callers with a matching indexed import.
-    if method_names:
-        candidates = reads.reference_source_files(method_names, super_only=True) - dependent_paths
-        for path, specs in reads.imports_for_files(
-            sorted(p for p in candidates if p.endswith(".ts"))
-        ).items():
-            if any(
-                spec.endswith((".js'", '.js"')) and import_target(path, spec[1:-1], changed_modules)
-                for spec in specs
-            ):
-                dependent_paths.add(path)
+    imports = ImportFacts(connection)
+    dependent_paths.update(imports.dependent_paths(("path", target) for target in changed_modules))
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
     if not dependent_paths:
@@ -229,9 +217,11 @@ def reconcile_affected_references(
 
     competing: dict[str, bool] = {}
 
-    def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
-        target = import_target(path, call.spec, current_files)
-        if target is None:
+    def imported_target(
+        path: str, call: ImportedCall, name: str, dependencies: set[str]
+    ) -> str | None:
+        target = import_target(path, call.spec, current_files, dependencies if call.base else None)
+        if target is None or (call.inherited and target in (path, relative_path)):
             return None
         if target not in competing:
             competing[target] = competing_module_exists(root, target)
@@ -254,7 +244,13 @@ def reconcile_affected_references(
         if module is None:
             return None
         if call.base is not None:
-            return module.methods.get(call.base, {}).get((call.static, name))
+            binding = module.methods.get(call.base)
+            if binding is None:
+                return None
+            result = binding.lookup((call.static, name), inherited=call.inherited)
+            if isinstance(result, ImportedCall):
+                return imported_target(target, result, name, dependencies)
+            return result
         return module.exports.get(name)
 
     for relative_path in sorted(dependent_paths):
@@ -287,6 +283,7 @@ def reconcile_affected_references(
             )
             facts_by_separator[separator] = facts
         resolved_calls: dict[tuple[int, int, str], ResolvedReference] = {}
+        dependencies: set[str] = set()
         if indexed_snapshot and source_file.language == "python":
             resolved_calls = python_imports.resolve(relative_path)
         elif indexed_snapshot and scope.module is not None:
@@ -297,7 +294,7 @@ def reconcile_affected_references(
                     continue
                 call = module.calls[ref.start_byte]
                 target_id = (
-                    imported_target(relative_path, call, ref.name)
+                    imported_target(relative_path, call, ref.name, dependencies)
                     if isinstance(call, ImportedCall)
                     else call
                 )
@@ -313,6 +310,8 @@ def reconcile_affected_references(
                     resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
                         ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
                     )
+        if indexed_snapshot and source_file.language == "typescript":
+            imports.store(relative_path, "dep:path", dependencies)
         rewritten = index.add_relations_for_file(
             relative_path,
             build_reference_relations(

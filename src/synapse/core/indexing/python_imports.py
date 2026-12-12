@@ -15,6 +15,7 @@ from pathlib import PurePosixPath
 from typing import NamedTuple, TypedDict, cast
 
 from synapse.core.index import SymbolIndex
+from synapse.core.indexing.import_facts import ImportFacts
 from synapse.core.indexing.resolution import ResolvedReference
 from synapse.core.models import Confidence, ResolutionMethod, SymbolKind
 
@@ -321,63 +322,39 @@ class PythonImportBatch:
     def __init__(self, index: SymbolIndex, connection: sqlite3.Connection) -> None:
         self.index = index
         self.connection = connection
+        self._facts = ImportFacts(connection)
         self.changed: set[tuple[str, str]] = set()
         self._modules: dict[str, _Bindings | None] = {}
         self._targets: dict[str, dict[tuple[int, str, str], list[str]]] = {}
         self._mutated: dict[str, bool] = {}
 
-    def _values(self, path: str, kind: str) -> set[str]:
-        return {
-            str(row[0])
-            for row in self.connection.execute(
-                "SELECT value FROM python_import_facts WHERE file_id = ? AND kind = ?", (path, kind)
-            )
-        }
-
-    def _store(self, path: str, kind: str, values: set[str]) -> None:
-        self.connection.execute(
-            "DELETE FROM python_import_facts WHERE file_id = ? AND kind = ?", (path, kind)
-        )
-        self.connection.executemany(
-            "INSERT INTO python_import_facts (file_id, kind, value) VALUES (?, ?, ?)",
-            ((path, kind, value) for value in sorted(values)),
-        )
-
     def record(self, path: str, source: bytes | None) -> None:
         bindings, call_sites, mutations = _extract(path, source)
         facts = {json.dumps(bindings, sort_keys=True, separators=(",", ":"))}
-        if self._values(path, "bindings") != facts:
+        if self._facts.values(path, "bindings") != facts:
             self.changed.add(("path", path))
-            self._store(path, "bindings", facts)
-        old_mutations = self._values(path, "mutation")
+            self._facts.store(path, "bindings", facts)
+        old_mutations = self._facts.values(path, "mutation")
         if old_mutations != mutations:
             self.changed.update(("mutated", name) for name in old_mutations ^ mutations)
-            self._store(path, "mutation", mutations)
+            self._facts.store(path, "mutation", mutations)
         calls = {json.dumps(call_sites, separators=(",", ":"))} if call_sites else set()
-        self._store(path, "calls", calls)
+        self._facts.store(path, "calls", calls)
 
     def remove(self, paths: Iterable[str]) -> None:
         for path in paths:
             if path.endswith(".py"):
                 self.changed.add(("path", path))
-                self.changed.update(("mutated", name) for name in self._values(path, "mutation"))
+                self.changed.update(
+                    ("mutated", name) for name in self._facts.values(path, "mutation")
+                )
 
     def dependent_paths(self) -> set[str]:
-        paths: set[str] = set()
-        for kind, value in sorted(self.changed):
-            paths.update(
-                str(row[0])
-                for row in self.connection.execute(
-                    "SELECT file_id FROM python_import_facts WHERE kind = ? AND value = ? "
-                    "AND kind IN ('dep:path', 'dep:mutated', 'mutation')",
-                    (f"dep:{kind}", value),
-                )
-            )
-        return paths
+        return self._facts.dependent_paths(self.changed)
 
     def _bindings(self, path: str) -> _Bindings | None:
         if path not in self._modules:
-            stored = self._values(path, "bindings")
+            stored = self._facts.values(path, "bindings")
             self._modules[path] = (
                 cast(_Bindings, json.loads(next(iter(stored)))) if stored else None
             )
@@ -511,7 +488,7 @@ class PythonImportBatch:
         return candidates[0] if len(candidates) == 1 else None
 
     def resolve(self, path: str) -> dict[CallSite, ResolvedReference]:
-        calls = self._values(path, "calls")
+        calls = self._facts.values(path, "calls")
         dependencies: set[tuple[str, str]] = set()
         resolutions: dict[CallSite, ResolvedReference] = {}
         if calls:
@@ -545,7 +522,7 @@ class PythonImportBatch:
                         symbol_id, Confidence.MEDIUM, ResolutionMethod.SCOPED
                     )
         for kind in ("path", "mutated"):
-            self._store(
+            self._facts.store(
                 path,
                 f"dep:{kind}",
                 {value for dep_kind, value in dependencies if dep_kind == kind},

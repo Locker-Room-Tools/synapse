@@ -19,9 +19,26 @@ class ImportedCall:
     # A missing base identifies a bare function call.
     base: str | None = None
     static: bool = False
+    inherited: bool = False
 
 
 type _MethodSlot = tuple[bool, str]
+type _Slots = dict[_MethodSlot, str | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ClassMethods:
+    # A present slot with no implementation still blocks inheritance.
+    own: _Slots
+    parent: _Slots | tuple[str, str] | None
+
+    def lookup(self, slot: _MethodSlot, *, inherited: bool = False) -> str | ImportedCall | None:
+        if slot in self.own or inherited or self.parent is None:
+            return self.own.get(slot)
+        if isinstance(self.parent, dict):
+            return self.parent.get(slot)
+        spec, name = self.parent
+        return ImportedCall(spec, name, slot[0], inherited=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +46,7 @@ class ModuleBindings:
     exports: Mapping[str, str]
     imports: Mapping[str, str]
     calls: Mapping[int, str | ImportedCall]
-    methods: Mapping[str, Mapping[_MethodSlot, str]]
+    methods: Mapping[str, ClassMethods]
 
 
 @lru_cache
@@ -111,30 +128,49 @@ def _top_level_class(node: Node) -> bool:
     return parent is not None and parent.type == "program" and not _has_token(node, "decorator")
 
 
-def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[_MethodSlot, str]:
+def _base_methods(base: Node, methods: Mapping[int, str]) -> _Slots | None:
     """Separate prototype and static members. Only a single method body qualifies."""
     body = base.child_by_field_name("body")
     if body is None:
-        return {}
-    targets: dict[_MethodSlot, str] = {}
+        return None
+    targets: _Slots = {}
     seen: set[_MethodSlot] = set()
     for member in body.named_children:
         if member.type in {"decorator", "class_static_block"} or _has_token(member, "decorator"):
-            return {}
+            return None
         key = member.child_by_field_name("name")
         if key is None:
             continue
         name = key.text or b""
         if key.type in {"computed_property_name", "string"} or rb"\u" in name:
-            return {}
+            return None
         private = any(
             c.type == "accessibility_modifier" and c.text == b"private" for c in member.children
         )
-        if (member.type == "method_signature" and not private) or name == b"constructor":
+        if name == b"constructor":
+            parameters = member.child_by_field_name("parameters")
+            if parameters is not None:
+                for parameter in parameters.named_children:
+                    if _has_token(parameter, "accessibility_modifier") or _has_token(
+                        parameter, "readonly"
+                    ):
+                        pattern = parameter.child_by_field_name("pattern")
+                        if (
+                            pattern is None
+                            or pattern.type != "identifier"
+                            or rb"\u" in (pattern.text or b"")
+                        ):
+                            return None
+                        field = (False, (pattern.text or b"").decode("utf-8", "replace"))
+                        targets[field] = None
+                        seen.add(field)
             continue
         slot = (_has_token(member, "static"), name.decode("utf-8", "replace"))
+        targets.setdefault(slot, None)
+        if member.type == "method_signature" and not private:
+            continue
         if slot in seen:
-            targets.pop(slot, None)
+            targets[slot] = None
             continue
         seen.add(slot)
         if (
@@ -182,7 +218,7 @@ def _class_bindings(
     symbols: Sequence[Symbol],
     imports: Mapping[str, str],
     calls: dict[int, str | ImportedCall],
-) -> dict[str, dict[_MethodSlot, str]]:
+) -> dict[str, ClassMethods]:
     classes: dict[bytes, Node] = {}
     blocked: set[bytes] = set()
     for binding in captures.get("binding", ()):
@@ -206,8 +242,43 @@ def _class_bindings(
             blocked.update(_names(target_node, source))
 
     methods = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
-    members: dict[bytes, dict[_MethodSlot, str]] = {}
-    exported: dict[str, dict[_MethodSlot, str]] = {}
+    members: dict[bytes, _Slots | None] = {}
+    exported: dict[str, ClassMethods] = {}
+
+    def base_of(derived: Node) -> bytes | None:
+        bases = [
+            value
+            for heritage in derived.named_children
+            if heritage.type == "class_heritage"
+            for clause in heritage.named_children
+            if clause.type == "extends_clause"
+            for value in clause.children_by_field_name("value")
+        ]
+        if len(bases) != 1 or bases[0].type != "identifier":
+            return None
+        key = source[bases[0].start_byte : bases[0].end_byte]
+        if key in blocked:
+            return None
+        if key.decode("utf-8", "replace") in imports:
+            return key
+        base = classes.get(key)
+        return key if base is not None and base.end_byte <= derived.start_byte else None
+
+    def slots(key: bytes) -> _Slots | None:
+        if key not in members:
+            members[key] = _base_methods(classes[key], methods)
+        return members[key]
+
+    def class_methods(key: bytes) -> ClassMethods | None:
+        own = slots(key)
+        if own is None:
+            return None
+        parent = base_of(classes[key])
+        if parent is None:
+            return ClassMethods(own, None)
+        name = parent.decode("utf-8", "replace")
+        return ClassMethods(own, (imports[name], name) if name in imports else slots(parent))
+
     conflicts = {n.text for n in captures.get("export_name", ())}
     opaque_export = any(
         n.type == "string" or rb"\u" in (n.text or b"") for n in captures.get("export_name", ())
@@ -221,39 +292,24 @@ def _class_bindings(
             and parent is not None
             and parent.type == "export_statement"
             and not _has_token(parent, "default")
+            and (candidate := class_methods(key))
         ):
-            members[key] = _base_methods(declaration, methods)
-            exported[key.decode("utf-8", "replace")] = members[key]
+            exported[key.decode("utf-8", "replace")] = candidate
 
     for call in captures.get("super_call", ()):
         caller = _super_owner(call)
         if caller is None:
             continue
         derived, static = caller
-        bases = [
-            value
-            for heritage in derived.named_children
-            if heritage.type == "class_heritage"
-            for clause in heritage.named_children
-            if clause.type == "extends_clause"
-            for value in clause.children_by_field_name("value")
-        ]
-        if len(bases) != 1 or bases[0].type != "identifier":
+        base_key = base_of(derived)
+        if base_key is None:
             continue
-        key = source[bases[0].start_byte : bases[0].end_byte]
-        if key in blocked:
-            continue
-        imported = key.decode("utf-8", "replace")
+        imported = base_key.decode("utf-8", "replace")
         if imported in imports:
             calls[call.start_byte] = ImportedCall(imports[imported], imported, static)
             continue
-        base = classes.get(key)
-        if base is None or base.end_byte > derived.start_byte:
-            continue
-        if key not in members:
-            members[key] = _base_methods(base, methods)
         slot = (static, source[call.start_byte : call.end_byte].decode("utf-8", "replace"))
-        if target := members[key].get(slot):
+        if (candidate := class_methods(base_key)) and (target := candidate.lookup(slot)):
             calls[call.start_byte] = target
     return exported
 
@@ -382,16 +438,17 @@ def competing_module_exists(root: Path, target: str) -> bool:
     return False
 
 
-def import_target(path: str, spec: str, files: Collection[str]) -> str | None:
+def import_target(
+    path: str, spec: str, files: Collection[str], dependencies: set[str] | None = None
+) -> str | None:
     if any(char in spec for char in "\\%?#:") or "/../" in spec.lstrip("./"):
         return None
     stem = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec[:-3]))
     target = stem + ".ts"
-    if (
-        stem.startswith("../")
-        or target.endswith(".d.ts")
-        or target not in files
-        or any(stem + suffix in files for suffix in _COMPETITORS)
-    ):
+    if stem.startswith("../") or target.endswith(".d.ts"):
+        return None
+    if dependencies is not None:
+        dependencies.add(target)
+    if target not in files or any(stem + suffix in files for suffix in _COMPETITORS):
         return None
     return target

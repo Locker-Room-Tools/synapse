@@ -1,4 +1,4 @@
-"""Structural call evidence for a direct TypeScript base method."""
+"""Structural call evidence for TypeScript base methods."""
 
 import sqlite3
 from contextlib import closing
@@ -105,7 +105,7 @@ def test_unsupported_or_ambiguous_member(tmp_path: Path, member: str) -> None:
         "import { Base } from 'lib.js'",
         "interface Base { run(): void }",
         "declare class Base { run(): void }",
-        "class Parent { run() {} } class Base extends Parent {}",
+        "class Root { run() {} } class Parent extends Root {} class Base extends Parent {}",
         "const Base = class { run() {} }",
         "@replace export class Base { run() {} }",
         "class Base { run() {} } function bad(",
@@ -336,9 +336,132 @@ def test_pending_base_sites_are_distinct_from_ordinary_member_calls(tmp_path: Pa
             f"start() {{ {receiver}.run() }} }}"
         )
     index_workspace(tmp_path)
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert db.execute(
+            "SELECT file_id FROM relations WHERE to_qualified_name = 'super.run'"
+        ).fetchall() == [("main.ts",)]
+        assert db.execute(
+            "SELECT file_id FROM python_import_facts WHERE kind='dep:path' AND value='lib.ts'"
+        ).fetchall() == [("main.ts",)]
     with SymbolIndex(db_path(tmp_path)).read_session() as reads:
-        assert reads.reference_source_files(["run"], super_only=True) == {"main.ts"}
         assert reads.reference_source_files(["run"]) == {"main.ts", "ordinary.ts"}
     base.write_text("export class Base { run() {} }")
     WatchWorker(tmp_path).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
     assert _calls(tmp_path) == [(1, "Base.run", 1)]
+
+
+@pytest.mark.parametrize("local_base", [False, True])
+@pytest.mark.parametrize("local_parent", [False, True])
+def test_one_inherited_method_hop(tmp_path: Path, local_base: bool, local_parent: bool) -> None:
+    parent = "export class Parent { protected run() {} static run() {} }"
+    base = "export abstract class Base extends Parent { other() {} }"
+    if local_parent:
+        base = f"{parent} {base}"
+    else:
+        (tmp_path / "parent.ts").write_text(parent)
+        base = f"import {{Parent}} from './parent.js'; {base}"
+    if not local_base:
+        (tmp_path / "base.ts").write_text(base)
+        base = "import {Base} from './base.js';"
+    (tmp_path / "main.ts").write_text(
+        f"{base}\nclass C extends Base {{ run() {{ super.run() }}\n"
+        "static run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [(2, "Parent.run", 1), (3, "Parent.run", 1)]
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "private run() {}",
+        "run = other",
+        "get run() { return fn }",
+        "run(): void;",
+        "abstract run(): void;",
+        "constructor(public run: Fn) { super(); }",
+        "constructor(readonly run: Fn) { super(); }",
+        "[key]() {}",
+        "static { mutate() }",
+        "run() {} run() {}",
+        "@replace other() {}",
+    ],
+)
+def test_intermediate_member_blocks_inherited_method(tmp_path: Path, member: str) -> None:
+    (tmp_path / "main.ts").write_text(
+        "class Parent { run() {} }"
+        f"abstract class Base extends Parent {{ {member} }}"
+        "class C extends Base { run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_super_dependencies_follow_both_imports(tmp_path: Path, writer: str) -> None:
+    parent = "export class Parent { run() {} }"
+    base = "import {Parent} from './parent.js'; export class Base extends Parent {}"
+    main = "import {Base} from './base.js'; class C extends Base { run() { super.run() } }"
+    (tmp_path / "base.ts").write_text(base)
+    (tmp_path / "main.ts").write_text(main)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    expected = [(1, "Parent.run", 1)]
+
+    def update(path: str, source: str | None) -> None:
+        if source is None:
+            (tmp_path / path).unlink()
+        else:
+            (tmp_path / path).write_text(source)
+        if writer == "index":
+            index_workspace(tmp_path)
+        else:
+            worker.apply_batch(
+                reindex_paths=[path] if source else [], remove_paths=[] if source else [path]
+            )
+
+    assert _calls(tmp_path) == []
+    update("parent.ts", parent)
+    assert _calls(tmp_path) == expected
+    for target, source in [("parent.ts", parent), ("base.ts", base)]:
+        for edited in (
+            source.replace("export ", ""),
+            source + " Parent.prototype.run = other",
+            None,
+        ):
+            update(target, edited)
+            assert _calls(tmp_path) == []
+            update(target, source)
+            assert _calls(tmp_path) == expected
+        sibling = target.replace(".ts", ".tsx")
+        update(sibling, "// competing path")
+        assert _calls(tmp_path) == []
+        update(sibling, None)
+        assert _calls(tmp_path) == expected
+    update("base.ts", base.replace("{}", "{ run() {} }"))
+    assert _calls(tmp_path) == [(1, "Base.run", 1)]
+    update("base.ts", base)
+    assert _calls(tmp_path) == expected
+    update("parent.ts", parent.replace("run", "private run"))
+    assert _calls(tmp_path) == []
+    (tmp_path / "parent.ts").write_text(parent)
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert _calls(tmp_path) == []
+    update("parent.ts", parent)
+    assert _calls(tmp_path) == expected
+    index_workspace(tmp_path, force=True)
+    assert _calls(tmp_path) == expected
+    update("main.ts", "class C {}")
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert not db.execute(
+            "SELECT value FROM python_import_facts WHERE file_id='main.ts'"
+        ).fetchall()
+
+
+def test_inherited_import_cannot_close_a_cycle(tmp_path: Path) -> None:
+    (tmp_path / "main.ts").write_text(
+        "import {Base} from './base.js'; export class C extends Base { run() { super.run() } }"
+    )
+    (tmp_path / "base.ts").write_text("import {C} from './main.js'; export class Base extends C {}")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []

@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 20 invariants:
+Contract 21 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -39,10 +39,10 @@ Contract 20 invariants:
     mutations that can invalidate their scope proofs;
   - TypeScript direct calls track module bindings and competing relative import paths;
   - TypeScript bare calls use block-scoped function declarations, never member narrowing;
-  - TypeScript super calls can bind methods of one local or directly imported base class;
+  - TypeScript super calls can follow two local or imported bases and track consulted paths;
   - imported base calls retain their explicit super qualifier for watch invalidation;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 20
+INDEX_WRITER_CONTRACT_VERSION = 21
