@@ -13,6 +13,7 @@ from synapse.core.index.handles import handle_check_sql
 from synapse.core.index.integrity import repair_symbol_handles
 
 __all__ = [
+    "RESOLUTION_EXCEPTION_PREDICATE",
     "SCHEMA",
     "SCHEMA_VERSION",
     "atomic_replace_database",
@@ -66,6 +67,21 @@ _UNRESOLVED_REFERENCE_INDEX_SQL = (
     "WHERE kind = 'references' AND to_symbol_id IS NULL"
 )
 
+# Keep the predicate identical in the partial index and the read query.
+# Embedded NULs invalidate SQLite length-based suffix checks.
+RESOLUTION_EXCEPTION_PREDICATE = """
+    kind NOT IN ('import', 'namespace') AND (
+        instr(name, '.') OR instr(name, char(0)) OR
+        (qualified_name IS NOT NULL AND qualified_name != name AND
+         (instr(qualified_name, char(0)) OR
+          substr(qualified_name, -length(name)-1) != '.' || name))
+    )
+"""
+_RESOLUTION_EXCEPTION_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_resolution_exceptions "
+    f"ON symbols(kind) WHERE {RESOLUTION_EXCEPTION_PREDICATE}"
+)
+
 _EAGER_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)",
     "CREATE INDEX IF NOT EXISTS idx_symbols_qualified_name ON symbols(qualified_name)",
@@ -78,7 +94,8 @@ _EAGER_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_relations_from_file_path ON relations(from_file_path)",
 )
 
-_SECONDARY_INDEX_STATEMENTS = (*_EAGER_INDEX_STATEMENTS, _UNRESOLVED_REFERENCE_INDEX_SQL)
+_RESOLUTION_INDEX_STATEMENTS = (_UNRESOLVED_REFERENCE_INDEX_SQL, _RESOLUTION_EXCEPTION_INDEX_SQL)
+_SECONDARY_INDEX_STATEMENTS = (*_EAGER_INDEX_STATEMENTS, *_RESOLUTION_INDEX_STATEMENTS)
 
 _BASE_SCHEMA = f"""
 PRAGMA foreign_keys = ON;
@@ -289,7 +306,8 @@ def initialize_schema(
         if not connection.execute("SELECT 1 FROM relations LIMIT 1").fetchone():
             connection.execute(_RELATION_INDEX_SQL)
             if not defer_secondary_indexes:
-                connection.execute(_UNRESOLVED_REFERENCE_INDEX_SQL)
+                for statement in _RESOLUTION_INDEX_STATEMENTS:
+                    connection.execute(statement)
 
 
 def create_secondary_indexes(connection: sqlite3.Connection) -> None:
@@ -302,7 +320,8 @@ def install_relation_index(database: Path) -> None:
     """Install relation access indexes while the caller owns the workspace watch lock."""
     with transaction_scope(create_connection(database)) as connection:
         connection.execute(_RELATION_INDEX_SQL)
-        connection.execute(_UNRESOLVED_REFERENCE_INDEX_SQL)
+        for statement in _RESOLUTION_INDEX_STATEMENTS:
+            connection.execute(statement)
 
 
 def temporary_database_path(target_db_path: Path) -> Path:

@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Speed up small watch updates by favoring name lookups for referring files
+  and indexing exceptional declaration spellings. The additional SQLite
+  index uses disk space and installs under the watch lock on existing databases.
 - Reduce watch latency and memory use for small batches by loading relevant
   symbol names on demand and reusing a valid repository map for unchanged graphs.
 - Track TypeScript helper calls in nested blocks and reject shadowed targets.
@@ -45,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve direct Python calls to an unambiguous module function in the same
   file when lexical evidence supports it. The next index refresh rebuilds
   references and replaces an older watch writer. Restart older MCP clients.
-- Speed up forced rebuilds by creating ten secondary indexes after bulk
+- Speed up forced rebuilds by creating eleven secondary indexes after bulk
   loading the temporary SQLite database.
 - Restrict class peer queries to the declaration file and index unresolved
   references by name. The extra SQLite index uses more disk space. Existing

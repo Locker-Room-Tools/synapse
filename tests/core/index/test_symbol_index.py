@@ -196,6 +196,7 @@ def test_search_symbols_survives_schema_migration(tmp_path: Path) -> None:
     ("index_name", "index_columns"),
     [
         ("idx_relations_file_id_kind", ["file_id", "kind"]),
+        ("idx_resolution_exceptions", ["kind"]),
         (
             "idx_unresolved_references",
             ["to_name", "kind", "to_symbol_id", "from_file_path", "id"],

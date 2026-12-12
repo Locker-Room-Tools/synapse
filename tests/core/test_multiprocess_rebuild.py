@@ -251,8 +251,13 @@ def test_concurrent_ensure_calls_rebuild_once_and_leave_a_queryable_index(
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "missing_index",
-    [None, "idx_relations_file_id_kind", "idx_unresolved_references"],
-    ids=["stale-fingerprint", "missing-file-kind-index", "missing-unresolved-reference-index"],
+    [None, "idx_relations_file_id_kind", "idx_unresolved_references", "idx_resolution_exceptions"],
+    ids=[
+        "stale-fingerprint",
+        "missing-file-kind-index",
+        "missing-unresolved-reference-index",
+        "missing-resolution-exceptions",
+    ],
 )
 def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
     tmp_path: Path,

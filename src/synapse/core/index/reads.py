@@ -8,6 +8,7 @@ from typing import Literal
 
 from synapse.core.index.handles import is_symbol_handle, symbol_handle
 from synapse.core.index.integrity import IndexIntegrityError
+from synapse.core.index.schema import RESOLUTION_EXCEPTION_PREDICATE
 from synapse.core.index.source import read_verified_source_window
 from synapse.core.languages import reference_extraction as get_reference_extraction
 from synapse.core.languages import reference_limitations as get_reference_limitations
@@ -813,19 +814,7 @@ class ReadProjections:
         """Yield one indexed simple name, or all exceptions to the dotted-name shortcut."""
         query = "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols WHERE "
         if name is None:
-            # One SQL pass catches dotted names, foreign separators and nonstandard
-            # qualified names. Never assume a declaration ends in its simple name.
-            rows = self.connection.execute(
-                query
-                + """
-                kind NOT IN (?, ?) AND (
-                    instr(name, '.') OR instr(name, char(0)) OR
-                    (qualified_name IS NOT NULL AND qualified_name != name AND
-                     (instr(qualified_name, char(0)) OR
-                      substr(qualified_name, -length(name)-1) != '.' || name))
-                )""",
-                (SymbolKind.IMPORT, SymbolKind.NAMESPACE),
-            )
+            rows = self.connection.execute(query + RESOLUTION_EXCEPTION_PREDICATE)
         else:
             rows = self.connection.execute(query + "name = ?", (name,))
         yield from rows
@@ -872,6 +861,9 @@ class ReadProjections:
             return set()
 
         paths: set[str] = set()
+        # For a few names the kind index can visit nearly the entire graph.
+        # Let SQLite choose without a hint for larger, potentially dense sets.
+        kind_filter = "likely(kind = ?)" if len(ordered_names) <= 8 else "kind = ?"
         batch_size = 500
         for start in range(0, len(ordered_names), batch_size):
             batch = ordered_names[start : start + batch_size]
@@ -880,7 +872,7 @@ class ReadProjections:
                 f"""
                 SELECT DISTINCT file_id
                 FROM relations
-                WHERE kind = ? AND to_name IN ({placeholders})
+                WHERE {kind_filter} AND to_name IN ({placeholders})
                 """,
                 [str(RelationKind.REFERENCES), *batch],
             ).fetchall()

@@ -54,10 +54,14 @@ def index_maintenance_reason(
         if (
             check_relation_index
             and connection.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN (?, ?)",
-                ("idx_relations_file_id_kind", "idx_unresolved_references"),
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN (?, ?, ?)",
+                (
+                    "idx_relations_file_id_kind",
+                    "idx_unresolved_references",
+                    "idx_resolution_exceptions",
+                ),
             ).fetchone()[0]
-            != 2
+            != 3
         ):
             return "missing-relation-index"
     except sqlite3.Error:

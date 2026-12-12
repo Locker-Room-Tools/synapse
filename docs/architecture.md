@@ -251,7 +251,10 @@ package's internal decomposition, not separate import targets.
 
   Full builds stream symbol facts once. For incremental batches with at most
   16 dependent paths and dotted names, resolution loads requested final-name
-  buckets through the existing index and scans for exceptional spellings.
+  buckets through the name index. A partial index restricts the additional
+  scan to exceptional spellings such as qualified names with foreign separators.
+  For up to eight changed names the referring-file query tells SQLite that
+  most relations may be references, favoring a lookup by name.
   All lookups expire with the transaction. For up to 16 existing edited files,
   watch compares persisted symbols and relations in the same transaction.
   It can reuse a valid map when these rows match and no dependent file rewrote
@@ -341,11 +344,12 @@ package's internal decomposition, not separate import targets.
   shutdown can wait for queued work. The watch lock coordinates cross-process
   builds and the temporary database is swapped atomically. Concurrent callers
   renew their timeout on progress of the temporary database or its WAL.
-  Only a forced rebuild into a new empty staging database defers the ten
+  Only a forced rebuild into a new empty staging database defers the eleven
   non-unique secondary indexes. The bulk transaction creates them before
   refreshing the repository map. Empty databases created in place get the
-  indexes eagerly. Existing databases missing the file/kind index or the
-  partial unresolved-name index use the watch lock for installation.
+  indexes eagerly. Existing databases use the watch lock to install a
+  missing file/kind index or either partial index for unresolved names
+  and exceptional spellings.
   Opening a populated database for reads skips that DDL. These optional
   access indexes leave the table layout at schema 7.
   Ordinary inspection checks unresolved sites for each selected name. The

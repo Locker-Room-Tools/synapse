@@ -107,7 +107,10 @@ def test_index_workspace_tracks_new_unchanged_changed_and_deleted_files(
     assert SymbolIndex(db_path(workspace_root)).search_symbols("alpha") == []
 
 
-@pytest.mark.parametrize("index_name", ["idx_relations_file_id_kind", "idx_unresolved_references"])
+@pytest.mark.parametrize(
+    "index_name",
+    ["idx_relations_file_id_kind", "idx_unresolved_references", "idx_resolution_exceptions"],
+)
 def test_incremental_index_upgrades_relations_only_when_watch_lock_is_free(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_name: str
 ) -> None:
@@ -230,8 +233,8 @@ def test_only_forced_rebuild_defers_secondary_indexes(
         ).fetchone()
         assert connection.execute("SELECT 1 FROM relations").fetchone()
         deferred = eager.keys() - retained.keys()
-        assert len(deferred) == 10
-        assert "idx_unresolved_references" in deferred
+        assert len(deferred) == 11
+        assert {"idx_unresolved_references", "idx_resolution_exceptions"} <= deferred
         schema.create_secondary_indexes(connection)
         assert connection.in_transaction
 
