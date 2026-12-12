@@ -9,6 +9,7 @@ from typing import Literal
 
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
+from synapse.core.indexing.module_calls import ModuleBindings, module_bindings
 from synapse.core.indexing.resolution import (
     ResolutionFacts,
     ResolvedReference,
@@ -38,7 +39,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 10
+REFERENCE_EXTRACTOR_VERSION = 11
 
 
 @dataclass(slots=True)
@@ -100,6 +101,8 @@ class FileScope:
     # Receiver spellings denoting the enclosing type (from the language syntax);
     # carried per file so the reconcile path needs no extra wiring.
     self_receivers: tuple[str, ...] = ()
+
+    module: ModuleBindings | None = None
 
     def return_type_of(self, callable_name: str) -> str | None:
         """Return the explicit annotated return type of a same-file callable."""
@@ -1110,7 +1113,10 @@ def parse_source(
     return ParsedSource(
         symbols=symbols,
         references=references,
-        scope=_build_file_scope(language, source_bytes, tree),
+        scope=replace(
+            _build_file_scope(language, source_bytes, tree),
+            module=module_bindings(language, tree_sitter_language, tree, source_bytes, symbols),
+        ),
     )
 
 

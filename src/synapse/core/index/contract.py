@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 16 invariants:
+Contract 17 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -37,8 +37,9 @@ Contract 16 invariants:
     transaction as symbol and reference updates;
   - Python call facts include bare calls to unshadowed module functions and track
     mutations that can invalidate their scope proofs;
+  - TypeScript direct calls track module bindings and competing relative import paths;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 16
+INDEX_WRITER_CONTRACT_VERSION = 17

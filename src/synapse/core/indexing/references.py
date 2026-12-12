@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SCHEMA_VERSION, SymbolIndex
 from synapse.core.indexing.crawler import hash_source
+from synapse.core.indexing.module_calls import ModuleBindings, import_target
 from synapse.core.indexing.parser import (
     REFERENCE_EXTRACTOR_VERSION,
     FileScope,
@@ -16,10 +17,14 @@ from synapse.core.indexing.parser import (
     parse_source,
 )
 from synapse.core.indexing.python_imports import PythonImportBatch
-from synapse.core.indexing.resolution import ResolutionFacts, build_resolution_facts
+from synapse.core.indexing.resolution import (
+    ResolutionFacts,
+    ResolvedReference,
+    build_resolution_facts,
+)
 from synapse.core.languages import name_separator
 from synapse.core.languages.queries import PACKAGED_QUERIES
-from synapse.core.models import Symbol
+from synapse.core.models import Confidence, ResolutionMethod, Symbol
 from synapse.core.workspace import db_path
 
 REFERENCE_FINGERPRINT_KEY = "reference_fingerprint"
@@ -88,23 +93,55 @@ def reconcile_affected_references(
     raw_references_by_file: Mapping[str, Sequence[RawReference]],
     scopes_by_file: Mapping[str, FileScope] | None = None,
     python_imports: PythonImportBatch,
+    removed_paths: Iterable[str] = (),
 ) -> None:
     """Rebuild changed and dependent references against the final symbol set."""
-    dependent_paths = index.reference_source_files(
-        affected_names,
-        connection=connection,
-    )
-    dependent_paths.update(raw_references_by_file)
-    dependent_paths.update(python_imports.dependent_paths())
     current_files = {
         source_file.path: source_file
         for source_file in index.list_indexed_files(connection=connection)
     }
+    names = set(affected_names)
+    # A removed export or competing file can change a binding without any
+    # declaration IDs changing. Named imports always retain the original name.
+    if len(raw_references_by_file) < len(current_files):
+        for path in (*raw_references_by_file, *removed_paths):
+            for suffix in (".ts", ".tsx", ".d.ts", ".js", ".jsx"):
+                if path.endswith(suffix):
+                    target = path.removesuffix(suffix) + ".ts"
+                    if target in current_files:
+                        names.update(
+                            symbol_names(index.list_symbols_for_file(target, connection=connection))
+                        )
+    dependent_paths = index.reference_source_files(names, connection=connection)
+    dependent_paths.update(raw_references_by_file)
+    dependent_paths.update(python_imports.dependent_paths())
     name_index = index.symbol_name_index(connection=connection)
     kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
     known_scopes = scopes_by_file or {}
     # One facts table per language separator, shared by every file in the batch.
     facts_by_separator: dict[str, ResolutionFacts] = {}
+
+    modules: dict[str, ModuleBindings | None] = {
+        path: scope.module for path, scope in known_scopes.items() if scope.module is not None
+    }
+
+    def exported_function(path: str, spec: str, name: str) -> str | None:
+        target = import_target(path, spec, current_files)
+        if target is None:
+            return None
+        if target not in modules:
+            modules[target] = None
+            absolute = root / target
+            try:
+                source = absolute.read_bytes()
+            except OSError:
+                return None
+            if hash_source(source) == current_files[target].content_hash:
+                modules[target] = parse_source(
+                    absolute, "typescript", source, workspace_root=root
+                ).scope.module
+        module = modules[target]
+        return module.exports.get(name) if module else None
 
     for relative_path in sorted(dependent_paths):
         source_file = current_files.get(relative_path)
@@ -116,7 +153,7 @@ def reconcile_affected_references(
         if raw_references is None or scope is None:
             absolute_path = root / relative_path
             source_bytes = absolute_path.read_bytes()
-            if source_file.language == "python":
+            if source_file.language in {"python", "typescript"}:
                 indexed_snapshot = hash_source(source_bytes) == source_file.content_hash
             parsed = parse_source(
                 absolute_path,
@@ -135,6 +172,22 @@ def reconcile_affected_references(
                 separator=separator,
             )
             facts_by_separator[separator] = facts
+        resolved_calls: dict[tuple[int, int, str], ResolvedReference] = {}
+        if indexed_snapshot and source_file.language == "python":
+            resolved_calls = python_imports.resolve(relative_path)
+        elif indexed_snapshot and scope.module is not None:
+            module = scope.module
+            modules[relative_path] = module
+            for ref in raw_references:
+                if ref.start_byte not in module.calls:
+                    continue
+                target_id = module.functions.get(ref.name)
+                if spec := module.imports.get(ref.name):
+                    target_id = exported_function(relative_path, spec, ref.name)
+                if target_id is not None and target_id in kinds:
+                    resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
+                        ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
+                    )
         index.add_relations_for_file(
             relative_path,
             build_reference_relations(
@@ -142,11 +195,7 @@ def reconcile_affected_references(
                 name_index,
                 facts=facts,
                 scope=scope,
-                resolved_calls=(
-                    python_imports.resolve(relative_path)
-                    if source_file.language == "python" and indexed_snapshot
-                    else {}
-                ),
+                resolved_calls=resolved_calls,
             ),
             connection=connection,
         )

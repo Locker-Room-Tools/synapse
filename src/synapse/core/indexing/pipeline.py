@@ -225,6 +225,7 @@ def _index_workspace(root: Path, *, force: bool) -> IndexStats:
                 affected_names=affected_names,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
+                removed_paths=removed_paths,
                 python_imports=python_imports,
             )
             index.set_meta(

@@ -99,6 +99,7 @@ class WatchWorker:
                 old_bindings[path] = _binding_keys(symbols)
             bindings_changed = any(old_bindings[path] for path in remove_paths)
 
+            removed_paths = set(remove_paths)
             python_imports.remove(remove_paths)
             removed_files += self.index.remove_files(remove_paths, connection=connection)
             for rel_path in reindex_paths:
@@ -118,6 +119,7 @@ class WatchWorker:
                         batch_update.symbols
                     )
                 elif batch_update.removed_files:
+                    removed_paths.add(rel_path)
                     bindings_changed |= bool(old_bindings[rel_path])
                 if batch_update.raw_references is not None:
                     raw_references_by_file[rel_path] = batch_update.raw_references
@@ -132,6 +134,7 @@ class WatchWorker:
                 affected_names=affected_names if bindings_changed else (),
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
+                removed_paths=removed_paths,
                 python_imports=python_imports,
             )
             refresh_repo_map(connection)
