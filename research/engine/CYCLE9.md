@@ -108,3 +108,49 @@ Next profile reparsing of dependent files and exports on large checkouts.
 Measure mixed-separator repositories separately because each lazy batch
 still reads every exception. Repeat the dense-name probe before extending
 the hint to larger sets.
+
+## Integrated watch and cold comparison
+
+The first integration of imported base methods revisited ordinary method
+calls with a matching name and import. On the four-file burst this drove
+median watch wall time from 307 to 1,528 ms, largely in parsing. The fix
+records the `super.name` spelling in the existing qualified-name column
+for calls through a direct imported base. It includes pending targets,
+so a method becoming eligible can still repair the graph. The additional
+invalidation query now checks this spelling before considering imports.
+Ordinary affected-name reconciliation is unchanged.
+
+We repeated the [cycle 8 replay](CYCLE8.md#integrated-comparison) on
+VS Code base + editor (1,447 files) using the cycle 8 seed for A and
+a fresh integrated cycle 9 seed for B. Four processes per arm ran in
+A B B A B A A B order. Each measured one edit and revert and one four-file
+edit and revert. Rows pool eight correlated timings per arm and size.
+The machine was shared. Compare within each pair of arms only.
+
+| Integrated medians | One file A → B | Four files A → B |
+| --- | ---: | ---: |
+| Wall, ms | 196.5 → 157.3 | 208.9 → 155.1 |
+| CPU, ms | 168.8 → 139.4 | 200.3 → 148.9 |
+| Peak RSS, decimal MB | 56.9 → 57.2 | 57.5 → 57.8 |
+
+All 32 graph and map digests matched their respective seed. A separate
+four-step `--verify` run matched a fresh build after each step. The two
+seeds differ because the TypeScript graph gained new targets.
+
+### Cold builds
+
+After other benchmark and test processes finished, we forced indexing in
+eight separate processes and empty data directories on the same files,
+again in A B B A B A A B order. No OS page-cache flush was attempted.
+Each digest matched its arm's seed.
+
+| Arm | Wall seconds, in order within arm | Median wall | Median CPU | Median peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| Cycle 8 | 8.26, 9.81, 9.52, 9.36 | 9.439 s | 9.073 s | 175.2 MB |
+| Cycle 9 | 8.69, 9.72, 10.15, 10.93 | 9.936 s | 9.679 s | 178.6 MB |
+
+Median wall time rose 5.3% and CPU rose 6.7%. Four observations per arm
+with overlapping times do not establish the size or cause of a regression.
+Next, isolate class member collection, mutation detection and index creation.
+These samples cover the integrated engine before the DI-only path lookup
+hint. They do not measure first use of a full VS Code checkout.
