@@ -22,6 +22,30 @@ def digest(cursor: sqlite3.Cursor) -> str:
     return sha.hexdigest()
 
 
+def measure_queries(db: sqlite3.Connection, source: str, statement: str) -> tuple[list[float], str]:
+    """Sample high and low fan-in targets after one untimed pass."""
+    targets = [
+        row[0]
+        for direction in ("DESC", "ASC")
+        for row in db.execute(f"""
+        SELECT to_symbol_id FROM {source}.relations WHERE to_symbol_id IS NOT NULL
+        GROUP BY to_symbol_id ORDER BY count(*) {direction},to_symbol_id LIMIT 64""")
+    ]
+    if not targets:
+        raise ValueError("This benchmark requires resolved relation endpoints")
+    timing = []
+    answers = hashlib.sha256()
+    for iteration in range(9):
+        for target in targets:
+            start = perf_counter_ns()
+            rows = db.execute(statement, (target,)).fetchall()
+            elapsed = perf_counter_ns() - start
+            if iteration:
+                timing.append(elapsed / 1000)
+            answers.update(repr(rows).encode())
+    return timing, answers.hexdigest()
+
+
 def run(database: Path, output: Path, *, integer: bool) -> tuple[str, str]:
     with closing(sqlite3.connect(output, uri=True)) as db:
         db.execute("ATTACH DATABASE ? AS old", (database.as_uri() + "?mode=ro",))
@@ -54,28 +78,10 @@ def run(database: Path, output: Path, *, integer: bool) -> tuple[str, str]:
             LEFT JOIN nodes b ON b.{key}=e.dst ORDER BY e.id""")
         )
         assert source == projected, "Detected an orphan or changed endpoint"
-        targets = [
-            row[0]
-            for direction in ("DESC", "ASC")
-            for row in db.execute(f"""
-            SELECT to_symbol_id FROM old.relations WHERE to_symbol_id IS NOT NULL
-            GROUP BY to_symbol_id ORDER BY count(*) {direction},to_symbol_id LIMIT 64""")
-        ]
-        if not targets:
-            raise ValueError("This benchmark requires resolved relation endpoints")
         lookup = "(SELECT k FROM nodes WHERE id=?)" if integer else "?"
         statement = f"""SELECT e.id,a.id FROM edges e LEFT JOIN nodes a ON a.{key}=e.src
             WHERE e.dst={lookup} ORDER BY e.id LIMIT 10"""
-        timing = []
-        answers = hashlib.sha256()
-        for iteration in range(9):
-            for target in targets:
-                start = perf_counter_ns()
-                rows = db.execute(statement, (target,)).fetchall()
-                elapsed = perf_counter_ns() - start
-                if iteration:
-                    timing.append(elapsed / 1000)
-                answers.update(repr(rows).encode())
+        timing, answers = measure_queries(db, "old", statement)
         print(
             json.dumps(
                 dict(
@@ -86,11 +92,11 @@ def run(database: Path, output: Path, *, integer: bool) -> tuple[str, str]:
                     p50_us=median(timing),
                     p95_us=quantiles(timing, n=100)[94],
                     graph=projected,
-                    results=answers.hexdigest(),
+                    results=answers,
                 )
             )
         )
-        return projected, answers.hexdigest()
+        return projected, answers
 
 
 def main() -> None:
