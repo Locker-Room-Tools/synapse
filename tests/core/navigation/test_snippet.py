@@ -9,7 +9,7 @@ from tree_sitter import Language
 
 from synapse.core.index import SymbolIndex, hash_source, symbol_handle
 from synapse.core.languages import GrammarNotInstalledError
-from synapse.core.navigation import snippet
+from synapse.core.navigation import InspectRequest, inspect_symbols, snippet
 from synapse.core.navigation.budget import CHARS_PER_TOKEN, INSPECT_MIN_TOKEN_BUDGET
 from tests.core.navigation.builders import add_file, build_index, make_symbol
 
@@ -34,8 +34,8 @@ def _index_source(workspace: Path, source: bytes, *, file: str = FILE) -> Symbol
 def _inspect(
     workspace: Path, index: SymbolIndex, line: int, *, key: str = KEY, token_budget: int = 2400
 ) -> str:
-    with index.read_session() as reads:
-        return snippet.inspect_snippet(reads, workspace, key, line, token_budget)
+    request = InspectRequest((key,), mode="snippet", line=line, token_budget=token_budget)
+    return inspect_symbols(index, request, workspace_root=workspace)
 
 
 @pytest.mark.parametrize(

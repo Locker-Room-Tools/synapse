@@ -42,9 +42,10 @@ from synapse.core.navigation.continuation import (
 )
 from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.render import FileTable, symbol_ref
+from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import edge_sort_key, one_hop
 
-InspectMode = Literal["default", "path"]
+InspectMode = Literal["default", "path", "snippet"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
 
 # Under pressure defer reductions of the requested evidence. Never sacrifice
@@ -108,6 +109,8 @@ class InspectRequest:
             raise ValueError(
                 "path requires two ordered symbols without focus, line or continuation"
             )
+        if self.mode == "snippet" and self.line is None:
+            raise ValueError("snippet requires a one-based call line")
         if self.focus not in get_args(InspectFocus):
             raise ValueError("invalid inspection focus")
         if self.focus != "default" and (
@@ -649,9 +652,8 @@ def inspect_symbols(
         if request.mode == "path":
             return inspect_call_path(reads, request.symbols[0], request.symbols[1], token_budget)
         if request.line is not None:
-            return inspect_line_window(
-                reads, workspace_root, request.symbols[0], request.line, token_budget
-            )
+            render = inspect_snippet if request.mode == "snippet" else inspect_line_window
+            return render(reads, workspace_root, request.symbols[0], request.line, token_budget)
         return _inspect_in_session(reads, request, workspace_root, token_budget)
 
 

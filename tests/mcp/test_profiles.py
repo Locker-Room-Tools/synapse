@@ -142,3 +142,7 @@ def test_inspect_options_on_the_mcp_request_handler(
     assert anyio.run(call, {"mode": "unknown"}).isError
     assert not anyio.run(call, {"symbols": ["a", "b"], "mode": "path"}).isError
     assert passed[-1] == (None, "default", "path")
+    assert anyio.run(call, {"mode": "snippet"}).isError
+    assert anyio.run(call, {"mode": "snippet", "line": 2, "focus": "source"}).isError
+    assert not anyio.run(call, {"mode": "snippet", "line": 2}).isError
+    assert passed[7:] == [(None, "default", "path"), (2, "default", "snippet")]

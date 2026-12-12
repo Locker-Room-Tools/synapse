@@ -224,7 +224,9 @@ def synapse_inspect(
     Check coverage. A complete payload is not proof of completeness.
 
     For a known use, pass its one-based file line and one containing handle or ID.
-    Check the verified source window, omissions or window_rejected.
+    Check the verified window, omissions or window_rejected.
+    mode=snippet with line returns a Python call and optional branch header
+    on POSIX. On snippet_rejected retry line alone.
     """
     request = InspectRequest(symbols=tuple(symbols), line=line, focus=focus, mode=mode)
     root = _navigation_workspace(workspace_path)
