@@ -128,6 +128,18 @@ integrated validation. Use `checkpoint/optimization-cycle-10` for comparisons.
 | `perf/context-cycle-10` | `028af26` | `synapse-context` | Alternative paths and blind key |
 | `feat/navigation-cycle-10` | `e1869ae` | `synapse-navigation` | Inherited TypeScript methods and import dependencies |
 
+## Eleventh cycle
+
+Started from `checkpoint/optimization-cycle-10` (`0e5a95f`). Integration owns
+parser changes, DI lookup, the full-archive comparison, blind sessions
+and cross-track validation. Use `checkpoint/optimization-cycle-11` for comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-11` | `b9725e3` | `synapse-engine` | Bridge evidence and cross-file replay |
+| `perf/context-cycle-11` | `94e56fe` | `synapse-context` | Explicit intermediates and named token export validation |
+| `feat/navigation-cycle-11` | `d6192c6` | `synapse-navigation` | TypeScript base fingerprints and invalidation |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`
@@ -160,3 +172,12 @@ ID to the coordinator. Coordinate shared changes to inspection, MCP descriptions
 schema and writer contracts before editing. The coordinator updates the roadmap.
 Keep benchmark results from overlapping jobs clearly labeled. Reserve a quiet
 run for latency comparisons. Do not mix a semantic change into a speed comparison.
+
+## Cycle 11 verification
+
+On Python 3.12 and 3.14, 2,191 tests passed and 20 skipped per run.
+Python 3.14 coverage reached 94.06%. Ruff and strict mypy passed. The
+offline wheel matched 228 source, query and documentation files. Stdio
+checks covered DI re-exports and a constrained call path with both caller
+excerpts. The concurrent rebuild and deferred-index recovery probes passed.
+The default profile still exposes two tools.

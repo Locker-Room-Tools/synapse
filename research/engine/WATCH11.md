@@ -124,3 +124,22 @@ PY
 For the follow-up, repeat the timed loop with `B6 A6 A7 B7` and use
 `[67]` in the input glob and four observations per group. Reuse the same
 seed and verification output.
+
+## Integrated comparison
+
+After the other indexing jobs finished, the same timed order on the
+integrated engine (`775c20e`) reproduced all 32 graph and map snapshots.
+Both arms started from copies of the same cycle 10 database. This measures
+the worker on existing rows without an upgrade or a background daemon.
+The integrated build includes the ordered parser and conservative handling
+of missing inheritance fingerprints.
+
+| Edit | Median wall ms | CPU ms | Map CPU ms | Reconciliation CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| Retarget | 440 → 302 | 418 → 277 | 225 → 128 | 80 → 71 |
+| Import and retarget | 892 → 762 | 858 → 733 | 224 → 215 | 574 → 466 |
+
+The map saving repeated on retargets. The combined import edit improved
+in this run, reversing the earlier direction. Most of the difference
+came from reconciliation. The import change still requires a full map
+refresh, so do not attribute its timing to bridge reuse.

@@ -4,6 +4,19 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Eleventh cycle · 2026-12-12
+
+Started from `0e5a95f`. Keep both default tools and schema 7. Writer 22
+requires one rebuild. The reference extractor stays at 15.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Parser](engine/PARSER11.md) | Joint query and ordered owner lookup. Forced wall time 9.59 → 8.66 s. All 16,734 parsed files matched on the full archive. | Profile Python scope traversal and TypeScript binding captures independently. |
+| [A · Watch](engine/WATCH11.md#integrated-comparison) | Reuse bridges for equivalent retargets. Median integrated wall time 440 → 302 ms. Import timing varied by run. | Count reparsed dependents after line shifts and import retargets. |
+| [B · Graph](navigation/TYPESCRIPT11.md) | Widget comment and body edits went from eight extra parses to zero. Parent changes still reparse eight. | Separate name and path invalidation on the 197-dependent lifecycle case. |
+| [B · DI](context/DI11.md) | Follow one named forwarding module after direct misses. 877/884 confirmed sites. | Classify inline constructors without inventing an implementation handle. |
+| [C · Paths](context/PATH11.md) | Known intermediate supported. [Blind sessions](benchmarks/TRIAL11.md) scored 12/12 in both groups, with 21 → 15 calls and 6% fewer visible tokens. | Test longer legs and measure how often a task supplies the intermediate. |
+
 ## Tenth cycle · 2026-12-12
 
 Started from `b81ec61`. Keep both default tools and schema 7. Writer 21
