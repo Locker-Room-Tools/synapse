@@ -4,6 +4,32 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Twenty-second cycle · RC2 preparation
+
+- [Workspace retention and updates](../docs/installation.md#worktrees-branch-switches-and-index-cleanup).
+  Verify isolated worktree indexes, branch switches, removal during watch,
+  recent-use protection, active SQLite readers and explicit cleanup.
+  Test a live 0.7.0 daemon transitioning from writer 15 to writer 26.
+  Keep online checks opt-in and interactive. Test the exact pinned
+  uv installation path in a disposable tool directory.
+- Include all test modules in Windows CI. Preserve separate parser
+  groups and check that each module belongs to exactly one shard.
+- Follow up with a long-running session exercise. Measure retained disk
+  after repeated worktree creation and removal, active watch count and
+  idle CPU. Evaluate opt-in idle shutdown before automating eviction of
+  workspaces that still have a live watcher. Test path reuse after removal.
+
+## Remaining RC2 work
+
+1. Compare compact weak matches, import recovery with nearby declarations
+   and token estimates against the fixed panel and import-sensitive tasks.
+2. Profile warm navigation readiness and mass checkout reconciliation.
+   Compare equivalent worktrees before experimenting with shared parse
+   results. Preserve per-worktree database and watcher isolation.
+3. Run a blind task comparison on the current pinned projects with shell
+   tools, 0.7.0 and the RC candidate. Measure correctness, evidence, calls,
+   total tokens and elapsed time. Check upgrade and rollback before tagging.
+
 ## Twenty-first cycle · 2026-12-12
 
 [Go and Rust parsing](engine/CYCLE21.md) now rejects impossible local

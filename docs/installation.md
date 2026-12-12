@@ -49,6 +49,58 @@ Use `--dry-run` to detect conflicts without writing files or downloading grammar
 only the mandatory instruction, `--no-hook` to skip the hook, or `--force` to
 replace an existing conflicting Synapse MCP entry or unmanaged skill.
 
+## Worktrees, branch switches and index cleanup
+
+Each workspace has a private SQLite database. Synapse uses the SHA-256
+digest of its resolved absolute root path as the directory name under
+`workspaces` in the Synapse data directory. The default data directory
+is `~/.local/share/synapse` on macOS and Linux and `%LOCALAPPDATA%/synapse`
+on Windows. `SYNAPSE_DATA_DIR` overrides it.
+
+- A linked Git worktree has its own root and gets a separate index on
+  first use. Creating the worktree does not copy an index. Symlinks to
+  the same resolved directory share its index.
+- A branch switch at the same path keeps the same database. The watcher
+  reconciles changed, added and removed files, including uncommitted edits.
+  Until the next sweep, queries can see the previous state. A checkout can
+  span multiple sweeps. Synapse does not keep a snapshot per branch or
+  commit. After a large checkout, run `synapse index .` for an explicit scan.
+- Removing a worktree stops its watcher on a subsequent sweep. The database
+  stays in the global store. A missing path can also mean an unmounted
+  drive. Reusing the same path can reuse the previous database until the
+  workspace has been reconciled.
+
+Review disk use and candidates before deleting anything. All commands below
+operate on the entire Synapse data directory, independent of the current
+working directory.
+
+```console
+synapse cache list
+synapse cache prune --missing-only
+synapse cache prune --unused-days 60 --missing-days 14 --json
+```
+
+`prune` previews by default. Append `--apply` to remove eligible indexes.
+For example, `synapse cache prune --missing-only --apply` limits deletion
+to missing workspace paths. To run regular cleanup, schedule the reviewed
+command with your operating system under the same user and data directory.
+No scheduled task is installed by Synapse.
+
+The default minimum age since last use is 30 days for existing roots
+and 7 days for missing ones. Both options accept positive whole days.
+The age is measured from the recorded use, not the date of removal.
+Explicit indexing and foreground navigation record use at most hourly.
+Background polling alone does not refresh this marker. Older indexes
+without a marker use the newer database or metadata modification time
+as an estimate. Byte counts include SQLite sidecars.
+
+Live watchers and unverifiable workspace identities are protected. The
+cleanup command rechecks each candidate under the writer lock and skips
+busy databases. It leaves project files, metadata, logs, settings and
+grammars in place. The next navigation request can rebuild a removed
+index. Stop a running watcher explicitly with `synapse watch stop` if
+you no longer need it.
+
 ## Checking for updates
 
 Run `synapse update` to check PyPI now and choose whether to install the latest
@@ -79,7 +131,10 @@ An explicit `synapse update` bypasses both the waiting period and the skipped
 version. It only reports when input or output is redirected. Preferences, the
 last check time, and the skipped version are stored in `updates.json` in the
 Synapse data directory (overridable with `SYNAPSE_DATA_DIR`). Restart your MCP
-client after upgrading.
+client after upgrading. Run `synapse doctor` in an existing workspace to
+check the installed version and writer contract. Doctor can replace an
+older incompatible watch writer. It probes a fresh MCP process and cannot
+refresh tool descriptions cached in a running client.
 
 ## Supported agents
 
