@@ -1,12 +1,18 @@
 """FastMCP server skeleton for Synapse."""
 
+import os
+from contextlib import suppress
 from pathlib import Path
+from threading import Event, Thread
 from weakref import WeakKeyDictionary
 
 from mcp.server.fastmcp import FastMCP
 
+from synapse.core.cache import cache_policy, collect_cache
 from synapse.core.watch.daemon import ensure_watch_daemon
-from synapse.core.workspace import read_metadata
+from synapse.core.watch.state import read_watch_status
+from synapse.core.watch.supervisor import WatchAlreadyRunning
+from synapse.core.workspace import db_file_path, read_metadata
 from synapse.mcp.instructions import SERVER_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, specs_for_profile
 from synapse.mcp.workspace import configure_workspace
@@ -27,13 +33,30 @@ def register_tools(server: FastMCP, profile: ToolProfile) -> None:
             names.add(spec.func.__name__)
 
 
+def _maintain_cache(root: Path, stop: Event) -> None:
+    while not stop.is_set():
+        with suppress(OSError, ValueError, WatchAlreadyRunning):
+            collect_cache(root)
+        stop.wait(3600)
+
+
 def run(
     workspace_path: str | Path | None = None,
     profile: ToolProfile = ToolProfile.DEFAULT,
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces."""
     workspace_root = configure_workspace(workspace_path)
-    if read_metadata(workspace_root) is not None:
-        ensure_watch_daemon(workspace_root)
+    if read_metadata(workspace_root) is not None and db_file_path(workspace_root).is_file():
+        status = read_watch_status(workspace_root)
+        if status.running or not status.needs_reconcile:
+            ensure_watch_daemon(workspace_root)
     register_tools(mcp, profile)
-    mcp.run(transport="stdio")
+    stop = Event()
+    policy = cache_policy()
+    if policy and policy.enabled and not os.getenv("_SYNAPSE_PROBE"):
+        with suppress(RuntimeError):
+            Thread(target=_maintain_cache, args=(workspace_root, stop), daemon=True).start()
+    try:
+        mcp.run(transport="stdio")
+    finally:
+        stop.set()

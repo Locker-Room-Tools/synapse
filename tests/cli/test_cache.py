@@ -4,17 +4,29 @@ import json
 import os
 import sqlite3
 import time
+from argparse import Namespace
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from synapse.cli import cache
 from synapse.cli.main import main
-from synapse.core.cache import list_indexes, prune_index
+from synapse.core.cache import (
+    CacheEntry,
+    CachePolicy,
+    cache_policy,
+    collect_cache,
+    list_indexes,
+    plan_eviction,
+    prune_index,
+)
 from synapse.core.indexing import index_workspace
-from synapse.core.watch.supervisor import WatchLock
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import (
     data_dir_path,
+    data_root,
     db_file_path,
     metadata_file_path,
     record_workspace_use,
@@ -167,3 +179,104 @@ def test_missing_only_excludes_existing_workspaces(project: Path) -> None:
     project.rename(project.with_name("moved"))
     assert main(args) == 0
     assert not db_file_path(project).exists()
+
+
+def test_quota_plan_orders_by_exact_usage_and_preserves_grace() -> None:
+    entries = [
+        CacheEntry("recent", "/", 20, 2, "present", False, 200),
+        CacheEntry("old", "/", 10, 2, "present", False, 100),
+        CacheEntry("expired", "/", 10, 50, "present", True, 1),
+        CacheEntry("fresh", "/", 10, 0, "present"),
+        CacheEntry("drive", "/", 10, 6, "missing"),
+        CacheEntry("unknown", None, 10, None, "unverified"),
+        CacheEntry("busy", "/", 10, 90, "active"),
+        CacheEntry("current", "/", 10, 90, "present", True),
+    ]
+
+    def selected(limit: int) -> list[str]:
+        plan = plan_eviction(entries, max_bytes=limit, protected="current")
+        return [e.workspace_id for e in plan if e.eligible]
+
+    assert selected(80) == ["expired"]
+    assert selected(70) == ["old", "expired"]
+    assert selected(1) == ["recent", "old", "expired"]
+
+
+def test_quota_rechecks_usage_even_within_same_day(project: Path) -> None:
+    _age(project, 2)
+    entry = plan_eviction(list_indexes(), max_bytes=1)[0]
+    assert entry.eligible
+    _age(project, 2)
+    marker = data_dir_path(project) / "last-used"
+    when = entry.last_used_ns + 10**9
+    os.utime(marker, ns=(when, when))
+    assert not prune_index(entry, unused_days=1)
+    assert db_file_path(project).is_file()
+    assert prune_index(plan_eviction(list_indexes(), max_bytes=1)[0], unused_days=1)
+
+
+def test_daily_collection_is_opt_in_and_global(project: Path) -> None:
+    current = project.parent / "other"
+    current.mkdir()
+    (current / "other.py").write_text("x = 1")
+    index_workspace(current)
+    for root in (project, current):
+        _age(root, 45)
+    stamp = data_root() / "cache-last-run.json"
+    collect_cache(current)
+    assert not stamp.exists() and db_file_path(project).exists()
+    assert main(["cache", "auto", "--enable", "--max-gb", "8"]) == 0
+    assert cache_policy() == CachePolicy(enabled=True, max_gb=8)
+    with WatchLock.for_cache_gc(project), pytest.raises(WatchAlreadyRunning):
+        collect_cache(current)
+    assert not stamp.exists()
+    collect_cache(current)
+    assert not db_file_path(project).exists()
+    assert json.loads(stamp.read_text())["removed_indexes"] == 1
+    assert str(project) not in stamp.read_text()
+    collect_cache(project)
+    assert db_file_path(current).exists()
+    yesterday = time.time() - 86401
+    os.utime(stamp, (yesterday, yesterday))
+    assert main(["cache", "auto", "--disable"]) == 0
+    collect_cache(project)
+    assert db_file_path(current).exists()
+    assert main(["cache", "auto", "--enable"]) == 0
+    assert cache_policy() == CachePolicy(enabled=True, max_gb=8)
+    collect_cache(project)
+    assert not db_file_path(current).exists()
+
+
+def test_invalid_policy_never_authorizes_cleanup(project: Path) -> None:
+    _age(project, 31)
+    for contents in (
+        "{",
+        '{"enabled":true}',
+        '{"enabled":1,"unused_days":1,"missing_days":1,"max_gb":1}',
+    ):
+        (data_root() / "cache-policy.json").write_text(contents)
+        assert cache_policy() is None
+        collect_cache(project.parent)
+        assert db_file_path(project).is_file()
+    assert main(["cache", "auto", "--enable", "--max-gb", "0"]) == 2
+    assert main(["cache", "auto", "--missing-days", "1"]) == 2
+    assert main(["cache", "prune", "--max-gb", "-1", "--apply"]) == 2
+    assert db_file_path(project).exists()
+
+
+def test_cleanup_setup_consent_is_optional_and_remembered(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = Mock(return_value="")
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(cache, "_interactive", lambda: False)
+    cache.maybe_offer_cleanup(Namespace())
+    monkeypatch.setattr(cache, "_interactive", lambda: True)
+    for flag in ("offline", "json", "dry_run"):
+        cache.maybe_offer_cleanup(Namespace(**{flag: True}))
+    answer.assert_not_called()
+    cache.maybe_offer_cleanup(Namespace())
+    cache.maybe_offer_cleanup(Namespace())
+    answer.assert_called_once()
+    assert cache_policy() == CachePolicy(enabled=False)

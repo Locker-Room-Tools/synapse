@@ -23,7 +23,7 @@ from synapse.cli.adapters import (
     resolve_instruction_path,
     resolve_project_skill_path,
 )
-from synapse.cli.cache import add_cache_parser
+from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
 from synapse.cli.doctor import format_report, has_failures, report_to_json, run_doctor
 from synapse.cli.grammars import LanguagePackError, install_grammars, missing_grammars
@@ -463,7 +463,9 @@ def _handle_watch_start(args: Namespace) -> int:
     if args.once:
         print("synapse watch start --once requires --foreground.", file=sys.stderr)
         return 2
-    status = ensure_watch_daemon(workspace_root, poll_interval_s=args.poll_interval)
+    status = ensure_watch_daemon(
+        workspace_root, poll_interval_s=args.poll_interval, automatic=False
+    )
     print(f"Synapse watch daemon is running for {workspace_root} (pid {status.pid}).")
     return 0
 
@@ -497,7 +499,9 @@ def _handle_watch_restart(args: Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    status = ensure_watch_daemon(workspace_root, poll_interval_s=args.poll_interval)
+    status = ensure_watch_daemon(
+        workspace_root, poll_interval_s=args.poll_interval, automatic=False
+    )
     print(f"Synapse watch daemon restarted for {workspace_root} (pid {status.pid}).")
     return 0
 
@@ -803,6 +807,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = int(func(namespace))
         if result == 0 and namespace.command in {"install", "setup", "status", "doctor"}:
             updates.maybe_offer_update(namespace)
+            if namespace.command in {"install", "setup"}:
+                maybe_offer_cleanup(namespace)
         return result
     except (
         FileExistsError,

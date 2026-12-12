@@ -480,7 +480,9 @@ def test_watch_restart_waits_for_stop_before_starting(
         path: Path,
         *,
         poll_interval_s: int | None = None,
+        automatic: bool,
     ) -> SimpleNamespace:
+        assert not automatic
         calls.append(f"start:{poll_interval_s}")
         return SimpleNamespace(pid=111)
 

@@ -1,9 +1,12 @@
 """Tests for MCP server metadata."""
 
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
+from synapse.core.cache import CachePolicy
 from synapse.mcp import server
 from synapse.mcp.server import mcp
 
@@ -95,6 +98,8 @@ def test_server_daemon_failure_prevents_stdio_for_initialized_workspace(
     monkeypatch.setattr(server, "configure_workspace", lambda path: workspace)
     monkeypatch.setattr(server, "read_metadata", lambda path: object())
 
+    monkeypatch.setattr(server, "db_file_path", lambda path: Path(__file__))
+
     def fail_ensure(path: Path) -> None:
         raise RuntimeError("daemon unavailable")
 
@@ -125,3 +130,40 @@ def test_server_auto_detects_workspace_when_global_config_has_no_path(
     server.run()
 
     assert calls == [("configure", None), ("run", "stdio")]
+
+
+@pytest.mark.parametrize("pruned", [False, True])
+def test_connecting_alone_does_not_restore_idle_or_pruned_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pruned: bool,
+) -> None:
+    monkeypatch.setattr(server, "read_metadata", lambda path: object())
+    monkeypatch.setattr(
+        server, "db_file_path", lambda path: tmp_path / "gone" if pruned else Path(__file__)
+    )
+    monkeypatch.setattr(
+        server,
+        "read_watch_status",
+        lambda path: SimpleNamespace(running=False, needs_reconcile=not pruned),
+    )
+    monkeypatch.setattr(server, "ensure_watch_daemon", lambda path: pytest.fail("resumed"))
+    monkeypatch.setattr(server.mcp, "run", lambda **kwargs: None)
+    server.run(tmp_path)
+
+
+def test_daily_collection_runs_off_stdio_and_skips_doctor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = Event()
+    monkeypatch.setattr(server, "cache_policy", lambda: CachePolicy(enabled=True))
+    monkeypatch.setattr(server, "collect_cache", lambda root: called.set())
+    monkeypatch.setattr(server.mcp, "run", lambda **kwargs: None)
+    monkeypatch.setenv("_SYNAPSE_PROBE", "1")
+    server.run(tmp_path)
+    assert not called.is_set()
+    monkeypatch.delenv("_SYNAPSE_PROBE")
+    monkeypatch.setattr(server.mcp, "run", lambda **kwargs: called.wait(5))
+    server.run(tmp_path)
+    assert called.is_set()

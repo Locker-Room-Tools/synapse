@@ -64,7 +64,7 @@ async def _probe_mcp(
             profile.value,
         ],
         cwd=str(workspace_root),
-        env=dict(os.environ),
+        env=dict(os.environ, _SYNAPSE_PROBE="1"),
     )
     with anyio.fail_after(20):
         async with (
