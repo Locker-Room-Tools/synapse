@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from tree_sitter import Parser
@@ -305,3 +306,100 @@ def test_incomplete_typescript_keeps_symbols_without_module_proofs(tmp_path: Pat
         assert any(symbol.name == "run" for symbol in parsed.symbols)
         assert any(site.name == "run" for site in parsed.references)
         assert (parsed.scope.module is None) == bool(suffix)
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_import_updates_revisit_only_callers_with_changed_evidence(
+    tmp_path: Path, writer: str
+) -> None:
+    target = tmp_path / "lib.ts"
+    exported = "export function shift(x: number) { return x + 1; }"
+    target.write_text(exported)
+    (tmp_path / "main.ts").write_text("import {shift} from './lib.js'; function go(){shift(1)}")
+    (tmp_path / "other.ts").write_text(exported)
+    (tmp_path / "client.ts").write_text(
+        "import {shift} from './other.js'; function f(xs: number[]){xs.shift(); shift(2)}"
+    )
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+
+    def update(source: str) -> set[str]:
+        target.write_text(source)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if writer == "index":
+                assert index_workspace(tmp_path).indexed_files == 1
+            else:
+                result = worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+                assert result.indexed_files == 1
+            return {call.args[0].name for call in parse.call_args_list}
+
+    expected = [("shift", "lib.ts")]
+    assert _trusted(tmp_path) == expected
+    assert not update(exported + "\n")
+    assert not update(exported.replace("+ 1", "- 1"))
+    assert _trusted(tmp_path) == expected
+    assert update(exported.removeprefix("export ")) == {"main.ts"}
+    assert not _trusted(tmp_path)
+    assert update(exported) == {"main.ts"}
+    assert _trusted(tmp_path) == expected
+    assert update(exported + "\nshift = replacement;") == {"main.ts"}
+    assert not _trusted(tmp_path)
+    assert update(exported) == {"main.ts"}
+    assert _trusted(tmp_path) == expected
+
+
+def test_retargeted_import_follows_new_path_and_checks_incomplete_proofs(tmp_path: Path) -> None:
+    main = tmp_path / "main.ts"
+    source = "import {run} from './first.js'; function go(){run()}"
+    main.write_text(source)
+    lib = "export function run(){}"
+    first, second = tmp_path / "first.ts", tmp_path / "second.ts"
+    first.write_text(lib)
+    second.write_text(lib)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    main.write_text(source.replace("first.js", "second.js"))
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert _trusted(tmp_path) == [("run", "second.ts")]
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert db.execute(
+            "SELECT value FROM python_import_facts WHERE file_id='main.ts' AND kind='dep:path'"
+        ).fetchall() == [("second.ts",)]
+        assert (
+            db.execute(
+                "DELETE FROM python_import_facts WHERE file_id='main.ts' AND kind='ts:module'"
+            ).rowcount
+            == 1
+        )
+        db.commit()
+    with patch.object(references, "parse_source", wraps=parse_source) as parse:
+        first.write_text("function run(){}")
+        worker.apply_batch(reindex_paths=["first.ts"], remove_paths=[])
+        assert not parse.called
+        second.write_text(lib + "\n")
+        worker.apply_batch(reindex_paths=["second.ts"], remove_paths=[])
+        assert [call.args[0].name for call in parse.call_args_list] == ["main.ts"]
+    assert _trusted(tmp_path) == [("run", "second.ts")]
+
+
+def test_named_and_super_calls_share_one_module_without_hiding_export_changes(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "main.ts").write_text(
+        "import {Base, run} from './lib.js'; class C extends Base { f(){ run(); super.step() } }"
+    )
+    target = tmp_path / "lib.ts"
+    source = "export function run(){}\nexport class Base { step() {} }"
+    target.write_text(source)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    both = [("run", "lib.ts"), ("step", "lib.ts")]
+    assert _trusted(tmp_path) == both
+    for new_source, expected in [
+        (source.removeprefix("export "), both[1:]),
+        (source.replace("step()", "private step()"), both[:1]),
+        (source, both),
+    ]:
+        target.write_text(new_source)
+        worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+        assert _trusted(tmp_path) == expected

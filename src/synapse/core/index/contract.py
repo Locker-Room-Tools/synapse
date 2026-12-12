@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 26 invariants:
+Contract 27 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -40,7 +40,8 @@ Contract 26 invariants:
   - TypeScript direct calls track module bindings and competing relative import paths;
   - TypeScript bare calls use block-scoped function declarations, never member narrowing;
   - TypeScript super calls can follow two local or imported bases and track consulted paths;
-  - TypeScript super dependencies and their optional class fingerprints update together;
+  - TypeScript named and super calls persist consulted paths and, when complete,
+    a fingerprint of exported function and class bindings for every target;
   - imported base calls retain their explicit super qualifier for watch invalidation;
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
   - C# method calls check receiver and signature evidence on full and incremental writes;
@@ -53,4 +54,4 @@ Contract 26 invariants:
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 26
+INDEX_WRITER_CONTRACT_VERSION = 27

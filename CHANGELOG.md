@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Reduce repeat parsing after TypeScript edits by tracking the modules
+  consulted by named calls. Watch and incremental indexing can skip callers
+  when their import bindings are unchanged. Existing indexes rebuild once
+  on first use to record these dependencies (writer contract 27).
+
 ### Added
 - Speed up first use of linked Git worktrees with verified SQLite snapshots
   from the main checkout. Ordinary edits in the main checkout now preserve

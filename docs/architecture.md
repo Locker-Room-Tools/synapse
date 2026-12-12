@@ -262,9 +262,11 @@ package's internal decomposition, not separate import targets.
   files, observed writes, unsupported imports and parse errors cannot add
   evidence through this rule. Bindings exist only within a batch. For unchanged
   targets, the resolver checks source against the indexed content hash and
-  parses each requested module at most once for export lookup. Both writers
-  revisit users of affected module function names on export or sibling changes.
-  The reference fingerprint forces a rebuild without changing schema 7.
+  parses each requested module at most once for export lookup. Incremental
+  indexing and watch both revisit users of changed declaration names. When
+  declarations keep their identities, an edit to a TypeScript module follows
+  its recorded import paths. This avoids reparsing unrelated callers that
+  happen to use the same function or method name.
   Explicit TypeScript `super.method()` can resolve as scoped when the
   unique direct base precedes the derived class in the same module or
   arrives through an unaliased relative named import of a directly exported
@@ -277,10 +279,13 @@ package's internal decomposition, not separate import targets.
   and competing targets) as `dep:path` rows in the existing
   `python_import_facts` table. A change to either module can invalidate the
   original call even when the intermediate class declares no such method.
-  Writer 22 records a fingerprint of each consulted base module's exported
-  method bindings. Callers with matching proofs can skip reparsing when the
-  changed module exposes the same bindings and unchanged inputs still match
-  disk. Missing proofs or competing modules require reconciliation.
+  Writer 27 records the same path dependencies for direct named calls.
+  A `ts:module` fingerprint covers the target path, exported function IDs
+  and class method bindings. Callers can skip reparsing only with a complete
+  set of fingerprints, matching bindings for each changed target, matching
+  content hashes for the caller and unchanged inputs, and no competing files.
+  Missing proofs require reconciliation. The reference fingerprint forces
+  a one-time rebuild of indexes from earlier writers. Schema 7 is unchanged.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
   A literal key may come from an earlier unambiguous local string constant.

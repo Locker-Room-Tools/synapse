@@ -220,3 +220,34 @@ def test_revisited_typescript_caller_only_needs_hash_when_rows_change(
             assert [call.args[1] for call in checksum.call_args_list] == [expected] * 2
         _verify(root)
     assert index_workspace(_linked(root)).skipped_files == 2
+
+
+def test_changed_import_fingerprint_advances_seed_with_unchanged_caller_edges(main: Path) -> None:
+    lib = main / "lib.ts"
+    source = "export function actual() {return 1}\nfunction unrelated() {}"
+    lib.write_text(source)
+    (main / "caller.ts").write_text("import {actual} from './lib.js'; function caller(){actual()}")
+    assert index_workspace(main, force=True).indexed_files == 5
+
+    def evidence() -> tuple[str, list[tuple[object, ...]]]:
+        with closing(sqlite3.connect(db_file_path(main))) as db:
+            signature = db.execute(
+                "SELECT value FROM python_import_facts "
+                "WHERE file_id='caller.ts' AND kind='ts:module'"
+            ).fetchone()
+            assert signature is not None
+            edges = db.execute(
+                "SELECT * FROM relations WHERE file_id='caller.ts' ORDER BY id"
+            ).fetchall()
+            return signature[0], edges
+
+    before, initial_edges = evidence()
+    lib.write_text(source.replace("function unrelated", "export function unrelated"))
+    WatchWorker(main).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    after, current_edges = evidence()
+    assert before != after
+    assert initial_edges == current_edges
+    _verify(main)
+    linked = _linked(main)
+    assert index_workspace(linked).skipped_files == 5
+    assert _rows(main) == _rows(linked)

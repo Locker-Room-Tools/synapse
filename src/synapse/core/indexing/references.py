@@ -157,8 +157,8 @@ def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> Resolut
     return ResolutionFacts(kinds, qualified_names, exact, suffixes, ".", load)
 
 
-def _super_signature(target: str, module: ModuleBindings) -> str:
-    """Fingerprint exactly what a caller can read through a base import."""
+def _module_signature(target: str, module: ModuleBindings) -> str:
+    """Fingerprint exported function and class bindings used by imported calls."""
     classes = [
         (
             name,
@@ -167,10 +167,12 @@ def _super_signature(target: str, module: ModuleBindings) -> str:
         )
         for name, binding in sorted(module.methods.items())
     ]
-    return hashlib.sha256(repr((target, classes)).encode()).hexdigest()
+    return hashlib.sha256(
+        repr((target, sorted(module.exports.items()), classes)).encode()
+    ).hexdigest()
 
 
-def _super_inputs_unchanged(
+def _module_inputs_unchanged(
     root: Path,
     imports: ImportFacts,
     caller: str,
@@ -178,7 +180,7 @@ def _super_inputs_unchanged(
     modules: Mapping[str, ModuleBindings | None],
     files: Mapping[str, SourceFile],
 ) -> bool:
-    signatures = imports.values(caller, "ts:super")
+    signatures = imports.values(caller, "ts:module")
     targets = imports.values(caller, "dep:path")
     if not signatures or len(signatures) != len(targets):
         return False
@@ -198,7 +200,7 @@ def _super_inputs_unchanged(
             return False
         if target in changed:
             module = modules.get(target)
-            if module is None or _super_signature(target, module) not in signatures:
+            if module is None or _module_signature(target, module) not in signatures:
                 return False
         elif not current(target):
             return False
@@ -222,10 +224,9 @@ def reconcile_affected_references(
         source_file.path: source_file
         for source_file in index.list_indexed_files(connection=connection)
     }
-    names = set(affected_names)
     reads = ReadProjections(connection)
-    # A removed export or competing file can change a binding without any
-    # declaration IDs changing. Named imports always retain the original name.
+    # Export and competitor changes follow the imported path. Actual declaration
+    # changes still invalidate name-based fallback resolution across files.
     changed_modules: set[str] = set()
     if len(raw_references_by_file) < len(current_files):
         for path in (*raw_references_by_file, *removed_paths):
@@ -234,11 +235,7 @@ def reconcile_affected_references(
                     target = path.removesuffix(suffix) + ".ts"
                     if not target.endswith(".d.ts"):
                         changed_modules.add(target)
-    for target in changed_modules.intersection(current_files):
-        for symbol in index.list_symbols_for_file(target, connection=connection):
-            if symbol.kind == SymbolKind.FUNCTION and symbol.container_id is None:
-                names.add(symbol.name)
-    dependent_paths = index.reference_source_files(names, connection=connection)
+    dependent_paths = index.reference_source_files(affected_names, connection=connection)
     imports = ImportFacts(connection)
     known_scopes = scopes_by_file or {}
     modules: dict[str, ModuleBindings | None] = {
@@ -249,7 +246,7 @@ def reconcile_affected_references(
     dependent_paths.update(python_imports.dependent_paths())
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
     for caller in callers - dependent_paths:
-        if not _super_inputs_unchanged(
+        if not _module_inputs_unchanged(
             root, imports, caller, changed_modules, modules, current_files
         ):
             dependent_paths.add(caller)
@@ -284,12 +281,9 @@ def reconcile_affected_references(
     fingerprints: dict[str, str] = {}
 
     def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
-        # A super call records its dependency even when a bare call used the same import.
-        key = (path, call.spec, call.base is not None)
+        key = (path, call.spec)
         if key not in targets:
-            targets[key] = import_target(
-                path, call.spec, current_files, dependencies if call.base is not None else None
-            )
+            targets[key] = import_target(path, call.spec, current_files, dependencies)
         target = targets[key]
         if target is None or (call.inherited and target in (path, relative_path)):
             return None
@@ -313,10 +307,10 @@ def reconcile_affected_references(
         module = modules[target]
         if module is None:
             return None
+        if target not in fingerprints:
+            fingerprints[target] = _module_signature(target, module)
+        signatures.add(fingerprints[target])
         if call.base is not None:
-            if target not in fingerprints:
-                fingerprints[target] = _super_signature(target, module)
-            signatures.add(fingerprints[target])
             binding = module.methods.get(call.base)
             if binding is None:
                 return None
@@ -369,7 +363,7 @@ def reconcile_affected_references(
         elif indexed_snapshot and scope.module is not None:
             module = scope.module
             modules[relative_path] = module
-            targets: dict[tuple[str, str, bool], str | None] = {}
+            targets: dict[tuple[str, str], str | None] = {}
             for ref in raw_references:
                 if ref.start_byte not in module.calls:
                     continue
@@ -398,7 +392,7 @@ def reconcile_affected_references(
             # for later invalidation but cannot attest to their current bindings.
             if len(signatures) != len(dependencies):
                 signatures.clear()
-            imports.store(relative_path, "ts:super", signatures, touched=touched)
+            imports.store(relative_path, "ts:module", signatures, touched=touched)
         rewritten = index.add_relations_for_file(
             relative_path,
             build_reference_relations(

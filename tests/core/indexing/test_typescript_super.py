@@ -513,7 +513,7 @@ def test_super_reuses_only_complete_unchanged_inputs(tmp_path: Path, writer: str
     assert _calls(tmp_path) == expected
     # Incomplete evidence must fall back, including indexes predating fingerprints.
     with closing(sqlite3.connect(db_path(tmp_path))) as db:
-        db.execute("DELETE FROM python_import_facts WHERE kind='ts:super' AND file_id='main.ts'")
+        db.execute("DELETE FROM python_import_facts WHERE kind='ts:module' AND file_id='main.ts'")
         db.commit()
     assert update({"base.ts": base})
     assert _calls(tmp_path) == expected
@@ -559,8 +559,8 @@ def test_repeated_imports_keep_super_dependencies_across_watch_batches(tmp_path:
     )
     with patch.object(references, "import_target", wraps=import_target) as lookup:
         assert not index_workspace(tmp_path, force=True).failed_files
-    # The missing target must be tracked for super even after a bare lookup failed.
-    assert lookup.call_count == 2
+    # Both call forms share one lookup and one dependency, even for an absent target.
+    assert lookup.call_count == 1
     with closing(sqlite3.connect(db_path(tmp_path))) as db:
         assert db.execute(
             "SELECT value FROM python_import_facts WHERE file_id='main.ts' AND kind='dep:path'"
