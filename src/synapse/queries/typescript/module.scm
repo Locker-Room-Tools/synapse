@@ -38,3 +38,8 @@
 (ambient_declaration (function_signature name: (_) @binding))
 (call_expression function: (identifier) @call)
 (with_statement) @unsafe
+
+; Keep the property offset aligned with the invocation in references.scm.
+(call_expression function: (member_expression
+  object: (super) property: (property_identifier) @super_call))
+(unary_expression operator: "delete" argument: (_) @deleted)

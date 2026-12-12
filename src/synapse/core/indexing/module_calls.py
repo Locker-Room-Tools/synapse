@@ -87,6 +87,126 @@ def _call_targets(
     return targets
 
 
+def _top_level_class(node: Node) -> bool:
+    if node.type not in {"class_declaration", "abstract_class_declaration"}:
+        return False
+    parent = node.parent
+    if parent is not None and parent.type == "export_statement":
+        if _has_token(parent, "decorator"):
+            return False
+        parent = parent.parent
+    return parent is not None and parent.type == "program" and not _has_token(node, "decorator")
+
+
+def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[tuple[bool, bytes], str]:
+    """Separate prototype and static members. Only a single method body qualifies."""
+    body = base.child_by_field_name("body")
+    if body is None:
+        return {}
+    targets: dict[tuple[bool, bytes], str] = {}
+    seen: set[tuple[bool, bytes]] = set()
+    for member in body.named_children:
+        if member.type in {"decorator", "class_static_block"} or _has_token(member, "decorator"):
+            return {}
+        key = member.child_by_field_name("name")
+        if key is None:
+            continue
+        name = key.text or b""
+        if key.type in {"computed_property_name", "string"} or rb"\u" in name:
+            return {}
+        if member.type == "method_signature" or name == b"constructor":
+            continue
+        slot = (_has_token(member, "static"), name)
+        if slot in seen:
+            targets.pop(slot, None)
+            continue
+        seen.add(slot)
+        if (
+            member.start_byte in methods
+            and not _has_token(member, "get")
+            and not _has_token(member, "set")
+            and not any(
+                c.type == "accessibility_modifier" and c.text == b"private" for c in member.children
+            )
+        ):
+            targets[slot] = methods[member.start_byte]
+    return targets
+
+
+def _super_owner(call: Node) -> tuple[Node, bool] | None:
+    # Arrows inherit super. A nested object method or class starts a new scope.
+    method = call.parent
+    while method is not None and method.type != "method_definition":
+        if method.type in {
+            "class_body",
+            "function_expression",
+            "function_declaration",
+            "generator_function",
+            "generator_function_declaration",
+        }:
+            return None
+        method = method.parent
+    if method is None:
+        return None
+    body = method.child_by_field_name("body")
+    if body is None or body.start_byte > call.start_byte:
+        return None
+    parent = method.parent
+    if (
+        parent is None
+        or parent.type != "class_body"
+        or parent.parent is None
+        or not _top_level_class(parent.parent)
+    ):
+        return None
+    return parent.parent, _has_token(method, "static")
+
+
+def _super_targets(
+    captures: dict[str, list[Node]], source: bytes, symbols: Sequence[Symbol]
+) -> dict[int, str]:
+    classes: dict[bytes, Node] = {}
+    blocked: set[bytes] = set()
+    for binding in captures.get("binding", ()):
+        owner = binding.parent
+        name = source[binding.start_byte : binding.end_byte]
+        if owner is not None and _top_level_class(owner) and name not in classes:
+            classes[name] = owner
+        else:
+            blocked.update(_names(binding, source))
+    for deleted in captures.get("deleted", ()):
+        blocked.update(_names(deleted, source))
+
+    methods = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
+    members: dict[bytes, dict[tuple[bool, bytes], str]] = {}
+    targets: dict[int, str] = {}
+    for call in captures["super_call"]:
+        caller = _super_owner(call)
+        if caller is None:
+            continue
+        derived, static = caller
+        bases = [
+            value
+            for heritage in derived.named_children
+            if heritage.type == "class_heritage"
+            for clause in heritage.named_children
+            if clause.type == "extends_clause"
+            for value in clause.children_by_field_name("value")
+        ]
+        if len(bases) != 1 or bases[0].type != "identifier":
+            continue
+        key = source[bases[0].start_byte : bases[0].end_byte]
+        base = classes.get(key)
+        if base is None or key in blocked or base.end_byte > derived.start_byte:
+            continue
+        if key not in members:
+            members[key] = _base_methods(base, methods)
+        slot = (static, source[call.start_byte : call.end_byte])
+        if target := members[key].get(slot):
+            targets[call.start_byte] = target
+    return targets
+
+
 def module_bindings(
     language: str,
     grammar: Language,
@@ -179,9 +299,10 @@ def module_bindings(
             functions.pop(key, None)
             exports.pop(key, None)
             imports.pop(key, None)
-    return ModuleBindings(
-        exports, imports, _call_targets(captures, source, functions, imports, nested)
-    )
+    calls = _call_targets(captures, source, functions, imports, nested)
+    if "super_call" in captures:
+        calls.update(_super_targets(captures, source, symbols))
+    return ModuleBindings(exports, imports, calls)
 
 
 _COMPETITORS = (".tsx", ".d.ts", ".js", ".jsx")

@@ -39,8 +39,9 @@ Contract 18 invariants:
     mutations that can invalidate their scope proofs;
   - TypeScript direct calls track module bindings and competing relative import paths;
   - TypeScript bare calls use block-scoped function declarations, never member narrowing;
+  - TypeScript super calls can bind direct methods of a single local base class;
   - Dart new expressions use the grammar's type_identifier node.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 18
+INDEX_WRITER_CONTRACT_VERSION = 19
