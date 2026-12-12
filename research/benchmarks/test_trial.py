@@ -82,3 +82,12 @@ def test_path_source_arm_logs_the_actual_request(
     event = json.loads(log.read_text())
     assert event["args"] == expected
     assert json.loads(event["output"]) == {"workspace_path": str(tmp_path), **expected}
+
+
+def test_cycle_eight_questions_have_blind_keys() -> None:
+    key = Path(__file__).with_name("TRIAL8_KEY.md").read_text(encoding="utf-8")
+    headings = {line[3:] for line in key.splitlines() if line.startswith("## ")}
+    for prefix in ("py_", "ts_"):
+        tasks = {name for name in trial.TASKS if name.startswith(prefix)}
+        assert len(tasks) == 3
+        assert tasks == {name for name in headings if name.startswith(prefix)}

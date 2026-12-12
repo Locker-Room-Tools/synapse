@@ -29,6 +29,43 @@ TASKS = {
         "therefore accepts '#section'. Check the direction in source and explain "
         "whether each function accepts that input."
     ),
+    "py_legacy": (
+        "Trace synapse_add_ignored_directories to _adopt_ignore_file. A valid project "
+        "config has just one normalized legacy directory 'vendor/gen'. We request "
+        "'/vendor/gen/'. Compare a missing .synapseignore with an existing empty one. "
+        "Is the rule added or already present, and when is the legacy key removed?"
+    ),
+    "py_marker": (
+        "Does a true has_managed_instruction_block mean find_heading_block ran and "
+        "found a span? Compare a lone legacy begin marker plus a valid managed heading "
+        "with no legacy markers and just one managed heading followed by body text "
+        "and a new '### Notes' line. Explain the span lookup outcome and boolean in each."
+    ),
+    "py_owner": (
+        "Trace ensure_watch_daemon to request_watch_stop for a missing relation index. "
+        "With handoff acquired and maintenance still needed, the watch lock is busy. "
+        "When is a stop requested for a live owner A? What if the stop helper reads "
+        "owner B instead? Can the next busy iteration request a stop for B?"
+    ),
+    "ts_rename": (
+        "Trace the node/pfs.ts rename function to isRootOrDriveLetter. Atomic rename "
+        "fails for 'A' to 'a' with EXDEV, or for 'A.' to 'a.' with EACCES. "
+        "Which error propagates and which case attempts cleanup if copying succeeds? "
+        "Give the cleanup argument and mode, and what happens if the guard returns true."
+    ),
+    "ts_top": (
+        "Trace common/arrays.ts top to findFirstIdxMonotonousOrArrLen. Sort by numeric "
+        "key ascending, ignoring letter tags. For [2a, 4b, 4c, 2d] with n=2, which "
+        "later items trigger the search, what index does it return, and what is the "
+        "final tagged order? What changes for n=0?"
+    ),
+    "ts_media": (
+        "Trace isMediaSourceAllowed to isUNC. With no custom schemes and a callback "
+        "that always denies, compare a relative source under a file base with a "
+        "nonempty authority and an absolute local file mapped to vscodeRemote. "
+        "For the mapping, compare identical path/query/fragment with a changed "
+        "fragment only. Which inputs pass and when does the callback run?"
+    ),
 }
 GUIDE = (
     "Use only the supplied Synapse gateway for evidence. Start with orient. "
