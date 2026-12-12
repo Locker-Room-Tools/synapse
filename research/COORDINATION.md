@@ -1,7 +1,7 @@
 # Parallel optimization work
 
 Use [the roadmap](ROADMAP.md) for priorities and [the baseline](benchmarks/BASELINE.md)
-for comparisons. All three tracks start with the same source as v0.7.0. The
+for comparisons. The first cycle started from v0.7.0. The
 integration branch name is provisional. No publication is scheduled.
 
 | Branch | First assignment | Owned changes |
@@ -10,6 +10,23 @@ integration branch name is provisional. No publication is scheduled.
 | `perf/context` | C1 | Measure sibling selection, including imports and recovery. Keep the pilot in `research/context/`. |
 | `feat/navigation` | N1 | Compare direct line access with continuation windows. Keep the pilot in `research/navigation/`. |
 | `integration/0.8.0` | Review and validation | Cross-track replay, shared docs and integration tests. |
+
+## Second cycle
+
+All three cycle 2 branches started at `4db7cc9`. Selected commits were
+cherry-picked into `integration/0.8.0`, which also owns the newer-writer
+guard, schema descriptions, source-coordinate fixes and known-site replay.
+
+| Branch | Local tip | Work |
+| --- | --- | --- |
+| `perf/engine-cycle-2` | `de8b23a` | Cold profile and scratch SQLite comparison |
+| `perf/context-cycle-2` | `b9de4d4` | Four sibling strategies and import recovery |
+| `feat/navigation-cycle-2` | `6956465` | Single-symbol line inspection |
+
+Use the integration checkpoint for subsequent branches. Individual branch
+tips lack the integration fixes and the other tracks.
+
+## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`
 per branch. Start commands in the intended worktree. Check `git status -sb`

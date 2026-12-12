@@ -4,6 +4,27 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Second cycle · 2026-12-12
+
+The local integration branch starts this cycle at
+`checkpoint/optimization-cycle-1` (`4db7cc9`). See [coordination](COORDINATION.md)
+for the branch tips. The changes below are local and unreleased.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [E1/E3 · Engine](engine/SQL.md) · `1418f94` | On 520 VS Code base files, a scratch SQLite index lowered common-name p95 from 4.14 to 1.32 ms. Overall p95 went from 4.26 to 4.66 ms and backup size grew 9.8%. Keep it offline. | Defer secondary indexes until after bulk inserts on a disposable rebuild. Compare fresh time, peak memory, integrity and edit parity. |
+| [C1 · Context](context/STATUS.md) · `78ab982` | Structural selection saved 10.8% on 232 singles and 7.7% on 77 triples. Two of four import handles remained unresolved. Retain the current default. | Recover indexed imports with their binding spans. Check aliases and multiline imports on held-out tasks and include recovery calls. |
+| [N1 · Navigation](navigation/STATUS.md) · `003f142` | Direct source access is available for one symbol and a known line. All 64 target lines matched on Synapse and VS Code base. The 32 distant sites took 32 calls instead of 64. | Compare enclosing-block windows on guard and argument questions. Measure stale-site detection after reindexing. |
+| E7 · Upgrades · `2afb749` | Automatic repair now preserves a live newer daemon. An MCP process using contract 15, started before a simulated upgrade to 16, returned restart guidance for both tools. The daemon kept its PID. | Measure watch CPU and edit bursts. Already-running installations without this guard still need a restart. |
+
+The line fix in `56691cb` restored blank rows and aligned Unicode handling
+with parser coordinates. Replaying C1 on integration added one o200k_base
+token to each strategy's single total and one to each triple total. Other
+reported measurements were unchanged. The inspection schema plus orientation
+schema total 736 of 800 estimated tokens. The 64 line lookups are mechanical
+checks. End-to-end agent accuracy, the 25–35% context goal, shorter handles,
+token calibration, paths and DI validation remain open.
+
 ## First cycle · 2026-12-12
 
 See [coordination](COORDINATION.md) for branch ownership and the
