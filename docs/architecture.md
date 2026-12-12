@@ -233,7 +233,11 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  Writer 23 and extractor 16 check C# method receivers and simple signatures.
+  Writer 24 skips the Rust attributes field when extracting signatures.
+  Source ranges and IDs still start at the outer documentation or attributes.
+  Rust inline hints alone no longer block a same-file call proof.
+  Writer 23 and extractor 16 introduced checks for C# method receivers
+  and simple signatures.
   An overloaded direct base can prevent an override from winning on name
   alone. Watch rechecks callers after method signature changes. Go and Rust
   capture qualified owners and use `core.indexing.local_calls` to validate

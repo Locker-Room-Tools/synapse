@@ -464,7 +464,10 @@ For Go and Rust, only unshadowed direct calls to a unique function in
 the same file and package or lexical module qualify. Selectors, conversions
 and macros do not supply paths. Go methods include the package and
 receiver in their qualified names. Rust members include their impl type
-and trait where available. C records references without proving calls.
+and trait where available. Rust signatures skip outer docs and attributes
+while source windows retain them. Plain inline hints alone do not prevent
+a direct call match. Other function attributes can still prevent it.
+C records references without proving calls.
 
 C# checks method receivers, including generic and conditional calls. A
 matching name on a different type cannot by itself prove a call. Simple

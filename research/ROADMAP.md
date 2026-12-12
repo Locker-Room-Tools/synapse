@@ -4,6 +4,16 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Thirteenth cycle · 2026-12-12
+
+Started from `8fcfa06`. Schema 7, writer 24 and extractor 16. The
+[Rust compiler check](navigation/RUST13.md) matched both endpoints for
+222 of 253 trusted calls across Tokio and serde_json with float_roundtrip.
+The other 31 Tokio calls remain unverified. Corrected signatures retain
+documentation, source positions and handles. The 64 Rust probes cost
+0.3% more tokens. Keep coverage explicit. Test import-sensitive tasks
+before changing sibling selection.
+
 ## Twelfth cycle · 2026-12-12
 
 Started from the [four-language audit](navigation/POLYGLOT.md) at

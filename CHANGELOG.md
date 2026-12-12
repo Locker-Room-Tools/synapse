@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Breaking:** Go and Rust now include more owner information in qualified
   names. Re-run orientation for affected handles and for C tags previously
-  returned at type uses. Writer 23 rebuilds the index once on upgrade.
+  returned at type uses. Writer 24 rebuilds the index once on upgrade.
 - Extract declarations and references in one tree-sitter query during indexing.
   Resolve enclosing declarations in source order.
 - Skip reparsing TypeScript `super` callers when the imported method bindings
@@ -87,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence priorities stay the same.
 
 ### Fixed
+- Show Rust declaration signatures after outer documentation and attributes.
+  Keep docs in source windows. Recognize otherwise proven local calls on
+  functions with plain inline hints.
 - Check C# method receivers, explicit generic calls, conditional access and
   simple signatures. Reject unsupported inherited overload matches and
   refresh callers when indexed method signatures change.
