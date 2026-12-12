@@ -281,7 +281,8 @@ def _decode_node_text(source_bytes: bytes, start_byte: int, end_byte: int) -> st
 
 
 def _signature_for_range(source_bytes: bytes, start_byte: int, end_byte: int) -> str | None:
-    snippet = _decode_node_text(source_bytes, start_byte, end_byte)
+    newline = source_bytes.find(b"\n", start_byte, end_byte)
+    snippet = _decode_node_text(source_bytes, start_byte, newline if newline >= 0 else end_byte)
     first_line = snippet.splitlines()[0].strip() if snippet else ""
     return first_line or None
 

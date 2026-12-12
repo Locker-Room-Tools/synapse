@@ -1884,3 +1884,20 @@ def test_joint_query_preserves_single_purpose_extractions(tmp_path: Path) -> Non
     assert parsed.symbols == parse_file(path, "python", tmp_path)
     assert parsed.references == extract_references(path, "python", parsed.symbols, tmp_path)
     assert parsed.references and any(s.container_id for s in parsed.symbols)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"", None),
+        (b"\nbody", None),
+        (b" fn read()\r\nbody", "fn read()"),
+        (b"fn read()\rbody", "fn read()"),
+        (b"fn \xff()\nbody", "fn \ufffd()"),
+        ("fn read()\u2028body".encode(), "fn read()"),
+        (b"fn single()", "fn single()"),
+    ],
+)
+def test_signature_is_limited_to_first_line_inside_node(body: bytes, expected: str | None) -> None:
+    data = b"pre\n" + body + b" next\n"
+    assert parser._signature_for_range(data, 4, 4 + len(body)) == expected
