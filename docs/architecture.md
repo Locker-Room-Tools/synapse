@@ -522,6 +522,27 @@ The supported user path is globally configured and daemon-backed per workspace:
 Bare `synapse` displays global install help. Project setup, manual indexing, independent MCP
 config installation, and foreground watching remain explicit advanced entry points.
 
+### Git worktree snapshots
+
+Cold builds and explicit rebuilds own the destination watch lock and publish
+from a same-directory staging file. A successful full build in the main
+checkout records a local `worktree-seed.json` checksum alongside the index.
+Only that build can establish the checksum. Incremental writers cannot
+certify state inherited from earlier indexes.
+
+For a new linked checkout, `core.indexing.worktrees` validates reciprocal
+Git pointers and workspace metadata. It reads a consistent SQLite snapshot
+through the backup API, including committed WAL pages. The copy must match
+the clean-build digest after normalizing mutable SQLite header fields.
+The reference fingerprint covers the writer contract, queries, extractor
+and schema. Another digest covers the installed grammar binaries.
+
+The normal incremental pipeline rewrites the file roots, checks every target
+file and reconciles dependencies. It enables SQLite secure deletion and
+rebuilds changed full-text search data to avoid carrying obsolete terms.
+No lock, watcher state or usage marker is copied. A sample can rule out
+reuse early but cannot exempt any file from verification.
+
 ## Indexing flow
 
 The planned Phase 1 flow is crawl → hash → parse → map to symbols → upsert. File hashes

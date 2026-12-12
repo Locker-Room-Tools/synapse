@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Speed up first use of linked Git worktrees with verified SQLite snapshots
+  from the main checkout. Each worktree keeps its own index and watcher.
+  Use `--force` for a clean build or `SYNAPSE_WORKTREE_REUSE=0` to opt out.
 - Opt into daily background index cleanup with `synapse cache auto --enable`.
   Preview the default soft limit with `synapse cache prune --max-gb 5`.
 - Let automatic watchers exit after about 24 idle hours. Navigation wakes

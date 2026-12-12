@@ -57,9 +57,10 @@ digest of its resolved absolute root path as the directory name under
 is `~/.local/share/synapse` on macOS and Linux and `%LOCALAPPDATA%/synapse`
 on Windows. `SYNAPSE_DATA_DIR` overrides it.
 
-- A linked Git worktree has its own root and gets a separate index on
-  first use. Creating the worktree does not copy an index. Symlinks to
-  the same resolved directory share its index.
+- A linked Git worktree gets its own database and watcher on first use.
+  Synapse can start from a verified SQLite snapshot of the main checkout.
+  Creating the worktree itself does no indexing. Symlinks to the same
+  resolved directory share its index.
 - A branch switch at the same path keeps the same database. The watcher
   reconciles changed, added and removed files, including uncommitted edits.
   Until the next sweep, queries can see the previous state. A checkout can
@@ -69,6 +70,28 @@ on Windows. `SYNAPSE_DATA_DIR` overrides it.
   stays in the global store. A missing path can also mean an unmounted
   drive. Reusing the same path can reuse the previous database until the
   workspace has been reconciled.
+
+### Reusing a worktree index
+
+Reuse is automatic on a cache miss. The main checkout must have a successful
+clean build made by a version that records a checksum. The main checkout
+can have a running watcher. Synapse checks the Git links in both directions,
+parser binaries, extraction rules and a sample of file hashes. It verifies
+the entire private SQLite copy against the original build checksum before
+reusing any symbols. It then scans the new worktree using its own ignore
+rules and reconciles added, edited and removed files before publishing.
+
+A missing or incompatible checksum, an index modified since the clean build,
+an unrecognized Git layout or a poor sample match causes a fresh build.
+Worktrees with a separate Git directory, bare repositories and chains of
+copies from other linked worktrees are outside this optimization.
+The cost of a full database on disk remains per checkout.
+
+To refresh the checksum manually, run `synapse index . --force` from
+the main checkout while its watcher is stopped. An explicit `--force`
+always bypasses reuse.
+Set `SYNAPSE_WORKTREE_REUSE=0` to disable both snapshot creation for reuse
+and importing a snapshot. Existing indexes continue to work normally.
 
 ### Idle watchers
 
