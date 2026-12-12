@@ -3,9 +3,10 @@
 (program (export_statement declaration: (function_declaration) @exported))
 (program (import_statement
   (import_clause (named_imports (import_specifier !alias name: (identifier) @imported)))
-  source: (string) @source) @statement)
+  source: (string)))
 
-; A second binding or write anywhere in this file vetoes the name. An overload
+; Parameters shadow calls in their own region. Other bindings and writes
+; anywhere in this file conservatively veto the name. An overload
 ; signature has no executable body and does not introduce another implementation.
 (function_declaration name: (_) @binding)
 (generator_function_declaration name: (_) @binding)
@@ -23,9 +24,9 @@
 (import_require_clause (identifier) @binding)
 (import_alias (identifier) @binding)
 (variable_declarator name: (_) @binding)
-(required_parameter pattern: (_) @binding)
-(optional_parameter pattern: (_) @binding)
-(arrow_function parameter: (_) @binding)
+(required_parameter pattern: (_) @parameter)
+(optional_parameter pattern: (_) @parameter)
+(arrow_function parameter: (_) @parameter)
 (catch_clause parameter: (_) @binding)
 (for_in_statement left: (_) @binding)
 (assignment_expression left: (_) @binding)

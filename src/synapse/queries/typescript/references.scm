@@ -5,7 +5,7 @@
 ; limitations.
 
 (call_expression
-  function: (identifier) @reference.invocation)
+  function: (identifier) @reference.invocation @dispatch.lexical)
 
 (call_expression
   function: (member_expression

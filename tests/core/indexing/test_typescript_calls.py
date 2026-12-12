@@ -69,3 +69,87 @@ def test_export_and_competitor_updates(tmp_path: Path, writer: str) -> None:
     verify(False)
     target.write_text(exported)
     verify(True)
+
+
+@pytest.mark.parametrize("binding", ["function run(){}", "import {run} from './lib.js'"])
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "function go(run: () => void){run()}",
+        "function go(run?: () => void){run()}",
+        "function go({run}: Params){return () => run()}",
+        "function go(){return run => run()}",
+        "function go(){const run = other; run()}",
+        "function go(){try {} catch(run){run()}}",
+        "function go(){for (const run of runners) run()}",
+        "function go(){if (flag) run = other; run()}",
+        "function go(){({run} = other); run()}",
+        "function go(){(run as any) = other; run()}",
+        "function go(){return function run(){run()}}",
+        "function go(){eval('run = other'); run()}",
+        "function go(){this.run(); obj.run(); other?.run()}",
+        "class C {run(){} go(run: Func){run()}}",
+        "function go(ru\\u006e: Func){run()}",
+    ],
+)
+def test_shadowed_or_indirect_calls_do_not_gain_proof(
+    tmp_path: Path, binding: str, caller: str
+) -> None:
+    (tmp_path / "main.ts").write_text(f"{binding}\n{caller}")
+    (tmp_path / "lib.ts").write_text("export function run(){}")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "import type {run} from './lib.js'",
+        "import {type run} from './lib.js'",
+        "import {other as run} from './lib.js'",
+        "import run from './lib.js'",
+        "import {run} from 'lib.js'",
+        "import {run} from './lib'",
+        "import {run} from '../lib.js'",
+        "import {run} from './lib.js'; import {run} from './other.js'",
+        "function run(){} function run(){}",
+        "if (flag) { function run(){} }",
+        "const run = flag ? one : two",
+        "function run(){}; function broken(",
+    ],
+)
+def test_unsupported_bindings_do_not_gain_proof(tmp_path: Path, binding: str) -> None:
+    (tmp_path / "main.ts").write_text(f"{binding}\nfunction go(){{run()}}")
+    (tmp_path / "lib.ts").write_text("export function run(){} export function other(){}")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "export default function run(){}",
+        "export type {run} from './other.js'",
+        "export {run} from './other.js'",
+        "export function run(){}; run = other;",
+        "export function run(){}; export function run(){}",
+        "export declare function run(): void;",
+    ],
+)
+def test_target_requires_a_unique_direct_export(tmp_path: Path, target: str) -> None:
+    (tmp_path / "main.ts").write_text("import {run} from './lib.js'; function go(){run()}")
+    (tmp_path / "lib.ts").write_text(target)
+    (tmp_path / "other.ts").write_text("export function run(){}")
+    index_workspace(tmp_path)
+    assert not _trusted(tmp_path)
+
+
+def test_parameters_only_shadow_calls_in_their_own_scope(tmp_path: Path) -> None:
+    (tmp_path / "main.ts").write_text(
+        "import {run} from './lib.js';\n"
+        "function go(run: Func){return () => run()}\n"
+        "function use(){run()}"
+    )
+    (tmp_path / "lib.ts").write_text("export function run(){} function other(run: Func){run()}")
+    index_workspace(tmp_path)
+    assert _trusted(tmp_path) == [("run", "lib.ts")]

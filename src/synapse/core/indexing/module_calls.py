@@ -1,7 +1,8 @@
 """Conservative module-level binding evidence for direct TypeScript calls."""
 
 import posixpath
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -39,6 +40,29 @@ def _names(target: Node, source: bytes) -> set[bytes]:
 
 def _has_token(node: Node, token: str) -> bool:
     return any(child.type == token for child in node.children)
+
+
+def _unshadowed_calls(captures: dict[str, list[Node]], source: bytes) -> frozenset[int]:
+    shadows: dict[bytes, list[tuple[int, int]]] = defaultdict(list)
+    for param in captures.get("parameter", ()):
+        owner = param.parent
+        if owner is not None and owner.type != "arrow_function":
+            parameters = owner.parent
+            owner = parameters.parent if parameters is not None else None
+        if owner is None:
+            return frozenset()
+        for name in _names(param, source):
+            if b"\\u" in name:
+                return frozenset()
+            shadows[name].append((owner.start_byte, owner.end_byte))
+    return frozenset(
+        call.start_byte
+        for call in captures.get("call", ())
+        if not any(
+            start <= call.start_byte < end
+            for start, end in shadows.get(source[call.start_byte : call.end_byte], ())
+        )
+    )
 
 
 def module_bindings(
@@ -111,18 +135,17 @@ def module_bindings(
             functions.pop(key, None)
             exports.pop(key, None)
             imports.pop(key, None)
-    return ModuleBindings(
-        functions, exports, imports, frozenset(node.start_byte for node in captures.get("call", ()))
-    )
+    return ModuleBindings(functions, exports, imports, _unshadowed_calls(captures, source))
 
 
-def import_target(path: str, spec: str, files: Mapping[str, object]) -> str | None:
+def import_target(path: str, spec: str, files: Collection[str]) -> str | None:
     if any(char in spec for char in "\\%?#:") or "/../" in spec.lstrip("./"):
         return None
     stem = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec[:-3]))
     target = stem + ".ts"
     if (
         stem.startswith("../")
+        or target.endswith(".d.ts")
         or target not in files
         or any(stem + suffix in files for suffix in (".tsx", ".d.ts", ".js", ".jsx"))
     ):

@@ -24,7 +24,7 @@ from synapse.core.indexing.resolution import (
 )
 from synapse.core.languages import name_separator
 from synapse.core.languages.queries import PACKAGED_QUERIES
-from synapse.core.models import Confidence, ResolutionMethod, Symbol
+from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
 from synapse.core.workspace import db_path
 
 REFERENCE_FINGERPRINT_KEY = "reference_fingerprint"
@@ -115,7 +115,9 @@ def reconcile_affected_references(
                     target = path.removesuffix(suffix) + ".ts"
                     if target in current_files:
                         names.update(
-                            symbol_names(index.list_symbols_for_file(target, connection=connection))
+                            s.name
+                            for s in index.list_symbols_for_file(target, connection=connection)
+                            if s.kind == SymbolKind.FUNCTION and s.container_id is None
                         )
     dependent_paths = index.reference_source_files(names, connection=connection)
     dependent_paths.update(raw_references_by_file)
@@ -129,7 +131,7 @@ def reconcile_affected_references(
     facts_by_separator: dict[str, ResolutionFacts] = {}
 
     modules: dict[str, ModuleBindings | None] = {
-        path: scope.module for path, scope in known_scopes.items() if scope.module is not None
+        path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
     }
 
     def exported_function(path: str, spec: str, name: str) -> str | None:
