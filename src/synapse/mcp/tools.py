@@ -211,7 +211,7 @@ def synapse_inspect(
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with 2-3 diverse anchors. Returns definitions, source and
+    Start with diverse anchors, normally 2-3. Returns definitions, source and
     one-hop evidence. focus sets priority. impact favors callers and refs_in.
     Omit focus with line, src.next or mode.
     mode=path takes [start,end] alone for a bounded exact/scoped call path.

@@ -49,9 +49,8 @@ Prefer production symbols unless tests are relevant.
 Follow returned handles only to close a specific open facet.
 Do not inspect the same handle twice for the same evidence. For an unseen
 use, try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
-Add `mode="snippet"` for a Python call. On ambiguity, set `column` to the
-callee's one-based UTF-8 byte position from `columns` if known. Otherwise
-open the ordinary line window. Refresh sites after edits.
+Add `mode="snippet"` for a Python call. If ambiguous, choose `column`
+from `columns` (1-based UTF-8 bytes) or use the line window. Refresh sites after edits.
 
 ## 5. Close gaps
 
