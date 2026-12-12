@@ -302,12 +302,15 @@ def resolve_reference(
             if member_id is not None and member_id in candidates:
                 return _scoped(member_id)
 
-    # 6. A unique workspace-wide name match is still only a syntactic heuristic.
+    return resolve_name_only(candidates)
+
+
+def resolve_name_only(candidates: Sequence[str]) -> ResolvedReference:
+    """A unique workspace-wide name match is only a syntactic heuristic."""
     unique_id = _unique(candidates)
     if unique_id is not None:
         return ResolvedReference(unique_id, Confidence.MEDIUM, ResolutionMethod.UNIQUE_NAME)
 
-    # 7. Nothing proven: stay honestly ambiguous or unresolved.
     resolution = ResolutionMethod.AMBIGUOUS if candidates else ResolutionMethod.UNRESOLVED
     return ResolvedReference(None, Confidence.LOW, resolution)
 

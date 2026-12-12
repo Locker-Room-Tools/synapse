@@ -95,3 +95,32 @@ def test_c_navigation_tracks_the_local_definition_and_macro_edits(
         assert not index_workspace(root, force=True).failed_files
         with index.read_session() as reads:
             assert graph == reads.file_graph(path.name)
+
+
+def test_c_indirect_context_is_specific_to_each_call(tmp_path: Path) -> None:
+    source = (
+        SINK
+        + """int run(void) {
+    sink();
+    WRAP(1 + (sink()));
+    int size = sizeof (1 + sink());
+#ifndef SKIP
+    sink();
+#endif
+    return (sink());
+}
+"""
+    )
+    parsed = parse_source(tmp_path / "main.c", "c", source.encode(), tmp_path)
+    (target,) = [s for s in parsed.symbols if s.name == "sink"]
+    assert [
+        (r.start_line, r.usage_kind, r.local_target_id)
+        for r in parsed.references
+        if r.name == "sink"
+    ] == [
+        (3, "invocation", target.id),
+        (4, None, None),
+        (5, None, None),
+        (7, None, None),
+        (9, "invocation", target.id),
+    ]

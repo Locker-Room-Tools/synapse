@@ -135,6 +135,7 @@ def _only_modifiers(node: Node, allowed: set[int]) -> bool:
 def ordered_function_targets(
     symbols: Sequence[Symbol],
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
+    indirect_ancestors: frozenset[str],
 ) -> dict[int, str]:
     """Resolve direct calls between non-overlapping top-level definitions."""
     definitions: dict[str, Symbol | None] = {}
@@ -182,7 +183,6 @@ def ordered_function_targets(
         shadows[owner(node.start_byte)].update(re.findall(r"[\w\u0080-\U0010ffff]+", text))
 
     resets = sorted(n.start_byte for n in nodes["reset"])
-    indirect = {n.id for n in nodes["indirect"]}
     targets: dict[int, str] = {}
     for node in nodes["dispatch.ordered_function"]:
         name = (node.text or b"").decode("utf8", "replace")
@@ -198,7 +198,7 @@ def ordered_function_targets(
         if before and resets[before - 1] > target.start_byte:
             continue
         parent = node.parent
-        while parent is not None and parent.id not in indirect:
+        while parent is not None and parent.type not in indirect_ancestors:
             if parent.id == eligible[caller].id:
                 targets[node.start_byte] = target.id
                 break

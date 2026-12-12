@@ -19,11 +19,6 @@
 ] @shadow)
 (compound_statement (function_definition) @barrier)
 
-; Arguments may belong to a macro. Unevaluated and conditional sites stay neutral.
-[(argument_list) (preproc_if) (preproc_ifdef)
- (sizeof_expression) (alignof_expression) (generic_expression)
- (type_descriptor) (attribute_specifier) (function_declarator)] @indirect
-
 ; A modifier may be parsed as a stray identifier in a return type or
 ; directly before a pointer. Verify the whole error span in the resolver.
 (translation_unit

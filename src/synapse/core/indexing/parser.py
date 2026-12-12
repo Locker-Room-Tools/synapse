@@ -18,6 +18,7 @@ from synapse.core.indexing.resolution import (
     ResolutionFacts,
     ResolvedReference,
     resolve_method_call,
+    resolve_name_only,
     resolve_reference,
 )
 from synapse.core.languages import (
@@ -535,8 +536,6 @@ def _extract_symbols(
         )
     return symbols
 
-
-_REFERENCE_CAPTURE_PREFIX = "reference"
 
 # When several patterns match one identifier, the most specific usage kind wins. One
 # source location stays exactly one usage; only its label is decided here. `invocation`
@@ -1118,15 +1117,18 @@ def _extract_references(
     has_local_calls = False
     has_ordered_calls = False
     for _, captures in matches:
-        dispatch = next((key for key in captures if key.startswith("dispatch.")), None)
+        dispatch = None
+        if len(captures) > 1:
+            for key in captures:
+                if key.startswith("dispatch."):
+                    dispatch = key
+                    break
         if dispatch == "dispatch.local_function":
             has_local_calls = True
         elif dispatch == "dispatch.ordered_function":
             has_ordered_calls = True
         for capture_name, nodes in captures.items():
-            if capture_name != _REFERENCE_CAPTURE_PREFIX and not capture_name.startswith(
-                f"{_REFERENCE_CAPTURE_PREFIX}."
-            ):
+            if capture_name != "reference" and not capture_name.startswith("reference."):
                 continue
             usage_kind = _usage_kind_for_capture(capture_name)
             for node in nodes:
@@ -1142,7 +1144,9 @@ def _extract_references(
 
     local_targets: dict[int, str] = {}
     if has_ordered_calls:
-        local_targets = ordered_function_targets(symbols, matches)
+        local_targets = ordered_function_targets(
+            symbols, matches, LANGUAGES[language].indirect_call_ancestors
+        )
     elif has_local_calls and not tree.root_node.has_error:
         local_targets = local_function_targets(
             symbols, matches, get_file_scoped_container_types(language)
@@ -1216,12 +1220,13 @@ def _extract_references(
             receiver_text, receiver_call = _receiver_parts(source_bytes, node, syntax)
             if receiver_text is not None and receiver_text in syntax.self_receivers:
                 receiver_is_self = _structural_self(node, receiver_text, source_bytes, syntax)
+        row, column = node.start_point
         raw_refs.append(
             RawReference(
                 name=_decode_node_text(source_bytes, node.start_byte, node.end_byte),
-                start_line=node.start_point[0] + 1,
-                start_byte_col=node.start_point[1] + 1,
-                start_byte=node.start_byte,
+                start_line=row + 1,
+                start_byte_col=column + 1,
+                start_byte=span[0],
                 file_path=from_symbol.file_path if from_symbol is not None else file_path,
                 language=language,
                 from_symbol=from_symbol,
@@ -1336,12 +1341,7 @@ def _unique_name_resolution(
         name_to_symbol_ids,
         name_separator(raw_ref.language),
     )
-    if len(candidates) == 1:
-        # A unique workspace-wide name match is still a syntactic heuristic,
-        # never semantic proof of identity — hence MEDIUM, not HIGH.
-        return ResolvedReference(candidates[0], Confidence.MEDIUM, ResolutionMethod.UNIQUE_NAME)
-    resolution = ResolutionMethod.AMBIGUOUS if candidates else ResolutionMethod.UNRESOLVED
-    return ResolvedReference(None, Confidence.LOW, resolution)
+    return resolve_name_only(candidates)
 
 
 def build_reference_relations(
@@ -1361,6 +1361,7 @@ def build_reference_relations(
     relations: list[Relation] = []
     file_scope = scope if scope is not None else FileScope()
     call_overrides = resolved_calls or {}
+    has_scope = bool(file_scope.namespaces or file_scope.imported_namespaces or file_scope.aliases)
     for raw_ref in raw_refs:
         skip_enclosing = raw_ref.external_member_call or raw_ref.lexical_lookup
         resolved = (
@@ -1403,6 +1404,16 @@ def build_reference_relations(
                 aliases=dict(file_scope.aliases),
                 facts=facts,
             )
+        elif (
+            resolved is None
+            and facts is not None
+            and skip_enclosing
+            and not has_scope
+            and not raw_ref.qualified_text
+            and not raw_ref.receiver_text
+            and not raw_ref.receiver_call
+        ):
+            resolved = resolve_name_only(facts.targets_for(raw_ref.name))
         elif resolved is None and facts is not None:
             separator = name_separator(raw_ref.language)
             declared_type_of: dict[str, tuple[str, bool]] = {}

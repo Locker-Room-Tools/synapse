@@ -3,6 +3,8 @@
 from pathlib import Path
 
 from synapse.core.indexing.parser import (
+    FileScope,
+    RawReference,
     build_reference_relations,
     extract_references,
     parse_source,
@@ -872,3 +874,41 @@ def test_python_bare_call_does_not_pick_a_unique_sibling_method(tmp_path: Path) 
     call = _relation_named(relations, "helper")
     assert call.to_symbol_id is None
     assert call.resolution is ResolutionMethod.UNRESOLVED
+
+
+def test_external_name_resolution_preserves_scope_and_qualification() -> None:
+    facts = build_resolution_facts(
+        kinds={"one": "function", "two": "function", "only": "function"},
+        qualified_names={"one": "A.call", "two": "B.call", "only": "A.other"},
+    )
+    refs = [
+        RawReference(
+            name,
+            1,
+            start + 1,
+            start,
+            "lib.c",
+            "c",
+            external_member_call=True,
+            qualified_text=qualified,
+        )
+        for start, (name, qualified) in enumerate(
+            [("call", None), ("missing", None), ("other", None), ("call", "B.call")]
+        )
+    ]
+    unscoped = build_reference_relations(refs, {}, facts=facts)
+    assert [(r.to_symbol_id, r.resolution, r.confidence) for r in unscoped] == [
+        (None, ResolutionMethod.AMBIGUOUS, Confidence.LOW),
+        (None, ResolutionMethod.UNRESOLVED, Confidence.LOW),
+        ("only", ResolutionMethod.UNIQUE_NAME, Confidence.MEDIUM),
+        ("two", ResolutionMethod.EXACT, Confidence.HIGH),
+    ]
+    for scope in (
+        FileScope(namespaces=(("A", 0, 10),)),
+        FileScope(imported_namespaces=("A",)),
+        FileScope(aliases=(("Alias", "A"),)),
+    ):
+        scoped = build_reference_relations(refs, {}, facts=facts, scope=scope)
+        assert scoped[0].to_symbol_id == "one"
+        assert scoped[0].resolution == ResolutionMethod.SCOPED
+        assert scoped[1:] == unscoped[1:]

@@ -133,6 +133,8 @@ class LanguageSpec:
     file_scoped_container_types: tuple[str, ...] = ()
     # Leading syntax included in the source range but outside the declaration header.
     signature_prefix_field: str | None = None
+    # Ancestors that prevent an ordered same-file call proof.
+    indirect_call_ancestors: frozenset[str] = frozenset()
 
 
 CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
@@ -281,6 +283,20 @@ LANGUAGES: dict[str, LanguageSpec] = {
         reference_usage_kinds=("invocation",),
         call_usage_kinds=("invocation",),
         reference_limitations=("prior-same-file-functions", "preprocessor", "indirect-calls"),
+        # Arguments may belong to a macro. Unevaluated and conditional sites stay neutral.
+        indirect_call_ancestors=frozenset(
+            {
+                "argument_list",
+                "preproc_if",
+                "preproc_ifdef",
+                "sizeof_expression",
+                "alignof_expression",
+                "generic_expression",
+                "type_descriptor",
+                "attribute_specifier",
+                "function_declarator",
+            }
+        ),
     ),
     "clojure": LanguageSpec(
         id="clojure",
