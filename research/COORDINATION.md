@@ -116,6 +116,18 @@ for future comparisons.
 | `perf/context-cycle-9` | `56fe51d` | `synapse-context` | Selective caller excerpts and recovery costs |
 | `feat/navigation-cycle-9` | `8447dd6` | `synapse-navigation` | Imported TypeScript bases and mutation guards |
 
+## Tenth cycle
+
+Started from `checkpoint/optimization-cycle-9` (`b81ec61`). Integration owns
+the FTS rebuild, cold comparison, service refinements, blind trials and
+integrated validation. Use `checkpoint/optimization-cycle-10` for comparisons.
+
+| Branch | Local tip | Worktree | Work |
+| --- | --- | --- | --- |
+| `perf/engine-cycle-10` | `38ea241` | `synapse-engine` | Bridge reuse and declaration replay |
+| `perf/context-cycle-10` | `028af26` | `synapse-context` | Alternative paths and blind key |
+| `feat/navigation-cycle-10` | `e1869ae` | `synapse-navigation` | Inherited TypeScript methods and import dependencies |
+
 ## Worktree setup
 
 Use a separate worktree, virtual environment and absolute `SYNAPSE_DATA_DIR`

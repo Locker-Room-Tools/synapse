@@ -221,8 +221,13 @@ as `[file, line]` and its inspectable handle `h`. Multiple implementations
 may coexist. A registration provides structural evidence only. Runtime
 selection and execution depend on the application.
 
-The probe recognizes direct platform `createDecorator` tokens and top-level
-`registerSingleton(token, Class)` calls with an optional third argument.
+The probe recognizes platform `createDecorator` tokens with a string literal
+or an earlier local `const` initialized with a string literal. It follows
+up to two `refineServiceDecorator` calls through local declarations or direct
+imports from the same platform API. Select the token used at the registration
+site. The probe does not merge all refinements into their shared base token.
+It accepts top-level `registerSingleton(token, Class)` calls with an optional
+third argument.
 It also follows `registerSingleton(token, new SyncDescriptor(Class, ...))`
 when the wrapper resolves to the platform's exported class in the sibling
 `descriptors.ts`. Such rows include `wrapper="SyncDescriptor"`. The handle

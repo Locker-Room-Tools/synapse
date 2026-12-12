@@ -4,6 +4,19 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+## Tenth cycle · 2026-12-12
+
+Started from `b81ec61`. Keep both default tools and schema 7. Writer 21
+and extractor 15 require one rebuild.
+
+| Track | Result and decision | Next experiment |
+| --- | --- | --- |
+| [A · Cold builds](engine/COLD10.md) | Build FTS once in private staging. Median wall time fell from 15.55 to 12.19 s on 1,447 files. | Separate tree construction, query matching and Python projection costs across languages. |
+| [A · Watch](engine/WATCH10.md#integrated-comparison) | Reuse unchanged bridges. Integrated one- and four-file declaration batches fell from 381 to 255 ms and 452 to 293 ms. | Measure edits that change imports or retarget cross-file calls. |
+| [B · Graph](navigation/TYPESCRIPT10.md) | 96/115 super calls scoped. Intermediate edits can now cost more. | Evaluate early rejection of unchanged class facts and inspect blocked methods on List. |
+| [B · DI](context/DI10.md) | 871/884 confirmed sites. Support immutable local string keys and two canonical refinements. | Investigate named re-exports with competing paths and cycle checks. |
+| [C · Alternatives](context/PATH10.md) | A second route recovered six of seven branch cases. Both [live groups](benchmarks/TRIAL10.md) scored 12/12 with 17 calls. Keep the prototype in research. | Test an explicit intermediate when the desired branch is known. |
+
 ## Ninth cycle · 2026-12-12
 
 Started from `db15689`. Keep both default tools and schema 7. Writer 20

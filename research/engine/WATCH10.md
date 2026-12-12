@@ -110,3 +110,26 @@ PY
 Next profile changes that actually retarget cross-file calls. These still
 recompute all bridges. Measure trusted incoming counts and anchor fallback
 separately before considering more reuse.
+
+## Integrated comparison
+
+We repeated the same declaration replay with `b81ec61` and the integrated
+cycle 10 engine, using one seed per writer contract. The TypeScript
+changes alter the graph and map between builds. Two fresh processes per
+arm ran in A C C A order. Each median pools four correlated observations
+per arm and size, covering additions and removals. Each seed was built
+on the same 1,447 VS Code files. No forced builds ran during these timed
+steps. The host was shared.
+
+| Median per batch | One file A → C | Four files A → C |
+| --- | ---: | ---: |
+| Wall ms | 381.0 → 255.1 | 451.8 → 292.8 |
+| CPU ms | 363.1 → 239.3 | 407.5 → 280.8 |
+| Map refresh CPU ms | 218.1 → 105.0 | 217.5 → 102.3 |
+| Peak RSS, decimal MB | 63.3 → 61.1 | 63.6 → 63.4 |
+
+Each addition changed both digests. Each removal restored its seed.
+All 16 timed snapshots agreed between runs of the same version. A separate
+four-step integrated replay with `--verify` compared both digests against
+a fresh index after each batch. These timings apply to isolated declaration
+changes. Changing a cross-file target can still require the full map.

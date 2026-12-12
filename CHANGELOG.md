@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `synapse_inspect(mode="di")` on POSIX with a TypeScript service token
   or matching interface to find direct VS Code `registerSingleton` sites
   and inspect candidate classes, including constructors passed to the
-  platform's `SyncDescriptor`. Updating static fields preserves the binding.
+  platform's `SyncDescriptor`. Direct string constants and up to two
+  `refineServiceDecorator` steps are supported. Updating static fields
+  preserves the binding.
 - Resolve explicit TypeScript `super.method()` calls to eligible, unambiguous
   methods up to two base classes away, locally or through relative named
   `.js` imports. An intervening field, accessor or private method blocks
@@ -34,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped lines on each side and checks the file against the current index.
 
 ### Changed
+- Build full-text search once from staged symbols during a forced rebuild.
+  Incremental edits still update the search index in the same transaction.
+- Reuse the repository map's cross-area connections after a local
+  declaration edit when imports and cross-file evidence stay unchanged.
 - Speed up small watch updates by favoring name lookups for referring files
   and indexing exceptional declaration spellings. The additional SQLite
   index uses disk space and installs under the watch lock on existing databases.

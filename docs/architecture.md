@@ -229,7 +229,7 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 20 and extractor 14 track lexical evidence for direct
+  For TypeScript, writer 21 and extractor 15 track lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
   tree. Direct nested helpers use the nearest containing statement block.
@@ -246,15 +246,20 @@ package's internal decomposition, not separate import targets.
   unique direct base precedes the derived class in the same module or
   arrives through an unaliased relative named import of a directly exported
   class. Static and instance implementations are checked separately.
-  Modifier and sibling edits revisit method users whose indexed imports
-  point at the changed module, even when declaration IDs stay the same.
-  The relation stores `super.name` in `to_qualified_name` for direct imported
-  base calls, including pending targets. This lets watch avoid reparsing
-  unrelated calls with the same method name. Direct writes and recognized
-  Object or Reflect mutations of a base can veto resolution.
+  A missing method can resolve through one more base. A conflicting slot,
+  field, accessor, private method or unsupported class blocks that step.
+  Direct writes and recognized Object or Reflect mutations can veto resolution.
+  Imported base calls keep the explicit `super.name` spelling in
+  `to_qualified_name`. Both writers record consulted paths (including missing
+  and competing targets) as `dep:path` rows in the existing
+  `python_import_facts` table. A change to either module can invalidate the
+  original call even when the intermediate class declares no such method.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
-  A descriptor must resolve to the platform's exported `SyncDescriptor`.
+  A literal key may come from an earlier unambiguous local string constant.
+  Up to two refinements can lead to the original token when each function
+  comes from the same platform module. A descriptor must resolve to the
+  platform's exported `SyncDescriptor`.
   The import probe uses the name index for quoted relative paths.
   Registration candidates never enter the stored call graph.
 
@@ -267,8 +272,10 @@ package's internal decomposition, not separate import targets.
   All lookups expire with the transaction. For up to 16 existing edited files,
   watch compares persisted symbols and relations in the same transaction.
   It can reuse a valid map when these rows match and no dependent file rewrote
-  references. Larger batches, membership changes and changed graphs refresh
-  the map.
+  references. Small local declaration changes can reuse the previous bridges
+  while recomputing area counts, rankings and entrypoints. This requires stable
+  file membership, unchanged imports and cross-file evidence, and no external
+  references to any added or removed symbol ID. Otherwise the map is rebuilt.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
