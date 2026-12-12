@@ -39,6 +39,12 @@
 (call_expression function: (identifier) @call)
 (with_statement) @unsafe
 
+; A duplicate named export blocks an otherwise direct class binding.
+(program (export_statement declaration: [(class_declaration) (abstract_class_declaration)] @exported_class))
+(program (export_statement (export_clause (export_specifier !alias name: (_) @export_name))))
+(program (export_statement (export_clause (export_specifier alias: (_) @export_name))))
+(program (export_statement (namespace_export (identifier) @export_name)))
+
 ; Keep the property offset aligned with the invocation in references.scm.
 (call_expression function: (member_expression
   object: (super) property: (property_identifier) @super_call))

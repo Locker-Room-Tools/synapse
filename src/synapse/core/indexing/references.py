@@ -15,6 +15,7 @@ from synapse.core.index import (
 )
 from synapse.core.indexing.crawler import hash_source
 from synapse.core.indexing.module_calls import (
+    ImportedCall,
     ModuleBindings,
     competing_module_exists,
     import_target,
@@ -164,20 +165,37 @@ def reconcile_affected_references(
         for source_file in index.list_indexed_files(connection=connection)
     }
     names = set(affected_names)
+    reads = ReadProjections(connection)
     # A removed export or competing file can change a binding without any
     # declaration IDs changing. Named imports always retain the original name.
+    changed_modules: set[str] = set()
     if len(raw_references_by_file) < len(current_files):
         for path in (*raw_references_by_file, *removed_paths):
             for suffix in (".ts", ".tsx", ".d.ts", ".js", ".jsx"):
                 if path.endswith(suffix):
                     target = path.removesuffix(suffix) + ".ts"
-                    if target in current_files:
-                        names.update(
-                            s.name
-                            for s in index.list_symbols_for_file(target, connection=connection)
-                            if s.kind == SymbolKind.FUNCTION and s.container_id is None
-                        )
+                    if target in current_files and not target.endswith(".d.ts"):
+                        changed_modules.add(target)
+    method_names: set[str] = set()
+    for target in changed_modules:
+        for symbol in index.list_symbols_for_file(target, connection=connection):
+            if symbol.kind == SymbolKind.FUNCTION and symbol.container_id is None:
+                names.add(symbol.name)
+            elif symbol.kind == SymbolKind.METHOD:
+                method_names.add(symbol.name)
     dependent_paths = index.reference_source_files(names, connection=connection)
+    # A modifier-only change can affect super calls without changing any symbol IDs.
+    # Limit common method names to callers with a matching indexed import.
+    if method_names:
+        candidates = reads.reference_source_files(method_names) - dependent_paths
+        for path, specs in reads.imports_for_files(
+            sorted(p for p in candidates if p.endswith(".ts"))
+        ).items():
+            if any(
+                spec.endswith((".js'", '.js"')) and import_target(path, spec[1:-1], changed_modules)
+                for spec in specs
+            ):
+                dependent_paths.add(path)
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
     if not dependent_paths:
@@ -198,7 +216,6 @@ def reconcile_affected_references(
             if path in current_files
         )
     )
-    reads = ReadProjections(connection)
     if sparse:
         kinds: dict[str, str] = {}
         qualified_names: dict[str, str] = {}
@@ -212,8 +229,8 @@ def reconcile_affected_references(
 
     competing: dict[str, bool] = {}
 
-    def exported_function(path: str, spec: str, name: str) -> str | None:
-        target = import_target(path, spec, current_files)
+    def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
+        target = import_target(path, call.spec, current_files)
         if target is None:
             return None
         if target not in competing:
@@ -234,7 +251,11 @@ def reconcile_affected_references(
                     absolute, "typescript", source, workspace_root=root
                 ).scope.module
         module = modules[target]
-        return module.exports.get(name) if module else None
+        if module is None:
+            return None
+        if call.base is not None:
+            return module.methods.get(call.base, {}).get((call.static, name))
+        return module.exports.get(name)
 
     for relative_path in sorted(dependent_paths):
         source_file = current_files.get(relative_path)
@@ -274,9 +295,12 @@ def reconcile_affected_references(
             for ref in raw_references:
                 if ref.start_byte not in module.calls:
                     continue
-                target_id = module.calls[ref.start_byte]
-                if target_id is None and (spec := module.imports.get(ref.name)):
-                    target_id = exported_function(relative_path, spec, ref.name)
+                call = module.calls[ref.start_byte]
+                target_id = (
+                    imported_target(relative_path, call, ref.name)
+                    if isinstance(call, ImportedCall)
+                    else call
+                )
                 # An alias or lexical call can resolve by ID before any name lookup.
                 if (
                     target_id is not None

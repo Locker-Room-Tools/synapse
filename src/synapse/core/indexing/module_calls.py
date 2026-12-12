@@ -14,11 +14,22 @@ from synapse.core.models import Symbol, SymbolKind
 
 
 @dataclass(frozen=True, slots=True)
+class ImportedCall:
+    spec: str
+    # A missing base identifies a bare function call.
+    base: str | None = None
+    static: bool = False
+
+
+type _MethodSlot = tuple[bool, str]
+
+
+@dataclass(frozen=True, slots=True)
 class ModuleBindings:
     exports: Mapping[str, str]
     imports: Mapping[str, str]
-    # Call byte -> local implementation ID, or None for a pending named import.
-    calls: Mapping[int, str | None]
+    calls: Mapping[int, str | ImportedCall]
+    methods: Mapping[str, Mapping[_MethodSlot, str]]
 
 
 @lru_cache
@@ -49,7 +60,7 @@ def _call_targets(
     functions: Mapping[str, str],
     imports: Mapping[str, str],
     nested: Mapping[str, Mapping[int, tuple[int, str | None]]],
-) -> dict[int, str | None]:
+) -> dict[int, str | ImportedCall]:
     shadows: dict[bytes, list[tuple[int, int, int]]] = defaultdict(list)
     for param in captures.get("parameter", ()):
         owner = param.parent
@@ -64,7 +75,7 @@ def _call_targets(
             if b"\\u" in name:
                 return {}
             shadows[name].append((owner.start_byte, owner.end_byte, scope_start))
-    targets: dict[int, str | None] = {}
+    targets: dict[int, str | ImportedCall] = {}
     for call in captures.get("call", ()):
         offset = call.start_byte
         raw = source[offset : call.end_byte]
@@ -82,8 +93,10 @@ def _call_targets(
             for start, end, scope_start in shadows.get(raw, ())
         ):
             continue
-        if target is not None or (closest == -1 and key in imports):
+        if target is not None:
             targets[offset] = target
+        elif closest == -1 and key in imports:
+            targets[offset] = ImportedCall(imports[key])
     return targets
 
 
@@ -98,13 +111,13 @@ def _top_level_class(node: Node) -> bool:
     return parent is not None and parent.type == "program" and not _has_token(node, "decorator")
 
 
-def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[tuple[bool, bytes], str]:
+def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[_MethodSlot, str]:
     """Separate prototype and static members. Only a single method body qualifies."""
     body = base.child_by_field_name("body")
     if body is None:
         return {}
-    targets: dict[tuple[bool, bytes], str] = {}
-    seen: set[tuple[bool, bytes]] = set()
+    targets: dict[_MethodSlot, str] = {}
+    seen: set[_MethodSlot] = set()
     for member in body.named_children:
         if member.type in {"decorator", "class_static_block"} or _has_token(member, "decorator"):
             return {}
@@ -114,9 +127,12 @@ def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[tuple[bool, by
         name = key.text or b""
         if key.type in {"computed_property_name", "string"} or rb"\u" in name:
             return {}
-        if member.type == "method_signature" or name == b"constructor":
+        private = any(
+            c.type == "accessibility_modifier" and c.text == b"private" for c in member.children
+        )
+        if (member.type == "method_signature" and not private) or name == b"constructor":
             continue
-        slot = (_has_token(member, "static"), name)
+        slot = (_has_token(member, "static"), name.decode("utf-8", "replace"))
         if slot in seen:
             targets.pop(slot, None)
             continue
@@ -125,9 +141,7 @@ def _base_methods(base: Node, methods: Mapping[int, str]) -> dict[tuple[bool, by
             member.start_byte in methods
             and not _has_token(member, "get")
             and not _has_token(member, "set")
-            and not any(
-                c.type == "accessibility_modifier" and c.text == b"private" for c in member.children
-            )
+            and not private
         ):
             targets[slot] = methods[member.start_byte]
     return targets
@@ -162,14 +176,24 @@ def _super_owner(call: Node) -> tuple[Node, bool] | None:
     return parent.parent, _has_token(method, "static")
 
 
-def _super_targets(
-    captures: dict[str, list[Node]], source: bytes, symbols: Sequence[Symbol]
-) -> dict[int, str]:
+def _class_bindings(
+    captures: dict[str, list[Node]],
+    source: bytes,
+    symbols: Sequence[Symbol],
+    imports: Mapping[str, str],
+    calls: dict[int, str | ImportedCall],
+) -> dict[str, dict[_MethodSlot, str]]:
     classes: dict[bytes, Node] = {}
     blocked: set[bytes] = set()
     for binding in captures.get("binding", ()):
         owner = binding.parent
         name = source[binding.start_byte : binding.end_byte]
+        if (
+            owner is not None
+            and owner.type == "import_specifier"
+            and name.decode("utf-8", "replace") in imports
+        ):
+            continue
         if owner is not None and _top_level_class(owner) and name not in classes:
             classes[name] = owner
         else:
@@ -178,9 +202,26 @@ def _super_targets(
         blocked.update(_names(deleted, source))
 
     methods = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
-    members: dict[bytes, dict[tuple[bool, bytes], str]] = {}
-    targets: dict[int, str] = {}
-    for call in captures["super_call"]:
+    members: dict[bytes, dict[_MethodSlot, str]] = {}
+    exported: dict[str, dict[_MethodSlot, str]] = {}
+    conflicts = {n.text for n in captures.get("export_name", ())}
+    opaque_export = any(
+        n.type == "string" or rb"\u" in (n.text or b"") for n in captures.get("export_name", ())
+    )
+    for key, declaration in classes.items():
+        parent = declaration.parent
+        if (
+            not opaque_export
+            and key not in blocked
+            and key not in conflicts
+            and parent is not None
+            and parent.type == "export_statement"
+            and not _has_token(parent, "default")
+        ):
+            members[key] = _base_methods(declaration, methods)
+            exported[key.decode("utf-8", "replace")] = members[key]
+
+    for call in captures.get("super_call", ()):
         caller = _super_owner(call)
         if caller is None:
             continue
@@ -196,15 +237,21 @@ def _super_targets(
         if len(bases) != 1 or bases[0].type != "identifier":
             continue
         key = source[bases[0].start_byte : bases[0].end_byte]
+        if key in blocked:
+            continue
+        imported = key.decode("utf-8", "replace")
+        if imported in imports:
+            calls[call.start_byte] = ImportedCall(imports[imported], imported, static)
+            continue
         base = classes.get(key)
-        if base is None or key in blocked or base.end_byte > derived.start_byte:
+        if base is None or base.end_byte > derived.start_byte:
             continue
         if key not in members:
             members[key] = _base_methods(base, methods)
-        slot = (static, source[call.start_byte : call.end_byte])
+        slot = (static, source[call.start_byte : call.end_byte].decode("utf-8", "replace"))
         if target := members[key].get(slot):
-            targets[call.start_byte] = target
-    return targets
+            calls[call.start_byte] = target
+    return exported
 
 
 def module_bindings(
@@ -300,9 +347,12 @@ def module_bindings(
             exports.pop(key, None)
             imports.pop(key, None)
     calls = _call_targets(captures, source, functions, imports, nested)
-    if "super_call" in captures:
-        calls.update(_super_targets(captures, source, symbols))
-    return ModuleBindings(exports, imports, calls)
+    methods = (
+        _class_bindings(captures, source, symbols, imports, calls)
+        if "super_call" in captures or "exported_class" in captures
+        else {}
+    )
+    return ModuleBindings(exports, imports, calls, methods)
 
 
 _COMPETITORS = (".tsx", ".d.ts", ".js", ".jsx")

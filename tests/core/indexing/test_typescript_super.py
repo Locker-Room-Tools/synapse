@@ -1,4 +1,4 @@
-"""Structural call evidence for a direct, same-file TypeScript base method."""
+"""Structural call evidence for a direct TypeScript base method."""
 
 import sqlite3
 from contextlib import closing
@@ -94,7 +94,14 @@ def test_unsupported_or_ambiguous_member(tmp_path: Path, member: str) -> None:
         "class Base { run() {} } eval(code)",
         "class Base { run() {} } import { Base } from './lib.js'",
         "import type { Base } from './lib.js'",
-        "import { Base } from './lib.js'",
+        "import { Base } from './lib.js'; import { Base } from './other.js'",
+        "import { Base } from './lib.js'; Base.prototype.run = other",
+        "import { Base } from './lib.js'; delete Base.prototype.run",
+        "import { Base } from './lib.js'; const Base = other",
+        "import { type Base } from './lib.js'",
+        "import { Original as Base } from './lib.js'",
+        "import Base from './lib.js'",
+        "import { Base } from 'lib.js'",
         "interface Base { run(): void }",
         "declare class Base { run(): void }",
         "class Parent { run() {} } class Base extends Parent {}",
@@ -151,3 +158,121 @@ class Child extends A { run() { super.run() } }"""
         path.write_text(code)
         worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
         assert _calls(tmp_path) == expected
+
+
+def test_imported_base_uses_the_named_module_and_matching_method(tmp_path: Path) -> None:
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib/base.ts").write_text(
+        """export abstract class Base<T> {
+    protected run(value: T): void;
+    protected run(value: T) {}
+    static run() {}
+}
+export class Other { run() {} }
+export function run() {}"""
+    )
+    (tmp_path / "other.ts").write_text("export class Base { run() {} }")
+    (tmp_path / "main.ts").write_text(
+        """import { Base, run } from "./lib/base.js";
+class Child extends Base<string> {
+    run() { const go = () => super.run("ok"); run(); }
+    static run() { super.run() }
+}"""
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [(3, "Base.run", 3), (3, "run", 7), (4, "Base.run", 4)]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "class Base { run() {} }",
+        "export default class Base { run() {} }",
+        "export class Base { private run() {} }",
+        "export class Base { private run(): void; run() {} }",
+        "export class Base { run() {} run() {} }",
+        "export class Base { run() {} } export class Base {}",
+        "export class Base { run() {} } export {Other as Base} from './other.js'",
+        "export class Base { run() {} } export * as Base from './other.js'",
+        "export class Base { run() {} } Base.prototype.run = other",
+        "export class Base { run() {} } delete Base.prototype.run",
+        "export class Base extends Parent {} class Parent { run() {} }",
+        "export class Base { static run() {} }",
+        "export class Base { get run() { return fn } }",
+        "export class Base { run() {} [key]() {} }",
+        "export {Base} from './other.js'",
+        "export function run() {}",
+    ],
+)
+def test_imported_base_requires_a_unique_direct_implementation(tmp_path: Path, target: str) -> None:
+    (tmp_path / "other.ts").write_text("export class Base { run() {} }")
+    (tmp_path / "lib.ts").write_text(target)
+    (tmp_path / "main.ts").write_text(
+        "import {Base} from './lib.js'; class C extends Base { run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_imported_super_rechecks_unchanged_ids_and_competing_paths(
+    tmp_path: Path, writer: str
+) -> None:
+    target = tmp_path / "lib.ts"
+    exported = "export class Base { run() {} }"
+    target.write_text(exported)
+    (tmp_path / "main.ts").write_text(
+        "import {Base} from './lib.js'; class C extends Base { run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    expected = [(1, "Base.run", 1)]
+    assert _calls(tmp_path) == expected
+    worker = WatchWorker(tmp_path)
+
+    def update(path: Path, source: str | None) -> None:
+        if source is None:
+            path.unlink()
+        else:
+            path.write_text(source)
+        if writer == "index":
+            index_workspace(tmp_path)
+        else:
+            worker.apply_batch(
+                reindex_paths=[path.name] if source else [],
+                remove_paths=[] if source else [path.name],
+            )
+
+    for edited in (
+        exported.removeprefix("export "),
+        exported.replace("run", "private run"),
+        exported.replace("run", "static run"),
+        exported + " Base.prototype.run = replacement",
+        None,
+    ):
+        update(target, edited)
+        assert _calls(tmp_path) == []
+        update(target, exported)
+        assert _calls(tmp_path) == expected
+    for suffix in (".tsx", ".js", ".d.ts", ".jsx"):
+        sibling = target.with_suffix(suffix)
+        update(sibling, "// competing path without symbols")
+        assert _calls(tmp_path) == []
+        update(sibling, None)
+        assert _calls(tmp_path) == expected
+
+
+def test_pending_imported_base_change_cannot_add_proof(tmp_path: Path) -> None:
+    target = tmp_path / "lib.ts"
+    target.write_text("class Base { run() {} }")
+    caller = tmp_path / "main.ts"
+    caller.write_text(
+        "import {Base} from './lib.js'; class C extends Base { run() { super.run() } }"
+    )
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    target.write_text("export class Base { run() {} }")
+    caller.write_text(caller.read_text() + "\n")
+    worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+    assert _calls(tmp_path) == []
+    worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+    assert _calls(tmp_path) == [(1, "Base.run", 1)]

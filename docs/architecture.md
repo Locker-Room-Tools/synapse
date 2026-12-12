@@ -229,7 +229,7 @@ package's internal decomposition, not separate import targets.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
   refresh callers whose names did not change.
-  For TypeScript, writer 19 and extractor 13 track lexical evidence for direct
+  For TypeScript, writer 20 and extractor 14 track lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
   tree. Direct nested helpers use the nearest containing statement block.
@@ -243,8 +243,11 @@ package's internal decomposition, not separate import targets.
   revisit users of affected module function names on export or sibling changes.
   The reference fingerprint forces a rebuild without changing schema 7.
   Explicit TypeScript `super.method()` can resolve as scoped when the
-  unambiguous direct base precedes the derived class in the same module.
-  Static and instance implementations are checked separately.
+  unique direct base precedes the derived class in the same module or
+  arrives through an unaliased relative named import of a directly exported
+  class. Static and instance implementations are checked separately.
+  Modifier and sibling edits revisit method users whose indexed imports
+  point at the changed module, even when declaration IDs stay the same.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
   Registration candidates never enter the stored call graph.
