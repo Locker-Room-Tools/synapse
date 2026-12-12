@@ -201,9 +201,9 @@ def _class_bindings(
     for deleted in captures.get("deleted", ()):
         blocked.update(_names(deleted, source))
     for arguments in captures.get("mutation_arguments", ()):
-        target = next((node for node in arguments.named_children if not node.is_extra), None)
-        if target is not None:
-            blocked.update(_names(target, source))
+        target_node = next((node for node in arguments.named_children if not node.is_extra), None)
+        if target_node is not None:
+            blocked.update(_names(target_node, source))
 
     methods = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
     members: dict[bytes, dict[_MethodSlot, str]] = {}
