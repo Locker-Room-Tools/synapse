@@ -9,8 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import defer_indexes as experiment
-
+from research.engine import defer_indexes as experiment
 from synapse.core.indexing import index_workspace
 from synapse.core.watch.worker import WatchWorker
 from synapse.core.workspace import DATA_ROOT_ENV_VAR, db_path

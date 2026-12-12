@@ -231,5 +231,5 @@ for order in '' --reverse
 do
   python research/engine/defer_indexes.py "$combined/src/vs" --after-bulk $order
 done
-python research/engine/check_deferred.py
+python -m research.engine.check_deferred
 ```
