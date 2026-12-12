@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from synapse.core.index import SymbolIndex, refresh_repo_map
+from synapse.core.index import ReadProjections, SymbolIndex, load_repo_map, refresh_repo_map
 from synapse.core.indexing import (
     FileScope,
     PythonImportBatch,
@@ -93,6 +93,16 @@ class WatchWorker:
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
             }
+            # Bound comparison to a single existing file. Larger batches and
+            # path changes take the ordinary full map refresh.
+            reads = ReadProjections(connection)
+            prior_graph = (
+                reads.file_graph(reindex_paths[0])
+                if not remove_paths
+                and len(reindex_paths) == 1
+                and reindex_paths[0] in existing_files
+                else None
+            )
             old_symbols = {
                 path: self.index.list_symbols_for_file(path, connection=connection)
                 for path in set(remove_paths) | set(reindex_paths)
@@ -126,7 +136,7 @@ class WatchWorker:
                 if batch_update.scope is not None:
                     scopes_by_file[rel_path] = batch_update.scope
 
-            reconcile_affected_references(
+            dependents_changed = reconcile_affected_references(
                 self.root,
                 self.index,
                 connection,
@@ -137,7 +147,14 @@ class WatchWorker:
                 removed_paths=removed_paths,
                 python_imports=python_imports,
             )
-            refresh_repo_map(connection)
+            if (
+                prior_graph is None
+                or removed_files
+                or dependents_changed
+                or (indexed_files and reads.file_graph(reindex_paths[0]) != prior_graph)
+                or load_repo_map(reads) is None
+            ):
+                refresh_repo_map(connection)
 
             current_files_list = self.index.list_indexed_files(connection=connection)
             languages = sorted({source_file.language for source_file in current_files_list})

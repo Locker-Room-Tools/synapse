@@ -798,17 +798,26 @@ class ReadProjections:
         """
         kinds: dict[str, str] = {}
         qualified_names: dict[str, str] = {}
+        # The resolver sorts candidate IDs per lookup. Stream the table once
+        # without an additional global sort or retaining a list of Row objects.
         rows = self.connection.execute(
-            "SELECT id, kind, name, qualified_name FROM symbols ORDER BY id"
-        ).fetchall()
-        for row in rows:
-            symbol_id = str(row["id"])
-            kinds[symbol_id] = str(row["kind"])
-            qualified_name = row["qualified_name"]
-            qualified_names[symbol_id] = (
-                str(qualified_name) if qualified_name is not None else str(row["name"])
-            )
+            "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols"
+        )
+        for symbol_id, kind, qualified_name in rows:
+            kinds[symbol_id] = kind
+            qualified_names[symbol_id] = qualified_name
         return kinds, qualified_names
+
+    def file_graph(self, file_id: str) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+        """Snapshot every persisted map input belonging to one existing file."""
+        return (
+            self.connection.execute(
+                "SELECT * FROM symbols WHERE file_id = ? ORDER BY id", (file_id,)
+            ).fetchall(),
+            self.connection.execute(
+                "SELECT * FROM relations WHERE file_id = ? ORDER BY id", (file_id,)
+            ).fetchall(),
+        )
 
     def reference_source_files(
         self,

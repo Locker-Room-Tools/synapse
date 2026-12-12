@@ -149,8 +149,8 @@ def add_relations_for_file(
     connection: sqlite3.Connection,
     file_id: str,
     relations: Iterable[Relation],
-) -> None:
-    """Refresh reference relations for one file without replacing symbols."""
+) -> bool:
+    """Refresh references for one file and report whether rows were rewritten."""
     relation_rows = _relation_rows(file_id, relations)
     scope = (file_id, str(RelationKind.REFERENCES))
     # Resolution can revisit many unchanged dependents. Compare all persisted
@@ -162,10 +162,11 @@ def add_relations_for_file(
             scope,
         )
         if all(old == new for old, new in zip_longest(map(tuple, existing), relation_rows)):
-            return
+            return False
         existing.close()
     connection.execute("DELETE FROM relations WHERE file_id = ? AND kind = ?", scope)
     _insert_relation_rows(connection, relation_rows)
+    return True
 
 
 def remove_files(connection: sqlite3.Connection, file_paths: Iterable[str]) -> int:

@@ -40,7 +40,9 @@ def test_unchanged_scan_reuses_graph_and_repairs_missing_map(
     (root / "sample.py").write_text("def helper(): pass\n")
     index_workspace(root)
     with monkeypatch.context() as scoped:
-        scoped.setattr(SymbolIndex, "symbol_name_index", lambda *a, **kw: pytest.fail("graph"))
+        scoped.setattr(
+            SymbolIndex, "symbol_resolution_facts", lambda *a, **kw: pytest.fail("graph")
+        )
         scoped.setattr(pipeline, "refresh_repo_map", lambda *a: pytest.fail("map"))
         assert index_workspace(root).skipped_files == 1
     with closing(sqlite3.connect(db_path(root))) as connection, connection:

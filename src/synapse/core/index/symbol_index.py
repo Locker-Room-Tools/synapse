@@ -97,13 +97,12 @@ class SymbolIndex:
         relations: Iterable[Relation],
         *,
         connection: sqlite3.Connection | None = None,
-    ) -> None:
-        """Refresh reference relations for one file without replacing symbols."""
+    ) -> bool:
+        """Refresh references for one file and report whether rows were rewritten."""
         if connection is not None:
-            add_relations_for_file(connection, file_id, relations)
-            return
+            return add_relations_for_file(connection, file_id, relations)
         with self.transaction() as owned_connection:
-            add_relations_for_file(owned_connection, file_id, relations)
+            return add_relations_for_file(owned_connection, file_id, relations)
 
     def remove_files(
         self,

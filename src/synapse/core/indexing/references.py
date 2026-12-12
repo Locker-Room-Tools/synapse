@@ -120,8 +120,8 @@ def reconcile_affected_references(
     scopes_by_file: Mapping[str, FileScope] | None = None,
     python_imports: PythonImportBatch,
     removed_paths: Iterable[str] = (),
-) -> None:
-    """Rebuild changed and dependent references against the final symbol set."""
+) -> bool:
+    """Reconcile references and report any changes outside the edited files."""
     current_files = {
         source_file.path: source_file
         for source_file in index.list_indexed_files(connection=connection)
@@ -144,8 +144,8 @@ def reconcile_affected_references(
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
     if not dependent_paths:
-        return
-    name_index = index.symbol_name_index(connection=connection)
+        return False
+    dependents_changed = False
     kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
     known_scopes = scopes_by_file or {}
     # One facts table per language separator, shared by every file in the batch.
@@ -226,14 +226,17 @@ def reconcile_affected_references(
                     resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
                         ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
                     )
-        index.add_relations_for_file(
+        rewritten = index.add_relations_for_file(
             relative_path,
             build_reference_relations(
                 raw_references,
-                name_index,
+                {},  # The fallback name index is only used without structural facts.
                 facts=facts,
                 scope=scope,
                 resolved_calls=resolved_calls,
             ),
             connection=connection,
         )
+        if rewritten and relative_path not in raw_references_by_file:
+            dependents_changed = True
+    return dependents_changed

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from synapse.core.config import IgnoreMatcher, write_project_ignored_directories
-from synapse.core.index import SymbolIndex, load_repo_map
+from synapse.core.index import SymbolIndex, compute_repo_map, load_repo_map
 from synapse.core.indexing.crawler import hash_source as calculate_source_hash
 from synapse.core.indexing.crawler import iter_source_files
 from synapse.core.indexing.parser import ParsedSource
@@ -1032,3 +1032,93 @@ def test_watch_worker_refreshes_repository_map_incrementally(
     with index.read_session() as reads:
         third_map = load_repo_map(reads)
     assert third_map == second_map
+
+
+def test_watch_reuses_only_valid_maps_with_identical_graphs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / "sample.py"
+    worker = WatchWorker(root)
+
+    def update(value: int) -> None:
+        target.write_text(f"def helper():\n    return {value}\n")
+        result = worker.apply_batch(reindex_paths=["sample.py"], remove_paths=[])
+        assert result.indexed_files == 1
+
+    update(1)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(SymbolIndex, "symbol_name_index", lambda *a, **kw: pytest.fail("fallback"))
+        scoped.setattr("synapse.core.watch.worker.refresh_repo_map", lambda *a: pytest.fail("map"))
+        update(2)
+    with worker.index.transaction() as connection:
+        connection.execute("UPDATE index_meta SET value = 'broken' WHERE key = 'repo_map'")
+    update(3)
+    with worker.index.read_session() as reads:
+        assert load_repo_map(reads) == compute_repo_map(reads)
+
+
+def test_watch_map_tracks_dependent_export_and_caller_body_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    (root / "app").mkdir(parents=True)
+    (root / "lib").mkdir()
+    caller, target = root / "app/main.ts", root / "lib/lib.ts"
+    caller.write_text("import {run} from '../lib/lib.js';\nfunction go(){\n    run()\n}")
+    exported = "export function run(){}\n"
+    target.write_text(exported)
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=["app/main.ts", "lib/lib.ts"], remove_paths=[])
+    with worker.index.read_session() as reads:
+        original = load_repo_map(reads)
+        assert original and original.bridges
+        graph = reads.file_graph("lib/lib.ts")
+
+    # The assignment changes export eligibility without changing the target graph.
+    target.write_text(exported + "run = other;")
+    worker.apply_batch(reindex_paths=["lib/lib.ts"], remove_paths=[])
+    with worker.index.read_session() as reads:
+        assert reads.file_graph("lib/lib.ts") == graph
+        updated = load_repo_map(reads)
+        assert updated == compute_repo_map(reads)
+        assert updated and not updated.bridges
+
+    target.write_text(exported)
+    worker.apply_batch(reindex_paths=["lib/lib.ts"], remove_paths=[])
+    with worker.index.read_session() as reads:
+        assert load_repo_map(reads) == original
+        symbols, relations = reads.file_graph("app/main.ts")
+
+    caller.write_text("import {run} from '../lib/lib.js';\nfunction go(){\n    alt()\n}")
+    worker.apply_batch(reindex_paths=["app/main.ts"], remove_paths=[])
+    with worker.index.read_session() as reads:
+        new_symbols, new_relations = reads.file_graph("app/main.ts")
+        assert symbols == new_symbols and relations != new_relations
+        updated = load_repo_map(reads)
+        assert updated == compute_repo_map(reads)
+        assert updated and not updated.bridges
+
+
+def test_watch_map_tracks_file_membership_even_without_graph_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / "empty.py"
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=[], remove_paths=[])
+    for exists in (True, False):
+        if exists:
+            target.write_text("# no declarations\n")
+        else:
+            target.unlink()
+        worker.apply_batch(reindex_paths=["empty.py"], remove_paths=[])
+        with worker.index.read_session() as reads:
+            stored = load_repo_map(reads)
+            assert stored == compute_repo_map(reads)
+            assert stored and bool(stored.areas) == exists
