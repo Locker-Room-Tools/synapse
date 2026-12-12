@@ -223,7 +223,7 @@ def synapse_inspect(
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
     Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    Pass src.next alone in symbols for the next window. remaining_lines counts
+    Pass a src.next continuation token alone in symbols for the next window. remaining_lines counts
     unseen lines. Check continuation_rejected, missing and coverage.
     Responses are bounded server-side. A full payload is not proof of completeness.
     Treat source as read.
