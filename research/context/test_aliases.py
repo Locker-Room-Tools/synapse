@@ -112,6 +112,27 @@ def test_capacity_evicts_without_recycling_aliases(tmp_path: Path) -> None:
         assert aliases.restore(tmp_path, reads, third) == _payload("b")
 
 
+def test_bound_alias_rejects_transplant_even_when_integer_is_valid(tmp_path: Path) -> None:
+    index = SymbolIndex(tmp_path / "index.sqlite")
+    _insert(index, "a", "a.py")
+    _insert(index, "b", "b.py")
+    first, second = Aliases(tmp_path), Aliases(tmp_path)
+    with index.read_session() as reads:
+        payload = first.encode(tmp_path, reads, _payload("a"))
+        other = second.encode(tmp_path, reads, _payload("b"))
+        assert payload["matches"][0]["h"] == other["matches"][0]["h"] == 0
+        bound = first.bind_payload(payload)
+        assert second.bind_payload(other) != bound
+        assert "session" not in bound
+        assert first.unbind_payload(bound) == payload
+        with pytest.raises(ValueError, match="foreign"):
+            second.unbind_payload(bound)
+        selector = bound["matches"][0]["h"]
+        for malformed in (selector[:-1], selector + "0", selector + "X", 0, "0" * 60):
+            with pytest.raises(ValueError):
+                first.unbind(malformed)
+
+
 def test_decode_rejects_replaced_identity_and_respects_pinned_snapshot(tmp_path: Path) -> None:
     path = tmp_path / "index.sqlite"
     index = SymbolIndex(path)

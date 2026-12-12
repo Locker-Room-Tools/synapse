@@ -1,6 +1,7 @@
 """Bounded session aliases for handles exposed by navigation payloads."""
 
 import secrets
+from base64 import urlsafe_b64decode
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -47,6 +48,34 @@ class Aliases:
     def _check_root(self, root: Path) -> None:
         if root.resolve() != self._root:
             raise ValueError("foreign alias workspace")
+
+    def bind(self, alias: object) -> str:
+        """Attach the full session nonce to one integer using decimal text."""
+        if type(alias) is not int or not 0 <= alias < 10**20:
+            raise ValueError("invalid alias")
+        nonce = int.from_bytes(urlsafe_b64decode(self._session + "=="))
+        return f"{nonce:039d}{alias}"
+
+    def unbind(self, selector: object) -> int:
+        """Validate one atomic selector before normal snapshot and eviction checks."""
+        if not isinstance(selector, str) or not 40 <= len(selector) <= 59:
+            raise ValueError("invalid selector length")
+        suffix = selector[39:]
+        if not suffix.isascii() or not suffix.isdecimal():
+            raise ValueError("invalid selector suffix")
+        alias = int(suffix)
+        if self.bind(alias) != selector:
+            raise ValueError("noncanonical or foreign selector")
+        return alias
+
+    def bind_payload(self, payload: _Payload) -> _Payload:
+        self._check_session(self._root, payload["session"])
+        body = payload.copy()
+        del body["session"]
+        return _map_payload(body, self.bind)
+
+    def unbind_payload(self, payload: _Payload) -> _Payload:
+        return {**_map_payload(payload, self.unbind), "session": self._session}
 
     def _check_session(self, root: Path, session: object) -> None:
         self._check_root(root)

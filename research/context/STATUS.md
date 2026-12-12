@@ -4,6 +4,7 @@
 [Cycle 3](#cycle-3) recovers missing imports given a file and module name.
 [Cycle 4](#cycle-4) tests session-bound integers across three calls.
 The cheaper token estimate still misses nine over-budget triples.
+[Cycle 5](#cycle-5) tests column selection and session mix-ups.
 
 ## Cycle 1
 
@@ -422,3 +423,67 @@ integer. Transplanting an integer into another valid session can name
 another symbol. The server cannot infer the original session from a bare
 number. Before adopting a stateful protocol, measure larger repositories,
 eviction and session mix-ups with real clients and include schema overhead.
+
+## Cycle 5
+
+2026-12-12 · Engine `676e52d` on archive `b6ee279`, the same Python
+index and cached `o200k_base` tokenizer as [cycle 4](#cycle-4). Use the
+[pinned archive setup](../navigation/SNIPPETS4.md#reproduction), then run
+
+```sh
+export SYNAPSE_NO_IGNORE_BOOTSTRAP=1 PYTHONPATH=src:.
+uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.columns "$root"
+uv run --offline --frozen --extra dev --with tiktoken==0.14.0 python -m research.context.trajectories "$root"
+python -m pytest -q tests/core/navigation/test_snippet.py research/context
+```
+
+### Python call columns
+
+[The paired replay](columns.py) uses the same 2,477 exact or scoped
+Python sites as the [line-only census](../navigation/SNIPPETS4.md).
+Supply the one-based UTF-8 byte column of the callee identifier. For a
+method, use the method name after the dot. All 2,477 call texts matched
+the corresponding CPython AST source spans by line, column and name.
+The 1,727 previously accepted snippets were unchanged apart from the
+echoed column. All 750 ambiguous requests succeeded with a column.
+Each ambiguous reply offered the requested column among up to eight
+sorted positions. None hit the limit. Dynamic targets can contribute to
+ambiguity but have no selectable identifier. Calls sharing an identifier
+with a dynamic target such as `factory()()` select the direct inner call.
+
+| Input available | Requests | Argument and response tokens |
+| --- | ---: | ---: |
+| Caller, line and column | 2,477 | 413,480 |
+| Caller and line, then a correct retry on ambiguity | 3,227 | 476,613 |
+
+This assumes an oracle for choosing the correct position. Ordinary
+relation rows omit the column. A human or agent with only the line may
+need a window to identify the right call. Both arms exclude discovery,
+MCP envelopes and model reasoning. The selector addresses the current
+snapshot. A completed reindex can change which call occupies that
+position. Keep explicit selection optional and test edits between calls.
+
+### Session-bound selectors
+
+In the [cycle 4 trajectory](trajectories.py), encode the complete random
+128-bit session nonce in 39 decimal digits before each integer alias and
+send the result as one string. A new process or cloned workspace gets a
+fresh nonce. [Tests](test_aliases.py) transplant a complete selector
+between sessions in which integer zero names different symbols. A foreign
+prefix, malformed decimal suffix or noncanonical representation fails
+before normal eviction and snapshot checks. An edited suffix that happens
+to name another live alias in the same session remains possible.
+Persistent integer ranges alone risk reuse after a database restore.
+
+| Encoding | Input tokens | Response tokens | Total tokens |
+| --- | ---: | ---: | ---: |
+| Full handle | 11,900 | 624,662 | 636,562 |
+| Separate session and integer | 12,710 | 483,924 | 496,634 |
+| Session embedded in every selector | 10,874 | 603,909 | 614,783 |
+
+All 696 projected responses round-tripped. Nine would exceed the character
+limit, so the costs use the full response and any following full-handle
+request in those cases. The projection preserves original budget metadata
+and reuses the same alias assignments, including assignments hidden by
+fallback. It excludes schema, instructions and retries. The 3.4% saving
+does not justify state and longer strings. Keep installed full handles.

@@ -84,8 +84,11 @@ def replay(root: Path, count: Callable[[str], int]) -> Payload:
     costs: dict[str, Counter[str]] = {step: Counter() for step in ("orient", "inspect", "follow")}
     encoding: list[int] = []
     decoding: list[int] = []
+    bound: Counter[str] = Counter()
+    previous_fallback = False
 
     def step(name: str, original: Payload, candidate: Payload) -> tuple[Payload, Payload]:
+        nonlocal previous_fallback
         with snapshot(database) as index:
             if name == "orient":
                 raw = orient_workspace(
@@ -113,6 +116,24 @@ def replay(root: Path, count: Callable[[str], int]) -> Payload:
             received = json.loads(response)
             if wire(aliases.restore(root, index.reads, received)) != raw:
                 raise ValueError("Response failed byte-exact round trip")
+            # A full-handle fallback also changes the following request.
+            request = original
+            if name != "orient" and not previous_fallback:
+                selectors = [aliases.bind(alias) for alias in candidate["symbols"]]
+                request = {"symbols": selectors}
+                if [aliases.unbind(value) for value in selectors] != candidate["symbols"]:
+                    raise ValueError("Bound request changed alias")
+            encoded = wire(aliases.bind_payload(received))
+            restored = aliases.unbind_payload(json.loads(encoded))
+            if restored != received:
+                raise ValueError("Bound response changed alias")
+            previous_fallback = len(encoded) > 4 * baseline["budget"]["budget_tokens"]
+            bound.update(
+                calls=1,
+                input=count(wire(request)),
+                output=count(raw if previous_fallback else encoded),
+                fallback=int(previous_fallback),
+            )
         costs[name].update(
             calls=1,
             full_in=count(wire(original)),
@@ -160,6 +181,7 @@ def replay(root: Path, count: Callable[[str], int]) -> Payload:
     return {
         "steps": costs,
         "total": sum(costs.values(), Counter()),
+        "bound": bound,
         "instruction_tokens": count(_HINT),
         "modelled_first_inspect_retry_tokens": retry_tokens,
         "encode_median_us": median(encoding) / 1000,
