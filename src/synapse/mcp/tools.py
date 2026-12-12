@@ -25,6 +25,7 @@ from synapse.core.lifecycle import (
 )
 from synapse.core.navigation import (
     InspectFocus,
+    InspectMode,
     InspectRequest,
     OrientRequest,
     inspect_symbols,
@@ -161,18 +162,14 @@ def synapse_orient(
     *,
     preview: bool = False,
 ) -> str:
-    """Start here for any code question: ranked matches for literal repository terms.
-
-    Pass 4-8 discriminative identifiers, file names, or path fragments (up to 12)
-    in the repository's own vocabulary — translate the task into likely code terms
-    first, not a natural-language question. Empty terms return a repository-map
-    orientation (areas, entrypoints, anchors). Returns production-first ranked
-    matches with compact handles for synapse_inspect, weak candidates,
-    crowded/unmatched terms, and coverage counts. Initializes the workspace
-    automatically. The response is bounded server-side; unmatched terms are a
-    reason to refine terms once, not to start searching. Empty results are never
-    proof of absence — check coverage and unmatched_terms.
-    On a large new POSIX workspace, preview=true can return partial source while
+    """Start here for code questions. Pass 4-8 discriminative identifiers,
+    filenames or path fragments (up to 12) in repository vocabulary,
+    not a natural-language question. Empty terms return a repository map.
+    Returns ranked production-first matches with handles for synapse_inspect,
+    weak candidates, crowded/unmatched terms and coverage. Refine weak terms
+    once. Empty results are never proof of absence. Check unmatched_terms.
+    Initializes automatically. Responses are bounded server-side.
+    On a new POSIX workspace preview=true may return partial source while
     indexing. Inspect or omit preview to wait for the full index.
     """
     request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope)
@@ -206,12 +203,15 @@ def synapse_inspect(
         Field(json_schema_extra=_omit_line_default),
     ] = None,
     focus: InspectFocus = "default",
+    mode: InspectMode = "default",
 ) -> str:
     """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
 
-    Start with diverse anchors, normally 2-3. Returns definitions, source,
-    structure and one-hop evidence. focus favors a section within budget.
-    impact favors callers and refs_in. Omit focus with line or src.next.
+    Start with diverse anchors, normally 2-3. Returns definitions, source and
+    one-hop evidence. focus sets priority. impact favors callers and refs_in.
+    Omit focus with line, src.next or mode.
+    mode=path takes [start,end] alone for a bounded exact/scoped call path.
+    Check limits_hit. A miss cannot rule out a path.
     Decode callers/callees/refs_in/refs_out by group_fields
     [handle, name, file index, declaration line, sites, omitted site count].
     Last field absent if zero. Decode sites and hypotheses by site_fields
@@ -226,7 +226,7 @@ def synapse_inspect(
     For a known use, pass its one-based file line and one containing handle or ID.
     Check the verified source window, omissions or window_rejected.
     """
-    request = InspectRequest(symbols=tuple(symbols), line=line, focus=focus)
+    request = InspectRequest(symbols=tuple(symbols), line=line, focus=focus, mode=mode)
     root = _navigation_workspace(workspace_path)
     return inspect_symbols(SymbolIndex(db_path(root)), request, workspace_root=root)
 

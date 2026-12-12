@@ -33,6 +33,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens,
     serialize,
 )
+from synapse.core.navigation.call_path import inspect_call_path
 from synapse.core.navigation.continuation import (
     continuation_token,
     looks_like_continuation,
@@ -43,6 +44,7 @@ from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.traversal import edge_sort_key, one_hop
 
+InspectMode = Literal["default", "path"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
 
 # Under pressure defer reductions of the requested evidence. Never sacrifice
@@ -92,8 +94,20 @@ class InspectRequest:
     token_budget: int = INSPECT_DEFAULT_TOKEN_BUDGET
     line: int | None = None
     focus: InspectFocus = "default"
+    mode: InspectMode = "default"
 
     def __post_init__(self) -> None:
+        if self.mode not in get_args(InspectMode):
+            raise ValueError("invalid inspection mode")
+        if self.mode == "path" and (
+            len(self.symbols) != 2
+            or self.focus != "default"
+            or self.line is not None
+            or any(looks_like_continuation(key) for key in self.symbols)
+        ):
+            raise ValueError(
+                "path requires two ordered symbols without focus, line or continuation"
+            )
         if self.focus not in get_args(InspectFocus):
             raise ValueError("invalid inspection focus")
         if self.focus != "default" and (
@@ -632,6 +646,8 @@ def inspect_symbols(
     token_budget = clamp(request.token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
 
     with index.read_session() as reads:
+        if request.mode == "path":
+            return inspect_call_path(reads, request.symbols[0], request.symbols[1], token_budget)
         if request.line is not None:
             return inspect_line_window(
                 reads, workspace_root, request.symbols[0], request.line, token_budget

@@ -103,10 +103,10 @@ def test_inspect_options_on_the_mcp_request_handler(
     from synapse.core.navigation import InspectRequest
     from synapse.mcp import tools
 
-    passed: list[tuple[int | None, str]] = []
+    passed: list[tuple[int | None, str, str]] = []
 
     def inspect(index: SymbolIndex, request: InspectRequest, *, workspace_root: Path) -> str:
-        passed.append((request.line, request.focus))
+        passed.append((request.line, request.focus, request.mode))
         return "{}"
 
     monkeypatch.setattr(tools, "_navigation_workspace", lambda path=".": tmp_path)
@@ -133,8 +133,12 @@ def test_inspect_options_on_the_mcp_request_handler(
     assert anyio.run(call, {}).isError is False
     for focus in ("source", "callers", "callees", "structure", "impact"):
         assert not anyio.run(call, {"focus": focus}).isError
-        assert passed[-1] == (None, focus)
-    assert passed[:2] == [(6, "default"), (None, "default")]
+        assert passed[-1] == (None, focus, "default")
+    assert passed[:2] == [(6, "default", "default"), (None, "default", "default")]
     for invalid_args in ({"focus": "arbitrary"}, {"focus": None}, {"focus": "callers", "line": 2}):
         assert anyio.run(call, invalid_args).isError
     assert len(passed) == 7
+    assert anyio.run(call, {"mode": "path"}).isError
+    assert anyio.run(call, {"mode": "unknown"}).isError
+    assert not anyio.run(call, {"symbols": ["a", "b"], "mode": "path"}).isError
+    assert passed[-1] == (None, "default", "path")
