@@ -70,7 +70,9 @@ CASES = {
     "1f48e20": Case(
         {
             "added": "watch_events_requested",
-            "body": "_record_navigation start_shared_watch run_watch_foreground record_workspace_use",
+            "body": (
+                "_record_navigation start_shared_watch run_watch_foreground record_workspace_use"
+            ),
         },
         (
             ("record_workspace_use", ((IDLE, 212),)),
