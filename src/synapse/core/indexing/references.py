@@ -1,6 +1,7 @@
 """Reference reconciliation shared by indexing and watch updates."""
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
@@ -241,6 +242,44 @@ def _reuse_module_calls(
     return True
 
 
+def _go_bindings(member: PackageFile | None) -> set[str]:
+    if member is None:
+        return set()
+    return {json.dumps([member.name, member.conditional, member.declarations], sort_keys=True)}
+
+
+def _unchanged_package(
+    root: Path,
+    paths: list[str],
+    files: Mapping[str, SourceFile],
+    imports: ImportFacts,
+    scopes: Mapping[str, FileScope],
+) -> list[PackageFile] | None:
+    """A body-only edit needs the other files' declarations, not their call sites."""
+    members = []
+    for path in paths:
+        stored = imports.values(path, "go:package")
+        if len(stored) != 1:
+            return None
+        absolute = root / path
+        if absolute.is_symlink():
+            return None
+        if path in scopes:
+            member = scopes[path].package
+            if member is None or stored != _go_bindings(member):
+                return None
+        else:
+            try:
+                if hash_source(absolute.read_bytes()) != files[path].content_hash:
+                    return None
+            except OSError:
+                return None
+            name, conditional, declarations = json.loads(next(iter(stored)))
+            member = PackageFile(name, conditional, declarations)
+        members.append(member)
+    return members
+
+
 def _go_packages(
     root: Path,
     files: Mapping[str, SourceFile],
@@ -248,39 +287,59 @@ def _go_packages(
     removed: Iterable[str],
     references: Mapping[str, Sequence[RawReference]],
     scopes: Mapping[str, FileScope],
+    imports: ImportFacts,
+    touched: set[str] | None,
 ) -> dict[str, tuple[Sequence[RawReference], FileScope]]:
-    """Revisit whole directories even for build edits that preserve every symbol ID."""
-    directories = {
-        path.rpartition("/")[0]
-        for path in chain(dependents, removed)
-        if path.endswith(".go") and package_member(path.rpartition("/")[2])
+    """Revisit whole directories on membership, binding or build eligibility changes."""
+    removed_dirs = {p.rpartition("/")[0] for p in removed if package_member(p.rpartition("/")[2])}
+    directories = removed_dirs | {
+        path.rpartition("/")[0] for path in dependents if package_member(path.rpartition("/")[2])
     }
     if not directories:
         return {}
-    groups: dict[str, list[PackageFile | None]] = {}
+    groups: dict[str, list[str]] = {}
     snapshots: dict[str, tuple[Sequence[RawReference], FileScope]] = {}
     for path, file in files.items():
         directory, _, name = path.rpartition("/")
-        if directory not in directories or file.language != "go" or not package_member(name):
-            continue
-        members = groups.setdefault(directory, [])
-        absolute = root / path
-        if path in references and path in scopes:
-            refs, scope = references[path], scopes[path]
-        else:
-            try:
-                source = None if absolute.is_symlink() else absolute.read_bytes()
-            except OSError:
-                source = None
-            if source is None or hash_source(source) != file.content_hash:
-                members.append(None)
+        if directory in directories and file.language == "go" and package_member(name):
+            groups.setdefault(directory, []).append(path)
+
+    packages: dict[str, dict[str, str]] = {}
+    for directory, paths in groups.items():
+        affected = dependents.intersection(paths)
+        if (
+            directory not in removed_dirs
+            and len(affected) < len(paths)
+            and affected <= scopes.keys()
+        ):
+            prior = _unchanged_package(root, paths, files, imports, scopes)
+            if prior is not None:
+                packages[directory] = package_targets(prior)
+                for path in affected:
+                    snapshots[path] = references[path], scopes[path]
                 continue
-            parsed = parse_source(absolute, "go", source, workspace_root=root)
-            refs, scope = parsed.references, parsed.scope
-        snapshots[path] = refs, scope
-        members.append(None if absolute.is_symlink() else scope.package)
+        members: list[PackageFile | None] = []
+        for path in paths:
+            absolute = root / path
+            if path in references and path in scopes:
+                refs, scope = references[path], scopes[path]
+            else:
+                try:
+                    source = None if absolute.is_symlink() else absolute.read_bytes()
+                except OSError:
+                    source = None
+                if source is None or hash_source(source) != files[path].content_hash:
+                    members.append(None)
+                    imports.store(path, "go:package", set(), touched=touched)
+                    continue
+                parsed = parse_source(absolute, "go", source, workspace_root=root)
+                refs, scope = parsed.references, parsed.scope
+            snapshots[path] = refs, scope
+            member = None if absolute.is_symlink() else scope.package
+            members.append(member)
+            imports.store(path, "go:package", _go_bindings(member), touched=touched)
+        packages[directory] = package_targets(members)
     dependents.update(snapshots)
-    packages = {d: package_targets(group) for d, group in groups.items()}
     for path, (refs, scope) in snapshots.items():
         if not scope.package or not scope.package.calls:
             continue
@@ -342,7 +401,14 @@ def reconcile_affected_references(
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
     go_snapshots = _go_packages(
-        root, current_files, dependent_paths, removed_paths, raw_references_by_file, known_scopes
+        root,
+        current_files,
+        dependent_paths,
+        removed_paths,
+        raw_references_by_file,
+        known_scopes,
+        imports,
+        touched,
     )
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
     fingerprints: dict[str, str] = {}

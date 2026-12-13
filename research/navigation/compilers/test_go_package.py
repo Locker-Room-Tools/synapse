@@ -114,3 +114,10 @@ def test_audit_accepts_negative_controls_but_rejects_empty_dump(tmp_path: Path) 
     dump.write_text("")
     with pytest.raises(ValueError, match="No compiler sites"):
         audit(tmp_path, dump)
+
+
+def test_index_probe_rejects_an_empty_package(tmp_path: Path) -> None:
+    from research.navigation.compilers.go_index import indexed
+
+    with pytest.raises(ValueError, match="No Go source files"):
+        indexed(tmp_path)

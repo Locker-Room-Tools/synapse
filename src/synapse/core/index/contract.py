@@ -47,7 +47,7 @@ Contract 32 invariants:
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
   - C# method calls check receiver and signature evidence on full and incremental writes;
   - Go and Rust qualify method owners and check bare calls against lexical scope;
-  - Go package calls track indexed sibling declarations on directory changes;
+  - Go package calls track sibling declarations and persist file bindings on directory changes;
   - Rust inline hints alone do not block otherwise proven same-file calls;
   - path-shaped Rust macro arguments carry neutral evidence only;
   - Rust signatures skip outer docs and attributes but source ranges retain them;

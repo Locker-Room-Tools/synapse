@@ -17,6 +17,8 @@ def indexed(root: Path) -> dict[Site, Edge]:
     with TemporaryDirectory() as work:
         workspace = Path(work).resolve()
         sources = {p.name: p.read_bytes() for p in root.glob("*.go") if p.is_file()}
+        if not sources:
+            raise ValueError(f"No Go source files under {root}")
         for name, source in sources.items():
             (workspace / name).write_bytes(source)
         index_workspace(workspace, force=True)

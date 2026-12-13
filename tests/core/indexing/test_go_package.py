@@ -135,3 +135,43 @@ def test_symlink_cannot_supply_a_package_target(tmp_path: Path) -> None:
     (tmp_path / "caller.go").write_text(_CALLER)
     index_workspace(tmp_path)
     _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_body_edit_reuses_go_package_until_metadata_changes(tmp_path: Path, watch: bool) -> None:
+    from unittest.mock import patch
+
+    from synapse.core.indexing import parse_source, references
+
+    caller, target = tmp_path / "caller.go", tmp_path / "sink.go"
+    caller.write_text(_CALLER)
+    target.write_text(_TARGET)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+
+    def edit(path: Path, source: str) -> int:
+        path.write_text(source)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if watch:
+                worker.apply_batch(reindex_paths=[path.name], remove_paths=[])
+            else:
+                index_workspace(tmp_path)
+        return parse.call_count
+
+    assert edit(target, _TARGET.replace("{}", "{ println(1) }")) == 0
+    _graph(tmp_path, "sink.go")
+    assert edit(caller, _CALLER.replace("call()", "call(sink func())")) == 0
+    _graph(tmp_path, None)
+    assert edit(caller, _CALLER) == 0
+    _graph(tmp_path, "sink.go")
+    assert edit(target, _TARGET.replace("// ordinary", "//go:build debug")) == 1
+    _graph(tmp_path, None)
+    assert edit(target, _TARGET) == 1
+    _graph(tmp_path, "sink.go")
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        db.execute("DELETE FROM python_import_facts WHERE file_id='sink.go' AND kind='go:package'")
+        db.commit()
+    assert edit(caller, _CALLER + "\n") == 1
+    updated = _graph(tmp_path, "sink.go")
+    index_workspace(tmp_path, force=True)
+    assert _graph(tmp_path, "sink.go") == updated
