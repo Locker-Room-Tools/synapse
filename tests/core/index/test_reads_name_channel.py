@@ -633,3 +633,40 @@ def test_search_keeps_one_snapshot_when_writer_commits_after_count(tmp_path: Pat
     assert [s.name for s in symbols] == ["save_old"]
     assert page["total"] == 1
     assert [s.name for s in index.search_symbols("save")] == ["save", "save_old"]
+
+
+@pytest.mark.parametrize("scope", [None, "app", "app/a.py", "not-here"])
+def test_batched_counts_and_pages_match_independent_queries(
+    tmp_path: Path, scope: str | None
+) -> None:
+    index = build_index(tmp_path)
+    for path in ("app/a.py", "app/b.py", "apps/b.py"):
+        add_file(
+            index,
+            path,
+            [
+                make_symbol(path + "i", "run_me", path, kind=SymbolKind.IMPORT),
+                make_symbol(path + "a", "run_me", path, qualified_name="A.run_me"),
+                make_symbol(path + "b", "runXme", path),
+                make_symbol(path + "c", "100%", path),
+                make_symbol(path + "d", "a\\b", path),
+            ],
+        )
+    terms = ["run_me", "Run", "A.ru", "%", "_", r"a\b", "absent", "Run"]
+    with index.read_session() as reads:
+        population = reads.declaration_count(path_scope=scope)
+        count, pages = reads.search_declaration_pages(
+            terms, path_scope=scope, limit=lambda hits, size: 1 if hits > size // 4 else 3
+        )
+        assert count == population
+        assert list(pages) == list(dict.fromkeys(terms))
+        for term, (items, total) in pages.items():
+            direct = reads.symbol_name_match_count(term, path_scope=scope, declarations_only=True)
+            assert total == direct
+            expected, _ = reads.search_symbol_names_page(
+                term,
+                path_scope=scope,
+                declarations_only=True,
+                limit=1 if direct > population // 4 else 3,
+            )
+            assert items == expected

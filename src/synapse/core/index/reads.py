@@ -34,6 +34,10 @@ MAX_TOP_SYMBOLS_LIMIT = 50
 DEFAULT_MAX_BODY_LINES = 200
 MAX_CANDIDATE_IDS = 8
 NAMESPACE_SUMMARY_LIMIT = 20
+_NAME_MATCHES = (
+    "symbols.name LIKE ? ESCAPE '\\'",
+    "COALESCE(symbols.qualified_name, '') LIKE ? ESCAPE '\\'",
+)
 
 
 def normalize_pagination(limit: int, offset: int) -> tuple[int, int]:
@@ -498,6 +502,37 @@ class ReadProjections:
             offset=offset,
         )
 
+    def search_declaration_pages(
+        self,
+        terms: Sequence[str],
+        *,
+        path_scope: str | None,
+        limit: Callable[[int, int], int],
+    ) -> tuple[int, dict[str, tuple[list[Symbol], int]]]:
+        """Count a bounded term set and its scoped population in one scan."""
+        unique = dict.fromkeys(terms)
+        filters, params = self._symbol_filters(path_scope=path_scope, declarations_only=True)
+        predicate = " OR ".join(_NAME_MATCHES)
+        counts = ", ".join(["COUNT(*)", *[f"COUNT(*) FILTER (WHERE {predicate})"] * len(unique)])
+        patterns = [f"%{_escape_like(term)}%" for term in unique]
+        with self._connection() as connection:
+            population, *totals = connection.execute(
+                f"SELECT {counts} FROM symbols WHERE {filters.removeprefix(' AND ')}",
+                [v for pattern in patterns for v in (pattern, pattern)] + params,
+            ).fetchone()
+        pages = {}
+        for term, total in zip(unique, totals, strict=True):
+            rows, _ = self._search_page(
+                term,
+                match_file_path=False,
+                path_scope=path_scope,
+                declarations_only=True,
+                limit=limit(total, population),
+                known_total=total,
+            )
+            pages[term] = (rows, total)
+        return population, pages
+
     def _search_page(
         self,
         query: str,
@@ -508,6 +543,7 @@ class ReadProjections:
         path_scope: str | None = None,
         declarations_only: bool = False,
         limit: int | Callable[[int], int] = 20,
+        known_total: int | None = None,
         offset: int = 0,
     ) -> tuple[list[Symbol], dict[str, object]]:
         # Every fragment below is shared by the FTS branch, the LIKE fallback, and the
@@ -542,10 +578,7 @@ class ReadProjections:
         """
         ranking_params: list[object] = [query, query, f"{query}%"]
 
-        match_clauses = [
-            "symbols.name LIKE ? ESCAPE '\\'",
-            "COALESCE(symbols.qualified_name, '') LIKE ? ESCAPE '\\'",
-        ]
+        match_clauses = list(_NAME_MATCHES)
         if match_file_path:
             match_clauses.append("symbols.file_path LIKE ? ESCAPE '\\'")
         matches = "\n                        OR ".join(match_clauses)
@@ -554,19 +587,22 @@ class ReadProjections:
             filters = "".join(f" AND {clause}" for clause in filter_clauses)
             like = "%" + _escape_like(query) + "%"
             like_values = [like] * len(match_clauses)
-            count_sql = f"""
-                SELECT COUNT(*)
-                FROM symbols
-                WHERE (
-                    {matches}
-                ){filters}
-            """
-            total = int(
-                connection.execute(
-                    count_sql,
-                    [*like_values, *filter_params],
-                ).fetchone()[0]
-            )
+            if known_total is None:
+                count_sql = f"""
+                    SELECT COUNT(*)
+                    FROM symbols
+                    WHERE (
+                        {matches}
+                    ){filters}
+                """
+                total = int(
+                    connection.execute(
+                        count_sql,
+                        [*like_values, *filter_params],
+                    ).fetchone()[0]
+                )
+            else:
+                total = known_total
             size = limit(total) if callable(limit) else limit
             normalized_limit, normalized_offset = normalize_pagination(size, offset)
             if normalized_offset >= total:

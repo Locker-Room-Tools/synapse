@@ -231,7 +231,6 @@ class _TermResults:
 def _match_all_terms(
     reads: ReadProjections,
     terms: tuple[str, ...],
-    declaration_count: int,
     scope: str | None,
 ) -> _TermResults:
     candidates: dict[str, _Candidate] = {}
@@ -243,22 +242,15 @@ def _match_all_terms(
     path_terms: list[str] = []
     path_capped = False
     name_omitted = 0
-    # Measured against the searchable declarations of this scope, computed once, so both
-    # sides of the crowd comparison describe the same population.
+    declaration_count, pages = reads.search_declaration_pages(
+        [term.strip() for term in terms if term.strip()],
+        path_scope=scope,
+        limit=lambda hits, population: (
+            CROWDED_PAGE_LIMIT if hits > generic_limit(population) else SEARCH_PAGE_LIMIT
+        ),
+    )
     limit = generic_limit(declaration_count)
-    seen_terms: set[str] = set()
-    for term in terms:
-        cleaned = term.strip()
-        if not cleaned or cleaned in seen_terms:
-            continue
-        seen_terms.add(cleaned)
-        page_symbols, page = reads.search_symbol_names_page(
-            cleaned,
-            path_scope=scope,
-            declarations_only=True,
-            limit=lambda count: CROWDED_PAGE_LIMIT if count > limit else SEARCH_PAGE_LIMIT,
-        )
-        total = cast(int, page["total"])
+    for cleaned, (page_symbols, total) in pages.items():
         term_totals[cleaned] = total
         generic = total > limit
         if generic:
@@ -430,9 +422,7 @@ def orient_workspace(
         symbol_count = cast(int, stats["symbols"])
         repo_map = load_repo_map(reads) or compute_repo_map(reads)
         if request.terms:
-            results = _match_all_terms(
-                reads, request.terms, reads.declaration_count(path_scope=scope), scope
-            )
+            results = _match_all_terms(reads, request.terms, scope)
             candidates = results.candidates
             term_totals = results.term_totals
             crowded = results.crowded

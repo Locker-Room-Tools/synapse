@@ -787,7 +787,7 @@ def test_a_punctuated_term_reaches_its_literal_declaration(tmp_path: Path) -> No
     assert not [name for name in projected if name.startswith("foo-bar-")]
 
 
-def test_one_name_count_per_distinct_term(tmp_path: Path) -> None:
+def test_one_count_scan_for_all_distinct_terms(tmp_path: Path) -> None:
     workspace, index = _indexed(
         tmp_path,
         {
@@ -803,6 +803,7 @@ def test_one_name_count_per_distinct_term(tmp_path: Path) -> None:
         reads.connection.set_trace_callback(statements.append)
         payload = _orient(index, workspace, ("run_me", " run_me ", "%", "absent"), path_scope="app")
     counts = [s for s in statements if "SELECT COUNT(*)" in s and "symbols.name LIKE" in s]
-    assert len(counts) == 3
+    assert len(counts) == 1
+    assert counts[0].count("symbols.name LIKE") == 3
     assert [row["n"] for row in payload["matches"]] == ["run_me"]
     assert set(payload["unmatched_terms"]) == {"%", "absent"}
