@@ -312,6 +312,7 @@ def _changes(
     targets: dict[str, Symbol],
     edited: set[str],
     details: Details | None,
+    skip: int,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     before, after = delta.before, delta.after
     path = after or before
@@ -361,7 +362,7 @@ def _changes(
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
     if details is not None:
         old_text, new_text = BytesIO(old).readlines(), BytesIO(new).readlines()
-    for key in ordered[:MAX_CHANGES]:
+    for key in ordered[skip : skip + MAX_CHANGES]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
         if len(prior[key]) > 1 or len(now[key]) > 1:
@@ -398,12 +399,37 @@ def _changes(
         before=before,
         after=after,
         unmapped_lines=[unmapped_old, unmapped_new],
-        omitted=len(keys),
+        omitted=len(keys) - skip,
     ), entries
 
 
+def _digest(state: object) -> str:
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def _cursor(state: str, file: int, offset: int) -> str:
+    return f"{file}:{offset}:{_digest((state, file, offset))}"
+
+
+def _offsets(page: str, state: str) -> dict[int, int]:
+    offsets: dict[int, int] = {}
+    for part in page.split(","):
+        if not re.fullmatch(r"[0-9]{1,2}:[0-9]{1,6}:[a-f0-9]{24}", part):
+            raise ValueError("invalid symbol cursor")
+        file, offset = map(int, part.split(":")[:2])
+        if file in offsets or part != _cursor(state, file, offset):
+            raise ValueError("stale or invalid symbol cursor")
+        offsets[file] = offset
+    return offsets
+
+
 def impact(
-    root: Path, base: str, index: SymbolIndex, details: Details | None = None
+    root: Path,
+    base: str,
+    index: SymbolIndex,
+    details: Details | None = None,
+    *,
+    page: str | None = None,
 ) -> dict[str, object]:
     root = root.resolve()
     if _git(root, "rev-parse", "--show-prefix").strip():
@@ -411,6 +437,8 @@ def impact(
     commit = (
         _git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
     )
+    if page is not None and details is None:
+        raise ValueError("symbol cursors require review details")
     deltas = _paths(root, commit)
     results: list[dict[str, object]] = []
     by_file: dict[int, list[dict[str, object]]] = {}
@@ -418,14 +446,25 @@ def impact(
     edited: set[str] = set()
     groups: Groups = {}
     with index.read_session() as reads:
+        state = ""
+        if details is not None:
+            paths = [(d.before, d.after, d.gap) for d in deltas[:MAX_FILES]]
+            state = _digest((commit, paths, len(deltas), reads.all_content_hashes()))
+        offsets = _offsets(page, state) if page is not None else {}
         for i, delta in enumerate(deltas[:MAX_FILES]):
             try:
                 if delta.gap:
                     raise ValueError(delta.gap)
-                entry, by_file[i] = _changes(root, commit, delta, reads, targets, edited, details)
+                entry, by_file[i] = _changes(
+                    root, commit, delta, reads, targets, edited, details, offsets.get(i, 0)
+                )
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
             results.append(entry)
+        if offsets:
+            if any(not by_file.get(i) for i in offsets):
+                raise ValueError("symbol cursor outside available declarations")
+            by_file = {i: entries for i, entries in by_file.items() if i in offsets}
         # Round-robin within each tier so one large patch cannot hide later files.
         slots = sorted(
             (is_test_path(deltas[i].after or deltas[i].before or ""), rank, i)
@@ -443,13 +482,12 @@ def impact(
                 if isinstance(handle := item.get("h"), str) and (symbol := targets.get(handle)):
                     item["tests"] = related_tests(reads, symbol, edited, groups, details)
         if details is not None:
-            # Even a body edit with identical labels, handles and line numbers must invalidate.
-            state = (commit, results, list(groups), len(deltas), reads.all_content_hashes())
-            details.snapshot = hashlib.sha256(
-                json.dumps(state, sort_keys=True).encode()
-            ).hexdigest()[:24]
+            if offsets:
+                results = [results[i] for i in sorted(offsets)]
+            details.snapshot = _digest((state, offsets, results, list(groups)))
     return dict(
         base=commit,
+        **(dict(symbol_state=state, offsets=offsets) if details is not None else {}),
         groups=list(groups),
         files=results,
         coverage=dict(
@@ -499,15 +537,34 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
         coverage=coverage,
     )
 
+    state = report.get("symbol_state") if snapshot else None
+    offsets = report.get("offsets", {})
     if snapshot:
         data["snapshot"] = snapshot
 
+    # Each compact file row owns a prefix of its available declarations.
+    # Charge resumable omissions against the same budget as source and paths.
+    origins: list[tuple[int, int]] = []
+
     def render() -> str:
+        if offsets:
+            coverage["skipped"] = [offsets[i] for i, _ in origins]
+        if state:
+            cursors = {
+                j: _cursor(state, i, total - row[1])
+                for j, (row, (i, total)) in enumerate(zip(files, origins, strict=True))
+                if row[1]
+            }
+            if cursors:
+                data["next_symbols"] = cursors
+            else:
+                data.pop("next_symbols", None)
         return json.dumps(data, separators=(",", ":"))
 
     budget = INSPECT_DEFAULT_TOKEN_BUDGET
     slots = []
-    for entry in report["files"]:
+    ids = sorted(offsets) if offsets else range(len(report["files"]))
+    for i, entry in zip(ids, report["files"], strict=True):
         before, after = entry["before"], entry["after"]
         entries = entry.get("symbols", [])
         row = [
@@ -517,16 +574,21 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
             entry.get("gap"),
         ]
         files.append(row)
+        origins.append((i, row[1] + offsets.get(i, 0)))
         coverage["files_omitted"] -= 1
         if estimate_tokens(render()) > budget:
             coverage["files_omitted"] += 1
             files.pop()
+            origins.pop()
             continue
         for rank, item in enumerate(entries):
             slots.append((is_test_path(after or before), rank, len(files) - 1, item))
 
     queue = []
+    blocked: set[int] = set()
     for _, _, file, item in sorted(slots):
+        if file in blocked:
+            continue
         target = len(symbols)
         symbols.append([file, *(item.get(k) for k in coverage["symbol_fields"][1:])])
         files[file][1] -= 1
@@ -547,6 +609,8 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
             for tier, batch in enumerate(batches):
                 walk[3 + tier] += len(batch)
         if estimate_tokens(render()) > budget:
+            if state:
+                blocked.add(file)
             files[file][1] += 1
             symbols.pop()
             if tests:
@@ -556,6 +620,12 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
             for tier, batch in enumerate(batches):
                 for rank, path in enumerate(batch):
                     queue.append((tier, rank, target, walk, path))
+
+    if offsets and not symbols and files:
+        # A declaration that cannot fit even on its own must not loop forever.
+        state = None
+        data.pop("next_symbols", None)
+        data["symbol_gap"] = "budget"
 
     # Try one witness per target before seconds. Charge new groups to their first use.
     group_ids: dict[int, int] = {}
@@ -849,7 +919,13 @@ if __name__ == "__main__":
         action="store_true",
         help="Recover lost site and group tables by decoding each review page independently",
     )
+    parser.add_argument(
+        "--page",
+        help="Comma-separated next_symbols cursors. Repeat for review or follow on that page",
+    )
     args = parser.parse_args()
+    if args.page is not None and not (args.compact or args.follow or args.review):
+        parser.error("--page requires --compact, --review or --follow")
     if args.local_tables and not args.review:
         parser.error("--local-tables requires --review")
     if args.follow:
@@ -862,7 +938,10 @@ if __name__ == "__main__":
         index_workspace(args.root)
         details = Details() if args.compact or args.follow or args.review else None
         index = SymbolIndex(db_file_path(args.root), read_only=True)
-        report = impact(args.root, args.base, index, details)
+        try:
+            report = impact(args.root, args.base, index, details, page=args.page)
+        except ValueError as exc:
+            parser.error(str(exc))
         if details is None:
             print(json.dumps(report, separators=(",", ":")))
         else:

@@ -521,3 +521,83 @@ def test_hunk_failure_is_a_file_gap(root: Path, monkeypatch: pytest.MonkeyPatch)
     assert report["files"] == [
         dict(before="main.py", after="main.py", gap="Git hunk comparison failed (exit 2)")
     ]
+
+
+def test_recover_declarations_across_files_and_reject_invalid_cursors(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(change_impact, "MAX_CHANGES", 2)
+    (root / "seed.py").write_text("def unchanged(): pass\n")
+    _commit(root)
+    for name in ("a", "b"):
+        (root / f"{name}.py").write_text(
+            "".join(f"def {name}{i}(): return {i}\n" for i in range(4))
+        )
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+
+    def open_page(page: str | None = None) -> tuple[str, change_impact.Details]:
+        details = change_impact.Details()
+        result = impact(root, "HEAD", index, details, page=page)
+        raw = change_impact.compact(result, details.snapshot)
+        assert len(raw) <= 9600
+        return raw, details
+
+    first, initial = open_page()
+    data = json.loads(first)
+    assert [s[2] for s in data["symbols"]] == ["a0", "b0"]
+    a, b = data["next_symbols"].values()
+    for invalid in ("", "garbage", a + "," + a, a.replace(":1:", ":2:")):
+        with pytest.raises(ValueError, match="symbol cursor"):
+            open_page(invalid)
+    second, current = open_page(f"{a},{b}")
+    data = json.loads(second)
+    assert [s[2] for s in data["symbols"]] == ["a1", "b1"]
+    assert current.snapshot != initial.snapshot
+    assert "rejected" in json.loads(change_impact.review(second, current, initial.snapshot, ["0"]))
+    rows = json.loads(change_impact.review(second, current, current.snapshot, ["1"]))["rows"]
+    assert rows[0]["source"]["after"]["lines"] == [[2, "def b1(): return 1\n"]]
+    third, _ = open_page(data["next_symbols"]["1"])
+    data = json.loads(third)
+    assert [s[2] for s in data["symbols"]] == ["b2", "b3"]
+    assert data["coverage"]["skipped"] == [2] and data["coverage"]["files_omitted"] == 1
+    assert "next_symbols" not in data and not data["files"][0][1]
+    (root / "a.py").write_text((root / "a.py").read_text().replace("return 3", "return 4"))
+    index_workspace(root)
+    with pytest.raises(ValueError, match="stale"):
+        open_page(b)
+
+
+def test_symbol_pages_resume_wire_omissions_and_stop_on_oversized_row(root: Path) -> None:
+    (root / "seed.py").write_text("def unchanged(): pass\n")
+    _commit(root)
+    source = root / "new.py"
+    names = [f"f{i:02d}_{'x' * 700}" for i in range(40)]
+    source.write_text("".join(f"def {name}(): pass\n" for name in names))
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+
+    def project(page: str | None = None) -> dict[str, Any]:
+        details = change_impact.Details()
+        report = impact(root, "HEAD", index, details, page=page)
+        raw = change_impact.compact(report, details.snapshot)
+        assert len(raw) <= 9600
+        data: dict[str, Any] = json.loads(raw)
+        return data
+
+    shown: list[str] = []
+    data = project()
+    assert 0 < len(data["symbols"]) < 32
+    while True:
+        assert data["symbols"]
+        shown.extend(s[2] for s in data["symbols"])
+        assert data["files"][0][1] == len(names) - len(shown)
+        if "next_symbols" not in data:
+            break
+        data = project(data["next_symbols"]["0"])
+    assert shown == names
+    source.write_text(f"def a{'x' * 10000}(): pass\ndef z(): pass\n")
+    index_workspace(root)
+    data = project(project()["next_symbols"]["0"])
+    assert data["symbol_gap"] == "budget" and "next_symbols" not in data
+    assert data["files"][0][1] == 2
