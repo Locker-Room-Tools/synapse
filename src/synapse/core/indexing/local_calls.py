@@ -77,7 +77,7 @@ def local_function_targets(
             if owner is None:
                 return {}
             barriers.add(owner.id)
-        for node in match.get("shadow", ()):
+        for node in match.get("shadow", ()) or match.get("shadow.outer", ()):
             # Destructuring can introduce several bindings in one pattern.
             pattern = (node.text or b"").decode("utf8", "replace")
             if pattern.isascii() and pattern.isidentifier():
@@ -89,7 +89,8 @@ def local_function_targets(
                     re.findall(r"[\w\u0080-\U0010ffff]+", unicodedata.normalize("NFC", pattern))
                 )
             if relevant:
-                owner = enclosing(node)
+                # A nested item binds its name in the enclosing function.
+                owner = enclosing(node.parent if "shadow.outer" in match and node.parent else node)
                 shadows[owner.id if owner else None].update(relevant)
 
     targets: dict[int, str] = {}

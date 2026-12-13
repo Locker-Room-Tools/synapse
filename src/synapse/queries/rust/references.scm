@@ -1,5 +1,5 @@
-; A bare callee needs a unique free function in the same lexical module.
-; Constructors, receiver dispatch, paths, macros and literals stay neutral.
+; A path or import stays neutral until its file module chain is checked.
+; Constructors, receiver dispatch, macros and literals stay neutral.
 (call_expression function: (identifier) @reference.invocation @dispatch.local_function)
 (call_expression function: (generic_function
   function: (identifier) @reference.invocation @dispatch.local_function))
@@ -32,7 +32,7 @@
 (match_arm pattern: (_) @shadow)
 (const_parameter name: (_) @shadow)
 (closure_expression) @indirect
-(block (function_item name: (identifier) @shadow) @indirect)
+(block (function_item name: (identifier) @shadow.outer) @indirect)
 (block [(const_item) (static_item)] @indirect)
 (async_block) @indirect
 (block (struct_item name: (type_identifier) @shadow))
@@ -48,3 +48,7 @@
  (#not-eq? @_attr "#[inline]")
  (#not-eq? @_attr "#[inline(always)]")
  (#not-eq? @_attr "#[inline(never)]"))
+
+; A relative module prefix can also denote a local type or generic parameter.
+(block [(mod_item) (type_item) (enum_item) (union_item) (trait_item)] @module.barrier)
+(type_parameter name: (_) @module.shadow)
