@@ -8,9 +8,10 @@ import os
 import re
 import subprocess
 import tempfile
+from array import array
 from collections import Counter, defaultdict, deque
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,27 @@ type Key = tuple[str, str]
 type Hop = tuple[Symbol, Relation]
 type Group = tuple[str, str | None, str, str | None]
 type Groups = dict[Group, int]
-type Changed = tuple[list[bytes], list[int]]
+type Changed = tuple[Lines, Sequence[int]]
 type Site = tuple[str, int | None, Group]
+
+
+@dataclass(slots=True)
+class Lines:
+    """Share raw source across declarations and index LF boundaries only on demand."""
+
+    data: bytes
+    starts: array[int] = field(default_factory=lambda: array("I", [0]))
+
+    def __getitem__(self, index: int) -> bytes:
+        if index < 0:
+            raise IndexError(index)
+        while index + 1 >= len(self.starts):
+            start = self.starts[-1]
+            if start == len(self.data):
+                raise IndexError(index)
+            end = self.data.find(b"\n", start)
+            self.starts.append(len(self.data) if end < 0 else end + 1)
+        return self.data[self.starts[index] : self.starts[index + 1]]
 
 
 @dataclass(slots=True)
@@ -121,19 +141,28 @@ def _headers(data: bytes) -> dict[tuple[int, str], str]:
     return result
 
 
-def _touched(symbols: list[Symbol], lines: set[int]) -> tuple[dict[Key, list[int]], int]:
-    owners: dict[int, Key] = {}
+def _touched(symbols: list[Symbol], lines: bytearray) -> tuple[dict[Key, Sequence[int]], int]:
+    """Claim marked lines once, smallest declaration first."""
+    by_key: dict[Key, Sequence[int]] = {}
     for item in sorted(symbols, key=lambda s: s.end_byte - s.start_byte):
-        for line in range(item.start_line, item.end_line + 1):
-            if line in lines:
-                owners.setdefault(line, _key(item))
-    by_key: dict[Key, list[int]] = defaultdict(list)
-    for line in sorted(owners):
-        by_key[owners[line]].append(line)
-    return by_key, len(lines) - len(owners)
+        start, stop = item.start_line, min(item.end_line + 1, len(lines))
+        first = lines.find(b"\x01", start, stop)
+        if first < 0:
+            continue
+        end = lines.rfind(b"\x01", first, stop) + 1
+        key = _key(item)
+        # Duplicate keys are ambiguous. Count their lines but never project them.
+        if key in by_key:
+            by_key[key] = ()
+        elif lines.find(b"\x00", first, end) < 0:
+            by_key[key] = range(first, end)
+        else:
+            by_key[key] = array("I", (i for i in range(first, end) if lines[i]))
+        lines[first:end] = bytes(end - first)
+    return by_key, lines.count(b"\x01")
 
 
-def _excerpt(lines: list[bytes], changed: list[int]) -> dict[str, Any]:
+def _excerpt(lines: Lines, changed: Sequence[int]) -> dict[str, Any]:
     """The first changed run owned by this declaration, up to five complete lines."""
     start = changed[0]
     excerpt: list[str] = []
@@ -255,30 +284,30 @@ def related_tests(
     )
 
 
-def _changed_lines(old: bytes, new: bytes, diff: bytes) -> tuple[set[int], set[int]]:
-    """Expand one file at a time, including trivial changes that need no Git process."""
-    before: set[int] = set()
-    after: set[int] = set()
+def _changed_lines(old: bytes, new: bytes, diff: bytes) -> tuple[bytearray, bytearray]:
+    """One marker per line, indexed from one. Empty sides need no Git process."""
+
+    def markers(data: bytes) -> bytearray:
+        count = data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+        return bytearray(count + 1)
+
+    before, after = markers(old), markers(new)
     if old == new:
         return before, after
     if not old or not new:
-        return set(range(1, len(BytesIO(old).readlines()) + 1)), set(
-            range(1, len(BytesIO(new).readlines()) + 1)
-        )
-    limits = (
-        old.count(b"\n") + int(not old.endswith(b"\n")),
-        new.count(b"\n") + int(not new.endswith(b"\n")),
-    )
+        for lines in (before, after):
+            lines[1:] = b"\x01" * (len(lines) - 1)
+        return before, after
     for header in re.finditer(rb"^@@[^\n]*", diff, re.M):
         match = re.match(rb"@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", header[0])
         if match is None:
             raise ValueError("invalid Git hunk header")
-        for index, lines, limit in ((1, before, limits[0]), (3, after, limits[1])):
+        for index, lines in ((1, before), (3, after)):
             start, count = int(match[index]), int(match[index + 1] or 1)
-            if (count and start == 0) or start + max(count - 1, 0) > limit:
+            if (count and start == 0) or start + max(count - 1, 0) >= len(lines):
                 raise ValueError("invalid Git hunk range")
-            lines.update(range(start, start + count))
-    if not before and not after:
+            lines[start : start + count] = b"\x01" * count
+    if 1 not in before and 1 not in after:
         raise ValueError("Git returned no hunk coordinates")
     return before, after
 
@@ -374,7 +403,7 @@ def _changes(
     edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
     if details is not None:
-        old_text, new_text = BytesIO(old).readlines(), BytesIO(new).readlines()
+        old_text, new_text = Lines(old), Lines(new)
     for key in ordered[skip : skip + MAX_CHANGES]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
@@ -975,7 +1004,7 @@ def review(
     )
     if local_tables:
         data["local_tables"] = True
-    pending: list[tuple[dict[str, Any], list[bytes], list[int]]] = []
+    pending: list[tuple[dict[str, Any], Lines, Sequence[int]]] = []
     seen: set[tuple[int, str]] = set()
     for selector in selectors:
         parts = selector.split(":")

@@ -336,7 +336,9 @@ def batch_cost(
                 file_id, kind, name, *_ = projected["symbols"][i]
                 changed = details.sources[_path(projected, file_id), kind, name][side][1]
                 pos = page["skipped"]
-                assert [n for n, _ in page["lines"]] == changed[pos : pos + len(page["lines"])]
+                assert [n for n, _ in page["lines"]] == list(
+                    changed[pos : pos + len(page["lines"])]
+                )
                 for number, content in page["lines"]:
                     assert original_lines[number - 1] == content.encode()
                     assert (i, side, number) not in seen
