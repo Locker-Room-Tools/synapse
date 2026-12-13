@@ -1,4 +1,4 @@
-"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF39.md."""
+"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF40.md."""
 
 import argparse
 import ast
@@ -12,6 +12,7 @@ from time import perf_counter
 from typing import Any
 
 from research.navigation.change_impact import compact
+from synapse.core.index import is_test_path
 from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
 
 # Production functions and methods independently labeled from each first-parent patch.
@@ -137,6 +138,112 @@ def measure(report: dict[str, Any]) -> tuple[int, ...]:
     )
 
 
+def follow_cost(root: Path, base: str, report: dict[str, Any], old_tokens: int) -> tuple[int, ...]:
+    """One production change per review, preferring the largest known indirect gap."""
+
+    def run(*options: str) -> str:
+        result = subprocess.check_output(
+            [
+                sys.executable,
+                "-m",
+                "research.navigation.change_impact",
+                str(root),
+                "--base",
+                base,
+                *options,
+            ],
+            text=True,
+        ).strip()
+        assert estimate_tokens(result) <= INSPECT_DEFAULT_TOKEN_BUDGET
+        return result
+
+    start = perf_counter()
+    first = run("--compact")
+    projected = json.loads(first)
+    gaps = {row[0]: row[5] for row in projected["walks"]}
+    target = max(
+        (
+            i
+            for i, row in enumerate(projected["symbols"])
+            if row[1] in ("function", "method")
+            and row[3] not in ("ambiguous", "moved")
+            and not is_test_path(_path(projected, row[0]))
+        ),
+        key=lambda i: gaps.get(i, 0),
+    )
+    row = projected["symbols"][target]
+    path = _path(projected, row[0])
+    detail = run("--follow", projected["snapshot"], str(target))
+    elapsed = round(1000 * (perf_counter() - start))
+    answer = json.loads(detail)
+    assert answer["symbol"] == target and answer["snapshot"] == projected["snapshot"]
+    lines = 0
+    for side, excerpt in answer["source"].items():
+        text = (
+            subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=root)
+            if side == "before"
+            else (root / path).read_bytes()
+        )
+        pos = excerpt["start"] - 1
+        count = len(excerpt["lines"])
+        assert count and text.splitlines()[pos : pos + count] == [
+            s.encode() for s in excerpt["lines"]
+        ]
+        lines += count
+    found = [[answer["sites"][i] for i in path_ids] for path_ids in answer["indirect"]]
+    assert {i for ids in answer["indirect"] for i in ids} == set(range(len(answer["sites"])))
+    assert len(found) + (answer["indirect_omitted"] or 0) == gaps.get(target, 0)
+    assert all(len(w) > 1 and all(site[3] in ("exact", "scoped") for site in w) for w in found)
+    file = next(f for f in report["files"] if (f["after"] or f["before"]) == path)
+    original = next(s for s in file["symbols"] if [s["kind"], s["name"]] == row[1:3])
+    previous = [
+        [[name, line, *report["groups"][group]] for name, line, group in hit["via"]]
+        for hit in original.get("tests", {}).get("candidates", [])
+        if len(hit["via"]) > 1
+    ]
+    shown = [
+        [[name, line, *projected["groups"][group]] for name, line, group in sites]
+        for i, sites in projected["indirect"]
+        if i == target
+    ]
+    assert all(w in previous and w not in found for w in shown)
+    assert len({json.dumps(w) for w in found}) == len(found)
+    assert all(w in shown or w in found for w in previous)
+    old = compact(report)
+    old_first = json.loads(old)
+    assert old_first["symbols"] == projected["symbols"]
+    assert (
+        old_first["direct"] == projected["direct"]
+        and old_first["unverified"] == projected["unverified"]
+    )
+    old_visible = sum(i == target for i, _ in old_first["indirect"])
+    extra = int(any(w[0] == target and w[5] for w in old_first["walks"]))
+    patch = subprocess.check_output(
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "-U0", base, "--", path],
+        cwd=root,
+        text=True,
+    )
+    return (
+        target,
+        2 + extra,
+        estimate_tokens(old) + estimate_tokens(patch) + extra * old_tokens,
+        len(previous) - old_visible,
+        estimate_tokens(first),
+        len(projected["indirect"]),
+        estimate_tokens(detail),
+        lines,
+        sum(side["omitted"] for side in answer["source"].values()),
+        len(found),
+        answer["indirect_omitted"] or 0,
+        elapsed,
+    )
+
+
+def _path(first: dict[str, Any], file: int) -> str:
+    paths = first["files"][file][0]
+    return paths if isinstance(paths, str) else str(paths[1] or paths[0])
+
+
 def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha],
@@ -161,7 +268,7 @@ def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
     ).strip()
     elapsed = perf_counter() - start
     report = json.loads(raw)
-    metrics = measure(report)
+    metrics = (*measure(report), *follow_cost(root, base, report, estimate_tokens(raw)))
     if not labels:
         print(
             sha,
@@ -230,7 +337,9 @@ if __name__ == "__main__":
     print(
         "sha correct expected extra known direct hints outside controls hits indirect "
         "omitted hidden_hints limited tokens patch compact symbols "
-        "direct_all hints_all indirect_all projection_us seconds"
+        "direct_all hints_all indirect_all projection_us "
+        "target old_calls old_total old_new_paths first first_indirect follow lines more_lines "
+        "new_paths remaining pair_ms seconds"
     )
     for repo, cases in (
         (Path.cwd(), SYNAPSE),

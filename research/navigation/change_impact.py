@@ -2,12 +2,13 @@
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import subprocess
 import tempfile
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,16 @@ MAX_DEPTH = 3
 
 type Key = tuple[str, str]
 type Hop = tuple[Symbol, Relation]
-type Groups = dict[tuple[str, str | None, str, str | None], int]
+type Group = tuple[str, str | None, str, str | None]
+type Groups = dict[Group, int]
+type Site = tuple[str, int | None, Group]
+
+
+@dataclass(slots=True)
+class Details:
+    snapshot: str = ""
+    excerpts: dict[tuple[str, str, str], dict[str, Any]] = field(default_factory=dict)
+    indirect: dict[str, list[list[Site]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -107,13 +117,33 @@ def _headers(data: bytes) -> dict[tuple[int, str], str]:
     return result
 
 
-def _touched(symbols: list[Symbol], lines: set[int]) -> tuple[set[Key], int]:
+def _touched(symbols: list[Symbol], lines: set[int]) -> tuple[dict[Key, list[int]], int]:
     owners: dict[int, Key] = {}
     for item in sorted(symbols, key=lambda s: s.end_byte - s.start_byte):
         for line in range(item.start_line, item.end_line + 1):
             if line in lines:
                 owners.setdefault(line, _key(item))
-    return set(owners.values()), len(lines) - len(owners)
+    by_key: dict[Key, list[int]] = defaultdict(list)
+    for line in sorted(owners):
+        by_key[owners[line]].append(line)
+    return by_key, len(lines) - len(owners)
+
+
+def _excerpt(lines: list[bytes], changed: list[int]) -> dict[str, Any]:
+    """The first changed run owned by this declaration, up to five complete lines."""
+    start = changed[0]
+    excerpt: list[str] = []
+    for line in changed[:5]:
+        if line != start + len(excerpt):
+            break
+        try:
+            text = lines[line - 1].decode()
+        except UnicodeDecodeError:
+            return dict(gap="non-UTF-8", omitted=len(changed))
+        if len(json.dumps([*excerpt, text])) > 3200:
+            break
+        excerpt.append(text)
+    return dict(start=start, lines=excerpt, omitted=len(changed) - len(excerpt))
 
 
 def _test(symbol: Symbol) -> bool:
@@ -125,7 +155,11 @@ def _test(symbol: Symbol) -> bool:
 
 
 def related_tests(
-    reads: ReadProjections, start: Symbol, edited: set[str], groups: Groups
+    reads: ReadProjections,
+    start: Symbol,
+    edited: set[str],
+    groups: Groups,
+    details: Details | None = None,
 ) -> dict[str, object]:
     """One shortest witness per candidate. Do not follow heuristic or non-call edges."""
     queue: deque[tuple[Symbol, list[Hop]]] = deque([(start, [])])
@@ -188,13 +222,18 @@ def related_tests(
         ):
             hints.setdefault(caller.id, (caller, edge))
 
-    def site(caller: Symbol, edge: Relation) -> tuple[str, int | None, int]:
+    def full_site(caller: Symbol, edge: Relation) -> Site:
         group = (edge.from_file_path, edge.resolution, edge.confidence, edge.usage_kind)
-        return (
-            caller.qualified_name or caller.name,
-            edge.start_line,
-            groups.setdefault(group, len(groups)),
-        )
+        return caller.qualified_name or caller.name, edge.start_line, group
+
+    def site(caller: Symbol, edge: Relation) -> tuple[str, int | None, int]:
+        name, line, group = full_site(caller, edge)
+        return name, line, groups.setdefault(group, len(groups))
+
+    if details is not None:
+        details.indirect[symbol_handle(start.id)] = [
+            [full_site(*hop) for hop in path] for path in hits if len(path) > 1
+        ]
 
     ranked = sorted(hints.values(), key=lambda hop: hop[0].id not in edited)
     visible = hits[: max(MAX_PATHS, min(MAX_DIRECT, len(direct)))]
@@ -219,6 +258,7 @@ def _changes(
     reads: ReadProjections,
     targets: dict[str, Symbol],
     edited: set[str],
+    details: Details | None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     before, after = delta.before, delta.after
     path = after or before
@@ -249,7 +289,8 @@ def _changes(
         left = list(parse_source(root / before, language, old, workspace_root=root).symbols)
     old_lines: set[int] = set()
     new_lines: set[int] = set()
-    for tag, a, b, c, d in SequenceMatcher(None, old.splitlines(), new.splitlines()).get_opcodes():
+    old_text, new_text = old.splitlines(), new.splitlines()
+    for tag, a, b, c, d in SequenceMatcher(None, old_text, new_text).get_opcodes():
         if tag != "equal":
             old_lines.update(range(a + 1, b + 1))
             new_lines.update(range(c + 1, d + 1))
@@ -261,7 +302,7 @@ def _changes(
         prior[_key(symbol)].append(symbol)
     for symbol in right:
         now[_key(symbol)].append(symbol)
-    modified = touched | changed
+    modified = touched.keys() | changed.keys()
     keys = modified.copy()
     if before and after and before != after:
         keys.update(now)
@@ -277,6 +318,12 @@ def _changes(
         if len(prior[key]) > 1 or len(now[key]) > 1:
             item["change"] = "ambiguous"
             continue
+        if details is not None and key in modified:
+            excerpts = details.excerpts[path, *key] = {}
+            if key in touched:
+                excerpts["before"] = _excerpt(old_text, touched[key])
+            if key in changed:
+                excerpts["after"] = _excerpt(new_text, changed[key])
         prev = prior[key][0] if prior[key] else None
         cur = now[key][0] if now[key] else None
         if prev:
@@ -306,7 +353,9 @@ def _changes(
     ), entries
 
 
-def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
+def impact(
+    root: Path, base: str, index: SymbolIndex, details: Details | None = None
+) -> dict[str, object]:
     root = root.resolve()
     if _git(root, "rev-parse", "--show-prefix").strip():
         raise ValueError("Use the checkout root")
@@ -324,7 +373,7 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
             try:
                 if delta.gap:
                     raise ValueError(delta.gap)
-                entry, by_file[i] = _changes(root, commit, delta, reads, targets, edited)
+                entry, by_file[i] = _changes(root, commit, delta, reads, targets, edited, details)
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
             results.append(entry)
@@ -343,7 +392,13 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
             results[i]["omitted"] = total - len(visible)
             for item in visible:
                 if isinstance(handle := item.get("h"), str) and (symbol := targets.get(handle)):
-                    item["tests"] = related_tests(reads, symbol, edited, groups)
+                    item["tests"] = related_tests(reads, symbol, edited, groups, details)
+        if details is not None:
+            # Even a body edit with identical labels, handles and line numbers must invalidate.
+            state = (commit, results, list(groups), len(deltas), reads.all_content_hashes())
+            details.snapshot = hashlib.sha256(
+                json.dumps(state, sort_keys=True).encode()
+            ).hexdigest()[:24]
     return dict(
         base=commit,
         groups=list(groups),
@@ -362,7 +417,7 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
     )
 
 
-def compact(report: dict[str, Any]) -> str:
+def compact(report: dict[str, Any], snapshot: str = "") -> str:
     """Fit whole rows into one inspect-sized reply. References are zero-based."""
     files: list[list[Any]] = []
     symbols: list[list[Any]] = []
@@ -394,6 +449,9 @@ def compact(report: dict[str, Any]) -> str:
         indirect=[],
         coverage=coverage,
     )
+
+    if snapshot:
+        data["snapshot"] = snapshot
 
     def render() -> str:
         return json.dumps(data, separators=(",", ":"))
@@ -475,14 +533,83 @@ def compact(report: dict[str, Any]) -> str:
     return render()
 
 
+def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
+    """Recover changed lines and unseen exact/scoped witnesses for one displayed row."""
+    projected = json.loads(first)
+    if not snapshot or snapshot != details.snapshot or snapshot != projected.get("snapshot"):
+        return '{"rejected":"stale snapshot"}'
+    if not 0 <= target < len(projected["symbols"]):
+        return '{"rejected":"unknown symbol row"}'
+    file, kind, name, _, _, _, handle = projected["symbols"][target]
+    paths = projected["files"][file][0]
+    path = paths if isinstance(paths, str) else paths[1] or paths[0]
+    source = details.excerpts.get((path, kind, name), {"gap": "no unique changed lines"})
+    shown = Counter(
+        tuple((caller, line, tuple(projected["groups"][group])) for caller, line, group in sites)
+        for row, sites in projected["indirect"]
+        if row == target
+    )
+    walk = next((w for w in projected["walks"] if w[0] == target), None)
+    data: dict[str, Any] = dict(
+        snapshot=snapshot,
+        symbol=target,
+        source=source,
+        indirect=[],
+        sites=[],
+        indirect_omitted=walk[5] if walk else None,
+        site_fields=["caller", "line", "file", "resolution", "confidence", "usage"],
+        limits=walk[2] if walk else None,
+        exhaustive=False,
+    )
+
+    def render() -> str:
+        return json.dumps(data, separators=(",", ":"))
+
+    site_ids: dict[Site, int] = {}
+    for witness in details.indirect.get(handle, []):
+        if shown[tuple(witness)]:
+            shown[tuple(witness)] -= 1
+            continue
+        start = len(site_ids)
+        for site in witness:
+            if site not in site_ids:
+                site_ids[site] = len(site_ids)
+                caller, line, group = site
+                data["sites"].append([caller, line, *group])
+        data["indirect"].append([site_ids[site] for site in witness])
+        data["indirect_omitted"] -= 1
+        if estimate_tokens(render()) > INSPECT_DEFAULT_TOKEN_BUDGET:
+            data["indirect"].pop()
+            data["indirect_omitted"] += 1
+            while len(site_ids) > start:
+                site_ids.popitem()
+                data["sites"].pop()
+    return render()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--base", default="HEAD")
-    parser.add_argument("--compact", action="store_true", help="Fit one inspect-sized review")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compact", action="store_true", help="Fit one inspect-sized review")
+    mode.add_argument(
+        "--follow", nargs=2, metavar=("SNAPSHOT", "SYMBOL"), help="Open a compact row"
+    )
     args = parser.parse_args()
+    if args.follow:
+        try:
+            row = int(args.follow[1])
+        except ValueError:
+            parser.error("SYMBOL must be a zero-based integer")
     with tempfile.TemporaryDirectory() as store:
         os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
         index_workspace(args.root)
-        report = impact(args.root, args.base, SymbolIndex(db_file_path(args.root), read_only=True))
-        print(compact(report) if args.compact else json.dumps(report, separators=(",", ":")))
+        details = Details() if args.compact or args.follow else None
+        index = SymbolIndex(db_file_path(args.root), read_only=True)
+        report = impact(args.root, args.base, index, details)
+        if details is None:
+            print(json.dumps(report, separators=(",", ":")))
+        else:
+            first = compact(report, details.snapshot)
+            print(follow_up(first, details, args.follow[0], row) if args.follow else first)
