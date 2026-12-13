@@ -460,3 +460,40 @@ def test_rust_macro_tokens_without_path_argument(tmp_path: Path, expression: str
     data = f"fn run() {{ {expression}; }}".encode()
     refs = parse_source(tmp_path / "lib.rs", "rust", data).references
     assert all(r.usage_kind != "macro-argument" for r in refs)
+
+
+def test_rust_field_is_not_a_name_hint_for_method_or_path_syntax(tmp_path: Path) -> None:
+    caller = tmp_path / "lib.rs"
+    caller.write_text(
+        "fn run(x: X) {\n"
+        "    (x.act)(); let f = x.act;\n"
+        "    x.act(); other::act(); act!(); act();\n"
+        "    wrap!(act());\n"
+        "}\n"
+    )
+    target = tmp_path / "other.rs"
+    field = "pub struct X { pub act: fn() }"
+    target.write_text(field)
+
+    def sites() -> list[tuple[int, str, str | None, str | None]]:
+        with closing(sqlite3.connect(db_path(tmp_path))) as db:
+            return db.execute(
+                """SELECT r.start_line, r.resolution, r.usage_kind, s.kind
+                   FROM relations r LEFT JOIN symbols s ON s.id=r.to_symbol_id
+                   WHERE r.to_name='act' AND r.kind='references'
+                   ORDER BY r.start_line, r.start_byte_col"""
+            ).fetchall()
+
+    index_workspace(tmp_path)
+    original = sites()
+    assert original == [(3, "unresolved", None, None)] * 4 + [
+        (4, "unique-name", "macro-argument", "field")
+    ]
+    target.write_text("pub fn act() {}")
+    reconcile_workspace(tmp_path)
+    assert sites() == [(3, "unique-name", None, "function")] * 4 + [
+        (4, "unique-name", "macro-argument", "function")
+    ]
+    target.write_text(field)
+    reconcile_workspace(tmp_path)
+    assert sites() == original
