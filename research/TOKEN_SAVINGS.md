@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 70, the largest confirmed release gain here is **51.24% fewer
+Through cycle 71, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -91,13 +91,20 @@ from cycles 68–70. Source sharing saved 151 of 202,299 tokens across
 127 inspections. Sharing identical ordered sibling arrays independently
 saved 16,854 of 199,271 tokens (**8.46%**) across 124 ordinary replies.
 That projects to **3.87%** of the recorded visible exchange if every action
-stays fixed. Neither representation has been tested with live solvers.
+stays fixed. Both projections were offline in cycle 70.
 The same projections saved zero on 6,849 path fallback pairs.
+
+[Cycle 71](benchmarks/TRIAL71.md) enabled sibling sharing locally in MCP.
+The final implementation saved 16,855 tokens on the same ordinary
+replies. After charging 18 extra schema tokens for each of the 96 historical
+tasks, the projected visible saving is **3.47%**. In the separate live
+trial, visible cost fell **3.24%** including the single-symbol control.
+The source-sharing experiment remains offline.
 
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–70 also count requests and submitted answers. None
+follow-ups. Cycles 62–71 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -119,6 +126,7 @@ measures full session billing.
 | [68](benchmarks/TRIAL68.md#whole-tasks) · Integrated MCP vs RC4 including schemas and server instructions | 91,505 → 81,859 | 10.54% | Both passed 20/20 on ten questions repeated twice. Calls fell 54 → 53. No manual reads. |
 | [69](benchmarks/TRIAL69.md#results) · Fixed vs free first query on RC5 | 74,988 → 77,091 | 2.80% more | Both passed 16/16. Calls rose 39 → 41. The two blocks disagreed. |
 | [70](benchmarks/TRIAL70.md#impact-queries) · Broad vs targeted first terms for impact | 57,323 → 53,225 | 7.15% | Both passed 12/12. Calls fell 34 → 28. Excluding Click left 0.14% savings. |
+| [71](benchmarks/TRIAL71.md#agent-comparison) · Shared sibling arrays vs RC5 | 67,003 → 64,834 | 3.24% | Both passed 16/16. Calls rose 30 → 32 on the single-symbol control. Sharing cases alone saved 6.47% at 26 calls per arm. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid

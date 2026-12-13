@@ -28,6 +28,41 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-first cycle · Shared sibling arrays in MCP
+
+Based on `7a691e1`. Reuse earlier identical same-file lists in MCP
+after budget trimming and peer selection. Core defaults stay inline.
+The [wire change](../docs/tools.md#synapse_inspect) is outside RC5.
+
+- [Blinded comparison](benchmarks/TRIAL71.md#agent-comparison) passed
+  16/16 per arm. Visible exchange fell 67,003 → 64,834 tokens (3.24%)
+  including schema cost. Sharing cases saved 6.47% with equal calls.
+  Two extra calls came from one single-symbol control.
+- [Engine replay](benchmarks/TRIAL71.md#engine-replay) saved 8.46% of
+  124 historical ordinary replies. Median paired CPU changed by +0.17%.
+  Wall p95 rose from 1.571 to 1.647 ms. Direct parent and member pairs
+  cost 1.63% more CPU on the timed sample.
+- [Integrity](benchmarks/TRIAL71.md#integrity-checks) checked 22,903
+  replies. Unchanged payloads were byte-identical. Restoring lists and
+  the prior estimate recovered all original payloads. An estimate
+  crossing a digit boundary now uses the shorter serialized length.
+
+Implementation `d47b6cf`. Package suites passed 2,776 tests on Python
+3.14 with events and 2,775 on 3.12 without events (20 and 21 skipped).
+An additional estimate boundary test passed on both versions. All 253
+research tests, Ruff and strict mypy passed.
+
+### Cycle 72 candidate · Costs on mixed navigation tasks
+
+- Test the integrated format on fresh tasks with voluntary batching and
+  agent-chosen terms. Track how often identical lists occur outside
+  structure-focused questions and whether savings offset schema cost.
+- Profile repeated serialization and p95 on large same-file batches.
+  Preserve final selection, class peers, omission counts and the hard cap.
+- Measure remaining duplicate handle and declaration fields inside a
+  single inspection. Keep compact references offline until decoding
+  and follow-up handle selection are verified.
+
 ## Seventieth cycle · Source overlap and impact queries
 
 Based on `030b803` with RC5 production code. Keep both new projections
@@ -47,7 +82,7 @@ offline and leave the installed guidance unchanged.
 The research selection passed 250 tests plus a sibling round-trip check.
 Ruff and strict mypy passed. No runtime or MCP contract changed.
 
-### Cycle 71 candidate · Shared sibling arrays
+### Original cycle 71 plan · Shared sibling arrays
 
 - Compare exact same-file sibling reuse with the current RC5 representation
   on fresh multi-symbol questions. Include tasks requiring a sibling from
