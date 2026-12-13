@@ -80,9 +80,14 @@ def local_function_targets(
         for node in match.get("shadow", ()):
             # Destructuring can introduce several bindings in one pattern.
             pattern = (node.text or b"").decode("utf8", "replace")
-            relevant = bindings.intersection(
-                re.findall(r"[\w\u0080-\U0010ffff]+", unicodedata.normalize("NFC", pattern))
-            )
+            if pattern.isascii() and pattern.isidentifier():
+                if pattern not in bindings:
+                    continue
+                relevant = {pattern}
+            else:
+                relevant = bindings.intersection(
+                    re.findall(r"[\w\u0080-\U0010ffff]+", unicodedata.normalize("NFC", pattern))
+                )
             if relevant:
                 owner = enclosing(node)
                 shadows[owner.id if owner else None].update(relevant)
