@@ -72,7 +72,17 @@ def _private_donor(directory: str, store: Path) -> Path | None:
                 remaining -= size
                 if remaining < 0:
                     return None
-                shutil.copyfile(source, target, follow_symlinks=False)
+                # Bound a growing WAL and stop paying for an already stale candidate.
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                with os.fdopen(os.open(source, flags), "rb") as reader, target.open("wb") as writer:
+                    while size:
+                        chunk = reader.read(min(size, 4 * 1024 * 1024))
+                        if not chunk:
+                            return None
+                        writer.write(chunk)
+                        size -= len(chunk)
+                        if size and _seed_files(donor) != files:
+                            return None
         return snapshot if _seed_files(donor) == files else None
     except (OSError, ValueError):
         return None
