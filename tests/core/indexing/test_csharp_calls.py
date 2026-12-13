@@ -809,3 +809,122 @@ def test_overload_and_sequence_extension_recheck_edits(
             verify(targets)
             index_workspace(root, force=True)
             verify(targets)
+
+
+def test_enclosing_static_lookup_requires_direct_unshadowed_call(tmp_path: Path) -> None:
+    calls = _calls(
+        tmp_path,
+        """
+        using System;
+        static partial class Hub {
+            private static void Pick(int n) {}
+            private static string ToString() => "";
+            partial class Reader : IDisposable {
+                string Show() => ToString();
+                void Run() { Pick(1); this.Pick(1); Pick(n: 1); Pick<int>(1); }
+                void Callback() { Action f = () => Pick(1); }
+                void Shadow(Action<int> Pick) { Pick(1); }
+            }
+            partial class Child : Base { void Read() { Pick(1); } }
+            partial class Escaped { Action<int> @Pick; void Read() { Pick(1); } }
+        }
+        class Base { protected void Pick(int x) {} }
+        namespace Outer {
+            static class Helpers { public static void Pick(int x) {} }
+            partial class Reader { void Read() { Pick(1); } }
+        }
+        """,
+    )
+    assert [target for _, target, _ in calls] == [None, "Hub.Pick", *([None] * 8)]
+
+
+@pytest.mark.parametrize("shadow", ["using IDisposable = Base;", "class IDisposable : Base {}"])
+def test_disposal_name_must_not_hide_a_class(tmp_path: Path, shadow: str) -> None:
+    assert _calls(
+        tmp_path,
+        f"""
+        using System;
+        {shadow}
+        class Base {{ protected void Save() {{}} }}
+        static partial class Hub {{
+            static void Save() {{}}
+            partial class Reader : IDisposable {{ void Run() {{ Save(); }} }}
+        }}
+        """,
+    ) == [("Save", None, ResolutionMethod.AMBIGUOUS)]
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_partial_calls_recheck_nearer_members_bases_and_signatures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    client = root / "Use.cs"
+    client.write_text("""
+        using System;
+        static partial class Hub {
+            partial class Reader : IDisposable { void Run() { Pick(1); } }
+        }
+        partial class Report {
+            void Run() {
+                Write(Current, $"text");
+                Write(Current, "text", true);
+                Write(Current, "text", fatal: true);
+                Write(Current, "text", flag);
+            }
+            void Shadow(Other Current) { Write(Current, "text"); }
+        }
+    """)
+    library = root / "Lib.cs"
+    source = """static partial class Hub {
+        private static void Pick(int n) {}
+        partial class Reader {}
+    }
+    struct Span {}
+    struct Other {}
+    partial class Report {
+        public Span Current => default;
+        private void Write(Span span, string text, bool fatal = false) {}
+        private void Write(Other span, string text, bool fatal = false) {}
+        private void Write(string text, bool fatal = false) {}
+    }
+    """
+    library.write_text(source)
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def verify(pick: int | None, write: int | None) -> None:
+        with worker.index.read_session() as reads:
+            assert [
+                row[0]
+                for row in reads.connection.execute(
+                    "SELECT s.start_line FROM relations r "
+                    "LEFT JOIN symbols s ON s.id=r.to_symbol_id "
+                    "WHERE r.file_id=? AND r.usage_kind='invocation' ORDER BY r.start_line",
+                    (client.name,),
+                )
+            ] == [pick, write, write, None, None, None]
+
+    verify(2, 9)
+    for old, new, pick, write in (
+        ("Reader {}", "Reader { void Pick(int n) {} }", 3, 9),
+        ("Reader {}", "Reader { Action<int> @Pick; }", None, 9),
+        ("Reader {}", "Reader : Base {}", None, 9),
+        ("private static void", "private void", None, 9),
+        ("Span Current", "Other Current", 2, 10),
+        ("Span Current", "dynamic Current", 2, None),
+        ("Write(Other span", "Write(Span span", 2, None),
+        ("Write(string text", "Write<T>(string text", 2, None),
+        ("class Report {", "class Report : Base {", 2, None),
+    ):
+        for text, a, b in ((source.replace(old, new), pick, write), (source, 2, 9)):
+            library.write_text(text)
+            if watch:
+                worker.apply_batch(reindex_paths=[library.name], remove_paths=[])
+            else:
+                index_workspace(root)
+            verify(a, b)
+            index_workspace(root, force=True)
+            verify(a, b)
