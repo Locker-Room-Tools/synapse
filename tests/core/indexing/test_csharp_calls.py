@@ -595,3 +595,63 @@ def test_scalar_extensions_reject_conditional_and_competing_evidence(tmp_path: P
         ("Second", None, ResolutionMethod.UNRESOLVED),
         ("Hidden", None, ResolutionMethod.UNRESOLVED),
     ]
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_indexed_extension_rechecks_each_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    client = root / "Use.cs"
+    client.write_text(
+        "namespace N; partial class C { void Run(int i) { var s = reader.Text;"
+        " s[i++].Print(); s[i].Print(); } }"
+    )
+    field, prop = root / "Field.cs", root / "Reader.cs"
+    declaration = "namespace N; partial class C { private readonly Reader reader; }"
+    library = "namespace N; class Reader { public string Text { get; } }"
+    field.write_text(declaration)
+    prop.write_text(library)
+    (root / "Extension.cs").write_text(
+        "namespace N; static class Ext { public static void Print(this char value) {} }"
+    )
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def verify(expected: str | None) -> None:
+        with worker.index.read_session() as reads:
+            assert [
+                row[0]
+                for row in reads.connection.execute(
+                    "SELECT s.qualified_name FROM relations r "
+                    "LEFT JOIN symbols s ON s.id=r.to_symbol_id WHERE r.file_id=? "
+                    "AND r.usage_kind='invocation'",
+                    (client.name,),
+                )
+            ] == [expected, expected]
+
+    verify("N.Ext.Print")
+    for path, source, changed in (
+        (prop, library, library.replace("string", "Other")),
+        (field, declaration, declaration.replace("Reader", "Another")),
+        (prop, library, library + " class Other { class Reader {} }"),
+        (field, declaration, declaration + " partial class C { private readonly Reader reader; }"),
+        (
+            prop,
+            library,
+            library.replace(
+                "public string Text { get; }", "\n#if OPT\npublic string Text { get; }\n#endif\n"
+            ),
+        ),
+    ):
+        for text, expected in ((changed, None), (source, "N.Ext.Print")):
+            path.write_text(text)
+            if watch:
+                worker.apply_batch(reindex_paths=[path.name], remove_paths=[])
+            else:
+                index_workspace(root)
+            verify(expected)
+            index_workspace(root, force=True)
+            verify(expected)

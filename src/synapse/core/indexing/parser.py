@@ -101,10 +101,13 @@ class TypeBinding:
     type_arity: int = 0
     element: tuple[str, int] | None = None
     iterable: str | None = None
+    member_initializer: tuple[str, str, int] | None = None
 
     @property
-    def evidence(self) -> tuple[str | None, int, tuple[str, int] | None, str | None]:
-        return self.type_name, self.type_arity, self.element, self.iterable
+    def evidence(
+        self,
+    ) -> tuple[str | None, int, tuple[str, int] | None, str | None, tuple[str, str, int] | None]:
+        return self.type_name, self.type_arity, self.element, self.iterable, self.member_initializer
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +198,11 @@ class FileScope:
             covering,
             key=lambda binding: binding.scope_end_byte - binding.scope_start_byte,
         )
-        if innermost.type_name is None and not innermost.iterable:
+        if (
+            innermost.type_name is None
+            and not innermost.iterable
+            and not innermost.member_initializer
+        ):
             return None
         span = (innermost.scope_start_byte, innermost.scope_end_byte)
         if any(
@@ -219,6 +226,31 @@ class FileScope:
             if nested and same_frame and binding.evidence != innermost.evidence:
                 return None
         return innermost
+
+    def indexed_property(
+        self, receiver: str, position: int, caller: Symbol | None
+    ) -> tuple[str, str] | None:
+        """Trace a simple integer subscript to an unshadowed field.property initializer."""
+        match = re.fullmatch(r"(\w+)\[(?:[0-9]+|([a-zA-Z_]\w*)(?:\+\+)?)\]", receiver)
+        if not match:
+            return None
+        if match[2]:
+            index = self.declared_type_at(match[2], position)
+            if not index or index.type_name != "int":
+                return None
+        binding = self.declared_type_at(match[1], position)
+        if (
+            not binding
+            or not binding.member_initializer
+            or not caller
+            or caller.kind != SymbolKind.METHOD
+            or caller.start_byte != binding.frame_start_byte
+        ):
+            return None
+        root, member, start = binding.member_initializer
+        if start >= position or self.binds_name_at(root, start):
+            return None
+        return root, member
 
     def local_function_at(self, name: str, position: int) -> Symbol | None:
         """A block-local function is callable before its declaration, unless shadowed."""
@@ -566,14 +598,23 @@ def _extract_symbols(
                     _decode_node_text(source_bytes, header_start, header_end).split()
                 )
         if (
-            kind == SymbolKind.METHOD
-            and signature
-            and re.search(r"\(\s*this\s", signature)
+            signature
+            and (
+                (kind == SymbolKind.METHOD and re.search(r"\(\s*this\s", signature))
+                or (
+                    kind == SymbolKind.FIELD
+                    and re.fullmatch(r"private readonly \w+ \w+;", signature)
+                )
+                or (
+                    kind == SymbolKind.PROPERTY
+                    and re.fullmatch(r"public string \w+ \{ get; \}", signature)
+                )
+            )
             and (syntax := get_reference_syntax(language))
             and syntax.conditional_types
             and _conditional(source_bytes, definition_node, syntax)
         ):
-            # A conditional extension declaration cannot establish a reduced call.
+            # Conditional declarations cannot prove an extension or its receiver.
             signature = None
         extracted.append(
             _ExtractedSymbol(
@@ -1254,13 +1295,27 @@ def _build_file_scope(
                     continue
                 frame = _binder_frame(node, syntax, tree.root_node)
                 declared = type_name
+                initializer = None
                 if type_node is not None and type_node.type in syntax.implicit_types:
                     value = child.named_children[-1]
                     declared = _receiver_type(source_bytes, value, syntax)
+                    if (
+                        value.type in syntax.member_access_types
+                        and not child.has_error
+                        and (pair := re.fullmatch(r"(\w+)\.(\w+)", _node_text(source_bytes, value)))
+                        # Patterns and deconstruction can introduce untracked shadows.
+                        # Require the first mention in a bounded method prefix.
+                        and value.start_byte - frame[0] <= 1024
+                        and pair[1].encode() not in source_bytes[frame[0] : value.start_byte]
+                        and b"\\" not in source_bytes[frame[0] : value.start_byte]
+                        and not _conditional(source_bytes, node, syntax)
+                    ):
+                        initializer = pair[1], pair[2], value.start_byte
                 bindings.append(
                     TypeBinding(
                         name=_node_text(source_bytes, name_node),
                         type_name=declared,
+                        member_initializer=initializer,
                         scope_start_byte=scope[0],
                         scope_end_byte=scope[1],
                         type_arity=_type_arity(type_node, syntax),
@@ -1627,6 +1682,11 @@ def build_reference_relations(
                         raw_ref.method_call.argument_names[0].partition(".")[0], raw_ref.start_byte
                     )
                 ),
+                indexed_property=file_scope.indexed_property(
+                    receiver, raw_ref.start_byte, raw_ref.from_symbol
+                )
+                if receiver and "[" in receiver and not raw_ref.method_call.arguments
+                else None,
                 receiver_arity=binding.type_arity if binding else 0,
                 local_function=file_scope.local_function_at(raw_ref.name, raw_ref.start_byte)
                 if receiver is None

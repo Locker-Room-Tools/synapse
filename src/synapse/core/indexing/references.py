@@ -110,6 +110,8 @@ def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> 
         in (
             SymbolKind.METHOD,
             SymbolKind.CONSTRUCTOR,
+            SymbolKind.FIELD,
+            SymbolKind.PROPERTY,
             SymbolKind.STRUCT,
             SymbolKind.CLASS,
             SymbolKind.INTERFACE,
