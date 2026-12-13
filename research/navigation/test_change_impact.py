@@ -601,3 +601,77 @@ def test_symbol_pages_resume_wire_omissions_and_stop_on_oversized_row(root: Path
     data = project(project()["next_symbols"]["0"])
     assert data["symbol_gap"] == "budget" and "next_symbols" not in data
     assert data["files"][0][1] == 2
+
+
+def test_factory_hints_keep_ambiguous_dispatch_out_of_calls(root: Path) -> None:
+    service = root / "pkg" / "service.py"
+    service.parent.mkdir()
+    service.write_text(
+        "class Cache:\n"
+        "    def get(self): return None\n"
+        "class Store:\n"
+        "    def get(self): return None\n"
+        "def make(flag):\n"
+        "    if flag: return Cache()\n"
+        "    return Store()\n"
+    )
+    _commit(root)
+    service.write_text(
+        service.read_text().replace("return None", "return load()", 1)
+        + "def load(): return 1\n"
+    )
+    tests = root / "tests" / "test_get.py"
+    tests.write_text(
+        "from pkg import service as api\n"
+        "def test_read(flag):\n"
+        "    client = api.make(flag)\n"
+        "    assert client.get()\n"
+        "    assert client.get()\n"
+        "def test_store_only():\n"
+        "    client = api.make(False)\n"
+        "    assert client.get()\n"
+        "def test_reassigned():\n"
+        "    client = api.make(True)\n"
+        "    client = other.make()\n"
+        "    assert client.get()\n"
+        "def test_shadow(api):\n"
+        "    client = api.make(True)\n"
+        "    assert client.get()\n"
+        "def test_wrong_module():\n"
+        "    client = other.make(True)\n"
+        "    assert client.get()\n"
+        "def test_reference():\n"
+        "    client = api.make(True)\n"
+        "    assert client.get\n"
+        "def test_branch(flag):\n"
+        "    client = api.make(True)\n"
+        "    if flag: client = other.make()\n"
+        "    assert client.get()\n"
+        "def test_nested():\n"
+        "    client = api.make(True)\n"
+        "    def helper(): return client.get()\n"
+    )
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    details = change_impact.Details()
+    first = change_impact.compact(impact(root, "HEAD", index, details), details.snapshot)
+    compact = json.loads(first)
+    assert not compact["direct"] and not compact["indirect"]
+    stale = change_impact.factory_hints(first, details, "stale")
+    assert json.loads(stale) == {"rejected": "stale snapshot"}
+    raw = change_impact.factory_hints(first, details, details.snapshot)
+    assert change_impact.estimate_tokens(raw) <= change_impact.INSPECT_DEFAULT_TOKEN_BUDGET
+    candidates = json.loads(raw)
+    assert not candidates["coverage"]["exhaustive"]
+    assert candidates["coverage"]["limits"] == []
+    # The literal False is a known false positive. Never promote these leads to calls.
+    assert [(row["test"], row["line"]) for row in candidates["unverified"]] == [
+        ("test_read", 4), ("test_store_only", 8)
+    ]
+    for row in candidates["unverified"]:
+        assert row["returns"] == [["Cache", 6], ["Store", 7]]
+        assert row["factory"] == "make"
+        assert row["method"] == "get"
+        assert [(compact["symbols"][i][2], via) for i, via in row["targets"]] == [
+            ("Cache.get", None), ("load", 2)
+        ]
