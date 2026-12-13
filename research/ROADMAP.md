@@ -24,6 +24,49 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-first cycle · Relation reads and independent navigation tasks
+
+Based on published `v0.8.0rc4` (`e39c742`). Only the shared relation
+reader changed in the package. No schema, index, tool or instruction
+changes.
+
+- **[Engine](engine/RELATIONS61.md).** Reading optional fields directly
+  avoided five lists of column names per row. All 198,559 ordered
+  relations and 6,849 wire replies matched. Median paired inspection
+  CPU fell 1.56% over four passes. Elapsed and p95 changes were within
+  run-to-run variation. Keep the existing batched SQL.
+- **[Follow-ups](benchmarks/TRIAL61.md).** Eight projects outside the
+  previous agent trial, 32 answers, 90 replies. After a path miss the
+  smaller projection retained both sources and saved 29.25% of reply
+  tokens. Manual reads rose from seven to eleven. One call line was
+  wrong. Exact lookup saved 24.31% on four ambiguous names and 1.21%
+  on four imprecise names. Each lookup arm passed both checks on seven
+  of eight questions. These are exploratory Terra results.
+- **[Name collisions](benchmarks/TRIAL61.md#mechanical-control-for-names).**
+  Even a complete exact page can hide the intended symbol when the
+  supplied prefix names a different declaration. Requiring every normal
+  ranked and weak handle to remain present kept all previously visible
+  targets across 6,135 probes. On 2,045 whole names it exposed 12 more
+  targets and saved 11.53% of first-reply tokens. Computing two pages
+  can cost more CPU and the check does not protect file evidence.
+
+Python 3.14 with events passed 2,762 package tests (20 skipped).
+Python 3.12 without events passed 2,761 (21 skipped). The research
+selection passed 218 tests before the final policy check was added.
+All six follow-up tests including that check passed on both versions.
+Ruff and strict mypy passed.
+
+### Cycle 62 candidate · Candidate preservation and line accuracy
+
+Measure a single-pass compact orientation using the existing search
+results. Retain all returned handles, matched files, ordering and
+coverage. Include the CPU cost, spelling collisions, ambiguous names
+and file-only matches in the comparison. For inspection, test whether
+line anchors in source excerpts improve exact call citations and reduce
+manual reads. Change one variable at a time. Run the Sonnet 5 evaluation
+before adopting either format. For engine work, profile field access,
+enum validation and object construction on high-degree relations.
+
 ## Sixtieth cycle · Inspection speed and follow-up costs
 
 Local work based on `b28e384`. Only the verified source reader changed
@@ -79,16 +122,6 @@ Python 3.14 with events passed 2,762 package tests (20 skipped).
 Python 3.12 without events passed 2,761 (21 skipped). The research
 selection passed 216 tests. Ruff and strict mypy passed. These checks
 ran on macOS only.
-
-### Cycle 61 candidate · Relation reads and independent navigation tasks
-
-Break down SQLite execution, row fetching and object conversion in
-`_relations_for_symbols`, now roughly a third of sampled selection time.
-Require unchanged relation order, confidence, usage and full reply bytes
-on the same traces. Expand the agent trial with unfamiliar tasks,
-including ambiguous names and missing matches. Measure exact-name lookup
-separately from path recovery and run the project's Sonnet 5 evaluation
-before adopting a new format.
 
 ## Fifty-ninth cycle · Inspection after unsuccessful path queries
 
