@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from research.navigation.review_factories import candidates
+from research.navigation.review_git import MAX_RENAMES, Git, comparison_bytes
 from synapse.core.index import ReadProjections, SymbolIndex, is_test_path, symbol_handle
 from synapse.core.indexing import hash_source, index_workspace, parse_source
 from synapse.core.languages import detect_language, is_call_usage
@@ -56,12 +57,9 @@ class Delta:
     gap: str | None = None
 
 
-def _git(root: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", "-C", str(root), *args], timeout=30)
-
-
-def _paths(root: Path, commit: str) -> list[Delta]:
-    raw = _git(
+def _paths(root: Path, commit: str, git: Git) -> list[Delta]:
+    git.check_filters(root)
+    raw = git.run(
         root,
         "diff",
         "--no-ext-diff",
@@ -69,12 +67,14 @@ def _paths(root: Path, commit: str) -> list[Delta]:
         "--name-status",
         "-z",
         "--find-renames",
+        f"-l{MAX_RENAMES}",
+        "--ignore-submodules=dirty",
         commit,
         "--",
     )
     conflicts = {
         row.split(b"\t", 1)[1].decode()
-        for row in _git(root, "ls-files", "--unmerged", "-z").split(b"\0")
+        for row in git.run(root, "ls-files", "--unmerged", "-z").split(b"\0")
         if row
     }
     parts = iter(raw.decode().split("\0")[:-1])
@@ -96,7 +96,7 @@ def _paths(root: Path, commit: str) -> list[Delta]:
                 if delta.after:
                     conflicts.discard(delta.after)
         result.extend(Delta(name, name, "unmerged") for name in sorted(conflicts))
-    others = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    others = git.run(root, "ls-files", "--others", "--exclude-standard", "-z")
     result.extend(Delta(None, name) for name in others.decode().split("\0") if name)
 
     def priority(delta: Delta) -> tuple[bool, bool]:
@@ -255,7 +255,7 @@ def related_tests(
     )
 
 
-def _changed_lines(old: bytes, new: bytes) -> tuple[set[int], set[int]]:
+def _changed_lines(old: bytes, new: bytes, git: Git | None = None) -> tuple[set[int], set[int]]:
     """Run Git on the two verified byte streams, independent of pathspecs and filters."""
     before: set[int] = set()
     after: set[int] = set()
@@ -268,42 +268,47 @@ def _changed_lines(old: bytes, new: bytes) -> tuple[set[int], set[int]]:
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "old").write_bytes(old)
         (Path(tmp) / "new").write_bytes(new)
-        diff = subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.autocrlf=false",
-                "-c",
-                f"core.attributesFile={os.devnull}",
-                "diff",
-                "--no-index",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--text",
-                "--diff-algorithm=myers",
-                "--inter-hunk-context=0",
-                "-U0",
-                "--",
-                "old",
-                "new",
-            ],
-            cwd=tmp,
-            env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"},
-            stdout=subprocess.PIPE,
-            timeout=30,
-            check=False,
+        diff = (git or Git()).run(
+            Path(tmp),
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            f"core.attributesFile={os.devnull}",
+            "diff",
+            "--no-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--text",
+            "--diff-algorithm=myers",
+            "--inter-hunk-context=0",
+            "-U0",
+            "--",
+            "old",
+            "new",
+            expected=1,
         )
-    if diff.returncode != 1:
-        raise ValueError(f"Git hunk comparison failed (exit {diff.returncode})")
     for a, count, b, size in re.findall(
-        rb"^@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", diff.stdout, re.M
+        rb"^@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", diff, re.M
     ):
         before.update(range(int(a), int(a) + int(count or 1)))
         after.update(range(int(b), int(b) + int(size or 1)))
     if not before and not after:
         raise ValueError("Git returned no hunk coordinates")
     return before, after
+
+
+def _read_current(root: Path, path: str, reads: ReadProjections) -> bytes:
+    current = root / path
+    if current.resolve() != current or not current.is_file() or current.stat().st_size > MAX_BYTES:
+        raise ValueError("not a supported regular file")
+    with current.open("rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("current file too large")
+    if reads.content_hashes_by_path([path]).get(path) != hash_source(data):
+        raise ValueError("stale or unindexed file")
+    return data
 
 
 def _changes(
@@ -315,6 +320,9 @@ def _changes(
     edited: set[str],
     details: Details | None,
     skip: int,
+    git: Git,
+    attrs: dict[str, str],
+    autocrlf: str,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     before, after = delta.before, delta.after
     path = after or before
@@ -326,24 +334,17 @@ def _changes(
     left: list[Symbol] = []
     right: list[Symbol] = []
     if after:
-        current = root / after
-        if (
-            current.resolve() != current
-            or not current.is_file()
-            or current.stat().st_size > MAX_BYTES
-        ):
-            raise ValueError("not a supported regular file")
-        new = current.read_bytes()
-        if reads.content_hashes_by_path([after]).get(after) != hash_source(new):
-            raise ValueError("stale or unindexed file")
+        new = _read_current(root, after, reads)
         right = reads.list_symbols_for_file(after)
     if before:
         spec = f"{commit}:{before}"
-        if int(_git(root, "cat-file", "-s", spec)) > MAX_BYTES:
+        if int(git.run(root, "cat-file", "-s", spec)) > MAX_BYTES:
             raise ValueError("old file too large")
-        old = _git(root, "cat-file", "blob", spec)
+        old = git.run(root, "cat-file", "blob", spec)
         left = list(parse_source(root / before, language, old, workspace_root=root).symbols)
-    old_lines, new_lines = _changed_lines(old, new)
+    if b"\0" in old:
+        raise ValueError("binary Git blob")
+    old_lines, new_lines = _changed_lines(old, comparison_bytes(new, attrs, autocrlf), git)
     touched, unmapped_old = _touched(left, old_lines)
     changed, unmapped_new = _touched(right, new_lines)
     prior: dict[Key, list[Symbol]] = defaultdict(list)
@@ -436,14 +437,32 @@ def impact(
     page: str | None = None,
 ) -> dict[str, object]:
     root = root.resolve()
-    if _git(root, "rev-parse", "--show-prefix").strip():
+    git = Git()
+    if git.run(root, "rev-parse", "--show-prefix").strip():
         raise ValueError("Use the checkout root")
     commit = (
-        _git(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
+        git.run(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}")
+        .decode()
+        .strip()
     )
     if page is not None and details is None:
         raise ValueError("symbol cursors require review details")
-    deltas = _paths(root, commit)
+    deltas = _paths(root, commit, git)
+    names = {path for d in deltas[:MAX_FILES] for path in (d.before, d.after) if path}
+    attributes = git.attributes(
+        root,
+        b"".join(name.encode() + b"\0" for name in sorted(names)),
+        "filter",
+        "text",
+        "eol",
+        "crlf",
+        "working-tree-encoding",
+        "ident",
+        "diff",
+    )
+    autocrlf = (
+        git.run(root, "config", "--default", "false", "--get", "core.autocrlf").decode().strip()
+    )
     results: list[dict[str, object]] = []
     by_file: dict[int, list[dict[str, object]]] = {}
     targets: dict[str, Symbol] = {}
@@ -453,14 +472,29 @@ def impact(
         state = ""
         if details is not None:
             paths = [(d.before, d.after, d.gap) for d in deltas[:MAX_FILES]]
-            state = _digest((commit, paths, len(deltas), reads.all_content_hashes()))
+            state = _digest(
+                (commit, paths, len(deltas), attributes, autocrlf, reads.all_content_hashes())
+            )
         offsets = _offsets(page, state) if page is not None else {}
         for i, delta in enumerate(deltas[:MAX_FILES]):
             try:
                 if delta.gap:
                     raise ValueError(delta.gap)
+                attrs = attributes.get(delta.after or delta.before or "", {})
+                if delta.before and delta.after and attrs != attributes.get(delta.before, {}):
+                    raise ValueError("Git attributes differ across rename")
                 entry, by_file[i] = _changes(
-                    root, commit, delta, reads, targets, edited, details, offsets.get(i, 0)
+                    root,
+                    commit,
+                    delta,
+                    reads,
+                    targets,
+                    edited,
+                    details,
+                    offsets.get(i, 0),
+                    git,
+                    attrs,
+                    autocrlf,
                 )
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
@@ -485,6 +519,13 @@ def impact(
             for item in visible:
                 if isinstance(handle := item.get("h"), str) and (symbol := targets.get(handle)):
                     item["tests"] = related_tests(reads, symbol, edited, groups, details)
+        # Recheck the bounded current files after hunk parsing and graph traversal.
+        for i in by_file:
+            if current := deltas[i].after:
+                try:
+                    _read_current(root, current, reads)
+                except (OSError, ValueError) as exc:
+                    raise ValueError("checkout changed during review") from exc
         if details is not None:
             if offsets:
                 results = [results[i] for i in sorted(offsets)]

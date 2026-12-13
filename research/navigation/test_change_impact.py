@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from research.navigation import change_impact
+from research.navigation import change_impact, review_git
 from research.navigation.change_impact import impact
 from research.navigation.review_factories import candidates as factory_candidates
 from synapse.core.index import SymbolIndex
@@ -511,14 +511,14 @@ def test_hunk_failure_is_a_file_gap(root: Path, monkeypatch: pytest.MonkeyPatch)
     source.write_text("def f(): return None\n")
     index_workspace(root)
     index = SymbolIndex(db_file_path(root), read_only=True)
-    run = subprocess.run
+    run = review_git.Git.run
 
-    def fail_diff(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def fail_diff(self: review_git.Git, root: Path, *args: str, **kwargs: Any) -> bytes:
         if "--no-index" in args:
-            return subprocess.CompletedProcess(args, 2)
-        return run(args, **kwargs)
+            raise ValueError("Git hunk comparison failed (exit 2)")
+        return run(self, root, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", fail_diff)
+    monkeypatch.setattr(review_git.Git, "run", fail_diff)
     report: dict[str, Any] = impact(root, "HEAD", index)
     assert report["files"] == [
         dict(before="main.py", after="main.py", gap="Git hunk comparison failed (exit 2)")
@@ -846,3 +846,91 @@ def test_factory_collision_includes_changed_file_with_no_visible_rows() -> None:
     result = json.loads(factory_candidates(page, sources, "snapshot"))
     assert not result["unverified"]
     assert result["coverage"]["limits"] == ["module_collision"]
+
+
+def test_review_rejects_clean_filter_before_git_diff(root: Path) -> None:
+    target = root / "source.py"
+    target.write_text("def f(): return 1\n")
+    _commit(root)
+    _git(root, "config", "filter.probe.clean", "touch invoked && cat")
+    (root / ".gitattributes").write_text("*.py filter=probe\n")
+    target.write_text("def f(): return 21\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    with pytest.raises(ValueError, match="Git filter on tracked path"):
+        impact(root, "HEAD", index)
+    assert not (root / "invoked").exists()
+
+
+def test_explicit_text_crlf_matches_git_and_keeps_raw_source(root: Path) -> None:
+    target = root / "source.py"
+    (root / ".gitattributes").write_text("*.py text eol=crlf\n")
+    target.write_bytes(b"def untouched(): return 7\ndef changed(): return 1\n")
+    _commit(root)
+    target.write_bytes(b"def untouched(): return 7\r\ndef changed(): return 2\r\n")
+    assert b"@@ -2 +2 @@" in _git(root, "diff", "-U0", "HEAD", "--", "source.py")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    details = change_impact.Details()
+    report: dict[str, Any] = impact(root, "HEAD", index, details)
+    assert [row["name"] for row in report["files"][0]["symbols"]] == ["changed"]
+    source = details.sources["source.py", "function", "changed"]
+    assert source["before"][1] == source["after"][1] == [2]
+    assert source["after"][0][1].endswith(b"\r\n")
+
+
+def test_review_exposes_transform_gaps_in_compact_reply(root: Path) -> None:
+    cases = {
+        "binary.py": "-diff",
+        "custom.py": "diff=custom",
+        "id.py": "ident",
+        "auto.py": "text=auto",
+        "encoding.py": "working-tree-encoding=UTF-8",
+    }
+    (root / ".gitattributes").write_text("".join(f"{p} {attr}\n" for p, attr in cases.items()))
+    for path in cases:
+        (root / path).write_text("def f(): return 1\n")
+    _commit(root)
+    for path in cases:
+        (root / path).write_bytes(b"def f(): return 21\r\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    page = json.loads(change_impact.compact(impact(root, "HEAD", index)))
+    assert not page["symbols"]
+    assert {row[0] for row in page["files"] if row[3]} == set(cases)
+    assert review_git.comparison_bytes(b"a\r\n", {"text": "unset"}, "true") == b"a\r\n"
+    with pytest.raises(ValueError, match="ambiguous"):
+        review_git.comparison_bytes(b"a\r\n", {}, "input")
+
+
+def test_review_rejects_mid_read_edit(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = root / "source.py"
+    target.write_text("def f(): return 1\n")
+    _commit(root)
+    target.write_text("def f(): return 2\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    changed_lines = change_impact._changed_lines
+
+    def change_file(old: bytes, new: bytes, git: review_git.Git) -> tuple[set[int], set[int]]:
+        target.write_text("def f(): return 3\n")
+        return changed_lines(old, new, git)
+
+    monkeypatch.setattr(change_impact, "_changed_lines", change_file)
+    with pytest.raises(ValueError, match="checkout changed"):
+        impact(root, "HEAD", index)
+
+
+def test_git_budget_rejects_partial_output(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="timed out"):
+        review_git.Git(deadline=0).run(root, "--version")
+    with pytest.raises(ValueError, match="Git rev-parse failed"):
+        review_git.Git().run(root, "rev-parse", "--verify", "HEAD")
+    git = review_git.Git(remaining=3)
+    with pytest.raises(ValueError, match="output limit"):
+        git.run(root, "--version")
+    with pytest.raises(ValueError, match="output limit"):
+        git.run(root, "--version")
+    monkeypatch.setattr(review_git, "MAX_OUTPUT", 4)
+    with pytest.raises(ValueError, match="output limit"):
+        review_git.Git().run(root, "--version")
