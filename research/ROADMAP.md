@@ -28,6 +28,34 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-ninth cycle · Free first queries on RC5
+
+Released [0.8.0rc5](https://github.com/Locker-Room-Tools/synapse/releases/tag/v0.8.0rc5)
+from `75b50ef`. The published wheel matched all 256 local package files.
+The PyPI and GitHub source distributions had the same SHA-256.
+
+- [Eight fresh tasks](benchmarks/TRIAL69.md#results) repeated twice passed
+  16/16 per arm. Free selection saved 8.84% on first replies but cost
+  2.80% more overall. The two blocks disagreed and removing pflag left
+  a 0.10% saving. Keep the existing instructions.
+- [Four repeat orientations](benchmarks/TRIAL69.md#what-the-extra-calls-did)
+  supplied six new handles used immediately. No source was repeated
+  between calls. One Rust inspection duplicated 18 lines within a reply.
+- All 80 evidence requests and 32 setup replies replayed identically.
+  The research suite passed 245 checks plus a new overlap and handle test.
+  Ruff and strict mypy passed.
+
+### Cycle 70 candidate · Nested source and endpoint selection
+
+- Count overlapping verified source windows in multi-symbol inspections
+  across languages. Separate identical spans, strict containment and
+  partial overlaps. Measure metadata and source costs separately.
+- [Replay the Rust case](benchmarks/TRIAL69.md#nested-source-in-one-inspection)
+  while retaining the inner definition and relations. Require lossless
+  reconstruction before considering any MCP representation change.
+- Compare targeted registration and setter queries with broader parser
+  searches on fresh impact questions. Track calls, cost and exact sites.
+
 ## Sixty-eighth cycle · Combined navigation cost against RC4
 
 Compared `v0.8.0rc4` (`e39c742`) and `05d07d3` on ten fresh questions
@@ -53,7 +81,7 @@ Python 3.12 without events passed 2,773 (21 skipped). The research
 selection passed 242 tests plus a new timing and overlap check.
 Ruff and strict mypy passed. The isolated wheel indexed Click.
 
-### Cycle 69 candidate · Let agents choose the first query
+### Original cycle 69 plan · Let agents choose the first query
 
 - Compare free first terms with fixed starts on fresh tasks. Include
   ambiguous names and missing terms. Charge repeated orientation, schema,

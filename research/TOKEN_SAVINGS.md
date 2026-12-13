@@ -1,15 +1,15 @@
 # Where Synapse saves tokens
 
-Through cycle 68, the largest confirmed release gain here is **51.24% fewer
+Through cycle 69, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
-enabled packed MCP orientation locally. It saved **14.45%** of reply
+introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
 on six fresh tasks. [Compact inspection](benchmarks/TRIAL66.md) saved
 **32.57%** on forced pairs, but agents vary in their choice of mode.
 [Cycle 68](benchmarks/TRIAL68.md) measured both together against RC4.
 Visible exchange including setup fell **10.54%** across two blocks,
 or **5.98%** excluding the most expensive RC4 question. Both changes
-are outside RC4.
+shipped in [RC5](https://github.com/Locker-Room-Tools/synapse/releases/tag/v0.8.0rc5).
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -52,7 +52,18 @@ reply tokens from 332,880 to 291,133 (**12.54%**) on 232 singles and from
 248,429 to 231,846 (**6.68%**) on 77 triples. The triples also gained 183
 visible relation sites and 793 source lines.
 
-## Experiments outside the released tools
+### Mixed navigation from RC4 to RC5
+
+[Cycle 68](benchmarks/TRIAL68.md) compared the RC4 tag with the source
+shipped in RC5. Across ten questions repeated twice, both versions passed
+20/20 for behavior and ordered citations. Visible exchange fell from
+91,505 to 81,859 tokens including server instructions and schemas per
+question. First orientation replies fell 18.58% and inspection replies
+fell 14.72%. The largest route supplied 52.55% of the total saving.
+Compact inspection remains optional. Decode packed orientation rows
+using match_fields when present.
+
+## Navigation experiments
 
 ### Why the path experiment approached 48%
 
@@ -76,7 +87,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–68 also count requests and submitted answers. None
+follow-ups. Cycles 62–69 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -96,6 +107,7 @@ measures full session billing.
 | [67](benchmarks/TRIAL67.md#voluntary-inspection) · Clarifying the two-symbol rule | 19,013 → 18,204 | 4.25% | Both passed 6/6. No invalid requests with revised wording. A single task drove the difference. |
 | [67](benchmarks/TRIAL67.md#fresh-orientation-tasks) · Packed vs default orientation | 20,351 → 19,346 | 4.94% | Both passed 6/6. First replies fell 18.62%. One extra manual read, 13 → 14 calls. |
 | [68](benchmarks/TRIAL68.md#whole-tasks) · Integrated MCP vs RC4 including schemas and server instructions | 91,505 → 81,859 | 10.54% | Both passed 20/20 on ten questions repeated twice. Calls fell 54 → 53. No manual reads. |
+| [69](benchmarks/TRIAL69.md#results) · Fixed vs free first query on RC5 | 74,988 → 77,091 | 2.80% more | Both passed 16/16. Calls rose 39 → 41. The two blocks disagreed. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -126,7 +138,9 @@ in cycle 67. The [integrated projection](benchmarks/TRIAL67.md#engine-replay)
 adds 1.33% median paired CPU and keeps the original core format by default.
 The [combined trial](benchmarks/TRIAL68.md#where-the-savings-came-from)
 saved 15.80% on evidence alone. Three of four route recoveries used
-compact on the candidate. Next let agents choose the initial terms.
+compact on the candidate. In [cycle 69](benchmarks/TRIAL69.md), free
+first terms shrank initial replies 8.84% but increased inspection replies
+9.03%. Each of four repeated orientations yielded new handles used next.
 Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different

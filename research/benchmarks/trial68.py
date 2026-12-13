@@ -103,9 +103,12 @@ TASKS = (
 )
 
 
-def prepare(base: Path, roots: dict[str, str]) -> None:
+type Questions = tuple[tuple[str, str, str, tuple[tuple[str, int], ...]], ...]
+
+
+def prepare(base: Path, roots: dict[str, str], tasks: Questions = TASKS) -> None:
     base.mkdir(mode=0o700)
-    for task, (project, terms, question, sites) in enumerate(TASKS, 1):
+    for task, (project, terms, question, sites) in enumerate(tasks, 1):
         folder = base / str(task)
         folder.mkdir()
         root = Path(roots[project]).resolve(strict=True)
@@ -139,6 +142,10 @@ async def serve() -> None:
     ]
     for line in sys.stdin:
         case, action, args = json.loads(line)
+        if action == "setup":
+            setup = dict(instructions=SERVER_INSTRUCTIONS, tools=schemas, question=case["question"])
+            print(wire([wire(setup), 0, 0]), flush=True)
+            continue
         with patch.object(tools, "_navigation_workspace", return_value=Path(case["root"])):
             start = perf_counter_ns()
             cpu = process_time_ns()
