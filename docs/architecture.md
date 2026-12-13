@@ -340,14 +340,30 @@ package's internal decomposition, not separate import targets.
   source. The probe stops after one forwarding module per chain.
   Registration candidates never enter the stored call graph.
 
+  Watch reads previous hashes only for the paths being reindexed. Both
+  writers capture the current file set after upserts and removals, then
+  share that transaction-local snapshot across resolution, map refresh
+  and metadata. The map still distinguishes new paths from existing ones.
+
   Full builds stream symbol facts once. For incremental batches with at most
-  16 dependent paths and dotted names, resolution loads requested final-name
-  buckets through the name index. A partial index restricts the additional
+  16 dependent paths and dotted names, resolution preloads final-name
+  buckets for edited sites through the name index in groups of up to
+  500 distinct names. Receiver types, aliases and unedited dependents
+  can load further buckets on demand. Lexical target IDs missing from
+  those buckets are checked in batches before accepting TypeScript calls.
+  A partial index restricts the additional
   scan to exceptional spellings such as qualified names with foreign separators.
   For up to eight changed names the referring-file query tells SQLite that
   most relations may be references, favoring a lookup by name.
-  All lookups expire with the transaction. For up to 16 existing edited files,
-  watch compares persisted symbols and relations in the same transaction.
+  These lookups expire with the transaction. When replacing an existing
+  file, writers can keep its relations until reconciliation if the ordered
+  structural rows match. Changed structural rows require full replacement.
+  Reference updates compare all persisted fields in file order and rewrite
+  from the first difference. This preserves within-file order. A sample
+  capped in global rowid order can vary with edit history.
+
+  For up to 16 existing edited files, watch compares persisted symbols
+  and relations in the same transaction.
   It can reuse a valid map when these rows match and no dependent file rewrote
   references. Small local declaration changes can reuse the previous bridges
   while recomputing area counts, rankings and entrypoints. This requires stable
@@ -688,6 +704,7 @@ deadline limits backoff. Edits and native failures reset the interval.
 For automatic native watchers at the default interval, a gap of at least
 30 seconds between foreground use markers prompts a sweep on resumption.
 Clients requesting events coalesce marker writes over at most five seconds.
+Native navigation resolves the marker path once for locking and recording use.
 Navigation requests for that workspace share the marker check and
 wait. Native clients also try to lock the existing last-used marker
 across server processes, retrying contention for up to 300 ms. A

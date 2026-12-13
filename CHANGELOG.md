@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Reduce SQLite work during incremental indexing by sharing the current
+  file list, batching name lookups and keeping unchanged relation rows.
+- Resolve the native watcher activity marker once per navigation request
+  while retaining cross-process coordination.
 - Reuse verified TypeScript exports across caller edits in one process.
 - Avoid reparsing unrelated Go callers when a changed name only matches
   calls already bound in their own file or package.

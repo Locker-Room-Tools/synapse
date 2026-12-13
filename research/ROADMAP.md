@@ -24,6 +24,30 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-fourth cycle · Incremental SQLite work and review coverage
+
+- **A · [Git review coverage](navigation/DIFF44.md).** The original
+  selection matched 317/317 Git lines with no extras. Reopening omitted
+  declarations recovered 37/37 labels and 416/416 lines in six reviews.
+  The mixed checkout recovered 15/15 labels and 74/74 lines. Only 19/22
+  pinned test chains matched. Investigate these misses, filters and files
+  outside the compact reply. The prototype remains offline.
+- **B · [Full VS Code edits](engine/MAP44.md).** Share a post-write
+  listing and batch sparse name lookups. With [relation reuse](engine/WRITES44.md),
+  the export addition fell from 1,437 to 70 execute calls. Across four
+  kinds of warm edits, median watch time fell from 875 to 727 ms.
+  After restoration all 508,305 symbols and 2,499,731 relations matched
+  a clean build by stable ID. Measure symbol replacement and FTS work
+  on body edits next, then repeat on mixed-language workspaces.
+- **C · [Ordered relation updates](engine/WRITES44.md).** Export edits
+  preserved all 6,272 rows. Body edits still replaced 5,079 because of
+  shifted byte offsets. Check costs and global rowid sampling effects
+  before attempting more selective writes.
+- **D · [Native marker cost](engine/CYCLE44.md).** Resolving the marker
+  once cut the isolated warm check from about 78 to 52 microseconds.
+  Independent clients found a new symbol in 4/4 and 8/8 first replies
+  after dropped events. Retain locking and verify on Windows.
+
 ## Forty-third cycle · Verified exports and independent checks
 
 - **A · [Git review accuracy](navigation/DIFF43.md).** Six real patches
