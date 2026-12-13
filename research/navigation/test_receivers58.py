@@ -92,3 +92,20 @@ impl Item { pub fn run(&self) {} }
     assert (
         selected(tmp_path, "rust", {"lib.rs": caller, "a.rs": duplicate, "b.rs": duplicate}) == []
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "tag"),
+    [("override.go", "//go:build extra\n\n"), ("override_linux.go", ""), ("override_test.go", "")],
+)
+def test_go_conditional_override_cannot_prove_a_method(tmp_path: Path, path: str, tag: str) -> None:
+    main = """package main
+type Base struct{}
+func (Base) Run() int { return 1 }
+type A struct{ Base }
+func Make() A { return A{} }
+func Caller() int { return Make().Run() }
+func main() { println(Caller()) }
+"""
+    override = tag + "package main\nfunc (A) Run() int { return 2 }\n"
+    assert selected(tmp_path, "go", {"main.go": main, path: override}) == []

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from tree_sitter import Node, Parser
 
+from research.navigation.compilers.go_package import build_constrained
 from research.navigation.flows52 import compiler_graph, replay
 from research.navigation.flows53 import CompilerGraph
 from synapse.core.indexing import index_workspace
@@ -45,6 +46,12 @@ def proposals(root: Path, db: sqlite3.Connection, language: str) -> Proposals:
             "SELECT DISTINCT file_path FROM symbols WHERE language=?", (language,)
         )
     }
+    conditional = {
+        path
+        for path, tree in trees.items()
+        if language == "go"
+        and (path.endswith("_test.go") or build_constrained(Path(path), tree.text or b""))
+    }
     declarations: dict[str, Node] = {}
     owners: dict[str, str] = {}
     methods: dict[tuple[str, str, str], list[sqlite3.Row]] = defaultdict(list)
@@ -63,7 +70,8 @@ def proposals(root: Path, db: sqlite3.Connection, language: str) -> Proposals:
             node = node.parent
         if not node or node.end_byte != end or node.has_error:
             continue
-        declarations[key] = node
+        if path not in conditional:
+            declarations[key] = node
         if language == "go":
             if node.type == "method_declaration":
                 methods[str(Path(path).parent), *row["qualified_name"].rsplit(".", 1)].append(row)
@@ -164,7 +172,7 @@ def proposals(root: Path, db: sqlite3.Connection, language: str) -> Proposals:
             else:
                 if (owner, name(method)) not in traits:
                     options = methods[file, owner, name(method)]
-        if len(options) == 1:
+        if len(options) == 1 and options[0]["file_path"] not in conditional:
             result[site] = relation, options[0]
     return result
 

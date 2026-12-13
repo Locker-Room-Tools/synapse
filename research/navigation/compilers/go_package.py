@@ -31,6 +31,14 @@ _DECLARATIONS = """
 type Edge = tuple[str, int, str, int]  # name, caller byte, target file, target name byte
 
 
+def build_constrained(path: Path, source: bytes) -> bool:
+    """The offline index has no active GOOS, GOARCH or build tags."""
+    return bool(
+        _PLATFORM.search(path.name.partition(".")[0])
+        or re.search(rb"//\s*(?:go:build|\+build)", source)
+    )
+
+
 def candidates(root: Path) -> dict[Site, Edge]:
     """Consider one package directory independently of the compiler's active file list."""
     grammar = get_installed_language("go")
@@ -47,14 +55,8 @@ def candidates(root: Path) -> dict[Site, Edge]:
         source = path.read_bytes()
         tree = parser.parse(source)
         nodes = QueryCursor(query).captures(tree.root_node)
-        stem = path.name.partition(".")[0]
-        conditional = (
-            _PLATFORM.search(stem)
-            or re.search(rb"//\s*(?:go:build|\+build)", source)
-            or any(
-                n.text in (b'"C"', b"`C`") or b"\\" in (n.text or b"")
-                for n in nodes.get("import", [])
-            )
+        conditional = build_constrained(path, source) or any(
+            n.text in (b'"C"', b"`C`") or b"\\" in (n.text or b"") for n in nodes.get("import", [])
         )
         if not conditional:
             if tree.root_node.has_error or len(nodes.get("package", [])) != 1:
