@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Speed up `synapse_orient` by counting each distinct name once when
-  choosing the result limit and reporting omitted matches.
+  choosing the result limit and reporting omitted matches. Skip redundant
+  substring scans when full-text search already returned all matches.
+
+### Fixed
+- Keep search results and page totals on one SQLite snapshot when a
+  watcher commits an edit during a search.
 
 ## [0.8.0rc3] - 2026-12-13
 

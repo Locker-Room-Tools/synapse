@@ -176,8 +176,8 @@ class SymbolIndex:
         offset: int = 0,
     ) -> list[Symbol]:
         """Search symbols by name or qualified name."""
-        with self._connection() as connection:
-            return ReadProjections(connection).search_symbols(
+        with self.read_session() as reads:
+            return reads.search_symbols(
                 query,
                 kind=kind,
                 language=language,
@@ -195,8 +195,8 @@ class SymbolIndex:
         offset: int = 0,
     ) -> tuple[list[Symbol], dict[str, object]]:
         """Search symbols and return exact page metadata."""
-        with self._connection() as connection:
-            return ReadProjections(connection).search_symbols_page(
+        with self.read_session() as reads:
+            return reads.search_symbols_page(
                 query,
                 kind=kind,
                 language=language,

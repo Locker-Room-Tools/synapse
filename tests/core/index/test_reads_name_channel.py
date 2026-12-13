@@ -5,6 +5,7 @@ combined channel: on a large file whose path contains the term, a bounded page c
 filled entirely by path-only rows and every real name match becomes unreachable.
 """
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -579,3 +580,56 @@ def test_full_search_channel_still_requires_literal_containment(tmp_path: Path) 
     assert {symbol.id for symbol in rows} == {"py:path", "py:named"}
     assert page["total"] == 2
     assert_page_is_consistent(page)
+
+
+def test_skip_full_scan_only_when_the_name_page_is_complete(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    add_file(
+        index,
+        "app/store.py",
+        [
+            make_symbol("py:save", "save", "app/store.py", line=1),
+            make_symbol("py:autosave", "autosave", "app/store.py", line=2),
+        ],
+    )
+    statements: list[str] = []
+    with index.read_session() as reads:
+        reads.connection.set_trace_callback(statements.append)
+        rows, page = reads.search_symbol_names_page("auto")
+        assert [row.name for row in rows] == ["autosave"]
+        assert page["limit"] == 20 and page["total"] == 1
+        assert not any(
+            "SELECT symbols.* FROM symbols WHERE" in " ".join(s.split()) for s in statements
+        )
+        rows, page = reads.search_symbol_names_page("save", offset=1)
+        assert [row.name for row in rows] == ["autosave"]
+        assert page["total"] == 2 and not page["has_more"]
+        statements.clear()
+        rows, page = reads.search_symbol_names_page("save", offset=2)
+        assert rows == [] and page["total"] == 2 and page["offset"] == 2
+        assert not any("SELECT symbols.*" in s for s in statements)
+
+
+def test_search_keeps_one_snapshot_when_writer_commits_after_count(tmp_path: Path) -> None:
+    writer = build_index(tmp_path)
+    add_file(writer, "old.py", [make_symbol("py:old", "save_old", "old.py", line=1)])
+    inserted = False
+
+    def insert_match(statement: str) -> None:
+        nonlocal inserted
+        if not inserted and "SELECT symbols.*" in statement:
+            add_file(writer, "new.py", [make_symbol("py:new", "save", "new.py", line=1)])
+            inserted = True
+
+    class Reader(SymbolIndex):
+        def _connect(self) -> sqlite3.Connection:
+            connection = super()._connect()
+            connection.set_trace_callback(insert_match)
+            return connection
+
+    index = Reader(writer.db_path, read_only=True)
+    symbols, page = index.search_symbols_page("save")
+    assert inserted
+    assert [s.name for s in symbols] == ["save_old"]
+    assert page["total"] == 1
+    assert [s.name for s in index.search_symbols("save")] == ["save", "save_old"]

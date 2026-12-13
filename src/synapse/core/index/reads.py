@@ -569,7 +569,9 @@ class ReadProjections:
             )
             size = limit(total) if callable(limit) else limit
             normalized_limit, normalized_offset = normalize_pagination(size, offset)
-            fetch_limit = normalized_offset + normalized_limit
+            if normalized_offset >= total:
+                return [], page_metadata(total, normalized_limit, normalized_offset, 0)
+            fetch_limit = min(total, normalized_offset + normalized_limit)
             # FTS5 only proposes candidates: its tokenizer treats `.`, `-`, and `_` as
             # separators, so `foo-bar-00` matches a search for `foo.bar`. The same
             # literal predicate the fallback and the COUNT use is applied here, in SQL
