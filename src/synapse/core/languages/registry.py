@@ -135,6 +135,8 @@ class LanguageSpec:
     signature_prefix_field: str | None = None
     # Ancestors that prevent an ordered same-file call proof.
     indirect_call_ancestors: frozenset[str] = frozenset()
+    # Impossible name-only targets for untyped @dispatch.external captures.
+    external_non_target_kinds: tuple[str, ...] = ()
 
 
 CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
@@ -646,6 +648,8 @@ LANGUAGES: dict[str, LanguageSpec] = {
         tree_sitter_name="rust",
         extensions=(".rs",),
         query_dir="rust",
+        # The query captures method syntax x.f(), never field access or (x.f)().
+        external_non_target_kinds=("field",),
         signature_prefix_field="attributes",
         reference_usage_kinds=("invocation", "macro-argument"),
         call_usage_kinds=("invocation",),

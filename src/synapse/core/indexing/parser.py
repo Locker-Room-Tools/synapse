@@ -1553,6 +1553,12 @@ def build_reference_relations(
             (skip_enclosing and not has_override and resolved.to_symbol_id == anchor)
             or (raw_ref.lexical_lookup and target_kind == SymbolKind.METHOD)
             or (raw_ref.self_member_call and target_kind == SymbolKind.FUNCTION)
+            or (
+                raw_ref.external_member_call
+                and raw_ref.usage_kind is None
+                and resolved.resolution == ResolutionMethod.UNIQUE_NAME
+                and target_kind in LANGUAGES[raw_ref.language].external_non_target_kinds
+            )
         ):
             resolved = ResolvedReference(None, Confidence.LOW, ResolutionMethod.UNRESOLVED)
         target = resolved.to_symbol_id or raw_ref.name
