@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import closing
 from importlib import import_module
 from pathlib import Path
@@ -58,6 +59,8 @@ def tasks(graph: Graph, limit: int | None = 32) -> list[Pair]:
 
 
 def verified(reply: dict[str, Any], graph: Graph, ids: dict[str, Node], pair: Pair) -> bool:
+    if any(n["h"] not in ids for n in reply["nodes"]):
+        return False
     nodes = [ids[n["h"]] for n in reply["nodes"]]
     return (
         len(nodes) >= 2
@@ -70,17 +73,27 @@ def verified(reply: dict[str, Any], graph: Graph, ids: dict[str, Node], pair: Pa
     )
 
 
-def replay(root: Path, graph: Graph, limit: int | None) -> list[dict[str, Any]]:
+def replay(
+    root: Path,
+    graph: Graph,
+    limit: int | None,
+    *,
+    identify: Callable[[sqlite3.Row], Node | None] | None = None,
+) -> list[dict[str, Any]]:
     assert not index_workspace(root, force=True).failed_files
     index = SymbolIndex(db_file_path(root))
     with closing(sqlite3.connect(db_file_path(root))) as db:
-        symbols = {
-            (p, b): (name, h)
-            for p, b, name, h in db.execute(
-                "SELECT file_path,start_byte,name,handle FROM symbols "
-                "WHERE kind IN ('function','method')"
-            )
-        }
+        db.row_factory = sqlite3.Row
+        symbols: dict[Node, tuple[str, str]] = {}
+        for row in db.execute(
+            "SELECT file_path,start_byte,end_byte,name,kind,handle FROM symbols "
+            "WHERE kind IN ('function','method','constructor','property')"
+        ):
+            key = identify(row) if identify else (row["file_path"], row["start_byte"])
+            if key is not None:
+                if key in symbols:
+                    raise ValueError(f"Duplicate declaration at {key}")
+                symbols[key] = row["name"], row["handle"]
     ids = {h: key for key, (_, h) in symbols.items()}
     encode = import_module("tiktoken").get_encoding("o200k_base").encode_ordinary
     rows = []

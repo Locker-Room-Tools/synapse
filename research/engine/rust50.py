@@ -210,10 +210,14 @@ def endpoint(expected: Declaration | None, row: sqlite3.Row, prefix: str, data: 
     ):
         return "miss"
     offset = row[prefix + "offset"]
+    return check_start(expected, offset, data.sources[expected.path])
+
+
+def check_start(expected: Declaration, offset: int, source: bytes) -> str:
     if offset == expected.offset:
         return "hit"
     if offset < expected.offset:
-        gap = data.sources[expected.path][offset : expected.offset]
+        gap = source[offset : expected.offset]
         if re.fullmatch(rb"(?:" + _PREFIX.pattern + rb")+", gap):
             return "prefix"
     return "miss"
