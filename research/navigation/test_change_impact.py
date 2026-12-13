@@ -1,5 +1,6 @@
 """Small Git replay with known declaration changes and test paths."""
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,23 @@ def test_checkout_impact(root: Path) -> None:
             path, resolution, _, use = report["groups"][group]
             assert path == "tests/test_unit.py" and resolution in {"exact", "scoped"}
             assert use == "invocation"
+    projected = json.loads(change_impact.compact(report))
+    assert ["old.py", "new.py"] in [row[0] for row in projected["files"]]
+    assert [row[2] for row in projected["symbols"] if row[3] == "deleted"] == [
+        "removed",
+        "obsolete",
+    ]
+    for key, name, lines in (
+        ("direct", "test_direct", [3]),
+        ("indirect", "test_nested", [4, 2]),
+        ("unverified", "test_possible", [1]),
+    ):
+        ((target, sites),) = projected[key]
+        assert projected["symbols"][target][2] == "target"
+        assert sites[0][0] == name and [site[1] for site in sites] == lines
+        for _, _, group in sites:
+            resolution = projected["groups"][group][1]
+            assert (resolution == "unique-name") == (key == "unverified")
     module.write_text("def newer(): pass\n")
     stale: dict[str, Any] = impact(root, "HEAD", index)
     assert any(
@@ -177,3 +195,33 @@ def test_review_shares_slots_across_production_files_before_tests(
     assert a["omitted"] == 8 and not tests["symbols"] and tests["omitted"]
     assert not z["omitted"] and z["symbols"][0]["name"] == "z"
     assert z["symbols"][0]["tests"]["candidates"][0]["via"][0][0] == "test_z"
+
+
+def test_compact_omits_whole_rows_and_rolls_back_groups(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = root / "module.py"
+    module.write_text("def target(): return 1\ndef helper(): return target()\n")
+    (root / "tests/test_helper.py").write_text(
+        "from module import helper\ndef test_indirect(): helper()\n"
+    )
+    _commit(root)
+    module.write_text(module.read_text().replace("1", "2"))
+    index_workspace(root)
+    report: dict[str, Any] = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True))
+    (entry,) = report["files"]
+    (symbol,) = entry["symbols"]
+    assert len(symbol["tests"]["candidates"]) == 1
+    monkeypatch.setattr(change_impact, "MAX_INDIRECT_TOKENS", 0)
+    projected = json.loads(change_impact.compact(report))
+    assert not projected["groups"] and not projected["indirect"]
+    assert projected["walks"][0][3:] == [0, 0, 1]
+
+    huge = "x" * 10000
+    entry["symbols"].insert(0, {"name": huge})
+    report["files"].insert(0, {"before": huge, "after": huge, "gap": "unsupported"})
+    raw = change_impact.compact(report)
+    projected = json.loads(raw)
+    assert len(raw) <= 9600 and projected["coverage"]["files_omitted"] == 1
+    assert projected["files"] == [["module.py", 1, [0, 0], None]]
+    assert projected["symbols"][0][2] == "target"

@@ -10,11 +10,13 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Any
 
 from synapse.core.index import ReadProjections, SymbolIndex, is_test_path, symbol_handle
 from synapse.core.indexing import hash_source, index_workspace, parse_source
 from synapse.core.languages import detect_language, is_call_usage
 from synapse.core.models import Relation, RelationKind, Symbol, SymbolKind
+from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
 from synapse.core.navigation.call_path import MAX_ROWS, _inside, _neighbors
 from synapse.core.workspace import db_file_path
 
@@ -23,6 +25,7 @@ MAX_CHANGES = 32
 MAX_BYTES = 512 * 1024
 MAX_DIRECT = 16
 MAX_PATHS = 5
+MAX_INDIRECT_TOKENS = 300
 CALLABLES = (SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CONSTRUCTOR)
 MAX_NODES = 64
 MAX_DEPTH = 3
@@ -359,17 +362,127 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
     )
 
 
+def compact(report: dict[str, Any]) -> str:
+    """Fit whole rows into one inspect-sized reply. References are zero-based."""
+    files: list[list[Any]] = []
+    symbols: list[list[Any]] = []
+    walks: list[list[Any]] = []
+    groups: list[list[Any]] = []
+    coverage = dict(report["coverage"])
+    coverage["files_omitted"] += len(report["files"])
+    coverage.update(
+        file_fields=["path_or_before_after", "symbols_omitted", "unmapped_lines", "gap"],
+        symbol_fields=["file", "kind", "name", "change", "old_line", "line", "h"],
+        walk_fields=[
+            "symbol",
+            "visited",
+            "limits",
+            "direct_omitted",
+            "unverified_omitted",
+            "indirect_omitted",
+        ],
+        witness_fields=["symbol", "sites"],
+    )
+    data: dict[str, Any] = dict(
+        base=report["base"],
+        files=files,
+        symbols=symbols,
+        walks=walks,
+        groups=groups,
+        direct=[],
+        unverified=[],
+        indirect=[],
+        coverage=coverage,
+    )
+
+    def render() -> str:
+        return json.dumps(data, separators=(",", ":"))
+
+    budget = INSPECT_DEFAULT_TOKEN_BUDGET
+    slots = []
+    for entry in report["files"]:
+        before, after = entry["before"], entry["after"]
+        entries = entry.get("symbols", [])
+        row = [
+            after if before == after else [before, after],
+            entry.get("omitted", 0) + len(entries),
+            entry.get("unmapped_lines"),
+            entry.get("gap"),
+        ]
+        files.append(row)
+        coverage["files_omitted"] -= 1
+        if estimate_tokens(render()) > budget:
+            coverage["files_omitted"] += 1
+            files.pop()
+            continue
+        for rank, item in enumerate(entries):
+            slots.append((is_test_path(after or before), rank, len(files) - 1, item))
+
+    queue = []
+    for _, _, file, item in sorted(slots):
+        target = len(symbols)
+        symbols.append([file, *(item.get(k) for k in coverage["symbol_fields"][1:])])
+        files[file][1] -= 1
+        tests = item.get("tests")
+        if tests:
+            paths = [hit["via"] for hit in tests["candidates"]]
+            direct = [path for path in paths if len(path) == 1]
+            hints = [[site] for site in tests["unverified"]]
+            indirect = [path for path in paths if len(path) > 1]
+            counts = [
+                tests["direct_omitted"],
+                tests["unverified_omitted"],
+                tests["omitted"] - tests["direct_omitted"],
+            ]
+            walk = [target, tests["visited"], tests["limits"], *counts]
+            walks.append(walk)
+            batches = (direct, hints, indirect)
+            for tier, batch in enumerate(batches):
+                walk[3 + tier] += len(batch)
+        if estimate_tokens(render()) > budget:
+            files[file][1] += 1
+            symbols.pop()
+            if tests:
+                walks.pop()
+            continue
+        if tests:
+            for tier, batch in enumerate(batches):
+                for rank, path in enumerate(batch):
+                    queue.append((tier, rank, target, walk, path))
+
+    # Try one witness per target before seconds. Charge new groups to their first use.
+    group_ids: dict[int, int] = {}
+    indirect_budget = None
+    for tier, _, target, walk, path in sorted(queue):
+        if tier == 2 and indirect_budget is None:
+            indirect_budget = min(budget, estimate_tokens(render()) + MAX_INDIRECT_TOKENS)
+        start = len(groups)
+        sites = []
+        for caller, line, group in path:
+            if group not in group_ids:
+                group_ids[group] = len(groups)
+                groups.append(report["groups"][group])
+            sites.append([caller, line, group_ids[group]])
+        rows = data[("direct", "unverified", "indirect")[tier]]
+        rows.append([target, sites])
+        walk[3 + tier] -= 1
+        if estimate_tokens(render()) > (indirect_budget or budget):
+            walk[3 + tier] += 1
+            rows.pop()
+            while len(groups) > start:
+                groups.pop()
+                group_ids.popitem()
+    return render()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--base", default="HEAD")
+    parser.add_argument("--compact", action="store_true", help="Fit one inspect-sized review")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as store:
         os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
         index_workspace(args.root)
-        print(
-            json.dumps(
-                impact(args.root, args.base, SymbolIndex(db_file_path(args.root), read_only=True)),
-                separators=(",", ":"),
-            )
-        )
+        report = impact(args.root, args.base, SymbolIndex(db_file_path(args.root), read_only=True))
+        print(compact(report) if args.compact else json.dumps(report, separators=(",", ":")))
