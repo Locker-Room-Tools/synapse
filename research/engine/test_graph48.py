@@ -138,3 +138,63 @@ func (a *A) call(_ [unsafe.Sizeof(a.Run())]byte, ch chan B, x any) {
     assert all(
         not r["status"].startswith("call-") for r in compare(files, predictions(root, files))
     )
+
+
+def test_typed_selectors_against_compiler(root: Path) -> None:
+    (root / "a.go").write_text("package p\ntype A struct{}\nfunc (*A) Run() {}\n")
+    (root / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    (root / "caller.go").write_text("""package p
+type Runner interface { Run() }
+var g B
+func call(x, y *A, z B, r Runner) {
+    x.Run()
+    defer y.Run()
+    z.Run()
+    r.Run()
+    var v, w A
+    v.Run()
+    w.Run()
+    var p *A
+    p.Run()
+    q := &B{}
+    q.Run()
+    var j = A{}
+    j.Run()
+    { x := B{}; x.Run() }
+    { type A = B; var t A; t.Run() }
+    { type A = B; s := A{}; s.Run() }
+    var f func(g A)
+    _ = f
+    g.Run()
+    { g.Run(); g := A{}; g.Run() }
+}
+func generic[A Runner](x A) { x.Run() }
+""")
+    files, _ = check(root, ["."])
+    rows = list(compare(files, predictions(root, files)))
+    assert [r["compiler"]["Kind"] for r in rows] == (
+        ["method"] * 3 + ["interface"] + ["method"] * 11 + ["interface"]
+    )
+    assert [r["site"][1] for r in rows if r["status"] == "call-hit"] == [
+        5,
+        6,
+        7,
+        10,
+        11,
+        13,
+        15,
+        17,
+        24,
+    ]
+    assert [r["compiler"]["Target"]["File"] for r in rows[11:15]] == [
+        "b.go",
+        "b.go",
+        "b.go",
+        "a.go",
+    ]
+    assert not any(r["status"] in ("call-miss", "call-extra") for r in rows)
+
+    (root / "variant.go").write_text("//go:build alt\n\npackage p\ntype A struct{}\n")
+    assert check(root, ["."])[0] == files
+    variant = list(compare(files, predictions(root, files)))
+    assert [r["site"][1] for r in variant if r["status"].startswith("call-")] == [7, 15]

@@ -471,11 +471,13 @@ Orientation still searches the workspace across all languages.
 
 Go and Rust can prove unshadowed direct calls to a unique same-file
 function in the package or lexical module. Go also checks bare calls
-between indexed files of one package directory. Within a method body,
-Go can also resolve `r.M()` when `r` is the enclosing method's unshadowed
-receiver of type `T` or `*T` and the package defines `M` directly on that
-type. A competing binding blocks its entire lexical scope. Function
-literals, aliases, generic receivers and promoted methods stay unproven.
+between indexed files of one package directory. For a direct method call
+`r.M()`, Go checks the named receiver, explicitly typed parameters and
+block-local variables of type `T` or `*T` in a non-generic function or
+method body. A single local declared with `var r = T{}` or `r := T{}`
+also qualifies, including address forms such as `r := &T{}`.
+A competing binding blocks its entire lexical scope. Function literals,
+aliases, generic receivers and promoted methods stay unproven.
 
 The Go package rules for cross-file functions and receiver calls exclude
 test files, platform-specific filenames, build directives and cgo at either

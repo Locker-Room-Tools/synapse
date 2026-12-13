@@ -33,69 +33,131 @@ class PackageFile:
     receiver_calls: dict[int, str] = field(default_factory=dict)
 
 
-# A binding anywhere in one of these scopes blocks the whole scope. Cases
-# without their own entry here conservatively block the containing switch.
-_SCOPES = {
-    "block",
+_CALLERS = {"function_declaration", "method_declaration"}
+_BINDING_SCOPES = _CALLERS | {"block"}
+# Control-statement bindings only veto. Bindings block the entire scope,
+# including earlier uses, so a second binding never wins by source order.
+_SCOPES = _BINDING_SCOPES | {
     "if_statement",
     "for_statement",
     "expression_switch_statement",
     "type_switch_statement",
     "communication_case",
     "func_literal",
-    "method_declaration",
 }
+
+
+def _binding_type(binding: Node, before: int) -> Node | None:
+    """Accept an explicit T or *T, or a single local initialized with T{} or &T{}."""
+    declaration = binding.parent
+    if declaration and declaration.type == "expression_list":
+        declaration = declaration.parent
+    if not declaration or declaration.end_byte > before:
+        return None
+    if declaration.type not in ("parameter_declaration", "var_spec", "short_var_declaration"):
+        return None
+    base = declaration.child_by_field_name("type")
+    if base:
+        if base.type == "pointer_type":
+            base = next((n for n in base.named_children if n.type == "type_identifier"), None)
+    else:
+        if declaration.type == "short_var_declaration":
+            left = declaration.child_by_field_name("left")
+            if not left or left.named_child_count != 1:
+                return None
+            values = declaration.child_by_field_name("right")
+        else:
+            if len(declaration.children_by_field_name("name")) != 1:
+                return None
+            values = declaration.child_by_field_name("value")
+        if not values or values.named_child_count != 1:
+            return None
+        value: Node | None = values.named_child(0)
+        if value and value.type == "unary_expression":
+            operator = value.child_by_field_name("operator")
+            if operator and operator.type == "&":
+                value = value.child_by_field_name("operand")
+        if not value or value.type != "composite_literal":
+            return None
+        base = value.child_by_field_name("type")
+    return base if base and base.type == "type_identifier" else None
+
+
+def _selector_owner(
+    operand: Node, bindings: dict[tuple[int, bytes], Node | None], methods: set[int]
+) -> bytes | None:
+    """Require a single lexical binding in the body of a non-generic caller."""
+    name = operand.text
+    if not name or name == b"_":
+        return None
+    owner: bytes | None = None
+    child = operand
+    while parent := child.parent:
+        if parent.type == "func_literal":
+            return None
+        key = (parent.id, name)
+        if key in bindings:
+            binding = bindings[key]
+            if not binding or owner or parent.type not in _BINDING_SCOPES:
+                return None
+            base = _binding_type(binding, operand.start_byte)
+            if not base or not base.text:
+                return None
+            owner = base.text
+        # A local type or alias can change the meaning of T at the declaration.
+        if owner and (parent.id, owner) in bindings and parent.type not in _CALLERS:
+            return None
+        if parent.type in _CALLERS:
+            if child != parent.child_by_field_name("body") or parent.child_by_field_name(
+                "type_parameters"
+            ):
+                return None
+            if parent.type == "method_declaration" and parent.start_byte not in methods:
+                return None
+            return owner
+        child = parent
+    return None
 
 
 def _receiver_calls(
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
     member: PackageFile,
 ) -> set[int]:
-    """Collect direct methods and unshadowed selectors on their named receivers."""
+    """Collect direct methods and unshadowed selectors on simple named bindings."""
     methods: set[int] = set()
-    receivers: dict[int, tuple[bytes, str]] = {}
-    for _, match in captures:
-        if receiver := match.get("package.receiver"):
-            method = match["package.method"][0]
-            methods.add(method.start_byte)
-            name = receiver[0].child_by_field_name("name")
-            body = method.child_by_field_name("body")
-            if body and name and name.text and name.text != b"_":
-                base = (match["package.base"][0].text or b"").decode("utf8", "replace")
-                receivers[body.id] = (name.text, base)
-
-    if not receivers:
-        return methods
-    names = {name for name, _ in receivers.values()}
-    shadows: set[tuple[int, bytes]] = set()
     selectors: list[tuple[Node, Node]] = []
     for _, match in captures:
-        if (operands := match.get("package.operand")) and operands[0].text in names:
+        if method := match.get("package.method"):
+            methods.add(method[0].start_byte)
+        if operands := match.get("package.operand"):
             selectors.append((operands[0], match["package.selected"][0]))
+    if not selectors:
+        return methods
+
+    bindings: dict[tuple[int, bytes], Node | None] = {}
+    for _, match in captures:
         for binding in match.get("shadow", ()):
-            binding_name = binding.text or b""
-            if binding_name not in names:
-                continue
             parent = binding.parent
             while parent and parent.type not in _SCOPES:
                 parent = parent.parent
-            # The receiver declaration itself is outside the body block.
-            if parent and parent.type != "method_declaration":
-                shadows.add((parent.id, binding_name))
+            if not parent or parent.type == "func_literal":
+                continue
+            declaration = binding.parent
+            if declaration and declaration.type == "parameter_declaration":
+                # A function type can declare unrelated names even inside a block.
+                parameters = declaration.parent
+                if binding.type != "identifier" or not parameters or parameters.parent != parent:
+                    continue
+                if parameters == parent.child_by_field_name("result"):
+                    bindings[parent.id, binding.text or b""] = None
+                    continue
+            key = (parent.id, binding.text or b"")
+            bindings[key] = None if key in bindings else binding
 
     for operand, selected in selectors:
-        name_bytes = operand.text or b""
-        parent = operand.parent
-        while parent:
-            if parent.type == "func_literal" or (parent.id, name_bytes) in shadows:
-                break
-            # The receiver is in scope in the body, never in the signature.
-            if info := receivers.get(parent.id):
-                if info[0] == name_bytes:
-                    target = (selected.text or b"").decode("utf8", "replace")
-                    member.receiver_calls[selected.start_byte] = f"{info[1]}.{target}"
-                break
-            parent = parent.parent
+        if owner := _selector_owner(operand, bindings, methods):
+            target = owner + b"." + (selected.text or b"")
+            member.receiver_calls[selected.start_byte] = target.decode("utf8", "replace")
     return methods
 
 

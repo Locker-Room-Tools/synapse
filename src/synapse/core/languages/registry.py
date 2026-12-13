@@ -470,7 +470,7 @@ LANGUAGES: dict[str, LanguageSpec] = {
             "package-local-calls",
             "cross-file-tests",
             "unindexed-package-members",
-            "named-receiver-only",
+            "simple-local-receivers",
             "build-constraints",
         ),
     ),
