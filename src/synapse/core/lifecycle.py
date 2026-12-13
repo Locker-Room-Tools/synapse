@@ -5,6 +5,7 @@ import sqlite3
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from threading import Lock
@@ -292,9 +293,34 @@ def preview_if_cold(root: Path, request: OrientRequest) -> str | None:
 def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     """Join a preview build for this workspace, then recheck its readiness."""
     root = require_workspace_path(workspace_path)
-    record_workspace_use(root)
+    resumed = record_workspace_use(root)
+    if resumed is not None:
+        _wait_for_resume(root, resumed)
     _join_preview(root, wait=True)
     return _ensure_navigation_ready(root)
+
+
+def _wait_for_resume(root: Path, resumed: float) -> None:
+    """Give the existing event writer a bounded head start after inactivity."""
+    since = datetime.fromtimestamp(resumed, UTC).isoformat()
+    deadline = monotonic() + 0.3
+    while monotonic() < deadline:
+        status = read_watch_status(root)
+        if (
+            not status.running
+            or status.degraded
+            or status.needs_reconcile
+            or status.backend not in ("events", "shared-events")
+            or watch_writer_reason(status) is not None
+            or (
+                status.last_reconcile_started_at
+                and status.last_reconcile_started_at >= since
+                and status.last_reconcile_finished_at
+                and status.last_reconcile_finished_at >= status.last_reconcile_started_at
+            )
+        ):
+            return
+        sleep(0.01)
 
 
 def _ensure_navigation_ready(root: Path) -> Path:

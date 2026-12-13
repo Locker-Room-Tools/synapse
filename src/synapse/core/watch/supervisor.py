@@ -34,6 +34,7 @@ from synapse.core.watch.state import (
     write_watch_status,
 )
 from synapse.core.workspace import (
+    EVENT_RESUME_S,
     data_dir_path,
     data_root,
     db_file_path,
@@ -160,14 +161,17 @@ def _workspace_gone(root: Path) -> bool:
         return True
 
 
-def _idle(root: Path, started: float, timeout: float) -> bool:
+def _last_use(marker: Path) -> float | None:
     try:
-        marker = (data_dir_path(root) / "last-used").lstat()
+        info = marker.lstat()
     except OSError:
-        last_used = started
-    else:
-        last_used = marker.st_mtime if stat.S_ISREG(marker.st_mode) else started
-    return time.time() - last_used >= timeout
+        return None
+    return info.st_mtime if stat.S_ISREG(info.st_mode) else None
+
+
+def _idle(root: Path, started: float, timeout: float) -> bool:
+    last_used = _last_use(data_dir_path(root) / "last-used")
+    return time.time() - (last_used if last_used is not None else started) >= timeout
 
 
 def _resume_hint(root: Path, status: WatchStatus) -> IdleBranch | None:
@@ -284,6 +288,10 @@ def run_watch_foreground(
             backend_started = True
         sweep = PollingSweep(config.reconcile_interval_s)
         retries = 0
+        marker = (
+            data_dir_path(root) / "last-used" if adaptive and backend.name == "events" else None
+        )
+        last_use = _last_use(marker) if marker else None
         while not signal_stop and not local_stop.is_set():
             if _workspace_gone(root):
                 break
@@ -365,7 +373,13 @@ def run_watch_foreground(
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                if backend.wait(local_stop, min(remaining, _STOP_POLL_INTERVAL_S)):
+                wake = backend.wait(local_stop, min(remaining, _STOP_POLL_INTERVAL_S))
+                if marker and backend.name == "events":
+                    current_use = _last_use(marker)
+                    if current_use is not None and last_use is not None:
+                        wake |= current_use - last_use >= EVENT_RESUME_S
+                    last_use = current_use
+                if wake:
                     delay = interval
                     break
     finally:

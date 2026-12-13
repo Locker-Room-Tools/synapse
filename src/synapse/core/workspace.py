@@ -15,6 +15,7 @@ from pathlib import Path
 
 DATA_ROOT_ENV_VAR = "SYNAPSE_DATA_DIR"
 DEFAULT_DB_NAME = "index.sqlite"
+EVENT_RESUME_S = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,20 +106,26 @@ def touch_cache_file(path: Path) -> None:
         os.utime(path)
 
 
-def record_workspace_use(path: Path) -> None:
-    """Coalesce foreground use independently of watch sweeps."""
+def record_workspace_use(path: Path) -> float | None:
+    """Coalesce use and return the time of a native watch resumption hint."""
     marker = data_dir_path(path) / "last-used"
     try:
         try:
-            age = time.time() - marker.lstat().st_mtime
+            now = time.time()
+            age = now - marker.lstat().st_mtime
         except FileNotFoundError:
             marker.touch(exist_ok=False)
         else:
             timeout = watch_idle_timeout_s()
-            if age >= (min(3600, timeout / 24) if timeout else 3600) or age < 0:
+            events = os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+            interval = 5 if events else 3600
+            if age >= (min(interval, timeout / 24) if timeout else interval) or age < 0:
                 touch_cache_file(marker)
+                if events and age >= EVENT_RESUME_S:
+                    return now
     except (OSError, NotImplementedError):
         pass  # Cache bookkeeping must never block navigation.
+    return None
 
 
 def data_dir(path: Path | str) -> Path:

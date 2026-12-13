@@ -196,3 +196,58 @@ def test_backoff_respects_hash_interval_and_recovers_after_event_loss() -> None:
     assert supervisor._sweep_delay(5, 20, quiet=True, adaptive=True, full_interval=13) == 13
     assert supervisor._sweep_delay(5, 20, quiet=False, adaptive=True, full_interval=600) == 5
     assert supervisor._sweep_delay(5, 20, quiet=True, adaptive=False, full_interval=600) == 5
+
+
+def test_native_use_coalesces_without_signalling_during_active_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "24")
+    marker = data_dir_path(tmp_path) / "last-used"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    os.utime(marker, (1, 1))
+    assert record_workspace_use(tmp_path) is not None
+    touched = marker.stat().st_mtime_ns
+    assert record_workspace_use(tmp_path) is None
+    assert marker.stat().st_mtime_ns == touched
+    recent = time.time() - 10
+    os.utime(marker, (recent, recent))
+    assert record_workspace_use(tmp_path) is None
+    assert marker.stat().st_mtime > recent
+    monkeypatch.delenv("SYNAPSE_WATCH_EVENTS")
+    os.utime(marker, (1, 1))
+    assert record_workspace_use(tmp_path) is None
+
+
+def test_native_resume_finds_an_edit_without_a_file_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    monkeypatch.setenv(supervisor.AUTO_WATCH_ENV, "1")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "24")
+    index_workspace(root)
+    stamp = time.time() - 60
+    os.utime(data_dir_path(root) / "last-used", (stamp, stamp))
+    waiting, stop = threading.Event(), threading.Event()
+
+    def silent(event: threading.Event, timeout: float) -> bool:
+        waiting.set()
+        return event.wait(min(timeout, 0.01))
+
+    backend = SimpleNamespace(name="events", start=lambda: None, stop=lambda: None, wait=silent)
+    monkeypatch.setattr(supervisor, "watch_backend", lambda *args, **kwargs: backend)
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(supervisor.run_watch_foreground, root, stop_event=stop)
+        try:
+            assert waiting.wait(5)
+            (root / "added.py").write_text("def resumed_marker(): pass\n")
+            result = json.loads(synapse_orient(["resumed_marker"], workspace_path=str(root)))
+            assert result["matches"][0]["n"] == "resumed_marker"
+        finally:
+            stop.set()
+            future.result(timeout=5)
