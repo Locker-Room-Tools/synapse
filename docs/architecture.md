@@ -327,7 +327,7 @@ package's internal decomposition, not separate import targets.
   `missing:` entry for an absent import. Reuse verifies the index, disk
   and competing extensions again. Missing proofs require reconciliation.
   The reference fingerprint forces
-  a one-time rebuild of indexes from earlier writers. Schema 7 is unchanged.
+  a one-time rebuild of indexes from earlier writers.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
   A literal key may come from an earlier unambiguous local string constant.
@@ -483,7 +483,19 @@ package's internal decomposition, not separate import targets.
   missing file/kind index or either partial index for unresolved names
   and exceptional spellings.
   Opening a populated database for reads skips that DDL. These optional
-  access indexes leave the table layout at schema 7.
+  access indexes do not change the table layout.
+  Schema 8 replaces the FTS update trigger on existing version 6 and 7
+  databases. Only changes to the rowid, name, qualified name or file path
+  require updating the full-text index. The reference fingerprint forces
+  a one-time rebuild at navigation readiness.
+  Writer 34 retains the matching declaration prefix during transactional
+  reconciliation, updates changed ranges and signatures in place and
+  replaces the remaining suffix in file order. It retains aligned reference
+  rows when only the first differing site and subsequent IDs or coordinates
+  change. A different length, an incompatible later site or an ID conflict
+  falls back to replaying the suffix. This preserves order within a file.
+  A bounded incoming graph sample ordered by rowid across files can select
+  different witnesses depending on edit history.
   Ordinary inspection checks unresolved sites for each selected name. The
   partial index supports both the ordered page and the count. The nearest
   class methods and their total use `idx_symbols_file_id` to avoid scanning

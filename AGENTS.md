@@ -159,7 +159,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   Leave a newer live writer in place and ask the client to restart with an
   updated installation. Bump the writer
   contract whenever symbol or reference write invariants change, including
-  the meaning of persisted Python bindings. The package version is insufficient,
+  the meaning of persisted Python bindings. Preserve file order when retaining
+  matching rows and skip FTS writes for location or signature updates alone.
+  The package version is insufficient,
   since two development builds share one version.
 
 ### Agent workflow

@@ -16,10 +16,10 @@ it produces stale indexes, daemons writing under an old contract, or repairs tha
 - `INDEX_WRITER_CONTRACT_VERSION` — bump whenever **symbol-write invariants** change, even with
   no schema change. The package version is not enough: two development builds share one version,
   and a running watch daemon built from older code would otherwise keep writing under the old
-  contract. The module docstring lists the current contract's invariants (every symbol row
-  carries its handle written in the same statement; file symbol replacement is
-  delete-then-insert in one transaction; handles are unique) — extend that list when the
-  contract grows.
+  contract. Extend the module docstring when the contract grows. Each symbol row
+  carries its unique handle written in the same statement. File replacement is atomic
+  and preserves declaration order when retaining a matching prefix. Updates to ranges
+  and signatures alone must leave full-text postings intact.
 
 When in doubt, bump the writer contract; a spurious bump costs one daemon restart, a missed one
 corrupts evidence silently.

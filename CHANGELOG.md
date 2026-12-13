@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Speed up edits in large files by retaining matching declarations and
+  updating aligned references in place. Changes to source ranges and
+  signatures skip full-text indexing. Schema 8 and writer 34 require a
+  one-time rebuild of older indexes on first use. Capped samples of
+  incoming references can include different sites after edits.
 - Reduce SQLite work during incremental indexing by sharing the current
   file list, batching name lookups and keeping unchanged relation rows.
 - Resolve the native watcher activity marker once per navigation request
