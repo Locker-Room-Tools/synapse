@@ -24,6 +24,30 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-third cycle · Verified exports and independent checks
+
+- **A · [Git review accuracy](navigation/DIFF43.md).** Six real patches
+  matched 35/37 production change labels, 19/22 pinned test chains and
+  315/317 selected Git lines. Page-local tables recovered lost decoding
+  context with 17% fewer estimated reply tokens than restarting. Keep
+  offline. Investigate hunk alignment and recovery of omitted symbols.
+- **B · [TypeScript export reuse](engine/MAP43.md).** On full VS Code,
+  repeated edits to a caller with 107 imports cost one parse after the
+  first 108. In the same-store comparison median time fell from 1.279
+  to 1.145 s. Profile transaction-local sharing of indexed file lists
+  and avoiding unnecessary relation rewrites next.
+- **C · [Go collisions](navigation/GO43.md) and [Rust build evidence](navigation/RUST43.md).**
+  Two unrelated Go name collisions dropped from 21 to 13 and 18 to 8
+  parses. Measure extra SQL and sibling reads in a mixed-language tree.
+  Both Rust compiler checks flagged three incorrect hints in Tokio.
+  Controls exposed block-level shadowing. Keep the checks offline
+  until scope and build configuration can be established.
+- **D · [Multiple native clients](engine/CYCLE43.md).** The first
+  responses after a lost event found the symbol in four of four
+  processes versus three of four. Marker coordination added about
+  43 microseconds per uncontended check. Investigate a cheaper warm
+  path and verify on Windows.
+
 ## Forty-second cycle · Shared evidence and selective rechecks
 
 - **A · [Git review paths](navigation/DIFF42.md).** Fourteen offline

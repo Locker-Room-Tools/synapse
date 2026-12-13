@@ -270,8 +270,10 @@ package's internal decomposition, not separate import targets.
   bindings permit reusing hash-checked sibling evidence on body edits.
   On Go binding changes, compare cached and current package targets.
   Changed names trigger caller checks alongside global simple and qualified
-  name invalidation. Membership changes, unreadable facts or hash drift
-  retain directory reconciliation.
+  name invalidation. Go files whose matching references are all scoped
+  invocations can skip global name invalidation. A changed package
+  target still brings callers back into the batch. Membership changes,
+  unreadable facts or hash drift retain directory reconciliation.
   Writer 31 records
   some simple Rust paths inside macro inputs as neutral `macro-argument`
   references. They cannot establish invocation or expansion behavior.
@@ -289,9 +291,12 @@ package's internal decomposition, not separate import targets.
   cannot use implicit class scope. Parameter scopes block shadowed calls.
   Competing paths, symlinked
   files, observed writes, unsupported imports and parse errors cannot add
-  evidence through this rule. Bindings exist only within a batch. For unchanged
-  targets, the resolver checks source against the indexed content hash and
-  parses each requested module at most once for export lookup. Incremental
+  evidence through this rule. For unchanged targets, the resolver checks
+  the canonical path and indexed content hash before export lookup. A
+  process-local LRU holds up to 256 export and class method projections
+  for targets up to 512 KiB, keyed by root, relative path and verified
+  hash. Source, calls and imports stay out of this cache. Each requested
+  module needs at most one export parse per batch. Incremental
   indexing and watch both revisit users of changed declaration names. When
   declarations keep their identities, an edit to a TypeScript module follows
   its recorded import paths. This avoids reparsing unrelated callers that
@@ -683,8 +688,11 @@ deadline limits backoff. Edits and native failures reset the interval.
 For automatic native watchers at the default interval, a gap of at least
 30 seconds between foreground use markers prompts a sweep on resumption.
 Clients requesting events coalesce marker writes over at most five seconds.
-Within one process, navigation requests for that workspace share the
-marker check and wait. The posting request can skip the wait when all
+Navigation requests for that workspace share the marker check and
+wait. Native clients also try to lock the existing last-used marker
+across server processes, retrying contention for up to 300 ms. A
+missing marker, lock timeout or unsupported locking leaves process-local
+coordination intact. The posting request can skip the writer wait when all
 paths and content hashes match the read-only index snapshot. The check
 admits up to 64 sources, 512 directory entries and 1 MiB of source with
 a 15 ms soft deadline. Otherwise it waits for a sweep started after the
