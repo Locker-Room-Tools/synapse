@@ -565,6 +565,7 @@ def _path_page(
     details: Details,
     data: dict[str, Any],
     cursor: str | None,
+    local_tables: bool,
 ) -> str:
     """Rebuild the site table from the compact reply and the consumed path prefix."""
     rows = {r["symbol"]: r for r in data["rows"] if "indirect" in r}
@@ -577,28 +578,33 @@ def _path_page(
     targets = ",".join(map(str, rows))
     state = hashlib.sha256(json.dumps([projected, paths], separators=(",", ":")).encode())
 
-    def token(offset: int) -> str:
-        prefix = f"paths:{targets}:{offset}"
+    output_mode = "local" if local_tables else "paths"
+
+    def token(offset: int, mode: str = output_mode) -> str:
+        prefix = f"{mode}:{targets}:{offset}"
         digest = state.copy()
         digest.update(prefix.encode())
         return f"{prefix}:{digest.hexdigest()[:24]}"
 
     start = int(cursor.split(":")[2]) if cursor else 0
-    if cursor and (start >= len(paths) or cursor != token(start)):
+    if cursor and (start >= len(paths) or cursor != token(start, cursor.split(":")[0])):
         return '{"rejected":"invalid path cursor"}'
 
-    groups = {tuple(group): i for i, group in enumerate(projected["groups"])}
+    groups: Groups = {}
     sites: dict[Site, int] = {}
-    for tier in ("direct", "indirect"):
-        for _, witness in projected[tier]:
-            for caller, line, group in witness:
-                site: Site = caller, line, tuple(projected["groups"][group])
-                sites.setdefault(site, len(sites))
+    if not local_tables:
+        groups.update((tuple(group), i) for i, group in enumerate(projected["groups"]))
+        for tier in ("direct", "indirect"):
+            for _, witness in projected[tier]:
+                for caller, line, group in witness:
+                    site: Site = caller, line, tuple(projected["groups"][group])
+                    sites.setdefault(site, len(sites))
     for target, path in paths[:start]:
         rows[target]["indirect_omitted"] -= 1
-        for site in path:
-            groups.setdefault(site[2], len(groups))
-            sites.setdefault(site, len(sites))
+        if not local_tables:
+            for site in path:
+                groups.setdefault(site[2], len(groups))
+                sites.setdefault(site, len(sites))
 
     data.update(site_start=len(sites), group_start=len(groups), groups=[])
     for offset, (target, path) in enumerate(paths[start:], start):
@@ -674,20 +680,23 @@ def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
     return json.dumps(data, separators=(",", ":"))
 
 
-def review(first: str, details: Details, snapshot: str, selectors: list[str]) -> str:
+def review(
+    first: str, details: Details, snapshot: str, selectors: list[str], *, local_tables: bool = False
+) -> str:
     """Open changed lines and paths. Resume a side with ROW:SIDE:LINE or paths with next_paths."""
     projected = json.loads(first)
     if not snapshot or snapshot != details.snapshot or snapshot != projected.get("snapshot"):
         return '{"rejected":"stale snapshot"}'
     if not 1 <= len(selectors) <= 8:
         return '{"rejected":"expected 1-8 selectors"}'
-    cursor = selectors[0] if selectors[0].startswith("paths:") else None
+    cursor = selectors[0] if selectors[0].startswith(("paths:", "local:")) else None
     if cursor:
         if len(selectors) != 1 or not re.fullmatch(
-            r"paths:[0-9]{1,2}(?:,[0-9]{1,2}){0,7}:[0-9]{1,6}:[a-f0-9]{24}", cursor
+            r"(?:paths|local):[0-9]{1,2}(?:,[0-9]{1,2}){0,7}:[0-9]{1,6}:[a-f0-9]{24}", cursor
         ):
             return '{"rejected":"invalid path cursor"}'
         selectors = cursor.split(":")[1].split(",")
+        local_tables = local_tables or cursor.startswith("local:")
     rows: list[dict[str, Any]] = []
     data = dict(
         snapshot=snapshot,
@@ -695,6 +704,8 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
         sites=[],
         exhaustive=False,
     )
+    if local_tables:
+        data["local_tables"] = True
     pending: list[tuple[dict[str, Any], list[bytes], list[int]]] = []
     seen: set[tuple[int, str]] = set()
     for selector in selectors:
@@ -770,7 +781,7 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
             elif page["remaining"]:
                 following.append((page, lines, changed))
         pending = following
-    return _path_page(projected, details, data, cursor)
+    return _path_page(projected, details, data, cursor, local_tables)
 
 
 if __name__ == "__main__":
@@ -788,7 +799,14 @@ if __name__ == "__main__":
         metavar="SELECTOR",
         help="SNAPSHOT and 1-8 ROW or ROW:SIDE:LINE selectors, or one next_paths cursor",
     )
+    parser.add_argument(
+        "--local-tables",
+        action="store_true",
+        help="Recover lost site and group tables by decoding each review page independently",
+    )
     args = parser.parse_args()
+    if args.local_tables and not args.review:
+        parser.error("--local-tables requires --review")
     if args.follow:
         try:
             row = int(args.follow[1])
@@ -805,7 +823,15 @@ if __name__ == "__main__":
         else:
             first = compact(report, details.snapshot)
             if args.review:
-                print(review(first, details, args.review[0], args.review[1:]))
+                print(
+                    review(
+                        first,
+                        details,
+                        args.review[0],
+                        args.review[1:],
+                        local_tables=args.local_tables,
+                    )
+                )
             elif args.follow:
                 print(follow_up(first, details, args.follow[0], row))
             else:
