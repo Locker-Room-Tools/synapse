@@ -320,6 +320,7 @@ def _go_packages(
     root: Path,
     files: Mapping[str, SourceFile],
     dependents: set[str],
+    names: set[str],
     removed: Iterable[str],
     references: Mapping[str, Sequence[RawReference]],
     scopes: Mapping[str, FileScope],
@@ -340,6 +341,19 @@ def _go_packages(
         directory, _, name = path.rpartition("/")
         if directory in directories and file.language == "go" and package_member(name):
             groups.setdefault(directory, []).append(path)
+
+    # Scoped Go invocations bind locally or through the package. Keep their
+    # directories for hash checks and let changed package targets add callers back.
+    candidates = {
+        path
+        for paths in groups.values()
+        for path in paths
+        if path in dependents and path not in references
+    }
+    if candidates and names:
+        dependents.difference_update(
+            candidates - reads.reference_source_files(names, exclude_scoped_calls=True)
+        )
 
     packages: dict[str, dict[str, str]] = {}
     for directory, paths in groups.items():
@@ -440,6 +454,7 @@ def reconcile_affected_references(
         root,
         current_files,
         dependent_paths,
+        names,
         removed_paths,
         raw_references_by_file,
         known_scopes,
