@@ -387,6 +387,8 @@ def test_tool_docstrings_document_contracts() -> None:
     assert "mode=compact for exactly two endpoints" in inspect_doc
     assert "relation handles" in inspect_doc
     assert "exact|scoped|unique-name|ambiguous|unresolved" in inspect_doc
+    assert 'siblings={"from":i}' in inspect_doc
+    assert "symbols[i].siblings (zero-based)" in inspect_doc
     assert "group_fields" in inspect_doc
     assert "site_fields" in inspect_doc
     assert "bounded server-side" in inspect_doc
@@ -848,6 +850,7 @@ def test_synapse_inspect_delegates_to_core(
     assert captured["workspace_root"] == tmp_path
     request = captured["request"]
     assert isinstance(request, InspectRequest)
+    assert request.share_siblings
     assert request.symbols == ("s_" + "A" * 22, "py:stable-id")
     assert request.token_budget == INSPECT_DEFAULT_TOKEN_BUDGET
 

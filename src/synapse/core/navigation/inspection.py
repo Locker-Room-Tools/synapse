@@ -99,6 +99,7 @@ class InspectRequest:
     focus: InspectFocus = "default"
     mode: InspectMode = "default"
     column: int | None = None
+    share_siblings: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in get_args(InspectMode):
@@ -777,7 +778,11 @@ def _inspect_in_session(
             entry["hyp_total"] = item.hypotheses_total
         return entry
 
+    # Keep the accepted projection so final wire changes do not reparse its JSON.
+    assembled: dict[str, object] | None = None
+
     def assemble(meta: dict[str, object]) -> dict[str, object]:
+        nonlocal assembled
         files = FileTable()
         active = [item for item in selected if not item.dropped]
         symbol_entries = [_symbol_entry(item, files) for item in active]
@@ -840,9 +845,12 @@ def _inspect_in_session(
         payload["coverage"] = coverage
         payload["payload_complete"] = bool(meta.get("complete"))
         payload["budget"] = meta
+        assembled = payload
         return payload
 
     def minimal(meta: dict[str, object]) -> dict[str, object]:
+        nonlocal assembled
+        assembled = None
         files = FileTable()
         entries: list[dict[str, object]] = [
             {
@@ -877,11 +885,44 @@ def _inspect_in_session(
     )
     if compact:
         return baseline
-    return _add_class_peers(reads, selected, baseline, token_budget)
+    result = _add_class_peers(reads, selected, baseline, token_budget, assembled)
+    if request.share_siblings and len(selected) > 1 and assembled is not None:
+        return _share_siblings(assembled, result)
+    return result
+
+
+def _share_siblings(payload: dict[str, object], result: str) -> str:
+    """Reference only identical surviving lists, after all evidence selection."""
+    entries = payload["symbols"]
+    budget = payload["budget"]
+    assert isinstance(entries, list) and isinstance(budget, dict)
+    saved = 0
+    for i, entry in enumerate(entries):
+        if not (siblings := entry.get("siblings")):
+            continue
+        for owner in range(i):
+            earlier = entries[owner]
+            if earlier["f"] == entry["f"] and earlier.get("siblings") == siblings:
+                ref = {"from": owner}
+                saved += len(serialize({"siblings": siblings})) - len(serialize({"siblings": ref}))
+                entry["siblings"] = ref
+                break
+    if not saved:
+        return result
+    size = len(result) - saved
+    estimate = estimate_tokens_for_chars(size)
+    size += len(str(estimate)) - len(str(budget["estimated_tokens"]))
+    budget["estimated_tokens"] = estimate_tokens_for_chars(size)
+    packed = serialize(payload)
+    return packed if len(packed) < len(result) else result
 
 
 def _add_class_peers(
-    reads: ReadProjections, selected: list[_Selected], baseline: str, token_budget: int
+    reads: ReadProjections,
+    selected: list[_Selected],
+    baseline: str,
+    token_budget: int,
+    payload: dict[str, object] | None = None,
 ) -> str:
     """Append bounded class methods without changing the baseline projection."""
     size = len(baseline)
@@ -893,7 +934,9 @@ def _add_class_peers(
         for item in selected
     ):
         return baseline
-    payload = json.loads(baseline)
+    if payload is None:
+        payload = json.loads(baseline)
+        assert payload is not None
     entries = payload.get("symbols", [])
     budget = payload.get("budget")
     if not isinstance(entries, list) or not isinstance(budget, dict):
@@ -967,7 +1010,11 @@ def _add_class_peers(
     if not changed:
         return baseline
     final = serialize(payload)
-    return final if len(final) <= cap else baseline
+    if len(final) > cap:
+        # Keep the projection used by sibling sharing in sync with the fallback.
+        payload.update(json.loads(baseline))
+        return baseline
+    return final
 
 
 def _pop_sibling(item: _Selected) -> bool:

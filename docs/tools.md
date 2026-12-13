@@ -154,6 +154,13 @@ One batch inspection of the selected symbols under one read snapshot.
   non-default focus. Check `coverage.scope` (`compact-one-hop`), omissions,
   stale source and missing selectors as in ordinary inspection. It does
   not search for a route. Omit `mode` to restore structural context.
+- **Breaking:** In a batch, `siblings` can be a list or `{"from": i}`.
+  The latter reuses the list at `symbols[i].siblings` in this response.
+  The index is zero-based in the returned array, even when a requested
+  symbol is missing. It always points directly to an earlier list in the
+  same file. Read `siblings_omitted` on the current symbol. Only identical
+  lists in the same order are shared, after budget trimming. Core callers
+  keep inline lists unless they set `InspectRequest.share_siblings=True`.
 - In ordinary inspection, each selected symbol includes the definition
   (qualified name, kind, `file` index, `lines`, signature), a bounded source
   slice (`src`, at most 40 lines, with `truncated` and `shortened` flags),

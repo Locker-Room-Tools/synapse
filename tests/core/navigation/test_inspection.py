@@ -554,3 +554,82 @@ def test_compact_requires_a_pair_of_plain_selectors() -> None:
     for symbols in ((), ("a",), ("a", "b", "c"), ("a", "c_" + "A" * 22 + "@3:1234567890abcdef")):
         with pytest.raises(ValueError, match="compact"):
             InspectRequest(symbols, mode="compact")
+
+
+def test_shared_siblings_follow_returned_order_and_preserve_omissions(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    index = build_index(tmp_path)
+    for file in ("a.py", "b.py"):
+        top = [make_symbol(f"{file}-{i}", f'β"{i}', file, line=i + 1) for i in range(12)]
+        members = [
+            make_symbol(f"{file}-{i}", str(i), file, line=i + 1, container_id=top[0].id)
+            for i in range(12, 15)
+        ]
+        add_file(index, file, [*top, *members])
+    for keys in (
+        ("missing", "b.py-12", "a.py-14", "a.py-13", "a.py-12"),
+        ("a.py-12", "a.py-13", "b.py-12", "a.py-14"),
+    ):
+        for limit in (500, 1000, 1400, 2400, 4000):
+            control = inspect_symbols(
+                index, InspectRequest(keys, token_budget=limit), workspace_root=root
+            )
+            packed = inspect_symbols(
+                index,
+                InspectRequest(keys, token_budget=limit, share_siblings=True),
+                workspace_root=root,
+            )
+            assert len(packed) <= len(control) <= limit * CHARS_PER_TOKEN
+            plain = json.loads(control)
+            page = json.loads(packed)
+            entries = page["symbols"]
+            refs = 0
+            owners = {i for i, e in enumerate(entries) if isinstance(e.get("siblings"), list)}
+            for i, entry in enumerate(entries):
+                if isinstance(ref := entry.get("siblings"), dict):
+                    owner = ref["from"]
+                    assert 0 <= owner < i and entries[owner]["f"] == entry["f"]
+                    assert owner in owners
+                    entry["siblings"] = entries[owner]["siblings"]
+                    refs += 1
+            if limit == 4000:
+                assert refs == 2 and all(s["siblings_omitted"] == 2 for s in entries)
+            if refs:
+                assert page["budget"]["estimated_tokens"] == (len(packed) + 3) // 4
+                page["budget"]["estimated_tokens"] = plain["budget"]["estimated_tokens"]
+                assert page == plain
+            else:
+                assert packed == control
+
+
+def test_sibling_sharing_skips_different_lists_and_single_symbols(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    root = _workspace(tmp_path)
+    add_file(index, "a.py", [make_symbol(str(i), str(i), "a.py", line=i + 1) for i in range(5)])
+    for keys in (("0",), ("0", "1"), ("1", "0", "2")):
+        control = inspect_symbols(index, InspectRequest(keys), workspace_root=root)
+        assert (
+            inspect_symbols(index, InspectRequest(keys, share_siblings=True), workspace_root=root)
+            == control
+        )
+
+
+def test_shared_sibling_estimate_handles_a_shorter_digit_count() -> None:
+    from synapse.core.navigation import inspection
+    from synapse.core.navigation.budget import estimate_tokens, serialize
+
+    siblings = [{"h": "h", "n": 'β"\\', "l": 1}]
+    first = {"f": 0, "siblings": siblings}
+    second: dict[str, object] = {"f": 0, "siblings": {"from": 0}}
+    payload: dict[str, object] = {
+        "symbols": [first, second],
+        "budget": {"estimated_tokens": 1000},
+        "padding": "",
+    }
+    # The packed payload spans 3,993 characters before the estimate loses a digit.
+    payload["padding"] = "x" * (3993 - len(serialize(payload)))
+    second["siblings"] = siblings
+    baseline = serialize(payload)
+    packed = inspection._share_siblings(payload, baseline)
+    assert len(packed) == 3992
+    assert json.loads(packed)["budget"]["estimated_tokens"] == estimate_tokens(packed)

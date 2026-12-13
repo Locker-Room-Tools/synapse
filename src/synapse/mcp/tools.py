@@ -213,6 +213,7 @@ def synapse_inspect(
     """Inspect 1-8 orient handles, relation handles or stable IDs.
 
     Source and one-hop evidence for normally 2-3 anchors.
+    siblings={"from":i} reuses symbols[i].siblings (zero-based).
     focus=impact favors callers and refs_in. Omit focus with line or src.next.
     mode=path finds exact/scoped calls [start,end] or [start,via,end].
     Check limits_hit. Misses are inconclusive.
@@ -237,7 +238,12 @@ def synapse_inspect(
     On snippet_rejected retry line alone.
     """
     request = InspectRequest(
-        symbols=tuple(symbols), line=line, focus=focus, mode=mode, column=column
+        symbols=tuple(symbols),
+        line=line,
+        focus=focus,
+        mode=mode,
+        column=column,
+        share_siblings=True,
     )
     root = _navigation_workspace(workspace_path)
     return inspect_symbols(SymbolIndex(db_path(root), read_only=True), request, workspace_root=root)

@@ -38,7 +38,7 @@ def test_additions_preserve_baseline_and_are_round_robin(
     add_file(index, "app.py", symbols)
     request = InspectRequest(tuple(selected), token_budget=4000)
     actual = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))
-    monkeypatch.setattr(inspection, "_add_class_peers", lambda _r, _s, baseline, _b: baseline)
+    monkeypatch.setattr(inspection, "_add_class_peers", lambda _r, _s, baseline, _b, _p: baseline)
     baseline = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))
     assert sum(len(entry.get("class_peers", [])) for entry in actual["symbols"]) == 6
     for entry in actual["symbols"]:
@@ -69,7 +69,7 @@ def test_tight_budget_returns_original_and_duplicates_are_filtered(
     assert not set(handles) & {symbol_handle("m3"), symbol_handle("m4")}
     request = InspectRequest((symbol_handle("m3"),), token_budget=500)
     output = inspect_symbols(index, request, workspace_root=tmp_path)
-    monkeypatch.setattr(inspection, "_add_class_peers", lambda _r, _s, baseline, _b: baseline)
+    monkeypatch.setattr(inspection, "_add_class_peers", lambda _r, _s, baseline, _b, _p: baseline)
     baseline = inspect_symbols(index, request, workspace_root=tmp_path)
     # When no addition fits, fallback must be byte-for-byte unchanged.
     if "class_peers" not in output:

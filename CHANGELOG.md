@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** In `synapse_inspect` batches, `siblings` may be
+  `{"from": i}` when the same file's list already appeared. Read
+  `symbols[i].siblings` using the zero-based response index. Omitted
+  counts remain local to each symbol. Core defaults are unchanged.
+
 ## [0.8.0rc5] - 2026-12-14
 
 ### Added
