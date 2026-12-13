@@ -389,3 +389,56 @@ fn f(){ svc::run(); alias(); }
     (tmp_path / "api.rs").write_text("pub fn other() {} pub fn run() {}")
     index_workspace(tmp_path)
     assert _calls(tmp_path) == [("f", "api.rs", "run")]
+
+
+def test_watch_imported_struct_and_alias_changes(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("mod api; mod facade; mod caller;")
+    (tmp_path / "caller.rs").write_text("""
+use crate::facade::{Entry as E};
+fn direct(){ crate::api::Item::new(); }
+fn alias(){ E::new(); }
+""")
+    facade = tmp_path / "facade.rs"
+    export = "pub use crate::api::Item as Entry;"
+    facade.write_text(export)
+    api = tmp_path / "api.rs"
+    definition = "pub struct Item; impl Item { pub(crate) fn new() {} }"
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+    for path, content, count in [
+        (api, definition, 2),
+        (api, definition.replace("pub(crate)", ""), 0),
+        (api, definition.replace("pub(crate)", "pub"), 2),
+        (api, definition + " #[cfg(test)] impl Item { pub fn new() {} }", 0),
+        (api, "pub struct Item<T>(T); impl Item<u8> { pub fn new() {} }", 0),
+        (api, definition, 2),
+        (facade, export + " #[cfg(test)] pub use other::Item as Entry;", 1),
+        (facade, "pub type Entry = crate::api::Item;", 1),
+        (facade, export, 2),
+        (api, "", 0),
+    ]:
+        path.write_text(content)
+        reconcile_workspace(tmp_path)
+        expected = [("direct", "api.rs", "new"), ("alias", "api.rs", "new")][:count]
+        assert _calls(tmp_path) == expected
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == expected
+
+
+def test_imported_struct_needs_an_unambiguous_name(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+mod api;
+use crate::api::{Item, View};
+fn shadow<Item>() { Item::new(); }
+fn local() { struct Item; Item::new(); }
+fn injected() { debug_assert!(true); Item::new(); }
+fn view() { View::new(); }
+""")
+    (tmp_path / "api.rs").write_text("""
+pub struct Item; impl Item { pub fn new() {} }
+pub struct View<'a>(&'a str);
+impl<'a> View<'a> { pub fn new() {} }
+#[cfg(test)] impl View<'static> { pub fn new() {} }
+""")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []

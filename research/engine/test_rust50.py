@@ -237,3 +237,52 @@ fn shadow() {
         assert {
             k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
         } == {10: "trusted-hit", 11: "trusted-hit", 19: "trusted-hit", 20: "trusted-hit"}
+
+
+def test_imported_struct_and_trait_precedence_under_both_builds(tmp_path: Path) -> None:
+    fixture(
+        tmp_path,
+        """#![allow(dead_code)]
+mod api; mod facade;
+use crate::facade::{Item, View as Borrowed};
+trait Build { fn new(); fn hidden(); fn inspect(self); }
+impl Build for Item { fn new() {} fn hidden() {} fn inspect(self) {} }
+struct Holder { item: Item }
+impl Holder {
+    fn run(self) {
+        Item::new();
+        crate::api::Entry::new();
+        Borrowed::new();
+        Item::hidden();
+        self.item.inspect();
+        Item::switch();
+    }
+}
+""",
+    )
+    (tmp_path / "src/facade.rs").write_text("pub use crate::api::{Entry as Item, View};")
+    api = tmp_path / "src/api.rs"
+    api.write_text(
+        """pub struct Entry;
+impl Entry {
+    pub(crate) fn new() {}
+    fn hidden() {}
+    pub fn inspect(&self) {}
+    #[cfg(feature="alt")] pub fn switch() {}
+    #[cfg(not(feature="alt"))] pub fn switch() {}
+}
+pub struct View<'a>(&'a str);
+impl<'a> View<'a> { pub fn new() {} }
+"""
+    )
+    for flags, selected in [([], 7), (["alt"], 6)]:
+        data = check(tmp_path, flags)
+        rows = list(compare(data, predictions(tmp_path, data)))
+        assert all(row["scope"] != "extra" for row in rows)
+        by_line = {r["site"][1]: r for r in rows}
+        assert set(by_line) == set(range(9, 15))
+        assert [by_line[i]["target"]["path"] for i in (12, 13)] == ["src/lib.rs"] * 2
+        assert api.read_bytes()[: by_line[14]["target"]["offset"]].count(b"\n") + 1 == selected
+        assert {
+            k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
+        } == {9: "trusted-hit", 10: "trusted-hit", 11: "trusted-hit"}
