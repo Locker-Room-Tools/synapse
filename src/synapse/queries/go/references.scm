@@ -21,6 +21,18 @@
   operand: (identifier) @package.operand
   field: (field_identifier) @package.selected))
 
+; One named field of a package struct, never an embedded or promoted field.
+(source_file (type_declaration (type_spec !type_parameters
+  name: (type_identifier) @package.struct
+  type: (struct_type (field_declaration_list (field_declaration
+    name: (field_identifier) @package.field
+    type: (_) @package.field_type))))))
+(call_expression function: (selector_expression
+  operand: (selector_expression
+    operand: (identifier) @package.operand
+    field: (field_identifier) @package.via)
+  field: (field_identifier) @package.selected))
+
 ; Match only the next call on the result of a direct identifier selector.
 (call_expression function: (selector_expression
   operand: (call_expression function: (selector_expression

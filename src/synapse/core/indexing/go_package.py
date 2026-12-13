@@ -47,6 +47,12 @@ _SCOPES = _BINDING_SCOPES | {
 }
 
 
+def _direct_type(base: Node) -> Node | None:
+    if base.type == "pointer_type":
+        return next((n for n in base.named_children if n.type == "type_identifier"), None)
+    return base if base.type == "type_identifier" else None
+
+
 def _binding_type(binding: Node, before: int) -> Node | None:
     """Accept an explicit T or *T, or a single local initialized with T{} or &T{}."""
     declaration = binding.parent
@@ -58,8 +64,7 @@ def _binding_type(binding: Node, before: int) -> Node | None:
         return None
     base = declaration.child_by_field_name("type")
     if base:
-        if base.type == "pointer_type":
-            base = next((n for n in base.named_children if n.type == "type_identifier"), None)
+        base = _direct_type(base)
     else:
         if declaration.type == "short_var_declaration":
             left = declaration.child_by_field_name("left")
@@ -124,23 +129,38 @@ def _receiver_calls(
     member: PackageFile,
     imports: set[bytes] | None,
 ) -> dict[int, str | None]:
-    """Collect direct methods, their simple results and unshadowed selectors."""
+    """Collect direct methods, field and result types, and unshadowed selectors."""
+
+    def local_type(node: Node | None) -> str | None:
+        name = node.text if node else None
+        if not name or imports is None or name in imports:
+            return None
+        return name.decode("utf8", "replace")
+
     methods: dict[int, str | None] = {}
-    selectors: list[tuple[Node, Node]] = []
+    selectors: list[tuple[Node, Node, Node | None]] = []
     chains: dict[int, Node] = {}
     for _, match in captures:
         if method := match.get("package.method"):
             result = match.get("package.method_result")
-            name = result[0].text if result else None
-            methods[method[0].start_byte] = (
-                name.decode("utf8", "replace")
-                if name and imports is not None and name not in imports
-                else None
+            methods[method[0].start_byte] = local_type(result[0] if result else None)
+        if field_name := match.get("package.field"):
+            name = field_name[0].text
+            if not name or name == b"_":
+                continue
+            struct = match["package.struct"][0].text or b""
+            field_key = (struct + b"." + name + b".").decode("utf8", "replace")
+            base = _direct_type(match["package.field_type"][0])
+            member.declarations[field_key] = (
+                None if field_key in member.declarations else local_type(base)
             )
         if first := match.get("package.first"):
             chains[first[0].start_byte] = match["package.next"][0]
         if operands := match.get("package.operand"):
-            selectors.append((operands[0], match["package.selected"][0]))
+            fields = match.get("package.via")
+            selectors.append(
+                (operands[0], match["package.selected"][0], fields[0] if fields else None)
+            )
     if not selectors:
         return methods
 
@@ -164,13 +184,18 @@ def _receiver_calls(
             key = (parent.id, binding.text or b"")
             bindings[key] = None if key in bindings else binding
 
-    for operand, selected in selectors:
+    for operand, selected, via in selectors:
         if owner := _selector_owner(operand, bindings, methods):
-            target = (owner + b"." + (selected.text or b"")).decode("utf8", "replace")
-            if owner.startswith(b"@"):
-                if imports is None or owner[1:] in imports:
+            variable = owner.startswith(b"@")
+            if variable and (via or imports is None or owner[1:] in imports):
+                continue
+            if via:
+                if imports is None or owner in imports:
                     continue
-                # Record only observed selectors, not every variable/method pair.
+                owner += b"." + (via.text or b"")
+            target = (owner + b"." + (selected.text or b"")).decode("utf8", "replace")
+            if via or variable:
+                # Record only observed selectors, not every field or variable/method pair.
                 member.declarations[target] = None
             member.receiver_calls[selected.start_byte] = target
             if outer := chains.get(selected.start_byte):
@@ -309,6 +334,19 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
         if dot and not targets.get(f"{owner}."):
             continue
         result[key] = target
+    # Only observed T.field.M calls need a target when the field type changes.
+    for key in targets:
+        if key.count(".") != 2 or key.endswith(".") or "()." in key:
+            continue
+        field_key, _, method = key.rpartition(".")
+        owner = field_key.partition(".")[0]
+        field_type = targets.get(f"{field_key}.")
+        if (
+            field_type
+            and targets.get(f"{owner}.")
+            and (target := result.get(f"{field_type}.{method}"))
+        ):
+            result[key] = target
     # Resolve @variable.M through variable = Factory() and Factory() -> T.
     aliases: dict[str, str] = {}
     for key in targets:
