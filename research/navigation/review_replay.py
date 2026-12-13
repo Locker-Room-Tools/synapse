@@ -1,19 +1,20 @@
-"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF40.md."""
+"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF41.md."""
 
 import argparse
 import ast
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-from research.navigation.change_impact import compact
-from synapse.core.index import is_test_path
+from research.navigation.change_impact import Details, compact, follow_up, impact, review
+from synapse.core.index import SymbolIndex, is_test_path
+from synapse.core.indexing import index_workspace
 from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
+from synapse.core.workspace import db_file_path
 
 # Production functions and methods independently labeled from each first-parent patch.
 SYNAPSE = {
@@ -138,30 +139,20 @@ def measure(report: dict[str, Any]) -> tuple[int, ...]:
     )
 
 
-def follow_cost(root: Path, base: str, report: dict[str, Any], old_tokens: int) -> tuple[int, ...]:
-    """One production change per review, preferring the largest known indirect gap."""
+def bounded(result: str) -> str:
+    assert estimate_tokens(result) <= INSPECT_DEFAULT_TOKEN_BUDGET
+    return result
 
-    def run(*options: str) -> str:
-        result = subprocess.check_output(
-            [
-                sys.executable,
-                "-m",
-                "research.navigation.change_impact",
-                str(root),
-                "--base",
-                base,
-                *options,
-            ],
-            text=True,
-        ).strip()
-        assert estimate_tokens(result) <= INSPECT_DEFAULT_TOKEN_BUDGET
-        return result
 
-    start = perf_counter()
-    first = run("--compact")
+def follow_cost(
+    root: Path, base: str, report: dict[str, Any], old_tokens: int, details: Details
+) -> tuple[int, ...]:
+    """Keep the original single-row metrics and compare up to two production changes."""
+
+    first = bounded(compact(report, details.snapshot))
     projected = json.loads(first)
     gaps = {row[0]: row[5] for row in projected["walks"]}
-    target = max(
+    targets = sorted(
         (
             i
             for i, row in enumerate(projected["symbols"])
@@ -169,12 +160,12 @@ def follow_cost(root: Path, base: str, report: dict[str, Any], old_tokens: int) 
             and row[3] not in ("ambiguous", "moved")
             and not is_test_path(_path(projected, row[0]))
         ),
-        key=lambda i: gaps.get(i, 0),
-    )
+        key=lambda i: -gaps.get(i, 0),
+    )[:2]
+    target = targets[0]
     row = projected["symbols"][target]
     path = _path(projected, row[0])
-    detail = run("--follow", projected["snapshot"], str(target))
-    elapsed = round(1000 * (perf_counter() - start))
+    detail = bounded(follow_up(first, details, details.snapshot, target))
     answer = json.loads(detail)
     assert answer["symbol"] == target and answer["snapshot"] == projected["snapshot"]
     lines = 0
@@ -218,15 +209,11 @@ def follow_cost(root: Path, base: str, report: dict[str, Any], old_tokens: int) 
     )
     old_visible = sum(i == target for i, _ in old_first["indirect"])
     extra = int(any(w[0] == target and w[5] for w in old_first["walks"]))
-    patch = subprocess.check_output(
-        ["git", "diff", "--no-ext-diff", "--no-textconv", "-U0", base, "--", path],
-        cwd=root,
-        text=True,
-    )
     return (
+        *batch_cost(root, base, first, details, targets, detail),
         target,
         2 + extra,
-        estimate_tokens(old) + estimate_tokens(patch) + extra * old_tokens,
+        estimate_tokens(old) + _patch_cost(root, base, path) + extra * old_tokens,
         len(previous) - old_visible,
         estimate_tokens(first),
         len(projected["indirect"]),
@@ -235,7 +222,118 @@ def follow_cost(root: Path, base: str, report: dict[str, Any], old_tokens: int) 
         sum(side["omitted"] for side in answer["source"].values()),
         len(found),
         answer["indirect_omitted"] or 0,
-        elapsed,
+    )
+
+
+def _patch_cost(root: Path, base: str, path: str) -> int:
+    patch = subprocess.check_output(
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "-U0", base, "--", path],
+        cwd=root,
+        text=True,
+    )
+    return estimate_tokens(patch)
+
+
+def batch_cost(
+    root: Path, base: str, first: str, details: Details, targets: list[int], detail: str
+) -> tuple[int, ...]:
+    """Compare single rows plus per-file patches with a batch including retries."""
+    projected = json.loads(first)
+    target = targets[0]
+    singles = {target: detail}
+    for i in targets[1:]:
+        singles[i] = bounded(follow_up(first, details, details.snapshot, i))
+    patches: dict[str, int] = {}
+    totals = {}
+    tail_selectors = []
+    wanted = {}
+    for i, raw in singles.items():
+        single = json.loads(raw)
+        assert not single["indirect_omitted"]
+        wanted[i] = [[single["sites"][j] for j in ids] for ids in single["indirect"]]
+        file_id, kind, name, *_ = projected["symbols"][i]
+        filename = _path(projected, file_id)
+        for side, source in single["source"].items():
+            totals[i, side] = len(source["lines"]) + source["omitted"]
+            if source["omitted"]:
+                if i == target:
+                    changed = details.sources[filename, kind, name][side][1]
+                    tail_selectors.append(f"{i}:{side}:{changed[len(source['lines'])]}")
+                if filename not in patches:
+                    patches[filename] = _patch_cost(root, base, filename)
+    baseline = (
+        estimate_tokens(first) + sum(map(estimate_tokens, singles.values())) + sum(patches.values())
+    )
+    cost = estimate_tokens(first)
+    calls = 1
+    seen: dict[tuple[int, str, int], str] = {}
+    selectors = list(map(str, targets))
+    retries = 0
+    remaining_paths = 0
+    while selectors:
+        raw = bounded(review(first, details, details.snapshot, selectors))
+        calls += 1
+        cost += estimate_tokens(raw)
+        batch = json.loads(raw)
+        assert batch["snapshot"] == projected["snapshot"]
+        selectors = []
+        for result in batch["rows"]:
+            i = result["symbol"]
+            if "indirect" in result:
+                paths = [[batch["sites"][j] for j in ids] for ids in result["indirect"]]
+                assert len(paths) == len({json.dumps(w) for w in paths})
+                assert all(w in wanted[i] for w in paths)
+                assert len(paths) + (result["indirect_omitted"] or 0) == len(wanted[i])
+                if result["indirect_omitted"]:
+                    remaining_paths += result["indirect_omitted"]
+                    cost += estimate_tokens(singles[i])
+                    calls += 1
+                    retries += 1
+            filename = projected["files"][projected["symbols"][i][0]][0]
+            for side, page in result["source"].items():
+                name = filename if isinstance(filename, str) else filename[int(side == "after")]
+                blob = (
+                    subprocess.check_output(["git", "cat-file", "blob", f"{base}:{name}"], cwd=root)
+                    if side == "before"
+                    else (root / name).read_bytes()
+                )
+                original_lines = blob.splitlines(keepends=True)
+                assert page["lines"] and "gap" not in page
+                assert len(page["lines"]) + page["skipped"] + page["remaining"] == totals[i, side]
+                file_id, kind, name, *_ = projected["symbols"][i]
+                changed = details.sources[_path(projected, file_id), kind, name][side][1]
+                pos = page["skipped"]
+                assert [n for n, _ in page["lines"]] == changed[pos : pos + len(page["lines"])]
+                for number, content in page["lines"]:
+                    assert original_lines[number - 1] == content.encode()
+                    assert (i, side, number) not in seen
+                    seen[i, side, number] = content
+                if page["remaining"]:
+                    selectors.append(f"{i}:{side}:{page['next']}")
+    assert len(seen) == sum(totals.values())
+    # Separately probe the first missing line of each side given known coordinates.
+    tail_tokens = tail_lines = 0
+    if tail_selectors:
+        tail = bounded(review(first, details, details.snapshot, tail_selectors))
+        tail_tokens = estimate_tokens(tail)
+        for result in json.loads(tail)["rows"]:
+            for side, page in result["source"].items():
+                assert not page["remaining"]
+                assert all(seen[target, side, n] == text for n, text in page["lines"])
+                tail_lines += len(page["lines"])
+        assert tail_lines == sum(s["omitted"] for s in json.loads(detail)["source"].values())
+    return (
+        tail_tokens,
+        tail_lines,
+        len(targets),
+        1 + len(singles) + len(patches),
+        baseline,
+        calls,
+        cost,
+        retries,
+        remaining_paths,
+        len(seen),
+        sum(map(len, wanted.values())),
     )
 
 
@@ -262,13 +360,15 @@ def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
         assert len(controls) == 84 and all(path.startswith("tests/cli/") for _, path, _ in controls)
     pairs -= controls
     start = perf_counter()
-    raw = subprocess.check_output(
-        [sys.executable, "-m", "research.navigation.change_impact", str(root), "--base", base],
-        text=True,
-    ).strip()
+    details = Details()
+    with tempfile.TemporaryDirectory() as store:
+        os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
+        index_workspace(root)
+        result = impact(root, base, SymbolIndex(db_file_path(root), read_only=True), details)
     elapsed = perf_counter() - start
+    raw = json.dumps(result, separators=(",", ":"))
     report = json.loads(raw)
-    metrics = (*measure(report), *follow_cost(root, base, report, estimate_tokens(raw)))
+    metrics = (*measure(report), *follow_cost(root, base, report, estimate_tokens(raw), details))
     if not labels:
         print(
             sha,
@@ -338,8 +438,11 @@ if __name__ == "__main__":
         "sha correct expected extra known direct hints outside controls hits indirect "
         "omitted hidden_hints limited tokens patch compact symbols "
         "direct_all hints_all indirect_all projection_us "
+        "tail_tokens tail_lines "
+        "rows baseline_calls baseline batch_calls batch path_retries short_paths "
+        "all_lines all_paths "
         "target old_calls old_total old_new_paths first first_indirect follow lines more_lines "
-        "new_paths remaining pair_ms seconds"
+        "new_paths remaining seconds"
     )
     for repo, cases in (
         (Path.cwd(), SYNAPSE),
