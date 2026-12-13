@@ -29,6 +29,32 @@ def _graph(root: Path, expected: str | None) -> tuple[object, ...]:
         )
 
 
+def _check_edits(
+    root: Path,
+    clean: Path,
+    watch: bool,
+    changes: list[tuple[dict[str, str | None], str | None]],
+) -> None:
+    index_workspace(root)
+    worker = WatchWorker(root)
+    for edits, expected in changes:
+        for folder in (root, clean):
+            for name, body in edits.items():
+                if body is None:
+                    (folder / name).unlink()
+                else:
+                    (folder / name).write_text(body)
+        if watch:
+            worker.apply_batch(
+                reindex_paths=[k for k, v in edits.items() if v],
+                remove_paths=[k for k, v in edits.items() if v is None],
+            )
+        else:
+            index_workspace(root)
+        index_workspace(clean, force=True)
+        assert _graph(root, expected) == _graph(clean, expected)
+
+
 _CALLER = "package p\ntype T int\nfunc (t T) call() { sink() }\n"
 _TARGET = "// ordinary\n\npackage p\nfunc sink() {}\n"
 
@@ -40,8 +66,6 @@ def test_package_reconciliation(tmp_path: Path, watch: bool) -> None:
     for folder in (root, clean):
         (folder / "sub").mkdir(parents=True)
         (folder / "caller.go").write_text(_CALLER)
-    index_workspace(root)
-    worker = WatchWorker(root)
     target = "sink.go"
     changes: list[tuple[dict[str, str | None], str | None]] = [
         ({target: _TARGET}, target),
@@ -63,22 +87,7 @@ def test_package_reconciliation(tmp_path: Path, watch: bool) -> None:
         ({target: None}, None),
         ({"sub/dup.go": None, "caller.go": None}, None),
     ]
-    for edits, expected in changes:
-        for folder in (root, clean):
-            for name, body in edits.items():
-                if body is None:
-                    (folder / name).unlink()
-                else:
-                    (folder / name).write_text(body)
-        if watch:
-            worker.apply_batch(
-                reindex_paths=[k for k, v in edits.items() if v],
-                remove_paths=[k for k, v in edits.items() if v is None],
-            )
-        else:
-            index_workspace(root)
-        index_workspace(clean, force=True)
-        assert _graph(root, expected) == _graph(clean, expected)
+    _check_edits(root, clean, watch, changes)
 
 
 @pytest.mark.parametrize(
@@ -274,3 +283,95 @@ def test_go_collision_only_skips_proven_calls(
         assert [c.args[0].relative_to(root).as_posix() for c in parse.call_args_list] == reparsed
         index_workspace(clean, force=True)
         assert _graph(root, expected) == _graph(clean, expected)
+
+
+def test_receiver_calls_bind_only_the_enclosing_receiver(tmp_path: Path) -> None:
+    source = """package p
+type A struct{}
+type B int
+func (*A) Run() {}
+func (B) Run() {}
+func (a A) call(other A, values []B, ch chan B, x any) {
+    a.Run()
+    { a := B(0); a.Run() }
+    { var _, a = 0, B(0); a.Run() }
+    { const _, a B = 0, 1; a.Run() }
+    { type a = B; a.Run(0) }
+    if a := B(0); true { a.Run() }
+    for a := B(0); false; { a.Run() }
+    for _, a := range values { a.Run() }
+    switch a := B(0); a { default: a.Run() }
+    switch a := x.(type) { case B: a.Run() }
+    select { case a := <-ch: a.Run() }
+    go func() { a.Run() }()
+    func(a B) { a.Run() }(0)
+    other.Run()
+    defer a.Run()
+}
+"""
+    (tmp_path / "main.go").write_text(source)
+    index_workspace(tmp_path)
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        calls = db.execute(
+            "SELECT r.start_line, t.qualified_name, r.resolution, r.confidence FROM relations r "
+            "LEFT JOIN symbols t ON t.id=r.to_symbol_id WHERE r.usage_kind='invocation' "
+            "ORDER BY r.start_line"
+        ).fetchall()
+        assert calls == [
+            (7, "p.A.Run", "scoped", "medium"),
+            (21, "p.A.Run", "scoped", "medium"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "type A = B\ntype B int\nfunc (A) Run() {}\nfunc (a A) call() { a.Run() }",
+        "type A[T any] int\nfunc (A[T]) Run() {}\nfunc (a A[T]) call() { a.Run() }",
+        "type A struct{ B }\ntype B int\nfunc (B) Run() {}\nfunc (a A) call() { a.Run() }",
+        "type A struct{ Run func() }\nfunc (a A) call() { a.Run() }",
+        "type A int\nfunc (A) Run() {}\nfunc (a A) call() { (a).Run() }",
+        "type A int\nfunc (A) Run() {}\nfunc (a A) call() { a.Run( }",
+    ],
+)
+def test_receiver_abstentions(tmp_path: Path, source: str) -> None:
+    (tmp_path / "caller.go").write_text(f"package p\n{source}\n")
+    index_workspace(tmp_path)
+    _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_receiver_package_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    caller = "package p\nfunc (a *A) call() { a.Run() }\n"
+    owner = "// ordinary\n\npackage p\ntype A int\n"
+    target = "// ordinary\n\npackage p\nfunc (A) Run() {}\n"
+    tagged = target.replace("// ordinary", "//go:build debug")
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "type.go").write_text(owner)
+        (folder / "other.go").write_text("package p\ntype B int\nfunc (B) Run() {}\n")
+    changes: list[tuple[dict[str, str | None], str | None]] = [
+        ({"run.go": target}, "run.go"),
+        ({"run.go": tagged}, None),
+        ({"run.go": target}, "run.go"),
+        ({"type.go": owner.replace("// ordinary", "// +build alt")}, None),
+        ({"type.go": owner}, "run.go"),
+        ({"call.go": "//go:build debug\n\n" + caller}, None),
+        ({"call.go": caller}, "run.go"),
+        ({"run_linux.go": target}, None),
+        ({"run_linux.go": None, "dup.go": tagged}, None),
+        ({"dup.go": None, "dup_test.go": target}, "run.go"),
+        ({"extra.go": owner.replace("// ordinary", "//go:build alt")}, None),
+        ({"extra.go": None}, "run.go"),
+        ({"run.go": target.replace("(A)", "(B)")}, None),
+        ({"run.go": target.replace("(A)", "(*A)")}, "run.go"),
+        ({"run.go": None, "run_arm64.go": target}, None),
+        ({"run_arm64.go": None, "rename.go": target}, "rename.go"),
+        ({"type.go": None}, None),
+        ({"type.go": owner}, "rename.go"),
+        ({"rename.go": None}, None),
+    ]
+    _check_edits(root, clean, watch, changes)

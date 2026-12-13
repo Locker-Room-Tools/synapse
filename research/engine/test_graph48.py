@@ -89,6 +89,8 @@ func caller(r Runner, f func()) {
     ]
     ordinary, shadow, promoted, imported = rows[:4]
     assert [r["candidate"] for r in rows[:3]] == ["hit", "miss", None]
+    assert ordinary["status"] == "call-hit"
+    assert shadow["status"] == promoted["status"] == "ambiguous"
     assert ordinary["compiler"]["Target"] == promoted["compiler"]["Target"]
     assert shadow["compiler"]["Target"]["Offset"] == source.index(b"func (B)")
     assert shadow["compiler"]["Candidate"]["Offset"] == source.index(b"func (A)")
@@ -96,3 +98,43 @@ func caller(r Runner, f func()) {
     assert imported["compiler"]["Target"]["File"] == "lib/target.go"
     assert [r["scope"] for r in rows[4:]] == ["control"] * 4 + ["no-owner"]
     assert all(not r["status"].startswith("call-") for r in rows[4:])
+
+
+def test_receiver_scope_and_inactive_build_variants(root: Path) -> None:
+    (root / "go.go").write_text("""package p
+import "unsafe"
+type A int
+type B int
+var a B
+func (B) Run() int { return 1 }
+func (a *A) call(_ [unsafe.Sizeof(a.Run())]byte, ch chan B, x any) {
+    a.Run()
+    { const _, a B = 0, 1; a.Run() }
+    { type a = B; a.Run(0) }
+    switch a := x.(type) { case B: a.Run() }
+    select { case a := <-ch: a.Run() }
+    a.Run()
+}
+""")
+    (root / "target.go").write_text("package p\nfunc (*A) Run() int { return 2 }\n")
+    files, _ = check(root, ["."])
+    rows = [r for r in compare(files, predictions(root, files)) if r["compiler"]["Name"] == "Run"]
+    assert [r["compiler"]["Target"]["File"] for r in rows] == [
+        "go.go",
+        "target.go",
+        "go.go",
+        "go.go",
+        "go.go",
+        "go.go",
+        "target.go",
+    ]
+    assert [r["site"][1] for r in rows if r["status"].startswith("call-")] == [8, 13]
+    assert all(r["status"] != "call-miss" for r in rows)
+    (root / "variant.go").write_text(
+        "//go:build alternative\n\npackage p\nfunc (A) Run() int { return 3 }\n"
+    )
+    unchanged, _ = check(root, ["."])
+    assert files == unchanged
+    assert all(
+        not r["status"].startswith("call-") for r in compare(files, predictions(root, files))
+    )

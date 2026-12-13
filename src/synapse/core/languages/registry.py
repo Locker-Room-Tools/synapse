@@ -467,10 +467,10 @@ LANGUAGES: dict[str, LanguageSpec] = {
         reference_usage_kinds=("invocation",),
         call_usage_kinds=("invocation",),
         reference_limitations=(
-            "package-functions-only",
+            "package-local-calls",
             "cross-file-tests",
             "unindexed-package-members",
-            "receiver-dispatch",
+            "named-receiver-only",
             "build-constraints",
         ),
     ),
