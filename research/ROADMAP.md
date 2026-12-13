@@ -24,6 +24,17 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Thirty-ninth cycle · Review budgets and active workspaces
+
+- A. Bound indirect paths in Git review while preserving direct evidence,
+  test hints, changed files and explicit omissions on large patches.
+- B. Profile incremental edits with cross-file calls and imports. Compare
+  the resulting graph and repository map against complete recomputation.
+- C. Classify the 38 remaining Python hints, verify safe resolver changes
+  and check Go and Rust cross-file behavior.
+- D. Audit the completed overnight soak, then measure noisy workspaces,
+  interactive edits, notification loss and convergence to clean builds.
+
 ## Thirty-eighth cycle · Watch performance and Git review
 
 - **A · [Idle reconciliation](engine/CYCLE38.md).** Median warm sweep

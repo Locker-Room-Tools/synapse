@@ -78,5 +78,24 @@ than the run, with an explicit check before launch. The probe verifies
 that one host PID serves five rotating workspaces and a keeper. Every
 round changes one declaration per workspace offline and again while
 watching. It checks both replacements, stops the five sessions and
-records settled USS, RSS, thread and descriptor counts. Evaluate the
-post-warm-up trend only after the run has finished.
+records settled USS, RSS, thread and descriptor counts. The replacement
+finished on 2026-12-13 at 03:47:04 MSK and its host exited normally.
+
+The 90-minute run completed 534 rounds, 2,670 workspace restarts and
+5,340 verified symbol replacements across Python, Go, Rust, TypeScript
+and C#. The 8,681 process samples all referred to one PID. Sampled peak
+USS was 37.00 MiB. Every settled round returned to three threads and
+seven open descriptors with the keeper active.
+
+| Settled sample | Median USS, MiB | Median RSS, MiB |
+| --- | ---: | ---: |
+| Rounds 61–120 | 21.94 | 32.64 |
+| Last 60 rounds | 21.90 | 32.96 |
+
+The reporter used rounds 61–120 as its reference. Selecting by elapsed
+minutes 10–20 instead gives 21.92 MiB median USS. After minute 10, all
+five-minute median USS values were between 20.05 and 23.00 MiB. No
+sustained growth appeared in this workload. The measurement covered
+shared polling and repeated session teardown on macOS, with a different
+workload and build from the later native event tests. Raw process logs
+remain local in the cycle 35 worktree under `.ai/soak/night/`.
