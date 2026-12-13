@@ -854,6 +854,30 @@ class ReadProjections:
             ).fetchall(),
         )
 
+    def map_file_graph(self, file_id: str) -> FileGraph:
+        """Read only inputs to map ranking, entrypoints and bridge examples."""
+        return (
+            self.connection.execute(
+                "SELECT id, kind, name, qualified_name, file_path, start_line, "
+                "start_byte, end_byte FROM symbols WHERE file_id = ? ORDER BY rowid",
+                (file_id,),
+            ).fetchall(),
+            self.connection.execute(
+                "SELECT kind, from_symbol_id, from_file_path, to_symbol_id, to_name, "
+                "resolution, start_line FROM relations "
+                "WHERE file_id = ? AND (kind IN (?, ?) OR (kind = ? AND resolution IN (?, ?))) "
+                "ORDER BY kind, rowid",
+                (
+                    file_id,
+                    RelationKind.CONTAINS,
+                    RelationKind.IMPORTS,
+                    RelationKind.REFERENCES,
+                    ResolutionMethod.EXACT,
+                    ResolutionMethod.SCOPED,
+                ),
+            ).fetchall(),
+        )
+
     def bridge_inputs_unchanged(
         self, path: str, before: FileGraph, after: FileGraph, *, edited: Collection[str] = ()
     ) -> bool:

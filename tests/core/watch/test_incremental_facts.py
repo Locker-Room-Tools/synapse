@@ -211,6 +211,60 @@ def test_single_file_edit_preserves_map_inputs_across_byte_shifts(
             assert any(e.name == "main" for e in stored.entrypoints) == ("main" in content)
 
 
+def test_map_snapshot_ignores_only_untrusted_call_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    path = paths[0]
+    target = root / path
+    target.write_text(source.replace("run();", "foo(); run();"))
+    worker.apply_batch(reindex_paths=[path], remove_paths=[])
+    with worker.index.read_session() as reads:
+        before = reads.map_file_graph(path)
+        assert any(row["to_name"] == "foo" for row in reads.file_graph(path)[1])
+        assert all(row["to_name"] != "foo" for row in before[1])
+        assert any(row["resolution"] == "scoped" for row in before[1])
+
+    target.write_text(source.replace("run();", "bar(); run();"))
+    with monkeypatch.context() as scoped:
+        for name in ("refresh_repo_map", "refresh_isolated_file_map"):
+            scoped.setattr(
+                "synapse.core.watch.worker." + name,
+                lambda *args, **kwargs: pytest.fail("unnecessary map work"),
+            )
+        worker.apply_batch(reindex_paths=[path], remove_paths=[])
+    with worker.index.read_session() as reads:
+        assert before == reads.map_file_graph(path)
+        assert any(row["to_name"] == "bar" for row in reads.file_graph(path)[1])
+    _check_rebuild(root, worker, paths)
+
+
+def test_isolated_edits_reuse_only_unaffected_entrypoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    target = root / paths[0]
+    (root / paths[1]).write_text(
+        "export function run(){}\n" + "".join(f"class C{i} {{}}\n" for i in range(200))
+    )
+    worker.apply_batch(reindex_paths=paths[1:], remove_paths=[])
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            "synapse.core.index.repo_map._entrypoint_candidates",
+            lambda *args: pytest.fail("unrelated file cannot change the entrypoints"),
+        )
+        target.write_text(source + "function auxiliary(){}\n")
+        worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    for name in ("Main", "auxiliary"):
+        target.write_text(source + f"function {name}(){{}}\n")
+        worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+        _check_rebuild(root, worker, paths)
+        with worker.index.read_session() as reads:
+            stored = load_repo_map(reads)
+            assert stored and any(e.name == "Main" for e in stored.entrypoints) == (name == "Main")
+
+
 def test_same_line_call_multiplicity_updates_bridges_and_degrees(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

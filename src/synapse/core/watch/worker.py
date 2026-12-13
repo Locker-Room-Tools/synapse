@@ -103,7 +103,7 @@ class WatchWorker:
             previous_hashes = reads.content_hashes_by_path(reindex_paths)
             # Bound retained snapshots. Only a single addition can reuse the map.
             prior_graphs = (
-                {path: reads.file_graph(path) for path in reindex_paths}
+                {path: reads.map_file_graph(path) for path in reindex_paths}
                 if not remove_paths
                 and len(reindex_paths) <= 16
                 and (
@@ -172,7 +172,7 @@ class WatchWorker:
                 changed = False
                 bridges: tuple[MapBridge, ...] | None = previous.bridges
                 for path in raw_references_by_file:
-                    before, after = prior_graphs[path], reads.file_graph(path)
+                    before, after = prior_graphs[path], reads.map_file_graph(path)
                     if path in previous_hashes and before == after:
                         continue
                     if len(prior_graphs) == 1 and refresh_isolated_file_map(

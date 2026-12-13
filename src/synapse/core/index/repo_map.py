@@ -40,6 +40,9 @@ ENTRYPOINT_FILE_CANDIDATES = 25
 
 # Generic, language-agnostic conventions only — never repository-specific names.
 ENTRYPOINT_SYMBOL_NAMES = ("main", "run", "serve", "start", "cli", "launch")
+_ENTRYPOINT_SPELLINGS = tuple(
+    name for base in ENTRYPOINT_SYMBOL_NAMES for name in (base, base.capitalize())
+)
 ENTRYPOINT_FILE_STEMS = frozenset({"main", "__main__", "program", "app", "cli", "server", "index"})
 
 _TEST_DIRECTORY_SEGMENTS = frozenset({"test", "tests", "testing", "__tests__", "spec", "specs"})
@@ -400,6 +403,13 @@ def _fallback_anchors(
     return anchors
 
 
+def _entrypoint_file(file_path: str) -> bool:
+    filename = file_path.replace("\\", "/").rsplit("/", 1)[-1]
+    return filename.partition(".")[0].lower() in ENTRYPOINT_FILE_STEMS and not is_test_path(
+        file_path
+    )
+
+
 def _entrypoint_candidates(reads: ReadProjections, file_paths: list[str]) -> list[MapEntrypoint]:
     picked: dict[str, MapEntrypoint] = {}
     ranked: list[tuple[tuple[int, int, int, str, int, str], MapEntrypoint]] = []
@@ -431,19 +441,12 @@ def _entrypoint_candidates(reads: ReadProjections, file_paths: list[str]) -> lis
             )
         )
 
-    for base_name in ENTRYPOINT_SYMBOL_NAMES:
-        for name in (base_name, base_name.capitalize()):
-            for symbol in reads.get_definition(name):
-                if symbol.kind in _ENTRYPOINT_CALLABLE_KINDS and not is_test_path(symbol.file_path):
-                    add(symbol, "name-convention", 0)
+    for name in _ENTRYPOINT_SPELLINGS:
+        for symbol in reads.get_definition(name):
+            if symbol.kind in _ENTRYPOINT_CALLABLE_KINDS and not is_test_path(symbol.file_path):
+                add(symbol, "name-convention", 0)
 
-    stem_files = [
-        file_path
-        for file_path in file_paths
-        if file_path.replace("\\", "/").split("/")[-1].split(".", 1)[0].lower()
-        in ENTRYPOINT_FILE_STEMS
-        and not is_test_path(file_path)
-    ]
+    stem_files = [file_path for file_path in file_paths if _entrypoint_file(file_path)]
     stem_files.sort(key=lambda path: (path.replace("\\", "/").count("/"), path))
     for file_path in stem_files[:ENTRYPOINT_FILE_CANDIDATES]:
         declarations = [
@@ -780,8 +783,8 @@ def refresh_isolated_file_map(
 
     areas = {area.path: area for area in previous.areas}
     added = path not in existing_files
-    paths = sorted([*existing_files, path]) if added else sorted(existing_files)
     if added:
+        paths = sorted([*existing_files, path])
         if {area.path for area in _area_partition(paths)} != areas.keys():
             return False
         # A new target can complete an existing import without changing its row.
@@ -798,10 +801,19 @@ def refresh_isolated_file_map(
     areas[area_path] = replace(
         area, files=area.files + int(added), symbols=area.symbols + len(after[0]) - len(before[0])
     )
+    entrypoints = previous.entrypoints
+    if _entrypoint_file(path) or any(
+        row["name"] in _ENTRYPOINT_SPELLINGS or row["qualified_name"] in _ENTRYPOINT_SPELLINGS
+        for symbols in (before[0], after[0])
+        for row in symbols
+    ):
+        entrypoints = tuple(
+            _entrypoint_candidates(reads, paths if added else sorted(existing_files))
+        )
     updated = replace(
         previous,
         areas=tuple(sorted(areas.values(), key=lambda a: (-a.files, a.path))),
-        entrypoints=tuple(_entrypoint_candidates(reads, paths)),
+        entrypoints=entrypoints,
     )
     set_meta(reads.connection, REPO_MAP_KEY, serialize_repo_map(updated))
     return True
