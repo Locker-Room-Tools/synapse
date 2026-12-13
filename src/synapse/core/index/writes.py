@@ -130,6 +130,38 @@ def _symbol_tail(
     return rows[retained:]
 
 
+def _structural_tail(
+    connection: sqlite3.Connection, file_id: str, rows: list[tuple[object, ...]]
+) -> list[tuple[object, ...]]:
+    """Retain matching structural edges before the references in file order."""
+    scope = (file_id, str(RelationKind.REFERENCES))
+    existing = connection.execute(
+        f"SELECT rowid, {_RELATION_COLUMNS} FROM relations "
+        "WHERE file_id = ? AND kind != ? ORDER BY rowid",
+        scope,
+    )
+    for offset, (old, new) in enumerate(zip_longest(existing, rows)):
+        if old is not None and old[1:] == new:
+            continue
+        existing.close()
+        if old is not None:
+            connection.execute(
+                "DELETE FROM relations WHERE file_id = ? AND kind != ? AND rowid >= ?",
+                (*scope, old[0]),
+            )
+        # Structural rows must precede uses in rowid-bounded reads. Only
+        # truncation can keep uses, and only those after the retained prefix.
+        if new is None and old is not None:
+            connection.execute(
+                "DELETE FROM relations WHERE file_id = ? AND kind = ? AND rowid < ?",
+                (*scope, old[0]),
+            )
+        else:
+            connection.execute("DELETE FROM relations WHERE file_id = ? AND kind = ?", scope)
+        return rows[offset:]
+    return []
+
+
 def replace_symbols_for_file(
     connection: sqlite3.Connection,
     file_id: str,
@@ -162,24 +194,11 @@ def replace_symbols_for_file(
         for symbol in symbols
     ]
     relation_rows = _relation_rows(file_id, relations)
-    # Structural edges precede uses in rowid-bounded reads. Rebuild both
-    # groups if any structural edge changes, even when uses look identical.
-    same = False
     if reconcile_references and connection.in_transaction:
-        existing = connection.execute(
-            f"SELECT {_RELATION_COLUMNS} FROM relations "
-            "WHERE file_id = ? AND kind != ? ORDER BY rowid",
-            (file_id, str(RelationKind.REFERENCES)),
-        )
-        same = all(old == new for old, new in zip_longest(map(tuple, existing), relation_rows))
-        existing.close()
-    if same:
-        relation_rows = []
-    else:
-        connection.execute("DELETE FROM relations WHERE file_id = ?", (file_id,))
-    if reconcile_references and connection.in_transaction:
+        relation_rows = _structural_tail(connection, file_id, relation_rows)
         symbol_rows = _symbol_tail(connection, file_id, symbol_rows)
     else:
+        connection.execute("DELETE FROM relations WHERE file_id = ?", (file_id,))
         connection.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
     if symbol_rows:
         connection.executemany(
@@ -196,7 +215,7 @@ def _update_shifted_references(
     existing: sqlite3.Cursor,
     rows: Sequence[tuple[object, ...]],
 ) -> bool:
-    """Update an edited reference followed by uses shifted in the same order."""
+    """Update an edited reference followed by unchanged or shifted uses in order."""
     if len(rows) < 2 or rows[0][2] != RelationKind.REFERENCES:
         return False
     moves = []
@@ -208,8 +227,6 @@ def _update_shifted_references(
             return False
         if old[1] != new[0] or old[11:13] != new[10:12]:
             moves.append((new[0], new[10], new[11], old[0]))
-    if not moves:
-        return False
 
     # A duplicate or overlapping ID skips an update. The caller rewrites the
     # whole suffix in that case, including any rows already updated in place.
@@ -220,6 +237,8 @@ def _update_shifted_references(
     )
     if first.rowcount != 1:
         return False
+    if not moves:
+        return True
     changed = connection.executemany(
         "UPDATE OR IGNORE relations SET id = ?, start_line = ?, start_byte_col = ? WHERE rowid = ?",
         moves,

@@ -933,6 +933,63 @@ def test_reference_refresh_skips_only_identical_rows(tmp_path: Path) -> None:
         assert refresh() == 0
 
 
+def test_structural_tail_keeps_file_order_and_replays_duplicate_ids(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    [first] = build_relations(symbols)
+    extra = replace(first, id="extra")
+    use = _reference_relation(
+        relation_id="use",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="helper",
+    )
+    with index.transaction() as connection:
+        index.add_relations_for_file("sample.py", [use], connection=connection)
+
+        def refresh(*edges: Relation) -> int:
+            before = connection.total_changes
+            index.replace_symbols_for_file(
+                "sample.py", symbols, edges, connection=connection, reconcile_references=True
+            )
+            index.add_relations_for_file("sample.py", [use], connection=connection)
+            return connection.total_changes - before
+
+        assert refresh(first, extra) == 3  # Append before the replayed use.
+        assert refresh(first, extra) == 0
+        assert refresh(first) == 1  # Truncate without touching the use.
+        latest = replace(first, source="latest")
+        refresh(first, extra, latest)
+        rows = connection.execute("SELECT id, source FROM relations ORDER BY rowid")
+        assert [tuple(row) for row in rows] == [(r.id, r.source) for r in (extra, latest, use)]
+        assert refresh(extra, latest) == 0
+
+        # A mixed input can leave a use ahead of the retained structural prefix.
+        index.replace_symbols_for_file(
+            "sample.py", symbols, [use, first, extra], connection=connection
+        )
+        refresh(first)
+        saved = connection.execute("SELECT id FROM relations ORDER BY rowid")
+        assert [row[0] for row in saved] == [first.id, use.id]
+
+
+def test_single_changed_reference_keeps_unchanged_following_sites(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    first = _reference_relation(
+        relation_id="call",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="old",
+    )
+    last = replace(first, id="last")
+    changed = replace(first, id="edited", to_name="new", to_symbol_id=symbols[-1].id)
+    with index.transaction() as connection:
+        index.add_relations_for_file("sample.py", [first, last], connection=connection)
+        before = connection.total_changes
+        assert index.add_relations_for_file("sample.py", [changed, last], connection=connection)
+        assert connection.total_changes - before == 1
+        assert not index.add_relations_for_file("sample.py", [changed, last], connection=connection)
+
+
 def test_shifted_references_keep_position_and_write_all_changed_fields(tmp_path: Path) -> None:
     index, symbols = _build_index(tmp_path)
     ref = _reference_relation(
