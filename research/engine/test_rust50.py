@@ -86,3 +86,39 @@ def test_compile_errors_are_fatal(tmp_path: Path) -> None:
     fixture(tmp_path, "pub fn run() { missing(); }")
     with pytest.raises(subprocess.CalledProcessError):
         check(tmp_path, [])
+
+
+def test_module_aliases_nested_ownership_and_build_switch(tmp_path: Path) -> None:
+    fixture(tmp_path, "#![allow(dead_code)]\nmod api; mod alternate; mod caller;")
+    (tmp_path / "src/api.rs").write_text("pub fn hit() {}")
+    (tmp_path / "src/alternate.rs").write_text("pub fn hit() {}")
+    (tmp_path / "src/caller.rs").write_text(
+        """use crate::api::hit as run;
+#[cfg(feature = "alt")] use crate::alternate::hit as choose;
+#[cfg(not(feature = "alt"))] use crate::api::hit as choose;
+fn entry() {
+    fn inner() { run(); }
+    super::api::hit();
+    crate::api::hit();
+    choose();
+}
+fn shadow(run: fn()) { run(); }
+fn local() { fn run() {} run(); }
+"""
+    )
+    for flags, selected in [([], "api"), (["alt"], "alternate")]:
+        data = check(tmp_path, flags)
+        rows = list(compare(data, predictions(tmp_path, data)))
+        assert all(row["scope"] != "extra" for row in rows)
+        by_line = {row["site"][1]: row for row in rows}
+        assert by_line[8]["target"]["path"] == f"src/{selected}.rs"
+        assert by_line[5]["caller"]["name"] == "inner"
+        assert by_line[10]["binding"] == "indirect"
+        assert by_line[11]["scope"] == "same"
+        assert {
+            k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
+        } == {
+            5: "trusted-hit",
+            6: "trusted-hit",
+            7: "trusted-hit",
+        }

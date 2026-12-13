@@ -29,6 +29,7 @@ from synapse.core.indexing.resolution import (
     resolve_name_only,
     resolve_reference,
 )
+from synapse.core.indexing.rust_modules import RustModule, rust_module
 from synapse.core.languages import (
     LANGUAGES,
     ReferenceSyntax,
@@ -120,6 +121,7 @@ class FileScope:
 
     module: ModuleBindings | None = None
     package: PackageFile | None = None
+    rust: RustModule | None = None
 
     _by_name: dict[str, list[TypeBinding]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -944,10 +946,11 @@ def _build_file_scope(
     symbols: Sequence[Symbol],
     module: ModuleBindings | None,
     package: PackageFile | None,
+    rust: RustModule | None,
 ) -> FileScope:
     """Collect namespaces, imports, and declared-type bindings from one syntax tree."""
     if syntax is None:
-        return FileScope(module=module, package=package)
+        return FileScope(module=module, package=package, rust=rust)
 
     namespaces: list[tuple[str, int, int]] = []
     imported: list[str] = []
@@ -1392,6 +1395,7 @@ def parse_source(
             scope_nodes,
             symbols,
             package=package,
+            rust=rust_module(language, tree, symbols, usages),
             module=_collect_bindings(module_captures, source_bytes, symbols)
             if module_query
             else None,
@@ -1615,6 +1619,15 @@ def build_reference_relations(
         # Lexical helpers and members can share a name inside the same method.
         if (
             (skip_enclosing and not has_override and resolved.to_symbol_id == anchor)
+            or (
+                raw_ref.external_member_call
+                and raw_ref.usage_kind is None
+                and resolved.resolution == ResolutionMethod.UNIQUE_NAME
+                and raw_ref.from_symbol is not None
+                and raw_ref.from_symbol.kind == SymbolKind.FUNCTION
+                and target_kind == SymbolKind.METHOD
+                and resolved.to_symbol_id == raw_ref.from_symbol.container_id
+            )
             or (raw_ref.lexical_lookup and target_kind == SymbolKind.METHOD)
             or (raw_ref.self_member_call and target_kind == SymbolKind.FUNCTION)
             or (

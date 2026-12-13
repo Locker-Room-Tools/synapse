@@ -6,11 +6,12 @@ import sqlite3
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from threading import Lock
 from urllib.parse import quote
 
+from synapse.core.config import active_ignore_matcher
 from synapse.core.index import (
     INDEX_WRITER_CONTRACT_VERSION,
     SCHEMA_VERSION,
@@ -39,6 +40,7 @@ from synapse.core.indexing.resolution import (
     ResolvedReference,
     build_resolution_facts,
 )
+from synapse.core.indexing.rust_modules import MAX_RUST_MODULE_BYTES, RustModule, rust_targets
 from synapse.core.languages import detect_language, name_separator, resolution_languages
 from synapse.core.languages.queries import PACKAGED_QUERIES
 from synapse.core.models import Confidence, ResolutionMethod, SourceFile, Symbol, SymbolKind
@@ -541,6 +543,9 @@ def reconcile_affected_references(
         reads,
         touched,
     )
+    rust_changes = (p for p in (*raw_references_by_file, *removed_paths) if p.endswith(".rs"))
+    if len(raw_references_by_file) < len(current_files):
+        dependent_paths.update(imports.dependent_paths(("path", p) for p in rust_changes))
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
     fingerprints: dict[str, str] = {}
     prior: dict[str, str] = {}
@@ -590,6 +595,39 @@ def reconcile_affected_references(
 
     lookup = lru_cache(maxsize=1024)(reads.get_symbol)
     competing: dict[str, bool] = {}
+
+    rust_modules = {p: scope.rust for p, scope in known_scopes.items() if p.endswith(".rs")}
+
+    rust_matcher = None
+
+    @cache
+    def rust_occupied(path: str) -> bool:
+        # Watch cannot report new files hidden behind an ignore rule.
+        nonlocal rust_matcher
+        if rust_matcher is None:
+            rust_matcher = active_ignore_matcher(root)
+        return rust_matcher.ignores_relative_path(Path(path).parts) or (root / path).exists()
+
+    @cache
+    def load_rust(path: str) -> RustModule | None:
+        file = current_files.get(path)
+        absolute = root / path
+        if not file or file.language != "rust":
+            return None
+        try:
+            if absolute.resolve() != absolute or not absolute.is_file():
+                return None
+            if path in rust_modules:
+                return rust_modules[path]
+            with absolute.open("rb") as stream:
+                source = stream.read(MAX_RUST_MODULE_BYTES + 1)
+            if len(source) > MAX_RUST_MODULE_BYTES:
+                return None
+        except (OSError, RuntimeError):
+            return None
+        if hash_source(source) != file.content_hash:
+            return None
+        return parse_source(absolute, "rust", source, workspace_root=root).scope.rust
 
     def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
         key = (path, call.spec)
@@ -671,7 +709,22 @@ def reconcile_affected_references(
         resolved_calls: dict[tuple[int, int, str], ResolvedReference] = {}
         dependencies: set[str] = set()
         signatures: set[str] = set()
-        if indexed_snapshot and source_file.language == "python":
+        if source_file.language == "rust":
+            rust_modules[relative_path] = scope.rust
+            if scope.rust and scope.rust.calls and load_rust(relative_path):
+                rust_ids = rust_targets(
+                    relative_path, rust_occupied, scope.rust, load_rust, dependencies
+                )
+                raw_references = [
+                    replace(ref, usage_kind="invocation", local_target_id=target_id)
+                    if (target_id := rust_ids.get(ref.start_byte))
+                    and ref.from_symbol
+                    and ref.from_symbol.start_byte == scope.rust.calls[ref.start_byte][0]
+                    else ref
+                    for ref in raw_references
+                ]
+            imports.store(relative_path, "dep:path", dependencies, touched=touched)
+        elif indexed_snapshot and source_file.language == "python":
             resolved_calls = python_imports.resolve(relative_path)
             if touched is not None:
                 touched.add(relative_path)

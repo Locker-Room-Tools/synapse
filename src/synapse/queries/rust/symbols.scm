@@ -58,3 +58,8 @@
 
 (field_declaration
   name: (field_identifier) @name) @definition.field
+
+; A block item owns its own references, even when its calls stay neutral.
+(block
+  (function_item
+    name: (identifier) @name) @definition.function)
