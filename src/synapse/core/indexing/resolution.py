@@ -98,9 +98,8 @@ def build_resolution_facts(
         segments = qualified_name.split(separator)
         for start in range(len(segments)):
             suffix = separator.join(segments[start:])
-            bucket = suffixes.setdefault(suffix, [])
-            if symbol_id not in bucket:
-                bucket.append(symbol_id)
+            # Each ID occurs once in the mapping and its suffixes strictly shrink.
+            suffixes.setdefault(suffix, []).append(symbol_id)
     return ResolutionFacts(
         kinds=kinds,
         qualified_names=qualified_names,

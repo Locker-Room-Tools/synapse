@@ -50,6 +50,19 @@ _DECLARATIONS = (
 )
 
 
+def test_shared_suffixes_keep_distinct_targets_once_per_spelling() -> None:
+    names = {f"id{i}": "Api::Job::Job" for i in reversed(range(512))}
+    names["extra"] = "Other::Job"
+    facts = build_resolution_facts(
+        kinds=dict.fromkeys(names, "method"), qualified_names=names, separator="::"
+    )
+    shared = tuple(sorted(set(names) - {"extra"}))
+    assert facts.targets_for("Job") == tuple(sorted(names))
+    assert facts.targets_for("Job::Job") == shared
+    assert facts.exact_targets_for("Api::Job::Job") == shared
+    assert not facts.exact_targets_for("Job")
+
+
 def _resolve_workspace(
     tmp_path: Path,
     usage_file: str,
