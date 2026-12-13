@@ -80,13 +80,24 @@ def main() -> None:
     cli.add_argument("root", type=Path)
     cli.add_argument("sites", type=Path)
     cli.add_argument("--all", action="store_true")
+    cli.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Include per-reply costs, missing handle positions and failed path payloads",
+    )
     args = cli.parse_args()
     root = args.root.resolve()
     data = CompilerGraph()
     data.load(root, args.sites, args.language)
     with TemporaryDirectory() as tmp:
         os.environ.update(SYNAPSE_DATA_DIR=tmp, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
-        rows = replay(root, data.graph, None if args.all else 32, identify=data.identify)
+        rows = replay(
+            root,
+            data.graph,
+            None if args.all else 32,
+            identify=data.identify,
+            diagnostics=args.diagnostics,
+        )
         print(
             json.dumps(
                 dict(

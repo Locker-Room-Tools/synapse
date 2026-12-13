@@ -78,6 +78,7 @@ def replay(
     graph: Graph,
     limit: int | None,
     *,
+    diagnostics: bool = False,
     identify: Callable[[sqlite3.Row], Node | None] | None = None,
 ) -> list[dict[str, Any]]:
     assert not index_workspace(root, force=True).failed_files
@@ -100,6 +101,7 @@ def replay(
     for pair in tasks(graph, limit):
         replies: list[str] = []
         status = "missing"
+        details: dict[str, Any] = {}
         if all(n in symbols for n in pair):
             names = tuple(symbols[n][0] for n in pair)
             handles = tuple(symbols[n][1] for n in pair)
@@ -114,6 +116,8 @@ def replay(
                         )
                     )
                     shown.update(m["h"] for m in json.loads(replies[-1]).get("matches", []))
+            if diagnostics:
+                details["hidden"] = [i for i, h in enumerate(handles) if h not in shown]
             if shown.issuperset(handles):
                 replies.append(
                     inspect_symbols(
@@ -126,15 +130,21 @@ def replay(
                     if not verified(reply, graph, ids, pair):
                         status = "unverified"
                 else:
+                    if diagnostics:
+                        details["miss"] = replies[-1]
                     replies.append(
                         inspect_symbols(index, InspectRequest(handles), workspace_root=root)
                     )
+        costs = [len(encode(r)) for r in replies]
+        if diagnostics:
+            details["parts"] = costs
         rows.append(
             dict(
                 pair=pair,
                 status=status,
                 calls=len(replies),
-                tokens=sum(len(encode(r)) for r in replies),
+                tokens=sum(costs),
+                **details,
             )
         )
     return rows
@@ -145,12 +155,22 @@ def main() -> None:
     cli.add_argument("roots", type=Path)
     cli.add_argument("sites", type=Path)
     cli.add_argument("--all", action="store_true", help="Run all eligible endpoint pairs")
+    cli.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Include per-reply costs, missing handle positions and failed path payloads",
+    )
     args = cli.parse_args()
     with TemporaryDirectory() as tmp:
         os.environ.update(SYNAPSE_DATA_DIR=tmp, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
         for project in ("go-chi_chi", "spf13_cobra", "pflag"):
             graph = compiler_graph(args.sites / f"{project}.sites")
-            rows = replay((args.roots / project).resolve(), graph, None if args.all else 32)
+            rows = replay(
+                (args.roots / project).resolve(),
+                graph,
+                None if args.all else 32,
+                diagnostics=args.diagnostics,
+            )
             print(
                 json.dumps(dict(project=project, writer=INDEX_WRITER_CONTRACT_VERSION, rows=rows)),
                 flush=True,
