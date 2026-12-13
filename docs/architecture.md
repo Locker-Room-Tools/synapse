@@ -262,8 +262,11 @@ package's internal decomposition, not separate import targets.
   An overloaded direct base can prevent an override from winning on name
   alone. Watch rechecks callers after method signature changes. Go and Rust
   capture qualified owners and use `core.indexing.local_calls` to validate
-  bare calls against unshadowed same-file functions. C tag uses no longer
-  define symbols. Pointer-returning functions can own references.
+  bare calls against unshadowed same-file functions. Writer 31 records
+  some simple Rust paths inside macro inputs as neutral `macro-argument`
+  references. They cannot establish invocation or expansion behavior.
+  C tag uses no longer define symbols. Pointer-returning functions can
+  own references.
   For TypeScript, writer 22 and extractor 15 introduced lexical evidence for direct
   calls. `core.indexing.module_calls` matches module function names and named
   relative `.js` imports against indexed `.ts` exports using the existing parse
@@ -296,6 +299,11 @@ package's internal decomposition, not separate import targets.
   and class method bindings. Callers can skip reparsing only with a complete
   set of fingerprints, matching bindings for each changed target, matching
   content hashes for the caller and unchanged inputs, and no competing files.
+  When a function export changes, callers referencing the affected
+  names are already queued. For the others the writer can reconstruct
+  a candidate previous fingerprint from the old declaration IDs and
+  current unaffected bindings. Only a match against the stored digest
+  permits updating the fingerprint without parsing the caller again.
   Missing proofs require reconciliation. The reference fingerprint forces
   a one-time rebuild of indexes from earlier writers. Schema 7 is unchanged.
   The optional DI inspection reads indexed invocation and import candidates,

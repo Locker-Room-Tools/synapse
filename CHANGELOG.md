@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Skip reparsing unaffected TypeScript callers after adding or removing
+  a function export when the previous binding fingerprint can be verified.
+- Show simple paths inside Rust macro arguments as neutral references.
+  They do not count as calls.
 - Update the repository map incrementally for isolated single-file
   additions and edits that preserve map anchors and bridges, including
   changes inside files with imports and cross-file calls.
 - Follow more Python calls through explicit submodule imports and aliases.
   Unrelated literal replacements in `sys.modules` via `monkeypatch.setitem`
   no longer block direct imports across the entire file.
-  Older indexes refresh on first use for writer contract 30. Restart older
+  Older indexes refresh on first use for writer contract 31. Restart older
   MCP clients after upgrading.
 - Reduce filesystem and index work during reconciliation. With native
   events, quiet automatic watchers at the default interval can wait up

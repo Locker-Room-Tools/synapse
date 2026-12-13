@@ -24,6 +24,28 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fortieth cycle · Review follow-ups and graph evidence
+
+- **A · [Git review follow-ups](navigation/DIFF40.md).** A snapshot and
+  row number recover bounded before/after lines and omitted indirect
+  paths in the offline prototype. Twelve reviews took 24 calls instead
+  of 29 and 13,380 estimated output tokens instead of 17,596. Next test
+  larger multi-hunk changes and measure the cost of the missing lines.
+- **B · [TypeScript export edits](engine/MAP40.md).** Adding or removing
+  an unrelated export in VS Code's `arrays.ts` took 76 parses instead
+  of 175 with equivalent graph, map and import facts. Next isolate
+  incomplete proofs for the 21 remaining callers and 54 target loads.
+- **C · [Go packages](navigation/GO40.md) and [Rust macros](navigation/RUST40.md).**
+  The offline Go probe recovered 521/586 calls with both endpoints
+  matching. Test package invalidation and other build configurations
+  before integration. Writer 31 adds neutral Rust macro argument sites
+  at 64 of 116 missing compiler locations. Check test-only imports and
+  definitions inside configuration macros before promoting any calls.
+- **D · [Native watcher load](engine/CYCLE40.md).** Six busy workspaces
+  and a seventh interactive root. An intentionally dropped notification
+  took 29.24 s to recover during backoff. Test targeted freshness checks
+  after idle periods without increasing ordinary warm request cost.
+
 ## Thirty-ninth cycle · Review budgets and active workspaces
 
 - **A · [Git review budgets](navigation/DIFF39.md).** The offline compact
