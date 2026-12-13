@@ -1,0 +1,98 @@
+"""Live go/types controls for the offline site join."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from research.engine.graph48 import check, compare, predictions
+
+pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="offline Go checker required")
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "go.mod").write_text("module example.org/audit\n\ngo 1.24\n")
+    return workspace
+
+
+def test_exact_site_join_and_reverse_check(root: Path) -> None:
+    source = """package p
+//line fake.go:777
+func run() { _ = "é"; helper(); helper() }
+"""
+    (root / "run.go").write_text(source)
+    target = b"package p\nfunc helper() {}\n"
+    (root / "help.go").write_bytes(target)
+    files, unkeyed = check(root, ["."])
+    assert unkeyed == 0
+    rows = predictions(root, files)
+    first, second = compare(files, rows)
+    assert first["site"] == ("run.go", 3, source.splitlines()[2].encode().index(b"helper") + 1)
+    assert first["status"] == second["status"] == "call-hit"
+    assert first["site"] != second["site"]
+    assert first["scope"] == second["scope"] == "cross"
+    assert first["compiler"]["Target"] == {"File": "help.go", "Offset": target.index(b"func")}
+    a, b = files["run.go"]
+    a["Caller"] += 1
+    b["Target"]["Offset"] += 1
+    assert [r["status"] for r in compare(files, rows)] == ["call-miss", "call-miss"]
+    a["Column"] += 1
+    assert [r["status"] for r in compare(files, rows)] == ["missing", "call-miss", "call-extra"]
+    files["run.go"].append(a)
+    with pytest.raises(ValueError, match="Duplicate compiler site"):
+        list(compare(files, rows))
+
+
+def test_selectors_shadowing_and_controls(root: Path) -> None:
+    (root / "lib").mkdir()
+    (root / "lib/target.go").write_text("package lib\nfunc Imported[T any](x T) {}\n")
+    source = b"""package p
+import alias "example.org/audit/lib"
+type A struct{}
+type B struct{}
+type C struct{ A }
+type Runner interface{ Run() }
+func (A) Run() {}
+func (B) Run() {}
+func (a *A) call() {
+    a.Run()
+    { a := B{}; a.Run() }
+}
+func (c C) promoted() { c.Run() }
+func caller(r Runner, f func()) {
+    alias.Imported[int](1)
+    r.Run()
+    f()
+    _ = len("abc")
+    _ = int(1)
+    go func(){ alias.Imported(1) }()
+}
+"""
+    (root / "run.go").write_bytes(source)
+    files, unkeyed = check(root, ["./..."])
+    assert unkeyed == 1
+    rows = list(compare(files, predictions(root, files)))
+    assert [r["compiler"]["Kind"] for r in rows] == [
+        "method",
+        "method",
+        "method",
+        "import",
+        "interface",
+        "indirect",
+        "builtin",
+        "conversion",
+        "import",
+    ]
+    ordinary, shadow, promoted, imported = rows[:4]
+    assert [r["candidate"] for r in rows[:3]] == ["hit", "miss", None]
+    assert ordinary["compiler"]["Target"] == promoted["compiler"]["Target"]
+    assert shadow["compiler"]["Target"]["Offset"] == source.index(b"func (B)")
+    assert shadow["compiler"]["Candidate"]["Offset"] == source.index(b"func (A)")
+    assert imported["scope"] == "cross"
+    assert imported["compiler"]["Target"]["File"] == "lib/target.go"
+    assert [r["scope"] for r in rows[4:]] == ["control"] * 4 + ["no-owner"]
+    assert all(not r["status"].startswith("call-") for r in rows[4:])
