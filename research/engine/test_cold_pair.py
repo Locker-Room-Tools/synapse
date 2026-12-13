@@ -109,3 +109,23 @@ def test_cross_version_keeps_inputs_fixed_and_checks_each_arm(
         calls = 0
         with pytest.raises(ValueError, match=f"differs in {drift}"):
             list(cold_pair.compare(old, tmp_path, [tmp_path], cross_version=True))
+
+
+def test_warmup_checks_pair_zero_but_excludes_it_from_timings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = tmp_path / "old"
+    old.mkdir()
+    times = iter((1, 200, 8, 4, 6, 8, 5, 10, 4, 5))
+
+    def build(src: Path, root: Path) -> dict[str, Any]:
+        cpu = next(times)
+        return dict(inputs="a", files=1, graph="g", repo_map="m", search="s", cpu=cpu, wall=1)
+
+    monkeypatch.setattr(cold_pair, "build", build)
+    *rows, summary = cold_pair.compare(old, tmp_path, [tmp_path], warmup=True)
+    assert [row["pair"] for row in rows] == [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+    assert summary["median_cpu_s"] == {"base": 8, "candidate": 5}
+    assert summary["paired_cpu_pct"] == [-50, -25, -50, 25]
+    assert summary["median_paired_cpu_pct"] == -37.5
+    assert summary["median_paired_wall_pct"] == 0

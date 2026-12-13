@@ -27,7 +27,12 @@ def build(src: Path, root: Path) -> dict[str, Any]:
 
 
 def compare(
-    base: Path, candidate: Path, roots: Sequence[Path], *, cross_version: bool = False
+    base: Path,
+    candidate: Path,
+    roots: Sequence[Path],
+    *,
+    cross_version: bool = False,
+    warmup: bool = False,
 ) -> Iterator[dict[str, Any]]:
     sources = {"base": base.resolve(strict=True), "candidate": candidate.resolve(strict=True)}
     paths = [root.resolve(strict=True) for root in roots]
@@ -37,7 +42,8 @@ def compare(
     outputs: dict[tuple[Path, str], dict[str, Any]] = {}
     totals: dict[str, list[float]] = {arm: [] for arm in sources}
     elapsed: dict[str, list[float]] = {arm: [] for arm in sources}
-    for number, order in enumerate(ORDER, 1):
+    orders = (ORDER[0], *ORDER) if warmup else ORDER
+    for number, order in enumerate(orders, 0 if warmup else 1):
         for arm in sources:
             totals[arm].append(0.0)
             elapsed[arm].append(0.0)
@@ -53,11 +59,24 @@ def compare(
                 totals[arm][-1] += row["cpu"]
                 elapsed[arm][-1] += row["wall"]
                 yield dict(pair=number, arm=arm, root=str(root), **row)
-    yield {
+        if number == 0:
+            for arm in sources:
+                totals[arm].clear()
+                elapsed[arm].clear()
+    summary: dict[str, Any] = {
         "files": sum(row["files"] for row in inputs.values()),
         "median_cpu_s": {arm: median(values) for arm, values in totals.items()},
         "median_wall_s": {arm: median(values) for arm, values in elapsed.items()},
     }
+    if warmup:
+        for unit, times in (("cpu", totals), ("wall", elapsed)):
+            deltas = [
+                100 * (new / old - 1)
+                for old, new in zip(times["base"], times["candidate"], strict=True)
+            ]
+            summary[f"paired_{unit}_pct"] = deltas
+            summary[f"median_paired_{unit}_pct"] = median(deltas)
+    yield summary
 
 
 if __name__ == "__main__":
@@ -70,6 +89,13 @@ if __name__ == "__main__":
         action="store_true",
         help="Allow output changes between versions while checking repeatability within each",
     )
+    cli.add_argument(
+        "--warmup",
+        action="store_true",
+        help="Verify and discard pair zero, then report paired percentage changes",
+    )
     args = cli.parse_args()
-    for result in compare(args.base, args.candidate, args.roots, cross_version=args.cross_version):
+    for result in compare(
+        args.base, args.candidate, args.roots, cross_version=args.cross_version, warmup=args.warmup
+    ):
         print(json.dumps(result), flush=True)
