@@ -1,6 +1,7 @@
 """Go package calls and package-wide invalidation in both writers."""
 
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -12,14 +13,18 @@ from synapse.core.indexing import index_workspace, parse_source, references
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
 
+type ExpectedCalls = str | tuple[str, ...] | None
 
-def _graph(root: Path, expected: str | None) -> tuple[object, ...]:
+
+def _graph(root: Path, expected: ExpectedCalls) -> tuple[object, ...]:
     with closing(sqlite3.connect(db_path(root))) as db:
         calls = db.execute(
             "SELECT s.file_path, r.resolution, r.confidence FROM relations r "
-            "LEFT JOIN symbols s ON s.id=r.to_symbol_id WHERE r.usage_kind='invocation'"
+            "LEFT JOIN symbols s ON s.id=r.to_symbol_id WHERE r.usage_kind='invocation' "
+            "ORDER BY r.start_line, r.start_byte_col"
         ).fetchall()
-        assert calls == ([(expected, "scoped", "medium")] if expected else [])
+        paths = (expected,) if isinstance(expected, str) else expected or ()
+        assert calls == [(path, "scoped", "medium") for path in paths]
         db.row_factory = sqlite3.Row
         return (
             db.execute("SELECT * FROM symbols ORDER BY id").fetchall(),
@@ -33,7 +38,7 @@ def _check_edits(
     root: Path,
     clean: Path,
     watch: bool,
-    changes: list[tuple[dict[str, str | None], str | None]],
+    changes: Sequence[tuple[dict[str, str | None], ExpectedCalls]],
 ) -> None:
     index_workspace(root)
     worker = WatchWorker(root)
@@ -532,3 +537,72 @@ def test_package_selector_shadowing(tmp_path: Path, caller: str) -> None:
     )
     index_workspace(tmp_path)
     _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_method_chain_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    caller = "package p\nfunc call(c C) { c.Root().Run() }\n"
+    method = "package p\nfunc (C) Root() *A { return nil }\n"
+    target = "package p\nfunc (*A) Run() {}\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "types.go").write_text(
+            "package p\ntype C struct{}\ntype A struct{}\ntype Runner interface { Run() }\n"
+        )
+        (folder / "a.go").write_text(target)
+        (folder / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+        (folder / "other.go").write_text("package p\nfunc (B) Root() B { return B{} }\n")
+    tagged = "//go:build alt\n\n"
+    both = ("root.go", "a.go")
+    factory = "package p\nfunc New() *C { return nil }\nvar c = New()\n"
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"root.go": method}, both),
+            ({"root.go": method.replace("*A", "*B")}, ("root.go", "b.go")),
+            ({"root.go": method.replace("*A", "Runner")}, "root.go"),
+            ({"root.go": method}, both),
+            ({"alt.go": tagged + method.replace("*A", "*B")}, None),
+            ({"alt.go": tagged + target}, "root.go"),
+            ({"alt.go": tagged + "package p\ntype A int\n"}, "root.go"),
+            ({"alt.go": None}, both),
+            ({"root_linux.go": method}, None),
+            ({"root_linux.go": None}, both),
+            ({"call.go": caller.replace("c C", "c B")}, ("other.go", "b.go")),
+            ({"call.go": caller.replace("c.Root().Run()", "{ c := B{}; c.Root().Run() }")}, None),
+            ({"call.go": caller}, both),
+            ({"a.go": None}, "root.go"),
+            ({"a.go": target}, both),
+            ({"call.go": caller.replace("c C", ""), "var.go": factory}, both),
+            ({"var.go": factory.replace("*C", "*B")}, ("other.go", "b.go")),
+            ({"var.go": factory}, both),
+            ({"root.go": None}, None),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "Alias",
+        "Runner",
+        "**A",
+        "(a *A)",
+        "(*A, error)",
+        "pkg.A",
+        "struct{ *A }",
+    ],
+)
+def test_method_chain_requires_direct_result(tmp_path: Path, signature: str) -> None:
+    (tmp_path / "caller.go").write_text(
+        "package p\ntype C struct{}\ntype A struct{}\ntype Alias = *A\n"
+        "type Runner interface { Run() }\nfunc (*A) Run() {}\n"
+        f"func (C) Root() {signature}\nfunc call(c C) {{ c.Root().Run() }}\n"
+    )
+    index_workspace(tmp_path)
+    _graph(tmp_path, "caller.go")

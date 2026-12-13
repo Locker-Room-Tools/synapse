@@ -231,3 +231,60 @@ func shadow(Current B) { Current.Run() }
         (root / "variant.go").write_text("//go:build alt\n\n" + variant)
         assert check(root, ["."])[0] == files
         assert hits() == [5, 11]
+
+
+def test_one_step_method_chains_against_compiler(root: Path) -> None:
+    (root / "a.go").write_text("package p\ntype A struct{}\nfunc (*A) Run() {}\n")
+    (root / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    first = "package p\nfunc (*C) Root() *A { return nil }\n"
+    (root / "root.go").write_text(first)
+    (root / "types.go").write_text("""package p
+type C struct{}
+type Runner interface { Run() }
+type Promoted struct{ *A }
+type Field struct{ Root func() B }
+type Alias = *A
+func (*C) Parent() B { return B{} }
+func (*C) Dynamic() Runner { return B{} }
+func (*C) Embedded() Promoted { return Promoted{} }
+func (*C) ViaAlias() Alias { return nil }
+func (*C) Again() *C { return nil }
+func (B) Root() B { return B{} }
+func New() *C { return nil }
+var Current = New()
+""")
+    (root / "caller.go").write_text("""package p
+func (c *C) call(f Field) {
+    c.Root().Run()
+    defer c.Parent().Run()
+    c.Dynamic().Run()
+    c.Embedded().Run()
+    c.ViaAlias().Run()
+    f.Root().Run()
+    { c := B{}; c.Root().Run() }
+    go func() { c.Root().Run() }()
+    c.Again().Root().Run()
+    Current.Root().Run()
+    { Current := B{}; Current.Root().Run() }
+}
+""")
+    files, _ = check(root, ["."])
+
+    def hits() -> list[int]:
+        rows = list(compare(files, predictions(root, files)))
+        assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
+        return [
+            r["site"][1]
+            for r in rows
+            if r["compiler"]["Name"] == "Run" and r["status"] == "call-hit"
+        ]
+
+    assert hits() == [3, 4, 12, 13]
+    for variant, expected in [
+        (first, [4, 13]),
+        ("package p\nfunc (*A) Run() {}\n", [4, 13]),
+        ("package p\ntype B struct{}\n", [3, 12]),
+    ]:
+        (root / "variant.go").write_text("//go:build alt\n\n" + variant)
+        assert check(root, ["."])[0] == files
+        assert hits() == expected

@@ -12,10 +12,21 @@
     (parameter_declaration type: [
       (type_identifier)
       (pointer_type (type_identifier))
-    ]))) @package.method
+    ]))
+  result: [
+    (type_identifier) @package.method_result
+    (pointer_type (type_identifier) @package.method_result)
+  ]?) @package.method
 (call_expression function: (selector_expression
   operand: (identifier) @package.operand
   field: (field_identifier) @package.selected))
+
+; Match only the next call on the result of a direct identifier selector.
+(call_expression function: (selector_expression
+  operand: (call_expression function: (selector_expression
+    operand: (identifier)
+    field: (field_identifier) @package.first))
+  field: (field_identifier) @package.next))
 
 ; Bare calls use caller-wide vetoes. Receiver calls check enclosing blocks.
 (parameter_declaration name: (identifier) @shadow)

@@ -1,7 +1,7 @@
 """Batch-local evidence for direct function and receiver calls within a Go package."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,7 +84,7 @@ def _binding_type(binding: Node, before: int) -> Node | None:
 
 
 def _selector_owner(
-    operand: Node, bindings: dict[tuple[int, bytes], Node | None], methods: set[int]
+    operand: Node, bindings: dict[tuple[int, bytes], Node | None], methods: Container[int]
 ) -> bytes | None:
     """Require a single lexical binding in the body of a non-generic caller."""
     name = operand.text
@@ -123,13 +123,22 @@ def _receiver_calls(
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
     member: PackageFile,
     imports: set[bytes] | None,
-) -> set[int]:
-    """Collect direct methods and unshadowed selectors on simple named bindings."""
-    methods: set[int] = set()
+) -> dict[int, str | None]:
+    """Collect direct methods, their simple results and unshadowed selectors."""
+    methods: dict[int, str | None] = {}
     selectors: list[tuple[Node, Node]] = []
+    chains: dict[int, Node] = {}
     for _, match in captures:
         if method := match.get("package.method"):
-            methods.add(method[0].start_byte)
+            result = match.get("package.method_result")
+            name = result[0].text if result else None
+            methods[method[0].start_byte] = (
+                name.decode("utf8", "replace")
+                if name and imports is not None and name not in imports
+                else None
+            )
+        if first := match.get("package.first"):
+            chains[first[0].start_byte] = match["package.next"][0]
         if operands := match.get("package.operand"):
             selectors.append((operands[0], match["package.selected"][0]))
     if not selectors:
@@ -164,6 +173,10 @@ def _receiver_calls(
                 # Record only observed selectors, not every variable/method pair.
                 member.declarations[target] = None
             member.receiver_calls[selected.start_byte] = target
+            if outer := chains.get(selected.start_byte):
+                chain = target + "()." + (outer.text or b"").decode("utf8", "replace")
+                member.declarations[chain] = None
+                member.receiver_calls[outer.start_byte] = chain
     return methods
 
 
@@ -236,7 +249,7 @@ def package_file(
             if imports is not None:
                 imports.add(local.encode())
     member = PackageFile(packages[0].name, conditional, declarations)
-    methods = _receiver_calls(captures, member, imports) if not conditional else set()
+    methods = _receiver_calls(captures, member, imports) if not conditional else {}
     initializers = _factory_initializers(captures, member, imports)
     owners = {node.start_byte for _, match in captures for node in match.get("package.owner", ())}
     for symbol in symbols:
@@ -255,6 +268,8 @@ def package_file(
             key = (symbol.qualified_name or "").partition(".")[2]
             eligible = symbol.start_byte in methods and name != "_" and key not in declarations
             declarations[key] = symbol.id if eligible else None
+            if eligible and (result := methods[symbol.start_byte]):
+                declarations[f"{key}()"] = result
             continue
         # An initializer occupies the same namespace as other declarations.
         if (
@@ -295,9 +310,9 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
             continue
         result[key] = target
     # Resolve @variable.M through variable = Factory() and Factory() -> T.
-    # This key also invalidates callers of M when only the return type changes.
+    aliases: dict[str, str] = {}
     for key in targets:
-        if not key.startswith("@"):
+        if not key.startswith("@") or "()." in key:
             continue
         variable, _, method = key[1:].partition(".")
         initializer = targets.get(variable)
@@ -305,6 +320,17 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
             continue
         factory = initializer[1:]
         result_type = targets.get(f"{factory}()")
-        if result_type and factory in result and (target := result.get(f"{result_type}.{method}")):
+        if result_type and factory in result:
+            direct = f"{result_type}.{method}"
+            if target := result.get(direct):
+                result[key] = target
+                aliases[key] = direct
+    # T.M().N invalidates callers of N even if only M's return type changed.
+    for key in targets:
+        first, chain, method = key.partition("().")
+        if not chain or first not in result:
+            continue
+        result_type = targets.get(f"{aliases.get(first, first)}()")
+        if result_type and (target := result.get(f"{result_type}.{method}")):
             result[key] = target
     return result
