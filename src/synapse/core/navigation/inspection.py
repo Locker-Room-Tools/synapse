@@ -146,12 +146,13 @@ class InspectRequest:
 class _Group:
     """References sharing one far endpoint and one call-evidence verdict."""
 
-    endpoint: Symbol | None
+    endpoint_id: str | None
     endpoint_name: str | None
     endpoint_file: str | None
     sites: list[Relation]
     total_sites: int
     is_call: bool
+    endpoint: Symbol | None = None
 
 
 @dataclass(slots=True)
@@ -199,7 +200,6 @@ def _build_groups(
     relations: list[Relation],
     *,
     endpoint_side: str,
-    symbols_by_id: dict[str, Symbol],
     is_call_site: Callable[[Relation], bool],
     visible_last_line: int | None = None,
 ) -> list[_Group]:
@@ -225,9 +225,8 @@ def _build_groups(
         key = (endpoint_id if endpoint_id is not None else f"~{fallback_name}", is_call)
         group = grouped.get(key)
         if group is None:
-            endpoint = symbols_by_id.get(endpoint_id) if endpoint_id is not None else None
             group = _Group(
-                endpoint=endpoint,
+                endpoint_id=endpoint_id,
                 endpoint_name=fallback_name,
                 endpoint_file=fallback_file,
                 sites=[],
@@ -440,18 +439,6 @@ def _build_selected(
     selected_ids = [symbol.id for symbol in resolved.values()]
     hop = one_hop(reads, selected_ids)
 
-    endpoint_ids: set[str] = set()
-    for symbol in resolved.values():
-        if symbol.container_id is not None:
-            endpoint_ids.add(symbol.container_id)
-        for relation in hop.incoming.get(symbol.id, []):
-            if relation.from_symbol_id is not None:
-                endpoint_ids.add(relation.from_symbol_id)
-        for relation in hop.outgoing.get(symbol.id, []):
-            if relation.to_symbol_id is not None:
-                endpoint_ids.add(relation.to_symbol_id)
-    endpoints = reads.get_symbols_by_ids(sorted(endpoint_ids)) if endpoint_ids else {}
-
     # A relation carries no language, so call evidence is judged against the language
     # the indexer recorded for the file the usage was written in. That file is
     # `from_file_path` in both directions: the selected symbol's own file for an
@@ -487,6 +474,9 @@ def _build_selected(
     )
     outgoing_limit = MAX_GROUPS_PER_DIRECTION * (2 if single and focus == "callees" else 1)
     selected: list[_Selected] = []
+    endpoint_ids: set[str] = set()
+    children_by_id: dict[str, list[str]] = {}
+    kept_groups: list[_Group] = []
     for symbol in resolved.values():
         item = _Selected(symbol=symbol, handle=symbol_handle(symbol.id))
         if single and focus == "source":
@@ -494,24 +484,23 @@ def _build_selected(
         if single and focus == "structure":
             item.children_cap *= 2
         if symbol.container_id is not None:
-            item.parent = endpoints.get(symbol.container_id)
+            endpoint_ids.add(symbol.container_id)
         incoming = hop.incoming.get(symbol.id, [])
         outgoing = hop.outgoing.get(symbol.id, [])
         in_references = [r for r in incoming if r.kind is RelationKind.REFERENCES]
         out_references = [r for r in outgoing if r.kind is RelationKind.REFERENCES]
-        child_relations = [r for r in outgoing if r.kind is RelationKind.CONTAINS]
         item.in_total = len(in_references)
         item.out_total = len(out_references)
-        child_ids = [r.to_symbol_id for r in child_relations if r.to_symbol_id is not None]
-        children = [endpoints[cid] for cid in child_ids if cid in endpoints]
-        children.sort(key=lambda child: (child.start_byte, child.name))
-        item.children_total = len(children)
-        item.children = children
+        children_by_id[symbol.id] = [
+            r.to_symbol_id
+            for r in outgoing
+            if r.kind is RelationKind.CONTAINS and r.to_symbol_id is not None
+        ]
+        endpoint_ids.update(children_by_id[symbol.id])
         # Calls and neutral references share each direction's group limit.
         incoming_groups = _build_groups(
             in_references,
             endpoint_side="from",
-            symbols_by_id=endpoints,
             is_call_site=_is_call_site,
         )
         if focus == "callers":
@@ -522,7 +511,6 @@ def _build_selected(
         outgoing_groups = _build_groups(
             out_references,
             endpoint_side="to",
-            symbols_by_id=endpoints,
             is_call_site=_is_call_site,
             visible_last_line=symbol.start_line + item.src_max - 1,
         )
@@ -531,6 +519,8 @@ def _build_selected(
         kept_outgoing = outgoing_groups[:outgoing_limit]
         item.callees = [group for group in kept_outgoing if group.is_call]
         item.refs_out = [group for group in kept_outgoing if not group.is_call]
+        kept_groups.extend(kept_incoming)
+        kept_groups.extend(kept_outgoing)
         item.content_hash = content_hashes.get(symbol.file_path, "")
         if item.content_hash:
             verified = read_verified_source_window(
@@ -551,12 +541,24 @@ def _build_selected(
         selected.append(item)
 
     if selected:
+        # Group ranking uses site evidence alone. Fetch only retained endpoints.
+        endpoint_ids.update(g.endpoint_id for g in kept_groups if g.endpoint_id is not None)
+        endpoints = reads.get_symbols_by_ids(sorted(endpoint_ids)) if endpoint_ids else {}
+        for group in kept_groups:
+            if group.endpoint_id is not None:
+                group.endpoint = endpoints.get(group.endpoint_id)
         rosters = reads.top_level_symbols_by_paths(
             sorted({item.symbol.file_path for item in selected}),
             per_file_limit=MAX_SIBLINGS + 1,
             imports_last=focus == "structure",
         )
         for item in selected:
+            if item.symbol.container_id is not None:
+                item.parent = endpoints.get(item.symbol.container_id)
+            child_ids = children_by_id[item.symbol.id]
+            item.children = [endpoints[cid] for cid in child_ids if cid in endpoints]
+            item.children.sort(key=lambda child: (child.start_byte, child.name))
+            item.children_total = len(item.children)
             roster, total = rosters.get(item.symbol.file_path, ([], 0))
             item.siblings = [s for s in roster if s.id != item.symbol.id][:MAX_SIBLINGS]
             top_level = item.symbol.container_id is None

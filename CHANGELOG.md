@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confidence levels and resolution methods.
 - Reuse the evidence order from graph traversal when grouping inspection
   results, avoiding repeated sorting without changing the returned sites.
+- Skip loading symbol definitions for relation groups that inspection
+  filters out before rendering.
 
 ## [0.8.0rc4] - 2026-12-13
 

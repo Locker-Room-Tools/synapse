@@ -1,13 +1,14 @@
 """Batch inspection behavior over hand-built indexes."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from synapse.core.index import SymbolIndex, symbol_handle
-from synapse.core.models import Confidence, ResolutionMethod, SymbolKind
+from synapse.core.index import ReadProjections, SymbolIndex, symbol_handle
+from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
 from synapse.core.navigation import InspectRequest, inspect_symbols
 from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
@@ -470,3 +471,38 @@ def test_group_order_preserves_best_site_and_prioritizes_fully_hidden_groups(
     groups = data["symbols"][0]["callees"]
     assert [g["n"] for g in groups] == ["early", "late", "visible", "mixed"]
     assert [decode_site(data["site_fields"], s)["l"] for s in groups[-1]["sites"]] == [60, 2]
+
+
+def test_inspection_only_loads_selected_callee_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _workspace(tmp_path)
+    index = build_index(tmp_path)
+    path = "service.py"
+    source = make_symbol("source", "source", path, end_line=32)
+    targets = [make_symbol(f"t{i}", f"worker{i}", path, line=50 + i * 3) for i in range(16)]
+    edges = [
+        make_reference(
+            f"ref{i}",
+            from_symbol_id=source.id,
+            to_symbol_id=target.id,
+            from_file_path=path,
+            to_file_path=path,
+            line=i + 2,
+        )
+        for i, target in enumerate(targets)
+    ]
+    add_file(index, path, [source, *targets], edges)
+    _write_source(workspace, path, 100)
+    loaded: list[str] = []
+    original = ReadProjections.get_symbols_by_ids
+
+    def capture(reads: ReadProjections, symbol_ids: Sequence[str]) -> dict[str, Symbol]:
+        loaded.extend(symbol_ids)
+        return original(reads, symbol_ids)
+
+    monkeypatch.setattr(ReadProjections, "get_symbols_by_ids", capture)
+    result = _inspect(index, workspace, (symbol_handle(source.id),))["symbols"][0]
+    assert sorted(loaded) == sorted(t.id for t in targets[:12])
+    assert [g["n"] for g in result["callees"]] == [t.name for t in targets[:12]]
+    assert result["out_total"] == 16 and result["out_omitted"] == 4
