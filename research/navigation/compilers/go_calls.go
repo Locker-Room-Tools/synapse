@@ -1,4 +1,4 @@
-// Count compiler-classified calls in an active standard library package.
+// Count compiler-classified calls in an active package.
 package main
 
 import (
@@ -14,11 +14,24 @@ import (
 	"path/filepath"
 )
 
+func callerOffset(fs *token.FileSet, stack []ast.Node) int {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch fn := stack[i].(type) {
+		case *ast.FuncLit:
+			return -1
+		case *ast.FuncDecl:
+			return fs.PositionFor(fn.Pos(), false).Offset
+		}
+	}
+	return -1
+}
+
 func main() {
 	sites := flag.Bool("sites", false, "emit bare call sites and package targets as TSV")
-	path := flag.String("package", "encoding/json", "standard library import path")
+	owners := flag.Bool("owners", false, "append caller and target byte offsets to -sites")
+	path := flag.String("package", "encoding/json", "standard library path or ./relative directory")
 	flag.Parse()
-	pkg, err := build.Default.Import(*path, "", 0)
+	pkg, err := build.Default.Import(*path, ".", 0)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -38,7 +51,7 @@ func main() {
 	}
 	tally := map[string]int{}
 	for _, f := range files {
-		ast.Inspect(f, func(node ast.Node) bool {
+		ast.PreorderStack(f, nil, func(node ast.Node, stack []ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -55,7 +68,7 @@ func main() {
 			}
 			tally[tag]++
 			if id, ok := call.Fun.(*ast.Ident); ok {
-				loc := fs.Position(id.Pos())
+				loc := fs.PositionFor(id.Pos(), !*owners)
 				if !*sites && id.Name == "len" && filepath.Base(loc.Filename) == "encode.go" && loc.Line == 595 {
 					fmt.Println(loc, tag)
 				}
@@ -64,12 +77,16 @@ func main() {
 					if obj, ok := facts.Uses[id].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == *path {
 						tag = "local-function"
 						tally[tag]++
-						decl = fs.Position(obj.Pos())
+						decl = fs.PositionFor(obj.Pos(), !*owners)
 					}
 				}
 				if *sites {
-					fmt.Printf("%s\t%d\t%d\t%s\t%s\t%s\t%d\n", filepath.Base(loc.Filename),
+					fmt.Printf("%s\t%d\t%d\t%s\t%s\t%s\t%d", filepath.Base(loc.Filename),
 						loc.Line, loc.Column, id.Name, tag, filepath.Base(decl.Filename), decl.Line)
+					if *owners {
+						fmt.Printf("\t%d\t%d", callerOffset(fs, stack), decl.Offset)
+					}
+					fmt.Println()
 				}
 			}
 			return true
