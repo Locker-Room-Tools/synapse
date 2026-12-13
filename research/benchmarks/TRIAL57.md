@@ -1,5 +1,7 @@
 # Cycle 57 · Five-language agent trial
 
+Historical protocol. For new comparisons use the [Codex runner](CODEX_AB.md).
+
 **Offline rehearsal only.** No solver or judge ran. Accuracy, cost and
 the effect on agent requests remain unknown.
 

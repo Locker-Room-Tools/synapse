@@ -10,16 +10,23 @@ encodes the process refined across iterations 7.x — including the failures tha
 
 ## 1. Build the arms
 
-- Baseline and candidate must be installable side by side and identical except for the single
-  change under test. One variable per ablation — bundled changes make a win uninterpretable and
-  a loss unattributable.
+- Run baseline and candidate side by side from the same frozen inputs. Use separate
+  environments for runtime changes or a paired gateway for pure response projections.
+  Change one variable per ablation so the result can be attributed to it.
 - Instruction-text changes are ablated the same way as code changes. Lesson on record: a
   plausible-sounding skill-instruction sentence that "obviously helped" failed its blinded
   ablation and was reverted. Plausibility is not evidence.
 
 ## 2. Harness
 
-- Runner: Claude Code with Sonnet 5 as the task-executing model.
+- Default runner: isolated Codex agents. Use GPT-6.2 Sol with high reasoning for
+  both solver arms and a separate GPT-6.1 Terra agent with xhigh reasoning for blind
+  judging. Start each with no inherited conversation. Record exact model IDs and effort.
+  Keep them fixed within an experiment. If unavailable, select a supported pair before
+  starting a fresh block and report the change separately. No Claude login is needed.
+- Follow [the Codex protocol](../../../research/benchmarks/CODEX_AB.md) for frozen
+  navigation sessions, scoring, and replay checks. Adapt the tasks and gateway to the
+  capability under test. The older Claude transcript tools reproduce historical work only.
 - Use the self-contained, launch-safe harness pattern: the harness carries its own task set,
   workspace setup, and transcript capture, and must pass its own self-test suite before any
   paid run — a broken harness discovered mid-run wastes the whole run.
@@ -33,7 +40,9 @@ encodes the process refined across iterations 7.x — including the failures tha
 Collect per arm, per task:
 
 - task accuracy (blind-judge score)
-- total tokens consumed
+- total tokens consumed when the runtime reports usage. Otherwise count requests,
+  replies, and submitted answers separately with the same tokenizer. Label the sum
+  as visible exchange tokens and state exclusions
 - request count — truncation-driven request inflation is a decisive failure signal on its own
   (a run that "wins" on response size but doubles requests is a loss)
 - bootstrap/write success where the change touches workspace initialization

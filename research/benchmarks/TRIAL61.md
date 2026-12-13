@@ -69,8 +69,8 @@ no reviewer names, arms or citation scores.
   output but omitted the explicit statement that the method skips the
   check. Accepting that implication would give Exact eight correct facts.
 
-Claude Code was signed out. The project's Sonnet 5 evaluation is still
-required before a navigation format decision. Do not combine the two
+Claude Code was signed out. The planned Sonnet 5 evaluation did not
+run. Later trials use the [Codex runner](CODEX_AB.md). Do not combine the two
 experiments' percentages or infer a speedup from reply tokens.
 
 ## Mechanical control for names

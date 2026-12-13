@@ -91,8 +91,8 @@ orientation one answer.
 
 One observation per task and arm leaves reviewer differences and retries
 confounded with format. The six successful Start answers warrant another
-test. Claude Code was signed out, so the project's Sonnet 5 evaluation
-remains outstanding. Keep both changes experimental.
+test. Claude Code was signed out, so the planned Sonnet 5 evaluation
+did not run. Later trials use the [Codex runner](CODEX_AB.md). Keep both changes experimental.
 
 ## Reproduce the diagnostic
 

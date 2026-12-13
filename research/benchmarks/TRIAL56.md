@@ -1,5 +1,7 @@
 # Cycle 56 · Four-arm agent trial
 
+Historical protocol. For new comparisons use the [Codex runner](CODEX_AB.md).
+
 **Prepared only.** No solver or judge was run. There is no accuracy, token
 saving or release decision yet. The [driver](trial56.py) prepares local
 Claude Code jobs and processes returned transcripts. It never launches
