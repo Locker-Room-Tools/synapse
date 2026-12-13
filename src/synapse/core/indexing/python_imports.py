@@ -311,16 +311,28 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             ):
                 static_patches.add(node.func)
                 patches.add(patched)
+            elif (
+                len(node.args) == 3
+                and not node.keywords
+                and isinstance(node.args[0], ast.Attribute)
+                and _dotted(node.args[0]) == "sys.modules"
+                and _dotted(node.func) == "monkeypatch.setitem"
+                and isinstance(key := node.args[1], ast.Constant)
+                and isinstance(key.value, str)
+                and key.value.isidentifier()
+                and not key.value.startswith("__")
+            ):
+                static_patches.add(node.args[0])
+                patches.add(key.value)
         elif isinstance(node, ast.Global):
             for name in node.names:
                 bindings[name].append(node)
         elif isinstance(node, ast.Name) and node.id in _REFLECTIVE_NAMES:
             blocked = True
         elif isinstance(node, ast.Attribute):
-            if (node.attr in _REFLECTIVE_ATTRIBUTES and node not in static_patches) or (
-                node.attr == "modules"
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "sys"
+            if node not in static_patches and (
+                node.attr in _REFLECTIVE_ATTRIBUTES
+                or (node.attr == "modules" and _dotted(node) == "sys.modules")
             ):
                 blocked = True
             if isinstance(node.ctx, (ast.Store, ast.Del)) and (chain := _dotted(node)):
@@ -371,7 +383,7 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
                 imports[name] = _Imported(candidate.module or "", candidate.level, alias.name, "")
             call_nodes[name] = candidate
 
-    # With literal attribute patches only unrelated from-imports remain eligible.
+    # With literal patches only unrelated from-imports remain eligible.
     if patches:
         call_nodes = {
             name: site

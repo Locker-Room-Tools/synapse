@@ -52,8 +52,9 @@ Contract 29 invariants:
   - C modifier checks and conditional recovery preserve the original source ranges;
   - Dart new expressions use the grammar's type_identifier node;
   - Python import proofs track registration decorators and literal attribute patches;
-  - Python from-imports track package submodules and dotted patch targets.
+  - Python from-imports track package submodules and dotted patch targets;
+  - literal top-level sys.modules test patches veto matching import proofs.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 29
+INDEX_WRITER_CONTRACT_VERSION = 30

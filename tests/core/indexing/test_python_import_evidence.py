@@ -576,3 +576,34 @@ def test_submodule_changes_refresh_unchanged_importers(tmp_path: Path, writer: s
     (tmp_path / "pkg/impl.py").unlink()
     refresh(tmp_path)
     assert _calls(tmp_path)[0][1] not in {"scoped", "exact"}
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_literal_module_patch_rechecks_imports(tmp_path: Path, writer: str) -> None:
+    _write(tmp_path, {"pkg/__init__.py": "", "pkg/impl.py": "def start(): ..."})
+    source = "import sys\nfrom pkg.impl import start as run\n"
+    _write(tmp_path, {"consumer.py": source + "run()"})
+    index_workspace(tmp_path)
+    unrelated = 'monkeypatch.setitem(sys.modules, "_winapi", other)'
+    for patch in (
+        unrelated,
+        'monkeypatch.setitem(sys.modules, "pkg", other)',
+        'monkeypatch.setitem(sys.modules, "run", other)',
+        'monkeypatch.setitem(sys.modules, "start", other)',
+        'monkeypatch.setitem(sys.modules, "pkg.impl", other)',
+        'monkeypatch.setitem(sys.modules, "unrelated.child", other)',
+        "monkeypatch.setitem(sys.modules, key, other)",
+        'patch.setitem(sys.modules, "other", other)',
+        'monkeypatch.setitem(sys.modules, "_winapi", other)\nmodules = sys.modules',
+        unrelated,
+    ):
+        _write(tmp_path, {"consumer.py": source + patch + "\nrun()"})
+        (index_workspace if writer == "index" else reconcile_workspace)(tmp_path)
+        calls = _calls(tmp_path)
+        assert calls[-1][0] == "run"
+        if patch == unrelated:
+            assert calls[-1] == ("run", "scoped", "pkg/impl.py:start")
+        else:
+            assert calls[-1][1] not in {"scoped", "exact"}
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == calls
