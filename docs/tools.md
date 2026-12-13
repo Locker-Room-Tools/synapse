@@ -460,6 +460,15 @@ target. Today that is `invocation` and `object-creation` for C#, TypeScript, TSX
 JavaScript — `new Repo()` is a constructor invocation — and `invocation` for Python,
 C, Go and Rust.
 
+A C# creation site may identify the type without identifying a constructor
+overload. A same-name property or field cannot supply that endpoint.
+
+Name resolution uses the source language by default. Four groups share
+candidates across languages, covering JavaScript/TypeScript/TSX,
+C/C++/Objective-C/CUDA, C#/F#, and Java/Kotlin/Scala/Groovy.
+A shared name alone is a hint. Cross-group runtime bindings may be absent.
+Orientation still searches the workspace across all languages.
+
 Go and Rust can prove unshadowed direct calls to a unique same-file
 function in the package or lexical module. Go also checks bare calls
 between indexed files of one package directory. Within a method body,

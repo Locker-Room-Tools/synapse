@@ -24,6 +24,31 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-ninth cycle · Compiler checks and language boundaries
+
+- **[Go receiver calls](engine/GO49.md).** Writer 37 recovered 909/1,308
+  compiler-confirmed calls, up from 379. Cross-file hits rose from 116
+  to 280 of 457. No wrong targets or extra predictions appeared. Next
+  measure selectors on typed parameters and locals with lexical vetoes.
+- **[Roslyn](engine/ROSLYN49.md).** On four libraries, 2,337/4,646
+  invocations matched both endpoints. Seven trusted rows differed in
+  caller start under conditional attributes. Reject the false Dapper
+  property target on construction. Next prioritize extension methods
+  (0/237), generic interface dispatch and conditional evidence.
+- **[Mixed workspaces](engine/MIXED49.md).** Sharing a root changed
+  7,410/97,722 resolutions on five independent language inputs. Language
+  groups eliminated all differences on this corpus. Check related
+  languages in real shared projects and same-language project boundaries.
+- **[Watcher](engine/MIXED49.md#crowded-names-and-import-changes).**
+  Renaming a common method now revisits 64 files instead of 128 on a
+  mixed fixture. All 64 Python re-export targets switch correctly. Next
+  measure broader mixed batches and real import traces.
+- **[Git review](navigation/DIFF49.md).** Peak Python RSS fell from
+  903 to 93 MiB on the four-byte line fixture. Six reviews retained
+  37/37 declarations and 19/22 strict paths. Keep the runner offline.
+  Check deep repeated source requests and Windows process cleanup
+  before considering an MCP request.
+
 ## Forty-eighth cycle · Resolution inputs and compiler evidence
 
 - **[Incremental dependencies](engine/DEPENDENCIES48.md).** Writer 36

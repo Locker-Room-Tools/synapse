@@ -1,6 +1,6 @@
 # Cycle 49 · C# calls against Roslyn
 
-On four production libraries, **2,337 of 2,344 trusted invocations**
+On the `f1c16fb` baseline across four production libraries, **2,337 of 2,344 trusted invocations**
 matched the physical site and both declaration starts (99.70% precision).
 This covered **2,337 of 4,646** eligible sites (50.3%), including
 **1,083 of 2,778** across files (39.0%). All seven differences were
@@ -104,6 +104,17 @@ declarations and retest competing types, overloads and conditional branches.
 The [compiled controls](test_roslyn49.py) also exercise same-line overloads,
 a BOM, CRLF, a multibyte character, a line directive, an interface,
 inactive code, duplicate sites, shifted coordinates and compiler errors.
+
+## Integrated writer 37
+
+The [regression test](../../tests/core/indexing/test_resolution_languages.py)
+first reproduced the scoped property target. The C# registry now rejects
+value declarations at creation sites. The reduced fixture and Dapper
+`SqlMapper.GridReader.cs:55:32` both yield `unresolved`. The resolver
+does not guess which overload was called. Replaying all four compiler
+manifests preserved the invocation results. Among active creation sites
+with eligible owners, all 813 remaining trusted targets matched a type
+or constructor. The four inactive Scriban rows remain outside that count.
 
 ## Reproduce
 

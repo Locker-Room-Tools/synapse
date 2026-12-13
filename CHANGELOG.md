@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Go method calls through an unshadowed named receiver in the
+  same indexed package, including across files. Build conditions,
+  shadowing and competing declarations can prevent a match.
+- Restrict reference candidates to the same language or a related
+  language group. Unrelated declarations no longer supply name hints
+  or displace local matches. Writer 37 rebuilds older indexes once.
 - Recheck callers of changed Python and C# declarations using the names
   consulted during resolution. An unrelated declaration in the same file
   no longer forces a reparse of all its callers. Writer 36 rebuilds older
@@ -84,8 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a change in the installed package version. Manual watchers stay running.
 
 ### Fixed
-- Refresh Python calls on annotated receivers when a competing type appears
-  or disappears in a different language in the same workspace.
+- Reject C# construction targets that are value declarations, including
+  an enclosing property that shares the constructed type's name.
 - Recheck Python calls on annotated receivers when a second class of the
   same name appears or disappears in another module. Writer 35 rebuilds
   older indexes once on first use to clear stale call evidence.

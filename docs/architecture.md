@@ -405,9 +405,10 @@ package's internal decomposition, not separate import targets.
   path qualifies by filename or any old or new simple or qualified name
   matches an entrypoint spelling. Other isolated edits retain the existing
   entrypoints. When the reuse checks fail, the worker rebuilds the map.
-  Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
-  workspace-unique name match remains `unique-name` (a heuristic, never proof);
-  multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
+  Narrowing by namespace, import, or enclosing type yields `scoped`.
+  A unique name match within the candidate group remains a `unique-name` hint.
+  Multiple candidates yield `ambiguous` and unknown names yield `unresolved`.
+  Each reference edge
   carries its source line, byte column, usage kind, and the dotted name written at the
   site. The generic resolver is language-agnostic. Its syntax metadata
   arrives via `LanguageSpec.reference_syntax`, so a language without that metadata falls
@@ -541,7 +542,24 @@ package's internal decomposition, not separate import targets.
   users of changed bindings. A changed C# method signature also invalidates
   users of its name. Recheck the edited files themselves, import dependents
   and package candidates separately. A common name can still select many
-  callers. Resolution continues to use the workspace-wide symbol pool.
+  callers.
+
+  Writer 37 partitions candidates by `resolution_languages` and name
+  separator. Full builds stream declarations once and group qualified
+  names before building suffix tables. Small batches retain indexed
+  lookups by name and filter by the same language group. Direct and
+  indirect invalidation can skip unrelated language groups. Import
+  paths and package checks still run separately. Changing the groups
+  requires refreshing persisted reference evidence.
+
+  A Go package can supply direct methods on the enclosing named receiver.
+  Its facts include unconditional owner and method keys. Conditional
+  declarations veto a competing key. A change to `T.M` invalidates
+  uses of `M` in the package. The resolver limits this rule to selectors
+  in the body and rejects competing lexical bindings and closures.
+  Generic receivers, aliases and promoted methods stay outside the rule.
+  The C# registry also excludes value declarations from object creation.
+  A type endpoint cannot identify a particular constructor overload.
   Ordinary inspection checks unresolved sites for each selected name. The
   partial index supports both the ordered page and the count. The nearest
   class methods and their total use `idx_symbols_file_id` to avoid scanning
