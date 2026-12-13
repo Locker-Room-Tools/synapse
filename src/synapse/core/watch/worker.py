@@ -246,7 +246,7 @@ class WatchWorker:
             content_hash=content_hash,
             indexed_at=utc_now(),
             python_imports=python_imports,
-            reconcile_references=existing_file is not None,
+            reconcile_references=previous_hash is not None,
         )
         return _FileUpdate(
             1,
