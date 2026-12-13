@@ -1,0 +1,88 @@
+"""Offline compiler controls for the Rust graph audit."""
+
+import shutil
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from research.engine.rust50 import check, compare, extract, predictions
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("rustc")
+    or not subprocess.check_output(["rustc", "--version"]).startswith(b"rustc 1.92."),
+    reason="Audit parses the rustc 1.92 dump format",
+)
+
+
+def fixture(root: Path, source: str) -> None:
+    (root / "Cargo.toml").write_text('[package]\nname="sample"\nversion="0.0.1"\nedition="2021"')
+    (root / "src").mkdir()
+    (root / "src/lib.rs").write_bytes(source.replace("\n", "\r\n").encode())
+
+
+def test_compiler_and_reverse_join(tmp_path: Path) -> None:
+    source = """\ufeff#![allow(dead_code)]
+mod other;
+fn plain() {} fn next() { let _ = "é"; plain(); }
+/// Doc
+#[inline]
+fn marked() { plain(); }
+fn indirect(plain: fn()) { plain(); }
+fn use_other() { other::work::<u8>(); other::A.work(); u8::default(); }
+#[cfg(test)] mod inactive { fn hidden() {} fn run() { hidden(); } }
+"""
+    fixture(tmp_path, source)
+    (tmp_path / "src/other.rs").write_text(
+        "pub fn work<T>() {} pub struct A; impl A { pub fn work(&self) {} }"
+    )
+    manifest = check(tmp_path, [])
+    rows = predictions(tmp_path, manifest)
+    items = list(compare(manifest, rows))
+    plain = "src/lib.rs", 3, source.splitlines()[2].encode().rindex(b"plain") + 1
+    assert {i["site"]: i["status"] for i in items}[plain] == "trusted-hit"
+    assert [i["status"] for i in items if i["site"][1] == 6] == ["trusted-prefix"]
+    assert {i["binding"] for i in items if i["scope"] == "cross"} == {"function", "method"}
+    assert {i["binding"] for i in items if i["scope"] == "control"} == {"indirect", "external"}
+    assert [i["site"][1] for i in items if i["scope"] == "extra"] == [9]
+    assert all(not i["status"].startswith("trusted") for i in items if i["scope"] == "control")
+
+    call = manifest.calls[plain]
+    assert call.caller and call.target
+    for changed in (
+        replace(call, caller=replace(call.caller, offset=call.caller.offset + 1)),
+        replace(call, target=replace(call.target, end=call.target.end - 1)),
+        replace(call, target=replace(call.target, path="src/other.rs")),
+    ):
+        manifest.calls[plain] = changed
+        assert next(i for i in compare(manifest, rows) if i["site"] == plain)["status"] == (
+            "trusted-miss"
+        )
+    del manifest.calls[plain]
+    manifest.calls["src/lib.rs", 3, plain[2] + 1] = call
+    assert {i["status"] for i in compare(manifest, rows) if i["site"][1] == 3} == {
+        "missing",
+        "extra",
+    }
+
+
+def test_duplicate_compiler_site(tmp_path: Path) -> None:
+    hir, thir = tmp_path / "hir", tmp_path / "thir"
+    hir.write_text(
+        "DefId(0:1 ~ x::f) => OwnerNodes {\n"
+        "                kind: Fn {\n                span: src.rs:1:1: 1:15 (#0),\n"
+    )
+    thir.write_text(
+        "DefId(0:1 ~ x::f):\n"
+        + "kind: Call {\nty: FnDef(\nDefId(0:1 ~ x::f),\nfrom_hir_call: true,\n"
+        "fn_span: src.rs:1:10: 1:13 (#0),\n" * 2
+    )
+    with pytest.raises(ValueError, match="Duplicate compiler site"):
+        extract({"src.rs": b"fn f() { f() }"}, hir, thir)
+
+
+def test_compile_errors_are_fatal(tmp_path: Path) -> None:
+    fixture(tmp_path, "pub fn run() { missing(); }")
+    with pytest.raises(subprocess.CalledProcessError):
+        check(tmp_path, [])
