@@ -15,6 +15,7 @@ from typing import Any
 
 from tree_sitter_language_pack import cache_dir, downloaded_languages
 
+from research.benchmarks import trial57
 from research.benchmarks.trial import TASKS, wire
 
 CORPUS = "b6ee279f67000b1fe3f0877a62b11262b06eb223"
@@ -47,7 +48,7 @@ def export(revision: str, dest: Path, pattern: str) -> None:
         archive.extractall(dest, filter="data")
 
 
-def configuration(case: Path, runtime: Path | None) -> Row:
+def configuration(case: Path, runtime: Path | None, grammar: str) -> Row:
     if runtime is None:
         return {"mcpServers": {}}
     home = case / "home"
@@ -55,7 +56,7 @@ def configuration(case: Path, runtime: Path | None) -> Row:
     private = home / cache.relative_to(Path.home())
     private.mkdir(parents=True)
     shutil.copy(cache.parent / "manifest.json", private.parent)
-    for binary in cache.glob("libtree_sitter_python*"):
+    for binary in cache.glob(f"libtree_sitter_{grammar}*"):
         shutil.copy(binary, private)
     server = {
         "command": sys.executable,
@@ -71,22 +72,37 @@ def configuration(case: Path, runtime: Path | None) -> Row:
     return {"mcpServers": {"synapse": server}}
 
 
-def prepare(batch: Path, model: str, usd: float) -> None:
-    if "python" not in downloaded_languages():
-        raise ValueError("Install the local Python grammar before preparing the trial")
+def questions(batch: Path) -> dict[str, str]:
+    return QUESTIONS | trial57.QUESTIONS if (batch / "external").is_dir() else QUESTIONS
+
+
+def frozen_tree(batch: Path, task: str) -> Path:
+    return batch / "external" / task if task in trial57.SOURCES else batch / "frozen"
+
+
+def prepare(batch: Path, model: str, usd: float, inputs: Path | None = None) -> None:
+    required = {"python"}
+    if inputs is not None:
+        required.update(source[2] for source in trial57.SOURCES.values())
+    missing = required - {"csharp"} - set(downloaded_languages())  # C# ships as a wheel.
+    if missing:
+        raise ValueError(f"Missing local grammars: {sorted(missing)}")
     batch.mkdir(mode=0o700, parents=True)
+    if inputs is not None:
+        trial57.freeze(inputs.resolve(), batch / "external")
     export(CORPUS, batch / "frozen", "src/**/*.py")
     for arm, revision in ARMS.items():
         if revision:
             export(revision, batch / arm, "src")
     jobs = []
-    for task, question in QUESTIONS.items():
+    for task, question in questions(batch).items():
+        grammar = trial57.SOURCES[task][2] if task in trial57.SOURCES else "python"
         for arm, revision in ARMS.items():
             case = batch / token_hex(12)
             root = case / "workspace"
-            shutil.copytree(batch / "frozen", root)
+            shutil.copytree(frozen_tree(batch, task), root)
             (case / "home").mkdir()
-            config = configuration(case, batch / arm if revision else None)
+            config = configuration(case, batch / arm if revision else None, grammar)
             files = ["Read", "Glob", "Grep"]
             if task == "py_list":
                 files.append("Edit")
@@ -145,7 +161,7 @@ def load(path: Path) -> list[Row]:
 
 
 def verified_diff(root: Path, task: str) -> str:
-    frozen = root.parents[1] / "frozen"
+    frozen = frozen_tree(root.parents[1], task)
     pending = [Path(".")]
     diff = ""
     while pending:
@@ -239,7 +255,7 @@ def capture(job: Row) -> tuple[Row | None, Row]:
     if failed:
         return None, {**metrics, "status": status}
     answer = result["result"]
-    packet = {"question": QUESTIONS[task], "answer": answer}
+    packet = {"question": (QUESTIONS | trial57.QUESTIONS)[task], "answer": answer}
     if task == "py_list":
         packet["diff"] = diff
     if not answer.strip() or re.search(
@@ -254,7 +270,7 @@ def capture(job: Row) -> tuple[Row | None, Row]:
 def blind(batch: Path) -> None:
     packets, records = [], []
     jobs = load(batch / "plan.jsonl")
-    pairs = {(arm, task) for arm in ARMS for task in QUESTIONS}
+    pairs = {(arm, task) for arm in ARMS for task in questions(batch)}
     if len(jobs) != len(pairs) or {(j["arm"], j["task"]) for j in jobs} != pairs:
         raise ValueError("Expected one session per arm and task")
     for job in jobs:
@@ -276,7 +292,7 @@ def join(batch: Path) -> list[Row]:
     if (
         any(r["status"] not in FAILURES | {"success"} for r in records)
         or len({r["id"] for r in records}) != len(records)
-        or len(records) != len(ARMS) * len(QUESTIONS)
+        or len(records) != len(ARMS) * len(questions(batch))
         or len(by_id) != len(scores)
         or by_id.keys() != expected
         or any(type(s) is not int or s not in range(4) for s in by_id.values())
@@ -289,6 +305,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("prepare", "blind", "join"))
     parser.add_argument("batch", type=Path)
+    parser.add_argument(
+        "--inputs", type=Path, help="Include pinned cycle 57 sources during prepare"
+    )
     parser.add_argument("--model")
     parser.add_argument("--usd", type=float)
     args = parser.parse_args()
@@ -296,7 +315,7 @@ def main() -> None:
     if args.step == "prepare":
         if not args.model or not args.usd or not 0 < args.usd < float("inf"):
             parser.error("Provide an exact Sonnet 5 model ID and positive per-session USD cap")
-        prepare(batch, args.model, args.usd)
+        prepare(batch, args.model, args.usd, args.inputs)
     elif args.step == "blind":
         blind(batch)
     else:

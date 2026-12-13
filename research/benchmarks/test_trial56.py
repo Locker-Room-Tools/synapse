@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -7,15 +8,20 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from research.benchmarks import trial56 as t
+from research.benchmarks import trial57
 
 
-def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
+@pytest.mark.parametrize("expanded", [False, True])
+def test_private_transcripts_and_blind_join(tmp_path: Path, expanded: bool) -> None:
+    if expanded:
+        (tmp_path / "external").mkdir()
+    size = 32 if expanded else 16
     jobs = []
     for arm in t.ARMS:
-        for task in t.QUESTIONS:
+        for task in t.questions(tmp_path):
             log = tmp_path / f"{arm}-{task}"
             root = tmp_path / f"case-{arm}-{task}" / "workspace"
-            for folder in (root, tmp_path / "frozen"):
+            for folder in (root, t.frozen_tree(tmp_path, task)):
                 (folder / t.EDIT).parent.mkdir(parents=True, exist_ok=True)
                 (folder / t.EDIT).write_text(
                     "after\n" if task == "py_list" and folder == root else "before\n"
@@ -59,7 +65,7 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
     t.save(tmp_path / "plan.jsonl", jobs)
     t.blind(tmp_path)
     packets = t.load(tmp_path / "judge.jsonl")
-    assert len(packets) == 14
+    assert len(packets) == size - 2
     for p in packets:
         assert set(p) <= {"id", "question", "answer", "diff"}
         assert "secret" not in json.dumps(p)
@@ -69,7 +75,7 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
     path = tmp_path / "scores.jsonl"
     t.save(path, scores)
     records = t.join(tmp_path)
-    assert len(records) == 16
+    assert len(records) == size
     failed = [r for r in records if r["status"] != "success"]
     assert len(failed) == 2 and all(r["accuracy"] == 0 for r in failed)
     assert "secret" not in json.dumps(records)
@@ -92,7 +98,11 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
 
     log = Path(jobs[-1]["log"])
     events = t.load(log)
-    invalid_results: list[t.Row] = [dict(subtype="unknown"), dict(is_error=False), dict(usage=None)]
+    invalid_results: list[t.Row] = [
+        dict(subtype="unknown"),
+        dict(is_error=not events[-1]["is_error"]),
+        dict(usage=None),
+    ]
     for bad in invalid_results:
         log.unlink()
         t.save(log, [*events[:-1], dict(events[-1], **bad)])
@@ -128,7 +138,7 @@ def test_reject_out_of_scope_workspace_changes(tmp_path: Path) -> None:
         t.verified_diff(root, "py_list")
 
 
-async def probe(server: t.Row, root: Path) -> None:
+async def probe(server: t.Row, root: Path, name: str, source: str) -> None:
     params = StdioServerParameters(**server, cwd=root)
     async with stdio_client(params) as (r, w), ClientSession(r, w) as client:
         await client.initialize()
@@ -138,20 +148,31 @@ async def probe(server: t.Row, root: Path) -> None:
         }
         denied = await client.call_tool("synapse_orient", {"workspace_path": ".."})
         assert denied.isError
-        hit = await client.call_tool("synapse_orient", {"terms": ["write_entry"]})
+        hit = await client.call_tool("synapse_orient", {"terms": [name]})
         assert not hit.isError and hasattr(hit.content[0], "text")
         handle = json.loads(hit.content[0].text)["matches"][0]["h"]
         seen = await client.call_tool("synapse_inspect", {"symbols": [handle]})
         assert not seen.isError and hasattr(seen.content[0], "text")
-        assert "def write_entry" in seen.content[0].text
+        assert source in seen.content[0].text
 
 
 @pytest.mark.slow
-def test_offline_matrix(tmp_path: Path) -> None:
+@pytest.mark.parametrize("expanded", [False, True])
+def test_offline_matrix(tmp_path: Path, expanded: bool) -> None:
+    if expanded and not os.getenv("TRIAL57_INPUTS"):
+        pytest.skip("Set TRIAL57_INPUTS to the four pinned source directories")
+    inputs = Path(os.environ["TRIAL57_INPUTS"]) if expanded else None
+    probes = {
+        "py_legacy": ("write_entry", "def write_entry"),
+        "go_group": ("ValidateFlagGroups", "ValidateFlagGroups() error"),
+        "rs_slice": ("decode_helper", "fn decode_helper("),
+        "ts_cancel": ("createCancelablePromise", "function createCancelablePromise"),
+        "cs_timeout": ("SetupCommand", "IDbCommand SetupCommand"),
+    }
     batch = tmp_path / "batch"
-    t.prepare(batch, "stub", 1)
+    t.prepare(batch, "stub", 1, inputs)
     jobs = t.load(batch / "plan.jsonl")
-    assert len({j["cwd"] for j in jobs}) == 16
+    assert len({j["cwd"] for j in jobs}) == (32 if expanded else 16)
     for job in jobs:
         args = job["argv"]
         assert "--restricted" in args and "--strict-mcp-config" in args and "--bare" in args
@@ -159,7 +180,21 @@ def test_offline_matrix(tmp_path: Path) -> None:
         root = Path(job["cwd"])
         if job["arm"] == "none":
             assert not servers and "mcp__" not in args[args.index("--allowedTools") + 1]
-        elif job["task"] == "py_legacy":
-            asyncio.run(probe(servers["synapse"], root))
+        elif job["task"] in probes:
+            asyncio.run(probe(servers["synapse"], root, *probes[job["task"]]))
+            assert not t.verified_diff(root, job["task"])
             (state,) = (root.parent / "data").rglob("watch.json")
             assert json.loads(state.read_bytes())["running"] is False
+
+
+def test_reject_changed_or_linked_source(tmp_path: Path) -> None:
+    assert trial57.QUESTIONS.keys() == trial57.SOURCES.keys()
+    source = tmp_path / "vscode/src/vs/base/common/bad.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("changed")
+    with pytest.raises(ValueError, match="changed"):
+        trial57.freeze(tmp_path, tmp_path / "out")
+    source.unlink()
+    source.symlink_to(__file__)
+    with pytest.raises(ValueError, match="regular"):
+        trial57.freeze(tmp_path, tmp_path / "other")
