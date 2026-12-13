@@ -24,6 +24,31 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-seventh cycle · Watch costs and evidence across languages
+
+- **[File metadata and dependencies](engine/MAP47.md).** Read file rows
+  on demand within small watch transactions. Across 32 paired VS Code
+  edits, median process CPU fell from 502 to 458 ms and wall time from
+  560 to 539 ms. Dapper and pytest still reparse 87 and 37 dependents
+  on declaration changes. A narrower invalidation rule lost a Python
+  receiver dependency. Writer 35 fixes a related stale edge in both
+  incremental writers. Track receiver dependencies before narrowing.
+- **[Tree reuse](engine/PARSER47.md).** All 576 extraction comparisons
+  agreed. Repeating edits to one VS Code file saved a median 46 ms of
+  parser CPU per pair. Alternating files lost every hit. Measure locality
+  and memory in the daemon and isolate Dapper's preprocessor fallback
+  before enabling reuse.
+- **[Graph coverage](engine/GRAPH47.md).** All 8,494 reachable pairs
+  in eight projects returned shortest paths across four index states.
+  No real caller exceeded the scan cap. Retain the synthetic double-cap
+  failure and look for real examples before adding another index.
+- **[Git review](navigation/DIFF47.md).** Bind file continuation to
+  checkout observations and batch historical blobs. On 32 modules,
+  Git commands fell from 105 to 48. A four-file review slowed down.
+  The six reviews retained 37/37 declarations and 19/22 strict paths.
+  Keep review offline pending batched hunks, sustained edit checks and
+  portability work.
+
 ## Forty-sixth cycle · Stable call paths and lower edit costs
 
 - **A · [Bounded paths](engine/GRAPH46.md).** Across five VS Code row

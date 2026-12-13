@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Load file metadata on demand for small watcher updates. Large workspaces
+  avoid constructing a Python object for every file on each edit.
 - Make call-path results independent of SQLite insertion order. For wide
   callers, prioritize potential joins within a bounded scan. Report skipped
   lists in coverage when incoming or outgoing limits prevent a full search.
@@ -78,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a change in the installed package version. Manual watchers stay running.
 
 ### Fixed
+- Recheck Python calls on annotated receivers when a second class of the
+  same name appears or disappears in another module. Writer 35 rebuilds
+  older indexes once on first use to clear stale call evidence.
 - Keep the watcher running when a file disappears between directory
   enumeration and reading. Remove any stale entry during the same sweep.
 

@@ -354,6 +354,15 @@ package's internal decomposition, not separate import targets.
   share that transaction-local snapshot across resolution, map refresh
   and metadata. The map still distinguishes new paths from existing ones.
 
+  For watch batches eligible for map reuse (up to 16 reindexed paths
+  and no removals), the snapshot loads file metadata by path. It caches
+  hits and misses until the next distinct lookup would exceed the smaller
+  of 1,024 and the indexed file count. It then loads the full mapping once.
+  Iteration reads ordered paths, and metadata can query distinct languages
+  directly. Go checks the package directory before requesting a file row.
+  Larger batches and removals load the mapping eagerly. The view and its
+  cache expire with the write transaction.
+
   Full builds stream symbol facts once. For incremental batches with at most
   16 dependent paths and dotted names, resolution preloads final-name
   buckets for edited sites through the name index in groups of up to
@@ -512,6 +521,12 @@ package's internal decomposition, not separate import targets.
   falls back to replaying the suffix. This preserves order within a file.
   A bounded incoming graph sample ordered by rowid across files can select
   different witnesses depending on edit history.
+  Writer 35 rechecks Python member calls when candidate classes change.
+  The annotation in `def run(s: Sink)` can affect resolution of `s.save()`
+  without a stored reference to `Sink`. For changed Python bindings, both
+  incremental writers include member names of surviving matching classes
+  in the reverse lookup. This covers a competing class in a third file
+  even if it has no methods. Older indexes rebuild on the next use.
   Ordinary inspection checks unresolved sites for each selected name. The
   partial index supports both the ordered page and the count. The nearest
   class methods and their total use `idx_symbols_file_id` to avoid scanning
