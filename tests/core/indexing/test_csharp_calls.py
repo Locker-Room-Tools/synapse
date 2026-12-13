@@ -655,3 +655,130 @@ def test_indexed_extension_rechecks_each_declaration(
             verify(expected)
             index_workspace(root, force=True)
             verify(expected)
+
+
+@pytest.mark.parametrize(
+    ("other", "arguments"),
+    [
+        ("void Pick(int a, int b, int c = 0)", "1, 2"),
+        ("void Pick(params int[] values)", "1, 2"),
+        ("void Pick(int a, int b, params int[] values)", "1, 2"),
+        ("void Pick<T>(T a, T b)", "1, 2"),
+        ("void Pick(string a, string b)", "1, 2"),
+        ("void Pick(int a)", "a: 1, b: 2"),
+        ("void Pick(int a)", "ref x, 2"),
+        ("void Pick(\nint a)", "1, 2"),
+        ("void Pick(Dictionary<int, int> d)", "1, 2"),
+        ("void Pick([Optional] int value)", "1, 2"),
+    ],
+)
+def test_static_overload_requires_complete_fixed_counts(
+    tmp_path: Path, other: str, arguments: str
+) -> None:
+    assert _calls(
+        tmp_path,
+        f"""
+        static class Hub {{
+            static void Pick(int a, int b) {{}}
+            static {other} {{}}
+            static void Run() {{ Pick({arguments}); }}
+        }}
+    """,
+    ) == [("Pick", None, ResolutionMethod.AMBIGUOUS)]
+
+
+def test_overload_rejects_inheritance_conditional_and_escaped_competitors(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        class Base { public static void Read(int n) {} }
+        class Child : Base {
+            static void Read(string s) {}
+            static void Read() {}
+            static void Run() { Read(1); }
+        }
+        static class Hub {
+            static void Pick(int n) {}
+            static void Pick() {}
+            static void @Pick(string s) {}
+            static void Save(int n) {}
+#if OTHER
+            static void Save() {}
+#endif
+            static void Test() { Pick("s"); Save(1); }
+        }
+    """,
+    ) == [(name, None, ResolutionMethod.AMBIGUOUS) for name in ("Read", "Pick", "Save")]
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_overload_and_sequence_extension_recheck_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    client = root / "Use.cs"
+    client.write_text("""
+        using System.Collections.Generic;
+        using N;
+        static partial class Hub {
+            static void Run(INode node, List<Item> items, bool flag) {
+                Pick(1, 2);
+                node.Attach(items, flag);
+            }
+        }
+    """)
+    library = root / "Lib.cs"
+    source = """using System.Collections.Generic;
+        static partial class Hub {
+            static void Pick(int a) {}
+            [System.Obsolete]
+            static void Pick(int a, int b) {}
+        }
+        namespace N {
+            interface INode {}
+            struct Item {}
+            static class Extensions {
+    public static void Attach<T>(this INode node, T items, bool flag) where T : IEnumerable<Item> {}
+            }
+        }"""
+    library.write_text(source)
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def verify(expected: list[int | None]) -> None:
+        with worker.index.read_session() as reads:
+            assert [
+                row[0]
+                for row in reads.connection.execute(
+                    "SELECT s.start_line FROM relations r "
+                    "LEFT JOIN symbols s ON s.id=r.to_symbol_id "
+                    "WHERE r.file_id=? AND r.usage_kind='invocation' ORDER BY r.start_line",
+                    (client.name,),
+                )
+            ] == expected
+
+    baseline: list[int | None] = [4, 11]
+    verify(baseline)
+    for old, new, expected in (
+        ("Pick(int a)", "Pick(int a, int b = 0)", [None, 11]),
+        ("Pick(int a)", "Pick(params int[] a)", [None, 11]),
+        ("Pick(int a, int b)", "Pick(int a, int b, int c)", [None, 11]),
+        ("static partial class", "partial class", [None, 11]),
+        ("interface INode {}", "interface INode : IBase {}", [4, None]),
+        ("public static", "private static", [4, None]),
+        ("IEnumerable<Item>", "IEnumerable<Other>", [4, None]),
+        ("bool flag", "int flag", [4, None]),
+        ("struct Item", "class List<T> {} struct Item", [4, None]),
+        ("struct Item", "class Other { void Attach() {} } struct Item", [4, None]),
+    ):
+        for text, targets in ((source.replace(old, new), expected), (source, baseline)):
+            library.write_text(text)
+            if watch:
+                worker.apply_batch(reindex_paths=[library.name], remove_paths=[])
+            else:
+                index_workspace(root)
+            verify(targets)
+            index_workspace(root, force=True)
+            verify(targets)

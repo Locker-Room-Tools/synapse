@@ -587,6 +587,20 @@ def _extract_symbols(
             if header is not None:
                 signature_start = header.start_byte
         signature = _signature_for_range(source_bytes, signature_start, definition_node.end_byte)
+        if (
+            (parameters := captures.get("signature.parameters"))
+            and signature
+            and signature.startswith("[")
+            and not source_bytes[name_node.end_byte : parameters[0].start_byte].strip()
+        ):
+            # Keep attribute offsets for navigation but expose the declaration to resolution.
+            line_start = source_bytes.rfind(b"\n", signature_start, name_node.start_byte) + 1
+            if (
+                line_start > signature_start
+                and parameters[0].end_byte - line_start <= 512
+                and b"static" in source_bytes[line_start : name_node.start_byte].split()
+            ):
+                signature = _signature_for_range(source_bytes, line_start, definition_node.end_byte)
         if body := captures.get("signature.body"):
             # Attributes and conditional modifiers can occupy their own lines.
             # Keep the header through the opening brace, including primary parameters.
@@ -600,7 +614,7 @@ def _extract_symbols(
         if (
             signature
             and (
-                (kind == SymbolKind.METHOD and re.search(r"\(\s*this\s", signature))
+                (kind == SymbolKind.METHOD and re.search(r"\(\s*this\s|\bstatic\b", signature))
                 or (
                     kind == SymbolKind.FIELD
                     and re.fullmatch(r"private readonly \w+ \w+;", signature)
@@ -1445,6 +1459,8 @@ def _extract_references(
             method_call = MethodCall(
                 language=language,
                 arguments=len(arguments),
+                positional=not captures[dispatch][0].has_error
+                and all(arg.child_count == 1 for arg in arguments),
                 owner_base=owner_base,
                 argument_names=tuple(
                     _node_text(source_bytes, arg)
@@ -1453,7 +1469,7 @@ def _extract_references(
                     else ""
                     for arg in arguments
                 )
-                if owner_base or (receiver and len(arguments) == 1)
+                if owner_base or (receiver and len(arguments) in (1, 2))
                 else (),
                 type_arguments=sum(
                     not child.is_extra for child in captures["type_args"][0].named_children
@@ -1670,7 +1686,16 @@ def build_reference_relations(
                 if binding and binding.iterable
                 else None
             )
+            method_call = raw_ref.method_call
+            sequence = (
+                file_scope.declared_type_at(method_call.argument_names[0], raw_ref.start_byte)
+                if receiver and method_call.positional and len(method_call.argument_names) == 2
+                else None
+            )
             resolved = resolve_method_call(
+                argument_sequence=(sequence.type_name, sequence.element[0])
+                if sequence and sequence.type_name and sequence.element and not sequence.element[1]
+                else None,
                 imports=file_scope.imports_at(raw_ref.start_byte),
                 collection=(collection.type_name, *collection.element)
                 if collection and collection.type_name and collection.element
