@@ -103,9 +103,10 @@ def compare_counts(calls: list[Call]) -> dict[str, object]:
 
         def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
             nonlocal hits
-            if "COUNT(*)" not in sql or "FROM symbols" not in sql or "LIKE" not in sql:
+            normalized = " ".join(sql.split())
+            if not normalized.startswith("SELECT COUNT(*) FROM symbols ") or "LIKE" not in sql:
                 return super().execute(sql, parameters)
-            key = (" ".join(sql.split()), tuple(parameters))
+            key = (normalized, tuple(parameters))
             if self.last == key:
                 hits += 1
             else:
