@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from tree_sitter_language_pack import downloaded_languages
 
-from synapse.core import lifecycle
+from synapse.core import lifecycle, workspace
 from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import WorkspaceState, workspace_status_payload
 from synapse.core.watch import (
@@ -356,3 +358,66 @@ def test_native_resume_skips_wait_for_verified_snapshot(
     monkeypatch.setattr(lifecycle, "monotonic", lambda: 1.0)
     monkeypatch.setattr(lifecycle, "sleep", lambda _: pytest.fail("waited for unchanged files"))
     lifecycle._wait_for_resume(root, time.time())
+
+
+def test_navigation_waits_for_another_process_consuming_the_idle_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    marker = data_dir_path(tmp_path) / "last-used"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    os.utime(marker, (1, 1))
+    script = """
+import sys
+from pathlib import Path
+from synapse.core.workspace import navigation_resume_lock, record_workspace_use
+root = Path(sys.argv[1])
+with navigation_resume_lock(root):
+    assert record_workspace_use(root) is not None
+    print('waiting', flush=True)
+    sys.stdin.readline()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as child:
+        try:
+            assert child.stdout and child.stdout.readline().strip() == "waiting"
+            blocked = False
+
+            def release(delay: float) -> None:
+                nonlocal blocked
+                blocked = True
+                child.communicate(input="done\n", timeout=5)
+
+            monkeypatch.setattr(
+                workspace,
+                "time",
+                SimpleNamespace(monotonic=time.monotonic, time=time.time, sleep=release),
+            )
+            lifecycle._record_navigation(tmp_path)
+            assert blocked and child.returncode == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX advisory locks")
+def test_resume_marker_lock_contention_has_a_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    marker = data_dir_path(tmp_path) / "last-used"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    times = iter((1.0, 1.31))
+    clock = SimpleNamespace(monotonic=lambda: next(times))
+    monkeypatch.setattr(workspace, "time", clock)
+    with marker.open("rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with workspace.navigation_resume_lock(tmp_path):
+            assert next(times, None) is None

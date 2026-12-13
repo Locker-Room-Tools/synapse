@@ -8,7 +8,8 @@ import os
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -109,6 +110,48 @@ def touch_cache_file(path: Path) -> None:
 def watch_events_requested() -> bool:
     """Return whether this client opted into native file events."""
     return os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+
+
+def _lock_resume_marker(fd: int) -> None:
+    deadline = time.monotonic() + 0.3
+    while True:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN) or time.monotonic() >= deadline:
+                return
+            time.sleep(0.005)
+
+
+@contextmanager
+def navigation_resume_lock(root: Path) -> Iterator[None]:
+    """Serialize consumption of the idle marker across local event clients."""
+    marker = data_dir_path(root) / "last-used"
+    fd = None
+    try:
+        try:
+            info = marker.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                flags = os.O_RDWR if sys.platform == "win32" else os.O_RDONLY
+                fd = os.open(
+                    marker, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                )
+        except OSError:
+            pass  # The marker can be missing or inaccessible during cache maintenance.
+        if fd is not None:
+            _lock_resume_marker(fd)
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def record_workspace_use(path: Path) -> float | None:
