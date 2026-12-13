@@ -24,6 +24,36 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fiftieth cycle · Compiler evidence, Git review and RC2 comparison
+
+- **[Go](engine/GO50.md).** Typed parameters and locals recover 68
+  calls, reaching 977/1,308. All 49 new cross-file hits come from
+  Cobra. No trusted mismatches or extra rows. Next test package
+  variables initialized by factories against pflag's 165 misses.
+- **[C# calls](engine/CS50.md).** Recover 33 reduced extensions and 33
+  local functions, reaching 2,403/4,646 strict invocations. All 2,411
+  targets match, with eight differences in caller starts. Test imported
+  extensions and conditional attributes next.
+- **[C# construction and interfaces](engine/CS50.md#which-evidence-changed).**
+  Constructor hits rose from 2 to 226/916. Generic interface arity
+  passed compiled controls but five real cases still lack receiver
+  types. Check loop element types before external service factories.
+- **[Rust](engine/RUST50.md).** Twelve crates yield 16 raw and 66
+  prefix-verified matches out of 2,502. No trusted cross-file hits out
+  of 1,088. Investigate explicit module paths, competing imports,
+  conditional files and nested function ownership. Keep unique-name
+  hints neutral given 303 incorrect external bindings.
+- **[Git review](navigation/DIFF50.md).** An isolated research server
+  serves pinned POSIX checkouts over stdio. The smaller projection
+  retains 37/37 declarations, 416/416 changed lines and 19/22 strict
+  paths. Next bound startup, measure repeated real reviews and verify
+  Windows cleanup before considering product integration.
+- **[RC2 comparison](engine/RC50.md).** Across six projects, median
+  worker wall time fell from 210 to 68 ms and CPU from 205 to 65 ms.
+  The paired navigation sample cost 0.26% more tokens. Cold medians
+  rose on three projects. Profile Go and C# cold resolution and repeat
+  with more adjacent samples before drawing a general speed conclusion.
+
 ## Forty-ninth cycle · Compiler checks and language boundaries
 
 - **[Go receiver calls](engine/GO49.md).** Writer 37 recovered 909/1,308
