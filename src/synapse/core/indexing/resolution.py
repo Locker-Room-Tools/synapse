@@ -275,23 +275,23 @@ def resolve_reference(
             if member_id is not None:
                 return _exact(member_id)
 
-    candidates = list(facts.targets_for(name))
+    candidates = facts.targets_for(name)
 
     # 3. Namespace and import scope narrow same-name candidates to one.
     if len(candidates) > 1:
-        in_scope_prefixes = [
-            *_namespace_prefixes(namespace, separator),
-            *imported_namespaces,
-            *alias_map.values(),
-        ]
-        if in_scope_prefixes:
+        visible = {
+            f"{prefix}{separator}{name}"
+            for prefix in (
+                *_namespace_prefixes(namespace, separator),
+                *imported_namespaces,
+                *alias_map.values(),
+            )
+        }
+        if visible:
             narrowed = [
                 symbol_id
                 for symbol_id in candidates
-                if any(
-                    facts.qualified_names.get(symbol_id, "") == f"{prefix}{separator}{name}"
-                    for prefix in in_scope_prefixes
-                )
+                if facts.qualified_names.get(symbol_id) in visible
             ]
             scoped_id = _unique(narrowed)
             if scoped_id is not None:

@@ -13,6 +13,7 @@ from synapse.core.indexing.resolution import (
     ResolvedReference,
     build_resolution_facts,
     resolve_name_only,
+    resolve_reference,
 )
 from synapse.core.models import Confidence, Relation, ResolutionMethod, Symbol
 
@@ -941,3 +942,27 @@ def test_name_only_outcomes_keep_ambiguity_separate_from_missing_targets() -> No
     )
     assert resolve_name_only(("other", "third")) is multiple
     assert resolve_name_only([]) is missing
+
+
+def test_repeated_scope_prefixes_preserve_candidate_multiplicity() -> None:
+    def resolve(names: dict[str, str]) -> ResolvedReference:
+        return resolve_reference(
+            name="Serve",
+            qualified_text=None,
+            receiver_text=None,
+            start_byte=0,
+            enclosing_qualified_name=None,
+            facts=build_resolution_facts(
+                kinds=dict.fromkeys(names, "function"), qualified_names=names, separator="::"
+            ),
+            namespace="App::Inner",
+            imported_namespaces=("App", "App"),
+            aliases={"A": "App"},
+        )
+
+    names = {"outer": "App::Serve", "unrelated": "Other::Serve"}
+    assert resolve(names).to_symbol_id == "outer"
+    assert resolve({**names, "other": "App::Serve"}).resolution == ResolutionMethod.AMBIGUOUS
+    assert (
+        resolve({**names, "nested": "App::Inner::Serve"}).resolution == ResolutionMethod.AMBIGUOUS
+    )
