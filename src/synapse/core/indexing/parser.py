@@ -614,14 +614,17 @@ def _extract_symbols(
         if (
             signature
             and (
-                (kind == SymbolKind.METHOD and re.search(r"\(\s*this\s|\bstatic\b", signature))
+                (
+                    kind == SymbolKind.METHOD
+                    and re.search(r"\(\s*this\s|\bstatic\b|^private void ", signature)
+                )
                 or (
                     kind == SymbolKind.FIELD
                     and re.fullmatch(r"private readonly \w+ \w+;", signature)
                 )
                 or (
                     kind == SymbolKind.PROPERTY
-                    and re.fullmatch(r"public string \w+ \{ get; \}", signature)
+                    and re.match(r"public \w+ \w+ (?:=>|\{ get; \})", signature)
                 )
             )
             and (syntax := get_reference_syntax(language))
@@ -1456,13 +1459,29 @@ def _extract_references(
                 if arguments and (receiver is None or receiver_is_self)
                 else None
             )
+            static = from_symbol is not None and "static" in (from_symbol.signature or "").split()
+            instance = (
+                receiver is None
+                and from_symbol is not None
+                and from_symbol.kind == SymbolKind.METHOD
+                and bool(from_symbol.signature)
+                and not static
+            )
             method_call = MethodCall(
+                instance=instance,
+                argument_kinds=tuple(
+                    arg.named_children[0].type if arg.named_child_count == 1 else ""
+                    for arg in arguments
+                )
+                if instance and len(arguments) in (2, 3)
+                else (),
                 language=language,
                 arguments=len(arguments),
                 # Never use a nested callback as evidence for its enclosing caller.
                 direct_positional=from_symbol is not None
                 and (
-                    (receiver is None and "static" in (from_symbol.signature or "").split())
+                    instance
+                    or (receiver is None and static)
                     or (receiver is not None and len(arguments) == 2)
                 )
                 and not captures[dispatch][0].has_error
@@ -1477,7 +1496,9 @@ def _extract_references(
                     else ""
                     for arg in arguments
                 )
-                if owner_base or (receiver and len(arguments) in (1, 2))
+                if owner_base
+                or (receiver and len(arguments) in (1, 2))
+                or (instance and len(arguments) in (2, 3))
                 else (),
                 type_arguments=sum(
                     not child.is_extra for child in captures["type_args"][0].named_children

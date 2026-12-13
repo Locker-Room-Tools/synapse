@@ -374,6 +374,8 @@ class MethodCall:
     owner_base: str | None = None
     argument_names: tuple[str, ...] = ()
     direct_positional: bool = False
+    instance: bool = False
+    argument_kinds: tuple[str, ...] = ()
 
     def compatible(
         self, method: Symbol, facts: ResolutionFacts, argument_type: Callable[[str], str | None]
@@ -416,7 +418,7 @@ class MethodCall:
         return self.arguments == parameters.count(",") + 1
 
 
-def _static_overload(
+def _static_method(
     owner: str,
     name: str,
     candidates: Sequence[str],
@@ -424,7 +426,7 @@ def _static_overload(
     facts: ResolutionFacts,
     lookup: Callable[[str], Symbol | None],
 ) -> str | None:
-    """Eliminate incompatible fixed arities for an unqualified call in a static class."""
+    """Require one direct fixed-arity method on a plain static class."""
     if (
         not call.direct_positional
         or call.type_arguments
@@ -469,6 +471,124 @@ def _static_overload(
         if not all(re.fullmatch(r" *[\w.]+(?:<[\w.?]+>)?\?? +\w+ *", p) for p in parameters):
             return None
         if len(parameters) == call.arguments:
+            if target:
+                return None
+            target = key
+    return target
+
+
+def _partial_method(
+    owner: str,
+    name: str,
+    candidates: Sequence[str],
+    call: MethodCall,
+    argument_bound: bool,
+    imports: Sequence[str],
+    aliases: Mapping[str, str],
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Check all parts before leaving a nested class or matching a property argument."""
+    if not call.direct_positional or call.type_arguments or not name.isidentifier():
+        return None
+    if facts.exact_targets_for(f"{owner}.@{name}"):
+        return None
+    outer, _, inner = owner.rpartition(".")
+    methods = candidates or facts.exact_targets_for(f"{outer}.{name}")
+    if not candidates and (not outer or len(methods) != 1):
+        return None
+    parts = facts.exact_targets_for(owner)
+    parents = facts.exact_targets_for(outer) if not candidates else ()
+    for key in parts:
+        part = lookup(key)
+        if not part or part.kind != SymbolKind.CLASS or part.language != call.language:
+            return None
+        header = re.fullmatch(
+            rf"(?:(?:public|internal|private) )?partial class {re.escape(inner)}"
+            r"(?: : (I(?:Async)?Disposable))? \{",
+            part.signature or "",
+        )
+        if not header:
+            return None
+        # The framework disposal interfaces cannot contribute class members.
+        if (base := header[1]) and (
+            candidates
+            or "System" not in imports
+            or base in aliases
+            or facts.targets_for(base)
+            or facts.targets_for(f"@{base}")
+        ):
+            return None
+        if not candidates and part.container_id not in parents:
+            return None
+    if not candidates:
+        # Even a class without an explicit base inherits System.Object.
+        if name in {
+            "Equals",
+            "ReferenceEquals",
+            "GetType",
+            "GetHashCode",
+            "ToString",
+            "MemberwiseClone",
+            "Finalize",
+        }:
+            return None
+        return _static_method(outer, name, methods, call, facts, lookup)
+
+    return _property_overload(owner, name, candidates, parts, call, argument_bound, facts, lookup)
+
+
+def _property_overload(
+    owner: str,
+    name: str,
+    candidates: Sequence[str],
+    parts: Sequence[str],
+    call: MethodCall,
+    argument_bound: bool,
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Match an unshadowed property, a string literal and an optional boolean literal."""
+    if (
+        argument_bound
+        or not call.argument_kinds
+        or call.argument_kinds[0] != "identifier"
+        or call.argument_kinds[1] not in ("string_literal", "interpolated_string_expression")
+        or (call.arguments == 3 and call.argument_kinds[2] != "boolean_literal")
+    ):
+        return None
+    arg = call.argument_names[0]
+    prop_id = _unique(facts.exact_targets_for(f"{owner}.{arg}"))
+    prop = lookup(prop_id) if prop_id else None
+    if (
+        not prop
+        or prop.kind != SymbolKind.PROPERTY
+        or prop.container_id not in parts
+        or facts.exact_targets_for(f"{owner}.@{arg}")
+        or not (decl := re.match(rf"public (\w+) {re.escape(arg)} =>", prop.signature or ""))
+        or decl[1] == "dynamic"
+    ):
+        return None
+    # Require the property and every overload in the same declaration so the
+    # simple type names share scope. Only a trailing bool may be omitted.
+    target = None
+    for key in candidates:
+        method = lookup(key)
+        if (
+            not method
+            or method.kind != SymbolKind.METHOD
+            or method.container_id != prop.container_id
+        ):
+            return None
+        match = re.match(
+            rf"private void {re.escape(name)}\(((?:\w+ \w+, )*string \w+), "
+            r"bool \w+ = (?:false|true)\)",
+            method.signature or "",
+        )
+        if not match:
+            return None
+        parameters = match[1].split(", ")
+        if len(parameters) == 2 and parameters[0].split()[0] == decl[1]:
             if target:
                 return None
             target = key
@@ -796,8 +916,21 @@ def resolve_method_call(
             if owner is not None:
                 candidates = facts.exact_targets_for(f"{owner}{facts.separator}{name}")
                 method_id = _unique(candidates)
-                if receiver is None and lookup and len(candidates) == 2:
-                    method_id = _static_overload(owner, name, candidates, call, facts, lookup)
+                if receiver is None and lookup and not method_id:
+                    if call.instance:
+                        method_id = _partial_method(
+                            owner,
+                            name,
+                            candidates,
+                            call,
+                            argument_root_bound,
+                            imports,
+                            aliases,
+                            facts,
+                            lookup,
+                        )
+                    elif len(candidates) == 2:
+                        method_id = _static_method(owner, name, candidates, call, facts, lookup)
     elif receiver is not None and (receiver_type or (not bound and not call.base)):
         root, sep, rest = (receiver_type or receiver).partition(facts.separator)
         type_name = aliases.get(root, root) + sep + rest
