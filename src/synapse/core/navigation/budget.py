@@ -47,6 +47,8 @@ class DropStep:
 
     category: str
     apply: Callable[[], bool]
+    # Upper bound on the decrease in serialized characters, before applying this step.
+    max_saved_chars: Callable[[], int] | None = None
 
 
 def enforce_budget(
@@ -60,16 +62,16 @@ def enforce_budget(
     """Serialize under the hard character cap, dropping low-priority items first.
 
     The cap ``token_budget * CHARS_PER_TOKEN`` is checked against the exact string
-    that is returned, at every stage. ``assemble`` rebuilds the payload from mutable
-    state after each drop and must embed the supplied truncation mapping by
-    reference. When every droppable item is gone, deterministic shrink stages apply:
+    that is returned. ``assemble`` rebuilds the payload from mutable state
+    and must embed the supplied truncation mapping by reference. When every
+    droppable item is gone, deterministic shrink stages apply:
     the ``minimal`` envelope, then that envelope with trailing ``shrink_key`` entries
     removed one by one, then a fixed tiny envelope that always fits. The result is
     always valid JSON.
     """
     char_budget = token_budget * CHARS_PER_TOKEN
     dropped: dict[str, int] = {}
-    queue = list(steps)
+    queue = iter(steps)
 
     def truncation() -> dict[str, object]:
         payload: dict[str, object] = {
@@ -96,11 +98,15 @@ def enforce_budget(
         final = finalize(assemble(meta), meta, fresh=True)
         if len(final) <= char_budget:
             return final
-        for _ in range(len(queue)):
-            step = queue.pop(0)
+        # Only compare fresh candidates with the same zero estimate.
+        excess = len(final) - char_budget if meta["estimated_tokens"] == 0 else 0
+        for step in queue:
+            bound = step.max_saved_chars() if step.max_saved_chars and excess else None
             if step.apply():
                 dropped[step.category] = dropped.get(step.category, 0) + 1
-                break
+                if bound is None or bound >= excess:
+                    break
+                excess -= bound
         else:
             break
 

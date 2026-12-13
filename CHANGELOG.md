@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Speed up large `synapse_inspect` batches by skipping intermediate JSON
+  renders when removing another sibling still cannot meet the budget.
 - **Breaking:** In `synapse_inspect` batches, `siblings` may be
   `{"from": i}` when the same file's list already appeared. Read
   `symbols[i].siblings` using the zero-based response index. Omitted

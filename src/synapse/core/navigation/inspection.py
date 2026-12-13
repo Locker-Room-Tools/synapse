@@ -684,6 +684,15 @@ def inspect_symbols(
         return _inspect_in_session(reads, request, workspace_root, token_budget)
 
 
+def _sibling_entry(peer: Symbol) -> dict[str, object]:
+    return {"h": symbol_handle(peer.id), "n": peer.name, "l": peer.start_line}
+
+
+def _sibling_savings_bound(item: _Selected) -> int:
+    # Even the last row can remove at most its wrapper. Omission counters only grow.
+    return len(serialize({"siblings": [_sibling_entry(item.siblings[-1])]}))
+
+
 def _inspect_in_session(
     reads: ReadProjections, request: InspectRequest, workspace_root: Path, token_budget: int
 ) -> str:
@@ -720,9 +729,7 @@ def _inspect_in_session(
             entry["children"] = [symbol_ref(child, files) for child in kept_children]
             entry["children_total"] = item.children_total
         if item.siblings:
-            entry["siblings"] = [
-                {"h": symbol_handle(s.id), "n": s.name, "l": s.start_line} for s in item.siblings
-            ]
+            entry["siblings"] = [_sibling_entry(s) for s in item.siblings]
         if item.siblings_discovered > len(item.siblings):
             entry["siblings_omitted"] = item.siblings_discovered - len(item.siblings)
         if item.src is not None and not item.src_dropped:
@@ -1141,11 +1148,13 @@ def _drop_steps(
     # discoverability affordance recoverable by one follow-up call, so they yield
     # before any stored provenance about the inspected symbol.
     for item in reverse:
+        pop = partial(_pop_sibling, item)
+        bound = partial(_sibling_savings_bound, item)
         for peer in reversed(item.siblings):
             category = "sibling"
             if focus == "structure" and peer.kind == SymbolKind.IMPORT:
                 category = "import"
-            steps.append(_step(category, item, _pop_sibling))
+            steps.append(DropStep(category, pop, bound))
     for item in reverse:
         for _ in range(max(0, len(item.refs_out) - FLOOR_REF_GROUPS)):
             steps.append(_step("ref-group", item, _pop_ref_out_group))

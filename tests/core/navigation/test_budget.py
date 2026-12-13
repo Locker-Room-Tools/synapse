@@ -201,3 +201,26 @@ def test_truncation_only_envelope_never_looks_complete() -> None:
     assert len(text) <= ORIENT_MIN_TOKEN_BUDGET * CHARS_PER_TOKEN
     assert '"complete":false' in text
     assert '"reason":"hard-cap"' in text
+
+
+def test_bounded_drops_skip_only_impossible_candidates() -> None:
+    def run(*, bounded: bool) -> tuple[str, int]:
+        items, steps = _make_state_and_steps(50)
+        passes = 0
+
+        def assemble(meta: dict[str, object]) -> dict[str, object]:
+            nonlocal passes
+            passes += 1
+            return {"items": list(items), "budget": meta}
+
+        def bound() -> int:
+            return len(serialize({"item": items[-1]}))
+
+        if bounded:
+            steps = [DropStep(step.category, step.apply, bound) for step in steps]
+        return enforce_budget(assemble, steps, assemble, token_budget=400), passes
+
+    reference, slow = run(bounded=False)
+    actual, fast = run(bounded=True)
+    assert actual == reference
+    assert fast < slow
