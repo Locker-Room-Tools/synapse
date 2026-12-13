@@ -20,7 +20,7 @@ class RustModule:
     children: set[str] = field(default_factory=set)
     functions: dict[str, str] = field(default_factory=dict)
     exports: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # Site byte -> (caller byte, same-impl method ID or free function path).
+    # Site byte -> (caller byte, inherent method ID or free function path).
     calls: dict[int, tuple[int, str | tuple[str, ...]]] = field(default_factory=dict)
 
 
@@ -73,13 +73,17 @@ def _receiver(function: Node) -> str | None:
     return "mutable" if any(n.type == "mutable_specifier" for n in first.children) else "shared"
 
 
+type _Methods = dict[str, tuple[str, str | None]]
+
+
 def _methods(
-    root: Node, symbols: Sequence[Symbol], types: set[str]
-) -> dict[tuple[int, str], tuple[str, str | None]]:
+    root: Node, symbols: Sequence[Symbol], types: dict[str, bool]
+) -> dict[int | str, _Methods]:
     ids = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
-    methods: dict[tuple[int, str], tuple[str, str | None]] = {}
+    methods: dict[int | str, _Methods] = {}
+    groups: dict[tuple[str, ...], tuple[_Methods, set[str]]] = {}
     for impl in root.named_children:
-        if impl.type != "impl_item" or impl.child_by_field_name("trait") or not _safe(impl):
+        if impl.type != "impl_item" or impl.child_by_field_name("trait"):
             continue
         owner = impl.child_by_field_name("type")
         if owner and owner.type == "generic_type":
@@ -87,16 +91,37 @@ def _methods(
         body = impl.child_by_field_name("body")
         if not body or not owner or owner.type != "type_identifier" or _text(owner) not in types:
             continue
-        seen: set[str] = set()
+        # Share only identical type arguments, generic bounds and where clauses.
+        header = tuple(
+            _text(node)
+            for node in impl.named_children
+            if node != body and node.type != "attributes"
+        )
+        if any("!" in part or "#" in part for part in header):
+            continue
+        group, seen = groups.setdefault(header, ({}, set()))
+        safe = _safe(impl)
+        if safe:
+            methods[impl.id] = group
+            if len(header) == 1 and types.get(header[0]):
+                methods[header[0]] = group
         for item in body.named_children:
             name = _text(item.child_by_field_name("name")).removeprefix("r#")
-            key = impl.id, name
             if name in seen:
-                methods.pop(key, None)
-            elif item.start_byte in ids and _safe(item):
-                methods[key] = (ids[item.start_byte], _receiver(item))
+                group.pop(name, None)
+            elif safe and item.start_byte in ids and _safe(item):
+                group[name] = (ids[item.start_byte], _receiver(item))
             seen.add(name)
     return methods
+
+
+def _expand(path: tuple[str, ...], suffix: Sequence[str]) -> tuple[str, ...] | None:
+    if path[-1] == "self":
+        # Grouped self imports bind a type namespace name, never a value.
+        if not suffix:
+            return None
+        path = path[:-1]
+    return (*path, *suffix)
 
 
 def rust_module(
@@ -115,7 +140,8 @@ def rust_module(
     declarations = {s.start_byte: s for s in symbols if s.kind == SymbolKind.FUNCTION}
     names: Counter[str] = Counter()
     imports: dict[str, tuple[str, ...]] = {}
-    types: set[str] = set()
+    # Only non-generic structs support named calls without substitutions or variants.
+    types: dict[str, bool] = {}
     child_exports: set[str] = set()
     for item in tree.root_node.named_children:
         if item.type == "use_declaration":
@@ -132,13 +158,12 @@ def rust_module(
                     return None
                 parts = tuple(path.split("::"))
                 if parts[-1] == "self":
-                    # Grouped self imports bind a type namespace name, never a value.
                     if len(parts) < 2:
                         return None
-                    names[parts[-2] if alias == "self" else alias] += 1
-                    continue
+                    if alias == "self":
+                        alias = parts[-2]
                 names[alias] += 1
-                if safe and parts[0] in {"crate", "super", "self"}:
+                if safe:
                     imports[alias] = parts
                 if visible:
                     if safe:
@@ -155,7 +180,9 @@ def rust_module(
             if _safe(item) and not item.child_by_field_name("body"):
                 module.children.add(name)
         elif item.type in {"struct_item", "enum_item"} and _safe(item):
-            types.add(name)
+            types[name] = item.type == "struct_item" and not item.child_by_field_name(
+                "type_parameters"
+            )
         elif item.type == "function_item" and _safe(item) and item.start_byte in declarations:
             module.functions[name] = declarations[item.start_byte].id
 
@@ -163,7 +190,7 @@ def rust_module(
         if count > 1:
             imports.pop(name, None)
             module.functions.pop(name, None)
-            types.discard(name)
+            types.pop(name, None)
             if count != 2 or name not in module.children or name not in child_exports:
                 module.exports.pop(name, None)
                 module.children.discard(name)
@@ -211,13 +238,16 @@ def rust_module(
             if not _PATH.fullmatch(path):
                 continue
             first, *rest = path.split("::")
-            inherent = receiver or (first == "Self" and len(rest) == 1)
+            inherent = receiver or (len(rest) == 1 and (first == "Self" or first in methods))
             if inherent:
                 parts = ()
             elif first in module.exports and not rest:
                 parts = ("self", first)
             elif first in imports:
-                parts = (*imports[first], *rest)
+                expanded = _expand(imports[first], rest)
+                if not expanded:
+                    continue
+                parts = expanded
             elif first in {"crate", "super", "self"}:
                 parts = (first, *rest)
             elif first in module.children and rest:
@@ -247,8 +277,14 @@ def rust_module(
                 if owner is None:
                     continue
                 if inherent:
-                    impl = owner.parent.parent if owner.parent else None
-                    method = methods.get((impl.id, _text(node))) if impl else None
+                    if receiver or first == "Self":
+                        impl = owner.parent.parent if owner.parent else None
+                        if not impl:
+                            continue
+                        group = methods.get(impl.id)
+                    else:
+                        group = methods.get(first)
+                    method = group.get(_text(node)) if group else None
                     # A different receiver requires autoderef or autoref. A trait
                     # method may win before reaching the inherent method.
                     if method and (not receiver or (method[1] and method[1] == _receiver(owner))):
@@ -285,20 +321,23 @@ def rust_targets(
         caller = (*caller, source.stem)
 
     @cache
+    def child_path(prefix: tuple[str, ...]) -> str | None:
+        child = directory.joinpath(*prefix)
+        choices = (f"{child.as_posix()}.rs", (child / "mod.rs").as_posix())
+        dependencies.update(choices)
+        matches = [p for p in choices if occupied(p)]
+        return matches[0] if len(matches) == 1 else None
+
+    @cache
     def visit(parts: tuple[str, ...]) -> str | None:
         current = entry.as_posix()
-        prefix = directory
-        for child in parts:
+        for i, child in enumerate(parts):
             parent = load(current)
             if not parent or child not in parent.children:
                 return None
-            prefix /= child
-            choices = (f"{prefix.as_posix()}.rs", (prefix / "mod.rs").as_posix())
-            dependencies.update(choices)
-            matches = [p for p in choices if occupied(p)]
-            if len(matches) != 1:
+            if not (found := child_path(parts[: i + 1])):
                 return None
-            current = matches[0]
+            current = found
         return current
 
     if visit(caller) != path:
@@ -309,27 +348,36 @@ def rust_targets(
         context = caller
         # Bound cyclic exports and long chains without recursive traversal.
         for _ in range(_MAX_EXPORTS + 1):
-            prefix = () if parts[0] == "crate" else context
+            if parts[0] == "crate":
+                context = ()
+            elif parts[0] not in {"self", "super"} and context:
+                # Bare use paths depend on the edition outside the crate root.
+                return None
             tail = parts[1:] if parts[0] in {"crate", "self"} else parts
-            while prefix and tail and tail[0] == "super":
-                prefix, tail = prefix[:-1], tail[1:]
+            while context and tail and tail[0] == "super":
+                context, tail = context[:-1], tail[1:]
             if not tail or tail[0] == "super":
                 return None
-            context = (*prefix, *tail[:-1])
             destination = visit(context)
             if not destination or not (target := load(destination)):
                 return None
-            if symbol := target.functions.get(tail[-1]):
-                return symbol if destination != path else None
-            export = target.exports.get(tail[-1])
-            if not export:
+            if parts[0] not in {"crate", "self", "super"} and parts[0] not in target.children:
                 return None
-            # Bare use paths depend on the edition outside the crate root.
-            if export[0] not in {"crate", "self", "super"} and (
-                context or export[0] not in target.children
-            ):
-                return None
-            parts = export
+            for i, name in enumerate(tail):
+                if i == len(tail) - 1:
+                    if symbol := target.functions.get(name):
+                        return symbol if destination != path else None
+                elif name in target.children:
+                    context = (*context, name)
+                    destination = child_path(context)
+                    if not destination or not (target := load(destination)):
+                        return None
+                    continue
+                export = target.exports.get(name)
+                if not export or not (expanded := _expand(export, tail[i + 1 :])):
+                    return None
+                parts = expanded
+                break
         return None
 
     targets: dict[int, str] = {}

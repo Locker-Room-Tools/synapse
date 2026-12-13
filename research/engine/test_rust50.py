@@ -180,3 +180,60 @@ impl Alias { fn local(&self) {} fn by_alias(&self) { self.local(); } }
         assert {
             k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
         } == {5: "trusted-hit", 19: "trusted-hit", 20: "trusted-hit"}
+
+
+def test_split_impl_and_module_prefix_under_both_builds(tmp_path: Path) -> None:
+    fixture(
+        tmp_path,
+        """#![allow(dead_code)]
+pub mod api; pub mod other; mod facade;
+use crate::facade::stable::{self as svc};
+struct S;
+trait First { fn pick(&self); }
+impl First for S { fn pick(&self) {} }
+impl S {
+    fn check(&self) {
+        self.pick();
+        self.read();
+        Self::make();
+        self.choose();
+    }
+}
+impl S { fn pick(&mut self) {} fn read(&self) {} fn make() {} }
+#[cfg(feature="alt")] impl S { fn choose(&self) {} }
+#[cfg(not(feature="alt"))] impl S { fn choose(&self) {} }
+fn entry() {
+    S::make();
+    svc::run();
+    facade::switch::run();
+}
+fn shadow() {
+    use crate::api::S;
+    S::make();
+}
+""",
+    )
+    (tmp_path / "src/api.rs").write_text(
+        "pub fn run() {} pub struct S; impl S { pub fn make() {} }"
+    )
+    (tmp_path / "src/other.rs").write_text("pub fn run() {}")
+    (tmp_path / "src/facade.rs").write_text(
+        """pub use super::api::{self as stable};
+#[cfg(feature="alt")] pub use crate::other as switch;
+#[cfg(not(feature="alt"))] pub use crate::api as switch;
+"""
+    )
+    source = (tmp_path / "src/lib.rs").read_bytes()
+    for flags, selected, definition in [([], "api", 17), (["alt"], "other", 16)]:
+        data = check(tmp_path, flags)
+        rows = list(compare(data, predictions(tmp_path, data)))
+        assert all(row["scope"] != "extra" for row in rows)
+        by_line = {r["site"][1]: r for r in rows}
+        assert by_line[20]["target"]["path"] == "src/api.rs"
+        assert by_line[21]["target"]["path"] == f"src/{selected}.rs"
+        assert by_line[25]["target"]["path"] == "src/api.rs"
+        for site, line in [(9, 5), (12, definition)]:
+            assert source[: by_line[site]["target"]["offset"]].count(b"\n") + 1 == line
+        assert {
+            k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
+        } == {10: "trusted-hit", 11: "trusted-hit", 19: "trusted-hit", 20: "trusted-hit"}
