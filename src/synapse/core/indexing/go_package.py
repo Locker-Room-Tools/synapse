@@ -1,4 +1,4 @@
-"""Batch-local evidence for unqualified calls between Go package files."""
+"""Batch-local evidence for direct function and receiver calls within a Go package."""
 
 import re
 from collections.abc import Sequence
@@ -30,6 +30,73 @@ class PackageFile:
     conditional: bool
     declarations: dict[str, str | None]
     calls: set[int] = field(default_factory=set)
+    receiver_calls: dict[int, str] = field(default_factory=dict)
+
+
+# A binding anywhere in one of these scopes blocks the whole scope. Cases
+# without their own entry here conservatively block the containing switch.
+_SCOPES = {
+    "block",
+    "if_statement",
+    "for_statement",
+    "expression_switch_statement",
+    "type_switch_statement",
+    "communication_case",
+    "func_literal",
+    "method_declaration",
+}
+
+
+def _receiver_calls(
+    captures: Sequence[tuple[int, dict[str, list[Node]]]],
+    member: PackageFile,
+) -> set[int]:
+    """Collect direct methods and unshadowed selectors on their named receivers."""
+    methods: set[int] = set()
+    receivers: dict[int, tuple[bytes, str]] = {}
+    for _, match in captures:
+        if receiver := match.get("package.receiver"):
+            method = match["package.method"][0]
+            methods.add(method.start_byte)
+            name = receiver[0].child_by_field_name("name")
+            body = method.child_by_field_name("body")
+            if body and name and name.text and name.text != b"_":
+                base = (match["package.base"][0].text or b"").decode("utf8", "replace")
+                receivers[body.id] = (name.text, base)
+
+    if not receivers:
+        return methods
+    names = {name for name, _ in receivers.values()}
+    shadows: set[tuple[int, bytes]] = set()
+    selectors: list[tuple[Node, Node]] = []
+    for _, match in captures:
+        if (operands := match.get("package.operand")) and operands[0].text in names:
+            selectors.append((operands[0], match["package.selected"][0]))
+        for binding in match.get("shadow", ()):
+            binding_name = binding.text or b""
+            if binding_name not in names:
+                continue
+            parent = binding.parent
+            while parent and parent.type not in _SCOPES:
+                parent = parent.parent
+            # The receiver declaration itself is outside the body block.
+            if parent and parent.type != "method_declaration":
+                shadows.add((parent.id, binding_name))
+
+    for operand, selected in selectors:
+        name_bytes = operand.text or b""
+        parent = operand.parent
+        while parent:
+            if parent.type == "func_literal" or (parent.id, name_bytes) in shadows:
+                break
+            # The receiver is in scope in the body, never in the signature.
+            if info := receivers.get(parent.id):
+                if info[0] == name_bytes:
+                    target = (selected.text or b"").decode("utf8", "replace")
+                    member.receiver_calls[selected.start_byte] = f"{info[1]}.{target}"
+                break
+            parent = parent.parent
+    return methods
 
 
 def package_file(
@@ -64,13 +131,26 @@ def package_file(
         for path_node in match.get("package.import", ()):
             path_text = (path_node.text or b"").decode("utf8", "replace")[1:-1]
             declarations[path_text.rpartition("/")[2]] = None
+    member = PackageFile(packages[0].name, conditional, declarations)
+    methods = _receiver_calls(captures, member) if not conditional else set()
+    owners = {node.start_byte for _, match in captures for node in match.get("package.owner", ())}
     for symbol in symbols:
-        if symbol.container_id != packages[0].id or symbol.kind in (
-            SymbolKind.METHOD,
-            SymbolKind.IMPORT,
-        ):
+        if symbol.container_id != packages[0].id or symbol.kind == SymbolKind.IMPORT:
             continue
         name = symbol.name
+        # T. records whether the package has a unique, unconditional defined
+        # type T. Aliases and conditional declarations veto competing owners.
+        if symbol.native_kind in ("type_spec", "type_alias"):
+            key = f"{name}."
+            defined = symbol.start_byte in owners and symbol.kind != SymbolKind.INTERFACE
+            declarations[key] = (
+                symbol.id if defined and not conditional and key not in declarations else None
+            )
+        if symbol.kind == SymbolKind.METHOD:
+            key = (symbol.qualified_name or "").partition(".")[2]
+            eligible = symbol.start_byte in methods and name != "_" and key not in declarations
+            declarations[key] = symbol.id if eligible else None
+            continue
         if (
             not conditional
             and symbol.kind == SymbolKind.FUNCTION
@@ -80,12 +160,12 @@ def package_file(
             declarations[name] = symbol.id
         else:
             declarations[name] = None
-    return PackageFile(packages[0].name, conditional, declarations)
+    return member
 
 
 def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
     """Fail closed for incomplete directories and ambiguous package membership."""
-    if len(members) < 2 or len({m.name for m in members if m and not m.conditional}) != 1:
+    if len({m.name for m in members if m and not m.conditional}) != 1:
         return {}
     targets: dict[str, str | None] = {}
     for member in members:
@@ -93,4 +173,12 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
             return {}
         for name, target in member.declarations.items():
             targets[name] = None if name in targets else target
-    return {name: target for name, target in targets.items() if target is not None}
+    result: dict[str, str] = {}
+    for key, target in targets.items():
+        if target is None or key.endswith("."):
+            continue
+        owner, dot, _ = key.partition(".")
+        if dot and not targets.get(f"{owner}."):
+            continue
+        result[key] = target
+    return result

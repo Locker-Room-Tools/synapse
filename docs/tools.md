@@ -462,13 +462,20 @@ C, Go and Rust.
 
 Go and Rust can prove unshadowed direct calls to a unique same-file
 function in the package or lexical module. Go also checks bare calls
-between indexed files of one package directory. The cross-file rule
-excludes test files, platform-specific filenames, build directives and
-cgo at either endpoint. Conditional declarations can still block a name.
-Ignored or missing files are outside the indexed package. Synapse does
-not load imported packages or select a Go build configuration. Selectors,
-conversions and macros do not supply paths. Go methods include the package
-and receiver in their qualified names. Rust members include their impl type
+between indexed files of one package directory. Within a method body,
+Go can also resolve `r.M()` when `r` is the enclosing method's unshadowed
+receiver of type `T` or `*T` and the package defines `M` directly on that
+type. A competing binding blocks its entire lexical scope. Function
+literals, aliases, generic receivers and promoted methods stay unproven.
+
+The Go package rules for cross-file functions and receiver calls exclude
+test files, platform-specific filenames, build directives and cgo at either
+endpoint. Receiver calls also require a unique unconditional owner type.
+Conditional declarations can still block a name. Ignored or missing files
+are outside the indexed package. Synapse does not load imported packages
+or select a Go build configuration. Other selectors, conversions and
+macros do not supply paths. Go methods include the package and receiver
+in their qualified names. Rust members include their impl type
 and trait where available. Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.

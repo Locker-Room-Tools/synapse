@@ -336,7 +336,12 @@ def _updated_package(
     # Build tags and secondary constants can change targets without changing a symbol ID.
     if not scopes.keys().isdisjoint(paths):
         old = package_targets(prior)
-        changed = {key for key in old.keys() | targets.keys() if old.get(key) != targets.get(key)}
+        # Reference rows store the final component of a T.Method lookup.
+        changed = {
+            key.rpartition(".")[2]
+            for key in old.keys() | targets.keys()
+            if old.get(key) != targets.get(key)
+        }
         affected.update(reads.reference_source_files(changed).intersection(paths))
 
     sources: dict[str, bytes] = {}
@@ -430,15 +435,16 @@ def _go_packages(
         packages[directory] = package_targets(members)
     dependents.update(snapshots)
     for path, (refs, scope) in snapshots.items():
-        if not scope.package or not scope.package.calls:
+        if not scope.package or not (scope.package.calls or scope.package.receiver_calls):
             continue
         targets = packages[path.rpartition("/")[0]]
         calls = scope.package.calls
+        receivers = scope.package.receiver_calls
         snapshots[path] = (
             [
-                replace(ref, usage_kind="invocation", local_target_id=targets[ref.name])
-                if ref.start_byte in calls
-                and ref.name in targets
+                replace(ref, usage_kind="invocation", local_target_id=target)
+                if (ref.start_byte in calls or ref.start_byte in receivers)
+                and (target := targets.get(receivers.get(ref.start_byte, ref.name)))
                 and ref.from_symbol
                 and ref.from_symbol.kind in (SymbolKind.METHOD, SymbolKind.FUNCTION)
                 else ref
