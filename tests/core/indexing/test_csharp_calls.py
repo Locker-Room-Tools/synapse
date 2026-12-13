@@ -687,6 +687,33 @@ def test_static_overload_requires_complete_fixed_counts(
     ) == [("Pick", None, ResolutionMethod.AMBIGUOUS)]
 
 
+def test_static_overload_requires_direct_caller_and_intact_arguments(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        static class Hub {
+            static void Pick(int n) {}
+            static void Pick() {}
+            static void Run() {
+                System.Action f = () => Pick(1);
+                System.Action g = delegate { Pick(2); };
+                Pick(3
+#if EXTRA
+                    + 4
+#endif
+                );
+                Pick(5);
+            }
+        }
+        """,
+    ) == [
+        ("Pick", None, ResolutionMethod.AMBIGUOUS),
+        ("Pick", None, ResolutionMethod.AMBIGUOUS),
+        ("Pick", None, ResolutionMethod.AMBIGUOUS),
+        ("Pick", "Hub.Pick", ResolutionMethod.SCOPED),
+    ]
+
+
 def test_overload_rejects_inheritance_conditional_and_escaped_competitors(tmp_path: Path) -> None:
     assert _calls(
         tmp_path,

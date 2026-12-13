@@ -373,7 +373,7 @@ class MethodCall:
     base: bool = False
     owner_base: str | None = None
     argument_names: tuple[str, ...] = ()
-    positional: bool = False
+    direct_positional: bool = False
 
     def compatible(
         self, method: Symbol, facts: ResolutionFacts, argument_type: Callable[[str], str | None]
@@ -426,7 +426,7 @@ def _static_overload(
 ) -> str | None:
     """Eliminate incompatible fixed arities for an unqualified call in a static class."""
     if (
-        not call.positional
+        not call.direct_positional
         or call.type_arguments
         or not name.isidentifier()
         or facts.exact_targets_for(f"{owner}.@{name}")

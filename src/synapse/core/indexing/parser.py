@@ -1459,8 +1459,16 @@ def _extract_references(
             method_call = MethodCall(
                 language=language,
                 arguments=len(arguments),
-                positional=not captures[dispatch][0].has_error
-                and all(arg.child_count == 1 for arg in arguments),
+                # Never use a nested callback as evidence for its enclosing caller.
+                direct_positional=from_symbol is not None
+                and (
+                    (receiver is None and "static" in (from_symbol.signature or "").split())
+                    or (receiver is not None and len(arguments) == 2)
+                )
+                and not captures[dispatch][0].has_error
+                and all(arg.child_count == 1 for arg in arguments)
+                and _binder_frame(node, syntax, tree.root_node)
+                == (from_symbol.start_byte, from_symbol.end_byte),
                 owner_base=owner_base,
                 argument_names=tuple(
                     _node_text(source_bytes, arg)
@@ -1689,7 +1697,9 @@ def build_reference_relations(
             method_call = raw_ref.method_call
             sequence = (
                 file_scope.declared_type_at(method_call.argument_names[0], raw_ref.start_byte)
-                if receiver and method_call.positional and len(method_call.argument_names) == 2
+                if receiver
+                and method_call.direct_positional
+                and len(method_call.argument_names) == 2
                 else None
             )
             resolved = resolve_method_call(

@@ -227,6 +227,7 @@ CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
     ),
     frame_types=(
         "lambda_expression",
+        "anonymous_method_expression",
         "method_declaration",
         "constructor_declaration",
         "local_function_statement",
