@@ -14,12 +14,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from research.navigation.context57 import overload_page, site_excerpt
 from research.navigation.flows52 import Graph, Node, Pair, compiler_graph, tasks, verified
 from research.navigation.flows53 import CompilerGraph
 from research.navigation.leads56 import Evidence, Sites
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SymbolIndex
 from synapse.core.indexing import index_workspace
-from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.navigation import InspectRequest, OrientRequest, inspect_symbols, orient_workspace
 from synapse.core.workspace import db_file_path
 
 
@@ -64,7 +65,7 @@ def supported(
 
 
 def measure(
-    root: Path, sites: Path, language: str, trace: dict[str, Any]
+    root: Path, sites: Path, language: str, trace: dict[str, Any], *, context: bool = False
 ) -> Iterator[dict[str, Any]]:
     compiler = CompilerGraph()
     if language == "go":
@@ -95,6 +96,17 @@ def measure(
     for n in sorted(keys):
         by_name[evidence.nodes[keys[n]]["name"]].append(n)
     encode = import_module("tiktoken").get_encoding("o200k_base").encode_ordinary
+
+    @cache
+    def retry(path: str, term: str) -> tuple[set[str], int]:
+        raw = orient_workspace(index, OrientRequest((term,), path_scope=path), workspace_root=root)
+        return {m["h"] for m in json.loads(raw).get("matches", [])}, len(encode(raw))
+
+    @cache
+    def compact(path: str, term: str) -> tuple[set[str], int]:
+        with index.read_session() as reads:
+            raw = overload_page(reads, path, term)
+        return {r[0] for r in json.loads(raw)["rows"]}, len(encode(raw))
 
     @cache
     def reachable(src: str) -> dict[str, int]:
@@ -133,6 +145,19 @@ def measure(
                     for i, n in enumerate(pair)
                     if i in row["hidden"]
                 ]
+                if context and row["hidden"] == [0]:
+                    caller = evidence.nodes[keys[pair[0]]]
+                    name = caller["qualified_name"] or caller["name"]
+                    found, cost = retry(caller["file_path"], name)
+                    page, page_cost = compact(caller["file_path"], caller["name"])
+                    out.update(
+                        compact=caller["handle"] in page,
+                        compact_tokens=page_cost,
+                        qualified=caller["handle"] in found,
+                        retry_tokens=cost,
+                        prior_retry=row["parts"][1],
+                        caller_name=caller["name"],
+                    )
                 # Counterfactual ceiling only. These handles were not returned to the client.
                 reply = json.loads(
                     inspect_symbols(
@@ -181,6 +206,11 @@ def measure(
                     lead_tokens=cost,
                     supported=supported(lead, graph, handles, ids, pair),
                 )
+                if context and lead["same_name"] == 1:
+                    with index.read_session() as reads:
+                        for radius in (0, 1):
+                            raw = site_excerpt(reads, root, lead, radius=radius)
+                            out[f"excerpt_{radius}"] = len(encode(raw)) if raw else None
         yield out
 
 
@@ -190,6 +220,9 @@ if __name__ == "__main__":
     cli.add_argument("root", type=Path)
     cli.add_argument("sites", type=Path)
     cli.add_argument("trace", type=Path)
+    cli.add_argument(
+        "--context", action="store_true", help="Measure qualified retries and source-only hints"
+    )
     args = cli.parse_args()
     with TemporaryDirectory() as tmp:
         os.environ.update(SYNAPSE_DATA_DIR=tmp, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
@@ -198,5 +231,7 @@ if __name__ == "__main__":
             for r in map(json.loads, args.trace.read_text().splitlines())
             if r["project"] == args.root.name
         )
-        for row in measure(args.root.resolve(), args.sites, args.language, trace):
+        for row in measure(
+            args.root.resolve(), args.sites, args.language, trace, context=args.context
+        ):
             print(json.dumps(row, ensure_ascii=False))
