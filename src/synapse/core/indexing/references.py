@@ -110,8 +110,9 @@ def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> 
     }
     for key in old.keys() ^ new.keys():
         symbol = old[key] if key in old else new[key]
-        # Go scope changes are reconciled separately through package targets.
-        if symbol.language == "go":
+        # Go tracks package changes separately. Receiver lookups have their
+        # own reverse dependencies even when the changed name has no call site.
+        if symbol.language in {"go", "python", "csharp"}:
             names.add(symbol.name)
             if symbol.qualified_name is not None:
                 names.add(symbol.qualified_name)
@@ -388,7 +389,9 @@ def _go_packages(
     }
     if candidates and names:
         dependents.difference_update(
-            candidates - reads.reference_source_files(names, exclude_scoped_calls=True)
+            candidates
+            - reads.reference_source_files(names, exclude_scoped_calls=True)
+            - imports.resolution_dependents(names)
         )
 
     packages: dict[str, dict[str, str]] = {}
@@ -446,6 +449,18 @@ def _go_packages(
     return snapshots
 
 
+def _track_lookups(facts: ResolutionFacts, inputs: set[str]) -> ResolutionFacts:
+    """Capture successful and missing lookups without sharing state across files."""
+    load = facts.load_candidates
+
+    def record(name: str) -> None:
+        inputs.add(name)
+        if load is not None:
+            load(name)
+
+    return replace(facts, load_candidates=record)
+
+
 def reconcile_affected_references(
     root: Path,
     index: SymbolIndex,
@@ -476,12 +491,9 @@ def reconcile_affected_references(
                     if not target.endswith(".d.ts"):
                         changed_modules.add(target)
     names = set(affected_names)
-    # Python annotations are not reference sites. A caller of s.save() may
-    # depend on the uniqueness of Sink without a stored edge named Sink.
-    if names and any(path.endswith(".py") for path in (*raw_references_by_file, *removed_paths)):
-        names.update(reads.python_member_names(names))
     dependent_paths = index.reference_source_files(names, connection=connection)
     imports = ImportFacts(connection)
+    dependent_paths.update(imports.resolution_dependents(names))
     known_scopes = scopes_by_file or {}
     modules: dict[str, ModuleBindings | None] = {
         path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
@@ -675,18 +687,20 @@ def reconcile_affected_references(
             if len(signatures) != len(dependencies):
                 signatures.clear()
             imports.store(relative_path, "ts:module", signatures, touched=touched)
-        rewritten = index.add_relations_for_file(
-            relative_path,
-            build_reference_relations(
-                raw_references,
-                {},  # The fallback name index is only used without structural facts.
-                facts=facts,
-                scope=scope,
-                resolved_calls=resolved_calls,
-                lookup=lookup,
-            ),
-            connection=connection,
+        lookups: set[str] = set()
+        relations = build_reference_relations(
+            raw_references,
+            {},
+            facts=_track_lookups(facts, lookups),
+            scope=scope,
+            resolved_calls=resolved_calls,
+            lookup=lookup,
         )
+        # Direct names already have a reverse index on relations.to_name.
+        indirect = {key.rpartition(separator)[2] for key in lookups}
+        indirect.difference_update(ref.name for ref in raw_references)
+        imports.store_resolution_inputs(relative_path, indirect, touched=touched)
+        rewritten = index.add_relations_for_file(relative_path, relations, connection=connection)
         if rewritten and relative_path not in raw_references_by_file:
             dependents_changed = True
             if touched is not None:

@@ -139,6 +139,9 @@ CREATE TABLE IF NOT EXISTS python_import_facts (
 CREATE INDEX IF NOT EXISTS idx_python_import_fact_lookup ON python_import_facts(kind, value)
 WHERE kind IN ('dep:path', 'dep:mutated', 'mutation');
 
+CREATE INDEX IF NOT EXISTS idx_resolution_inputs ON python_import_facts(value)
+WHERE kind = 'dep:resolution';
+
 CREATE TABLE IF NOT EXISTS index_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

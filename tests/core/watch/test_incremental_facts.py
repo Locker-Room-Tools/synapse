@@ -3,11 +3,13 @@
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from synapse.core.index import ReadProjections, SymbolIndex, compute_repo_map, load_repo_map
 from synapse.core.indexing import build_resolution_facts, index_workspace
+from synapse.core.indexing.import_facts import ImportFacts
 from synapse.core.indexing.references import _incremental_facts
 from synapse.core.models import SourceFile
 from synapse.core.watch.worker import WatchWorker
@@ -711,3 +713,157 @@ def test_competing_python_class_invalidates_annotated_calls_in_other_files(
             index_workspace(root)
         verify("unique-name" if added else "exact")
         _check_rebuild(root, worker, ["source.py", "client.py", "other.py"])
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_receiver_changes_follow_the_type_lookup_across_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    client = root / "client.py"
+    client.write_text("def run(s: Sink):\n    s.save()\n")
+    (root / "source.py").write_text("class Sink:\n    def save(self): pass\n")
+    other = root / "Other.cs"
+    other.write_text("class Unrelated {}")
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def update(path: Path, text: str, expected: str) -> None:
+        path.write_text(text)
+        if watch:
+            worker.apply_batch(reindex_paths=[path.name], remove_paths=[])
+        else:
+            index_workspace(root)
+        with worker.index.read_session() as reads:
+            calls = [
+                row["resolution"]
+                for row in reads.file_graph(client.name)[1]
+                if row["to_name"] == "save"
+            ]
+            assert calls == [expected]
+        _check_rebuild(root, worker, [client.name, "source.py", other.name])
+
+    update(other, "class Sink {}", "unique-name")
+    update(other, "class Unrelated {}", "exact")
+    update(client, "def run(s: Missing):\n    s.save()\n", "unique-name")
+    update(other, "class Missing { public void save() {} }", "exact")
+
+
+@pytest.mark.parametrize("watch", [False, True])
+@pytest.mark.parametrize(
+    ("filename", "library", "client", "extra"),
+    [
+        ("lib.py", "def save(): pass\n", "def run(): save()\n", "def another(): pass\n"),
+        (
+            "Lib.cs",
+            "class Sink { public static void Save() {} }\n",
+            "class Client { void Run() { Sink.Save(); } }\n",
+            "class Another {}\n",
+        ),
+    ],
+)
+def test_unrelated_declaration_skips_unchanged_callers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    watch: bool,
+    filename: str,
+    library: str,
+    client: str,
+    extra: str,
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / filename
+    caller = root / ("client" + source.suffix)
+    source.write_text(library)
+    caller.write_text(client)
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+    for text in (library + extra, library):
+        source.write_text(text)
+        with patch("synapse.core.indexing.references.parse_source") as parse:
+            if watch:
+                worker.apply_batch(reindex_paths=[filename], remove_paths=[])
+            else:
+                index_workspace(root)
+            parse.assert_not_called()
+        _check_rebuild(root, worker, [filename, caller.name])
+
+
+def test_indirect_input_round_trip_and_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    client = root / "client.py"
+    source = root / "source.py"
+    name = "Sink" * 50
+    original = f"class {name}:\n    def save(self): pass\n"
+    source.write_text(original)
+    client.write_text(f"def run(s: {name}):\n    s.save()\n")
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    with worker.index.read_session() as reads:
+        inputs = ImportFacts(reads.connection)
+        keys = inputs.values(client.name, "dep:resolution")
+        assert len(keys) == 1 and len(next(iter(keys))) < len(name)
+        assert not inputs.resolution_dependents({"save"})
+        statements: list[str] = []
+        reads.connection.set_trace_callback(statements.append)
+        names = {f"x{i}" for i in range(500)} | {name}
+        assert inputs.resolution_dependents(names) == {client.name}
+        reads.connection.set_trace_callback(None)
+        assert len(statements) == 2
+        plan = reads.connection.execute("EXPLAIN QUERY PLAN " + statements[-1])
+        assert any("idx_resolution_inputs" in row["detail"] for row in plan)
+
+    for extra, expected in [(f"class {name}: pass\n", "unique-name"), ("", "exact")]:
+        source.write_text(original + extra)
+        worker.apply_batch(reindex_paths=[source.name], remove_paths=[])
+        with worker.index.read_session() as reads:
+            calls = [
+                row["resolution"]
+                for row in reads.file_graph(client.name)[1]
+                if row["to_name"] == "save"
+            ]
+            assert calls == [expected]
+
+    client.write_text("def run(): pass\n")
+    worker.apply_batch(reindex_paths=[client.name], remove_paths=[])
+    with worker.index.read_session() as reads:
+        assert not ImportFacts(reads.connection).resolution_dependents({name})
+    _check_rebuild(root, worker, [client.name, source.name])
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_csharp_missing_member_becomes_callable_and_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    client = root / "Client.cs"
+    source = root / "Source.cs"
+    client.write_text("class Client { void Run(Sink s) { s.Save(); } }")
+    source.write_text("class Sink {}")
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+    for name, expected in [("Save", "exact"), ("Send", "unresolved")]:
+        source.write_text(f"class Sink {{ public void {name}() {{}} }}")
+        if watch:
+            worker.apply_batch(reindex_paths=[source.name], remove_paths=[])
+        else:
+            index_workspace(root)
+        with worker.index.read_session() as reads:
+            calls = [
+                row["resolution"]
+                for row in reads.file_graph(client.name)[1]
+                if row["to_name"] == "Save"
+            ]
+            assert calls == [expected]
+        _check_rebuild(root, worker, [client.name, source.name])
