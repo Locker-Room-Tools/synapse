@@ -28,6 +28,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-eighth cycle · Combined navigation cost against RC4
+
+Compared `v0.8.0rc4` (`e39c742`) and `05d07d3` on ten fresh questions
+in eight projects across C#, Go, Rust and Python. Keep packed orientation
+and explicit compact inspection for the next release candidate.
+
+- [Two paired blocks](benchmarks/TRIAL68.md#whole-tasks) passed 20/20 per
+  version for behavior and ordered locations. Calls fell 54 → 53 and
+  visible tokens including setup fell 91,505 → 81,859 (10.54%).
+  Savings were 5.98% excluding the most expensive RC4 question.
+- [Mode choice](benchmarks/TRIAL68.md#where-the-savings-came-from) varied.
+  Three of four candidate route recoveries used compact. All eight
+  audit attempts across versions stopped after the bounded path miss.
+  Both RC4 Serilog traces reopened a class and repeated seven lines each.
+- [Warm replay](benchmarks/TRIAL68.md#warm-service-time) matched all 107
+  requests. Both versions needed a median two calls to first evidence.
+  [Core CPU](benchmarks/TRIAL68.md#engine-replay) changed by −3.88% for
+  ordinary inspection and +1.40% for orientation across three paired passes.
+  The 6,849 ordinary replies matched byte for byte.
+
+Python 3.14 with events passed 2,774 package tests (20 skipped).
+Python 3.12 without events passed 2,773 (21 skipped). The research
+selection passed 242 tests plus a new timing and overlap check.
+Ruff and strict mypy passed. The isolated wheel indexed Click.
+
+### Cycle 69 candidate · Let agents choose the first query
+
+- Compare free first terms with fixed starts on fresh tasks. Include
+  ambiguous names and missing terms. Charge repeated orientation, schema,
+  guidance and recovery. Score behavior and exact locations separately.
+- Check whether a visible intermediate handle lets agents solve routes
+  like R1 with one batched inspection. Measure unnecessary evidence
+  after the last required site, including class reads like R6.
+- Keep the current defaults while measuring. Require repeatable savings
+  across projects before expanding post-miss guidance.
+
 ## Sixty-seventh cycle · Packed MCP orientation and mode selection
 
 Based on `2037fab`. The MCP tool now requests packed orientation. A
@@ -54,7 +90,7 @@ Python 3.12 without events passed 2,773 (21 skipped). The research
 selection passed 240 tests. Ruff and strict mypy passed. All 106
 evidence requests replayed identically, including two rejected calls.
 
-### Cycle 68 candidate · Combined navigation cost against RC4
+### Original cycle 68 plan · Combined navigation cost against RC4
 
 - Compare RC4 with the integrated MCP schemas on fresh mixed tasks.
   Include flows, impact, structural neighbors and stop-after-miss audits.

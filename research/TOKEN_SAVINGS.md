@@ -1,12 +1,15 @@
 # Where Synapse saves tokens
 
-Through cycle 67, the largest confirmed release gain here is **51.24% fewer
+Through cycle 68, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 enabled packed MCP orientation locally. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
 on six fresh tasks. [Compact inspection](benchmarks/TRIAL66.md) saved
 **32.57%** on forced pairs, but agents vary in their choice of mode.
-Both changes are outside RC4.
+[Cycle 68](benchmarks/TRIAL68.md) measured both together against RC4.
+Visible exchange including setup fell **10.54%** across two blocks,
+or **5.98%** excluding the most expensive RC4 question. Both changes
+are outside RC4.
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -73,7 +76,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–67 also count requests and submitted answers. None
+follow-ups. Cycles 62–68 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -92,6 +95,7 @@ measures full session billing.
 | [67](benchmarks/TRIAL67.md#voluntary-inspection) · Offering compact via the schema | 21,594 → 23,031 | 6.65% more | Both passed 6/6. No successful compact requests. Calls rose from 18 to 20. |
 | [67](benchmarks/TRIAL67.md#voluntary-inspection) · Clarifying the two-symbol rule | 19,013 → 18,204 | 4.25% | Both passed 6/6. No invalid requests with revised wording. A single task drove the difference. |
 | [67](benchmarks/TRIAL67.md#fresh-orientation-tasks) · Packed vs default orientation | 20,351 → 19,346 | 4.94% | Both passed 6/6. First replies fell 18.62%. One extra manual read, 13 → 14 calls. |
+| [68](benchmarks/TRIAL68.md#whole-tasks) · Integrated MCP vs RC4 including schemas and server instructions | 91,505 → 81,859 | 10.54% | Both passed 20/20 on ten questions repeated twice. Calls fell 54 → 53. No manual reads. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -120,7 +124,9 @@ Qualified orientation improved first selection from 8/9 to 9/9 in
 cycle 66. Both arms selected the right symbols first in all six new tasks
 in cycle 67. The [integrated projection](benchmarks/TRIAL67.md#engine-replay)
 adds 1.33% median paired CPU and keeps the original core format by default.
-Measure the combined workflow against RC4 with the final MCP schemas.
+The [combined trial](benchmarks/TRIAL68.md#where-the-savings-came-from)
+saved 15.80% on evidence alone. Three of four route recoveries used
+compact on the candidate. Next let agents choose the initial terms.
 Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different
