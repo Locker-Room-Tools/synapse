@@ -26,14 +26,21 @@ Keep structural evidence distinct from model interpretation.
 
 ## Thirty-eighth cycle · Watch performance and Git review
 
-- A. Reduce idle sweep CPU and adapt the safety interval on quiet native
-  watchers. Preserve recovery, shutdown and explicitly configured polling.
-- B. Profile incremental repository maps on file additions and function
-  renames. Require equality against the full map and graph.
-- C. Resolve imported Python submodules with alias, shadowing and
-  incremental invalidation checks.
-- D. Advance Git diff navigation as a separate track. Recheck all twelve
-  reviews and measure which related tests reach the agent under the cap.
+- **A · [Idle reconciliation](engine/CYCLE38.md).** Median warm sweep
+  CPU fell from 507 to 289 ms. Automatic native event watchers can
+  extend the safety interval up to 30 seconds. Measure sustained noisy
+  roots and missed notifications under queue pressure next.
+- **B · [Incremental maps](engine/MAP38.md).** Isolated edits reuse
+  anchors and bridges under explicit guards. Next profile common edits
+  with cross-file calls and imports that still require a full refresh.
+- **C · [Imported submodules](navigation/IMPORTS38.md).** 387 additional
+  scoped Python sites on the pinned checkout with no previous sites lost.
+  Keep shadowing and incremental parity checks.
+- **D · [Git diff and related tests](navigation/DIFF38.md).** Matched
+  35/35 labels and surfaced 24/62 direct pairs with 38 separate hints.
+  On a larger review, 15/15 non-test files received a slot. Keep Git
+  review as a dedicated track. Next bound indirect test evidence and
+  measure first-screen coverage and total review cost on larger changes.
 
 ## Thirty-seventh cycle · Review navigation and file events
 

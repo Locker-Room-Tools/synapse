@@ -234,6 +234,10 @@ package's internal decomposition, not separate import targets.
   that returns its argument unchanged. The factory path participates in
   invalidation. In a caller with a literal attribute patch, only unrelated
   bare direct imports can qualify. Dynamic patch names block the proof.
+  Writer 29 and extractor 20 follow direct member calls on a submodule
+  imported from a regular package. Competing paths, shadowing, dynamic
+  package lookup and relevant mutations prevent that resolution. Literal
+  dotted patch targets also block matching names and aliases.
   Both full indexing and watch update these facts in the symbol transaction.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
@@ -317,7 +321,12 @@ package's internal decomposition, not separate import targets.
   file membership, unchanged imports and cross-file evidence, and no external
   references to any added or removed symbol ID. Calls may change targets within
   an unedited file if the destination file, resolution and source line still
-  match with the same multiplicities. Otherwise the map is rebuilt.
+  match with the same multiplicities. A single isolated file can reuse
+  anchors and bridges if it cannot affect rankings, incoming or outgoing
+  evidence, dependent files or area membership. A new file must also
+  preserve the partition and match no existing import. The worker updates
+  counts, restores area ordering and selects entrypoints again in the
+  transaction. Otherwise the map is rebuilt.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge
