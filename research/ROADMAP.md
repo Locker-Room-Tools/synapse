@@ -24,6 +24,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-sixth cycle · Failed paths, warm requests and review isolation
+
+Research branch based on v0.8.0rc3 (`7f230a3`). No changes to the
+package, writer contract, MCP profiles or stable release line.
+
+- **[A · Failed questions](navigation/MISSES56.md).** Replayed all
+  13,033 pairs exactly. Of 8,260 unsuccessful tasks, 19 lacked an
+  endpoint, 1,380 lost a handle, 6,845 lacked an indexed route, four
+  required more than five hops and 12 returned unverified routes.
+  The fixed fallback consumed 14.11 million tokens. More traversal
+  breadth alone would recover none of these tasks.
+- **[B · Partial evidence](navigation/MISSES56.md#name-only-leads).**
+  540/550 leads with one indexed declaration matched all compiler
+  hops. Ten did not, and four random controls triggered. Keep these
+  out of trusted paths. Blind-test a site excerpt without a target
+  claim before replacing an ordinary inspection.
+- **[C · Engine](engine/PROFILE56.md).** Reusing 195 repeated counts
+  per 162 recorded calls preserved every reply. Median paired CPU
+  fell 16.8% in the prototype. Next reuse the exact count inside one
+  orientation snapshot and verify independent pagination. Unresolved
+  name lookup took 0.39% of profiled handler time.
+- **[D · Git review](navigation/DIFF56.md).** The research worker
+  skips rollback-journal donors and the parent cleans up after a
+  killed worker. Host opening succeeded in 3 ms instead of timing
+  out. Quiet first review rose from 684 to 3,480 ms on that donor.
+  Test atomic donor replacement and Windows cleanup next.
+- **[E · Agent trial](benchmarks/TRIAL56.md).** Prepared 16 cells
+  across file tools, v0.7.0, RC2 and RC3. Checked local runtimes,
+  workspace drift and blinded score joining. Failed sessions retain
+  zero credit. No live solver or judge was run. Broaden the task set
+  beyond the one Python slice before generalizing.
+
+Python 3.14 passed 2,753 package tests with 20 skips and 94% coverage.
+The navigation and benchmark selections passed 183 distinct tests
+including the final benchmark rerun. Ruff and strict mypy passed.
+
 ## Fifty-fifth cycle · Verified call paths and the RC3 rehearsal
 
 - **[C#](engine/CS55.md).** Nested classes and typed property arguments
