@@ -18,9 +18,9 @@ from synapse.core.watch.supervisor import request_watch_stop
 from synapse.core.workspace import db_file_path
 
 
-def run(base: Path, seconds: int) -> None:
-    roots = [base / f"repo{i}" for i in range(4)]
-    noisy = roots[:3]
+def run(base: Path, seconds: int, writers: int = 3, mixed_only: bool = False) -> None:
+    roots = [base / f"repo{i}" for i in range(writers + 1)]
+    noisy = roots[:-1]
     for root in roots:
         root.mkdir()
         (root / ".synapseignore").write_text("output/\n")
@@ -33,7 +33,8 @@ def run(base: Path, seconds: int) -> None:
         hosts = [ensure_watch_daemon(r) for r in roots]
         assert len({h.pid for h in hosts}) == 1 and all(h.backend == "shared-events" for h in hosts)
         proc = import_module("psutil").Process(hosts[0].pid)
-        for live in (False, True):
+        for live in (True,) if mixed_only else (False, True):
+            sample_due = 0.0
             marks = [read_watch_status(r).last_full_sweep_ts for r in noisy]
             sweeps = 0
             elapsed: list[float] = []
@@ -45,9 +46,25 @@ def run(base: Path, seconds: int) -> None:
             sent = 0.0
             while time.monotonic() - start < seconds or pending:
                 now = time.monotonic()
+                if mixed_only and now >= sample_due:
+                    print(
+                        json.dumps(
+                            dict(
+                                seconds=round(now - start, 2),
+                                pid=proc.pid,
+                                rss_mib=round(proc.memory_info().rss / 2**20, 2),
+                                threads=proc.num_threads(),
+                                fds=proc.num_fds(),
+                                markers=len(elapsed),
+                                sweeps=sweeps,
+                            )
+                        ),
+                        flush=True,
+                    )
+                    sample_due = now + 5
                 if pending:
                     if indexes[-1].search_symbols(pending):
-                        elapsed.append(round((now - sent) * 1000, 1))
+                        elapsed.append(round((time.monotonic() - sent) * 1000, 1))
                         pending = ""
                     elif now - sent > 10:
                         raise TimeoutError("small root starved")
@@ -63,7 +80,12 @@ def run(base: Path, seconds: int) -> None:
                         temp.write_text(f"def f0(): return {n}\n")
                         temp.replace(root / "m0.py")
                     state = read_watch_status(root)
-                    assert state.running and not state.degraded and state.backend == "shared-events"
+                    assert (
+                        state.pid == proc.pid
+                        and state.running
+                        and not state.degraded
+                        and state.backend == "shared-events"
+                    )
                     if state.last_full_sweep_ts != marks[j]:
                         sweeps += 1
                         marks[j] = state.last_full_sweep_ts
@@ -74,13 +96,17 @@ def run(base: Path, seconds: int) -> None:
                 json.dumps(
                     dict(
                         live=live,
-                        writes=n * 3,
+                        writes=n * writers,
+                        edits=((n + 9) // 10) * writers if live else 0,
                         observed_sweeps=sweeps,
                         cpu=round(cpu, 2),
                         rss_mib=round(proc.memory_info().rss / 2**20, 2),
                         small_count=len(elapsed),
                         small_p50=statistics.median(elapsed),
                         small_worst=max(elapsed),
+                        small_p95=sorted(elapsed)[(95 * len(elapsed) - 1) // 100],
+                        small_p99=sorted(elapsed)[(99 * len(elapsed) - 1) // 100],
+                        slow=sum(t > 300 for t in elapsed),
                     )
                 ),
                 flush=True,
@@ -92,6 +118,18 @@ def run(base: Path, seconds: int) -> None:
             while not index.search_symbols("final_marker"):
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
+        if mixed_only:
+            time.sleep(5)
+            print(
+                json.dumps(
+                    dict(
+                        settled_rss_mib=round(proc.memory_info().rss / 2**20, 2),
+                        threads=proc.num_threads(),
+                        fds=proc.num_fds(),
+                    )
+                ),
+                flush=True,
+            )
     finally:
         for root in roots:
             request_watch_stop(root)
@@ -101,13 +139,17 @@ def run(base: Path, seconds: int) -> None:
         with patch.dict(os.environ, SYNAPSE_DATA_DIR=str(base / "clean")):
             index_workspace(root, force=True)
             assert before == verify(root)
-    print("All four clean builds match")
+    print(f"All {len(roots)} clean builds match")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=30)
+    parser.add_argument("--writers", type=int, default=3)
+    parser.add_argument("--mixed-only", action="store_true")
     args = parser.parse_args()
+    if args.writers < 1 or args.seconds < 1:
+        parser.error("writers and seconds must be positive")
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         os.environ.update(
@@ -116,4 +158,4 @@ if __name__ == "__main__":
             SYNAPSE_WATCH_EVENTS="1",
             SYNAPSE_NO_IGNORE_BOOTSTRAP="1",
         )
-        run(base, args.seconds)
+        run(base, args.seconds, args.writers, args.mixed_only)
