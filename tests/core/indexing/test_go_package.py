@@ -707,3 +707,37 @@ def test_asserted_receiver_reconciliation(tmp_path: Path, watch: bool) -> None:
             ({"a.go": None}, None),
         ],
     )
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_range_receiver_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    caller = "package p\nfunc call(c C) { for _, x := range c.List() { x.Run() } }\n"
+    method = "package p\ntype C struct{}\nfunc (C) List() []*A { return nil }\n"
+    target = "package p\ntype A struct{}\nfunc (*A) Run() {}\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "a.go").write_text(target)
+        (folder / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    both = ("list.go", "a.go")
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"list.go": method}, both),
+            ({"list.go": method.replace("[]*A", "[]B")}, ("list.go", "b.go")),
+            ({"list.go": method.replace("[]*A", "map[int]*A")}, "list.go"),
+            ({"list.go": method}, both),
+            ({"call.go": caller.replace("for _, x :=", "var x *A; for _, x =")}, "list.go"),
+            ({"call.go": caller.replace("x.Run()", "{ x := B{}; x.Run() }")}, "list.go"),
+            ({"call.go": caller}, both),
+            ({"other_windows.go": target}, "list.go"),
+            ({"other_windows.go": None}, both),
+            ({"a.go": None}, "list.go"),
+            ({"a.go": target}, both),
+            ({"list.go": None}, None),
+        ],
+    )

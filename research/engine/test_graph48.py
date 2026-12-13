@@ -382,3 +382,53 @@ func parameter[A Runner](in any) { c := in.(A); c.Run() }
     rows = list(compare(files, predictions(root, files)))
     assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
     assert [r["site"][1] for r in rows if r["status"] == "call-hit"] == [4, 6]
+
+
+def test_range_receivers_against_compiler(root: Path) -> None:
+    (root / "types.go").write_text("""package p
+type C struct{}
+type A struct{}
+func (*A) Run() {}
+type B int
+func (B) Run() {}
+type Runner interface { Run() }
+type Box[T any] struct{}
+func (Box[T]) Run() {}
+type Items []*A
+func (Items) Run() {}
+func (C) Named() Items { return nil }
+func (C) List() []*A { return nil }
+func (C) Values() []B { return nil }
+func (C) Boxes() []Box[int] { return nil }
+func (C) Dynamic() []Runner { return nil }
+func (C) Table() map[int]*A { return nil }
+""")
+    (root / "caller.go").write_text("""package p
+func call(c C) {
+    for i, x := range c.List() {
+        if i > 0 { x.Run() }
+        { x := B(0); x.Run() }
+        go func() { x.Run() }()
+    }
+    for _, x := range c.Values() { x.Run() }
+    for _, x := range c.Boxes() { x.Run() }
+    for _, x := range c.Dynamic() { x.Run() }
+    for _, x := range c.Table() { x.Run() }
+}
+func assign(c C, x Runner) {
+    for _, x = range c.List() { x.Run() }
+    x.Run()
+}
+func shadow(c C, x B) {
+    for _, x := range c.List() { x.Run() }
+    x.Run()
+}
+func generic[T any](c C) { for _, x := range c.List() { x.Run() } }
+func named(c C) { for _, x := range c.Named() { x.Run() } }
+""")
+    files, _ = check(root, ["."])
+    rows = list(compare(files, predictions(root, files)))
+    assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
+    hits = [r for r in rows if r["status"] == "call-hit"]
+    assert [r["site"][1] for r in hits if r["compiler"]["Name"] == "Run"] == [4, 8, 19]
+    assert len(hits) == 11

@@ -16,6 +16,10 @@
   result: [
     (type_identifier) @package.method_result
     (pointer_type (type_identifier) @package.method_result)
+    (slice_type element: [
+      (type_identifier) @package.method_result
+      (pointer_type (type_identifier) @package.method_result)
+    ]) @package.slice
   ]?) @package.method
 (call_expression function: (selector_expression
   operand: (identifier) @package.operand
@@ -39,6 +43,14 @@
     operand: (identifier)
     field: (field_identifier) @package.first))
   field: (field_identifier) @package.next))
+
+; Only the second newly declared variable receives a slice element.
+(range_clause
+  left: (expression_list . (identifier) . (identifier) @package.element .)
+  ":="
+  right: (call_expression function: (selector_expression
+    operand: (identifier) @package.range_operand
+    field: (field_identifier) @package.range_method)))
 
 ; Bare calls use caller-wide vetoes. Receiver calls check enclosing blocks.
 (parameter_declaration name: (identifier) @shadow)

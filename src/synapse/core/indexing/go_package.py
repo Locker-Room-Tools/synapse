@@ -35,8 +35,7 @@ class PackageFile:
 
 _CALLERS = {"function_declaration", "method_declaration"}
 _BINDING_SCOPES = _CALLERS | {"block"}
-# Control-statement bindings only veto. Bindings block the entire scope,
-# including earlier uses, so a second binding never wins by source order.
+# Bindings block the entire scope so a second binding never wins by source order.
 _SCOPES = _BINDING_SCOPES | {
     "if_statement",
     "for_statement",
@@ -92,7 +91,10 @@ def _binding_type(binding: Node, before: int) -> Node | None:
 
 
 def _selector_owner(
-    operand: Node, bindings: dict[tuple[int, bytes], Node | None], methods: Container[int]
+    operand: Node,
+    bindings: dict[tuple[int, bytes], Node | None],
+    methods: Container[int],
+    ranges: dict[int, bytes] | None = None,
 ) -> bytes | None:
     """Require a single lexical binding in the body of a non-generic caller."""
     name = operand.text
@@ -106,12 +108,19 @@ def _selector_owner(
         key = (parent.id, name)
         if key in bindings:
             binding = bindings[key]
-            if not binding or owner or parent.type not in _BINDING_SCOPES:
+            if not binding or owner:
                 return None
-            base = _binding_type(binding, operand.start_byte)
-            if not base or not base.text:
+            if parent.type in _BINDING_SCOPES:
+                base = _binding_type(binding, operand.start_byte)
+                owner = base.text if base else None
+            elif (
+                ranges
+                and parent.type == "for_statement"
+                and child == parent.child_by_field_name("body")
+            ):
+                owner = ranges.get(binding.id)
+            if not owner:
                 return None
-            owner = base.text
         # A local type or alias can change the meaning of T at the declaration.
         if owner and (parent.id, owner) in bindings and parent.type not in _CALLERS:
             return None
@@ -143,10 +152,18 @@ def _receiver_calls(
     methods: dict[int, str | None] = {}
     selectors: list[tuple[Node, Node, Node | None]] = []
     chains: dict[int, Node] = {}
+    loops: list[tuple[Node, Node, Node]] = []
     for _, match in captures:
         if method := match.get("package.method"):
             result = match.get("package.method_result")
-            methods[method[0].start_byte] = local_type(result[0] if result else None)
+            result_name = local_type(result[0] if result else None)
+            methods[method[0].start_byte] = (
+                "[]" + result_name if result_name and "package.slice" in match else result_name
+            )
+        if element := match.get("package.element"):
+            loops.append(
+                (element[0], match["package.range_operand"][0], match["package.range_method"][0])
+            )
         if field_name := match.get("package.field"):
             name = field_name[0].text
             if not name or name == b"_":
@@ -187,21 +204,28 @@ def _receiver_calls(
             key = (parent.id, binding.text or b"")
             bindings[key] = None if key in bindings else binding
 
+    ranges: dict[int, bytes] = {}
+    for value, receiver, method_name in loops:
+        owner = _selector_owner(receiver, bindings, methods)
+        if owner and not owner.startswith(b"@") and imports is not None and owner not in imports:
+            ranges[value.id] = owner + b"." + (method_name.text or b"") + b"()[]"
+
     for operand, selected, via in selectors:
-        if owner := _selector_owner(operand, bindings, methods):
+        if owner := _selector_owner(operand, bindings, methods, ranges):
+            ranged = owner.endswith(b"()[]")
             variable = owner.startswith(b"@")
             if variable and (via or imports is None or owner[1:] in imports):
                 continue
             if via:
-                if imports is None or owner in imports:
+                if ranged or imports is None or owner in imports:
                     continue
                 owner += b"." + (via.text or b"")
             target = (owner + b"." + (selected.text or b"")).decode("utf8", "replace")
-            if via or variable:
-                # Record only observed selectors, not every field or variable/method pair.
+            if via or variable or ranged:
+                # Only observed selectors need invalidation when a binding changes.
                 member.declarations[target] = None
             member.receiver_calls[selected.start_byte] = target
-            if outer := chains.get(selected.start_byte):
+            if not ranged and (outer := chains.get(selected.start_byte)):
                 chain = target + "()." + (outer.text or b"").decode("utf8", "replace")
                 member.declarations[chain] = None
                 member.receiver_calls[outer.start_byte] = chain
@@ -339,7 +363,7 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
         result[key] = target
     # Only observed T.field.M calls need a target when the field type changes.
     for key in targets:
-        if key.count(".") != 2 or key.endswith(".") or "()." in key:
+        if key.count(".") != 2 or key.endswith(".") or "()" in key:
             continue
         field_key, _, method = key.rpartition(".")
         owner = field_key.partition(".")[0]
@@ -353,7 +377,7 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
     # Resolve @variable.M through variable = Factory() and Factory() -> T.
     aliases: dict[str, str] = {}
     for key in targets:
-        if not key.startswith("@") or "()." in key:
+        if not key.startswith("@") or "()" in key:
             continue
         variable, _, method = key[1:].partition(".")
         initializer = targets.get(variable)
@@ -366,12 +390,16 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
             if target := result.get(direct):
                 result[key] = target
                 aliases[key] = direct
-    # T.M().N invalidates callers of N even if only M's return type changed.
+    # T.M().N and T.M()[].N both depend on the result type of M.
     for key in targets:
-        first, chain, method = key.partition("().")
+        first, chain, method = key.partition("()[]." if "()[]." in key else "().")
         if not chain or first not in result:
             continue
         result_type = targets.get(f"{aliases.get(first, first)}()")
+        if chain == "()[].":
+            if not result_type or not result_type.startswith("[]"):
+                continue
+            result_type = result_type[2:]
         if result_type and (target := result.get(f"{result_type}.{method}")):
             result[key] = target
     return result
