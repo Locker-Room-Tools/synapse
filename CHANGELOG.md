@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0rc4] - 2026-12-13
+
 ### Changed
 - Speed up inspection of large files by decoding only the requested source
   lines after verifying the full file hash.
