@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Restart your MCP clients after upgrading. On first use, Synapse
+  rebuilds each older workspace index once for schema 8 and writer
+  contract 43. Allow time for the first query on large projects.
 - Follow C# calls from nested classes to enclosing static methods and
   distinguish some overloads by property type. Resolve Go methods on
   range variables from slice-returning methods and Rust by-value calls
-  on concrete fields. Writer 43 rebuilds older indexes once.
+  on concrete fields.
 - Follow Go type assertions on single locals, Rust associated functions
   across files, C# static overload pairs and constrained sequence extensions.
   Preserve source locations when showing attributed static method headers.
@@ -28,22 +31,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follow Rust free functions through explicit file modules and attribute
   nested calls to their local functions. Resolve Go package receivers
   initialized by simple factories, imported C# value-type extensions and
-  some C# foreach element types. Writer 39 rebuilds older indexes once.
+  some C# foreach element types.
 - Follow Go method calls through explicitly typed parameters and local
   variables, including simple composite literals. Resolve more C# local
   functions, value-type extensions and generic interface members. C#
   object creation can now point directly to a unique explicit constructor.
-  Writer 38 rebuilds older indexes once.
 - Follow Go method calls through an unshadowed named receiver in the
   same indexed package, including across files. Build conditions,
   shadowing and competing declarations can prevent a match.
 - Restrict reference candidates to the same language or a related
   language group. Unrelated declarations no longer supply name hints
-  or displace local matches. Writer 37 rebuilds older indexes once.
+  or displace local matches.
 - Recheck callers of changed Python and C# declarations using the names
   consulted during resolution. An unrelated declaration in the same file
-  no longer forces a reparse of all its callers. Writer 36 rebuilds older
-  indexes once to populate the additional dependencies.
+  no longer forces a reparse of all its callers.
 - Load file metadata on demand for small watcher updates. Large workspaces
   avoid constructing a Python object for every file on each edit.
 - Make call-path results independent of SQLite insertion order. For wide
@@ -54,9 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edges. Avoid repeated scans of crowded name buckets during resolution.
 - Speed up edits in large files by retaining matching declarations and
   updating aligned references in place. Changes to source ranges and
-  signatures skip full-text indexing. Schema 8 and writer 34 require a
-  one-time rebuild of older indexes on first use. Capped samples of
-  incoming references can include different sites after edits.
+  signatures skip full-text indexing. Capped samples of incoming references
+  can include different sites after edits.
 - Reduce SQLite work during incremental indexing by sharing the current
   file list, batching name lookups and keeping unchanged relation rows.
 - Resolve the native watcher activity marker once per navigation request
@@ -67,7 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recheck Go callers affected by changed declarations or build eligibility
   while reusing verified package siblings.
 - Discard incompatible Rust field hints for untyped external dispatch.
-  Writer 33 refreshes older reference evidence on first use.
 - Share the native watcher resume wait across concurrent navigation
   requests and coordinate local servers through the existing use marker.
   Small unchanged workspaces can skip the wait after a complete source check.
@@ -87,8 +86,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follow more Python calls through explicit submodule imports and aliases.
   Unrelated literal replacements in `sys.modules` via `monkeypatch.setitem`
   no longer block direct imports across the entire file.
-  Older indexes refresh on first use for writer contract 32. Restart older
-  MCP clients after upgrading.
 - Reduce filesystem and index work during reconciliation. With native
   events, quiet automatic watchers at the default interval can wait up
   to 30 seconds between safety scans. A missed notification may delay
@@ -120,8 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reject C# construction targets that are value declarations, including
   an enclosing property that shares the constructed type's name.
 - Recheck Python calls on annotated receivers when a second class of the
-  same name appears or disappears in another module. Writer 35 rebuilds
-  older indexes once on first use to clear stale call evidence.
+  same name appears or disappears in another module.
 - Keep the watcher running when a file disappears between directory
   enumeration and reading. Remove any stale entry during the same sweep.
 
