@@ -24,6 +24,17 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Thirty-eighth cycle · Watch performance and Git review
+
+- A. Reduce idle sweep CPU and adapt the safety interval on quiet native
+  watchers. Preserve recovery, shutdown and explicitly configured polling.
+- B. Profile incremental repository maps on file additions and function
+  renames. Require equality against the full map and graph.
+- C. Resolve imported Python submodules with alias, shadowing and
+  incremental invalidation checks.
+- D. Advance Git diff navigation as a separate track. Recheck all twelve
+  reviews and measure which related tests reach the agent under the cap.
+
 ## Thirty-seventh cycle · Review navigation and file events
 
 - **A · [Python calls](navigation/IMPORTS37.md).** Imported registration
