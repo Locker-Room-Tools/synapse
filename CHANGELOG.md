@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Rust free functions through explicit file modules and attribute
+  nested calls to their local functions. Resolve Go package receivers
+  initialized by simple factories, imported C# value-type extensions and
+  some C# foreach element types. Writer 39 rebuilds older indexes once.
 - Follow Go method calls through explicitly typed parameters and local
   variables, including simple composite literals. Resolve more C# local
   functions, value-type extensions and generic interface members. C#

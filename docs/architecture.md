@@ -552,6 +552,16 @@ package's internal decomposition, not separate import targets.
   paths and package checks still run separately. Changing the groups
   requires refreshing persisted reference evidence.
 
+  Writer 39 and extractor 25 include Rust nested function ownership
+  and explicit cross-file calls through conventional crate roots.
+  Module resolution records both candidate files for a module so a
+  change to either path can invalidate callers. Go package facts track
+  the result of a direct factory call used to initialize a package
+  variable. C# uses visible namespaces for reduced extensions and
+  checks declared generic collection types for foreach receivers.
+  These are structural checks on indexed files. Compilers run only
+  in research and test fixtures.
+
   Writer 38 and extractor 24 track C# local function scope and the
   declared generic arity of interface receivers. Simple value-type
   extension calls require same-namespace evidence and signature checks.

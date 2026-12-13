@@ -478,7 +478,9 @@ between indexed files of one package directory. For a direct method call
 block-local variables of type `T` or `*T` in a non-generic function or
 method body. A single local declared with `var r = T{}` or `r := T{}`
 also qualifies, including address forms such as `r := &T{}`.
-A competing binding blocks its entire lexical scope. Function literals,
+A package variable initialized by a direct call to a unique package
+function can qualify when the function declares a single result of type
+`T` or `*T`. A competing binding blocks its entire lexical scope. Function literals,
 aliases, generic receivers and promoted methods stay unproven.
 
 The Go package rules for cross-file functions and receiver calls exclude
@@ -489,7 +491,12 @@ are outside the indexed package. Synapse does not load imported packages
 or select a Go build configuration. Other selectors, conversions and
 macros do not supply paths. Go methods include the package and receiver
 in their qualified names. Rust members include their impl type
-and trait where available. Rust signatures skip outer docs and attributes
+and trait where available. Rust can follow explicit paths to free
+functions across file modules, including supported `use` aliases and
+`crate`, `self` and `super` paths. This requires a unique conventional
+crate root and a chain of file-backed module declarations. Competing
+files, conditional declarations and unknown imports can leave gaps.
+Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
 
@@ -508,8 +515,9 @@ active build before relying on a path that depends on a macro.
 C# checks method receivers, including generic and conditional calls. A
 matching name on a different type cannot by itself prove a call. Simple
 signature conflicts can rule out a target. Checks include local function
-scope, generic interface arity and some same-namespace extensions on
-enums and structs. Overloads, other extension methods
+scope, generic interface arity and some local or imported extensions on
+enums and structs. A supported generic sequence can supply the element
+type of a `foreach (var ...)` receiver in its loop body. Overloads, other extension methods
 and dynamic receivers can still leave gaps or incorrect targets.
 
 Everything else is returned as **neutral evidence** in `refs_in`/`refs_out` with its
