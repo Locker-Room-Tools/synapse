@@ -17,7 +17,9 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
             root = tmp_path / f"case-{arm}-{task}" / "workspace"
             for folder in (root, tmp_path / "frozen"):
                 (folder / t.EDIT).parent.mkdir(parents=True, exist_ok=True)
-                (folder / t.EDIT).write_text("before\n" if folder != root else "after\n")
+                (folder / t.EDIT).write_text(
+                    "after\n" if task == "py_list" and folder == root else "before\n"
+                )
             jobs.append(dict(arm=arm, task=task, model="stub", cwd=str(root), log=str(log)))
             tools = ["Read", "Grep", "Glob"] + (["Edit"] if task == "py_list" else [])
             init = dict(
@@ -44,11 +46,20 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
                     output_tokens=6,
                 ),
             )
+            if arm == "rc3" and task in {"py_owner", "py_list"}:
+                result.update(
+                    subtype="error_max_budget_usd"
+                    if task == "py_list"
+                    else "error_during_execution",
+                    is_error=True,
+                    result="secret diagnostics",
+                    errors=["secret"],
+                )
             t.save(log, [init, msg, msg, result])
     t.save(tmp_path / "plan.jsonl", jobs)
     t.blind(tmp_path)
     packets = t.load(tmp_path / "judge.jsonl")
-    assert len(packets) == 16
+    assert len(packets) == 14
     for p in packets:
         assert set(p) <= {"id", "question", "answer", "diff"}
         assert "secret" not in json.dumps(p)
@@ -58,9 +69,16 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
     path = tmp_path / "scores.jsonl"
     t.save(path, scores)
     records = t.join(tmp_path)
-    assert {r["id"]: r["accuracy"] for r in records} == {s["id"]: s["score"] for s in scores}
+    assert len(records) == 16
+    failed = [r for r in records if r["status"] != "success"]
+    assert len(failed) == 2 and all(r["accuracy"] == 0 for r in failed)
+    assert "secret" not in json.dumps(records)
+    assert {r["id"]: r["accuracy"] for r in records if r["status"] == "success"} == {
+        s["id"]: s["score"] for s in scores
+    }
     assert all(r["total_tokens"] == 18 and r["requests"] == 1 and r["calls"] == 2 for r in records)
     for invalid in [
+        scores + [{"id": failed[0]["id"], "score": 1}],
         scores[:-1],
         scores[:-1] + scores[:1],
         scores[:-1] + [dict(scores[-1], score=True)],
@@ -71,6 +89,43 @@ def test_private_transcripts_and_blind_join(tmp_path: Path) -> None:
             t.join(tmp_path)
     with pytest.raises(ValueError, match="profile"):
         t.capture(dict(jobs[0], arm="rc2"))
+
+    log = Path(jobs[-1]["log"])
+    events = t.load(log)
+    invalid_results: list[t.Row] = [dict(subtype="unknown"), dict(is_error=False), dict(usage=None)]
+    for bad in invalid_results:
+        log.unlink()
+        t.save(log, [*events[:-1], dict(events[-1], **bad)])
+        with pytest.raises((TypeError, ValueError)):
+            t.capture(jobs[-1])
+
+
+def test_reject_out_of_scope_workspace_changes(tmp_path: Path) -> None:
+    root = tmp_path / "case" / "workspace"
+    for folder in (root, tmp_path / "frozen"):
+        (folder / t.EDIT).parent.mkdir(parents=True)
+        (folder / t.EDIT).write_text("before")
+        (folder / "other.py").write_text("constant")
+    extra = root / "added.py"
+    extra.touch()
+    with pytest.raises(ValueError):
+        t.verified_diff(root, "py_list")
+    extra.unlink()
+    other = root / "other.py"
+    other.unlink()
+    with pytest.raises(ValueError):
+        t.verified_diff(root, "py_list")
+    other.write_text("changed")
+    with pytest.raises(ValueError):
+        t.verified_diff(root, "py_list")
+    other.write_text("constant")
+    (root / t.EDIT).write_text("changed")
+    with pytest.raises(ValueError):
+        t.verified_diff(root, "py_owner")
+    (root / t.EDIT).unlink()
+    (root / t.EDIT).symlink_to(other)
+    with pytest.raises(ValueError, match="Symlink"):
+        t.verified_diff(root, "py_list")
 
 
 async def probe(server: t.Row, root: Path) -> None:
