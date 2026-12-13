@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ import pytest
 
 from synapse.core.config import IgnoreMatcher, write_project_ignored_directories
 from synapse.core.index import SymbolIndex, compute_repo_map, load_repo_map
+from synapse.core.indexing import iter_source_entries
 from synapse.core.indexing.crawler import hash_source as calculate_source_hash
 from synapse.core.indexing.crawler import iter_source_files
 from synapse.core.indexing.parser import ParsedSource
@@ -1263,6 +1265,35 @@ def test_watch_status_retries_windows_open_during_replacement(
     monkeypatch.setattr(Path, "read_text", read)
     assert read_watch_status(tmp_path).running
     assert attempts == 2
+
+
+@pytest.mark.parametrize("with_stamps", [True, False])
+def test_file_vanishing_after_enumeration_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_stamps: bool
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "generated.py"
+    source.write_text("def transient(): pass\n")
+    sweep = PollingSweep(600)
+    if not with_stamps:
+        sweep.stamps = None
+    assert sweep.poll(root)
+    index = SymbolIndex(db_path(root))
+    assert index.search_symbols("transient")
+
+    def entries(workspace: Path) -> Iterator[tuple[Path, str, str]]:
+        for entry in iter_source_entries(workspace):
+            if entry[0] == source:
+                source.unlink()
+            yield entry
+
+    (root / "kept.py").write_text("def retained(): pass\n")
+    monkeypatch.setattr("synapse.core.watch.reconcile.iter_source_entries", entries)
+    assert sweep.poll(root)
+    assert not index.search_symbols("transient")
+    assert index.search_symbols("retained")
+    assert not sweep.stamps or "generated.py" not in sweep.stamps
 
 
 def test_poll_rechecks_membership_hash_and_replaced_files(

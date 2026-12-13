@@ -50,13 +50,20 @@ def build_reconcile_batch(
     for source_path, relative_path, _ in iter_source_entries(root):
         seen_paths.add(relative_path)
         existing_hash = existing_files.get(relative_path)
-        if stamps is not None:
-            info = source_path.stat()
-            stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-            if existing_hash and stamps.get(relative_path) == (*stamp, existing_hash):
-                skipped_files += 1
-                continue
-        source_bytes = source_path.read_bytes()
+        try:
+            if stamps is not None:
+                info = source_path.stat()
+                stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                if existing_hash and stamps.get(relative_path) == (*stamp, existing_hash):
+                    skipped_files += 1
+                    continue
+            source_bytes = source_path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            # A generator can remove a file between enumeration and reading.
+            if not root.is_dir():
+                raise
+            seen_paths.discard(relative_path)
+            continue
         content_hash = hash_source(source_bytes)
         if stamps is not None:
             stamps[relative_path] = (*stamp, content_hash)

@@ -1,7 +1,7 @@
 """Periodic polling with optional native wakeups for the same reconciliation sweep."""
 
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Set
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,6 +9,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Protocol
 
+from synapse.core.config import PROJECT_CONFIG_DIR, active_ignore_matcher
 from synapse.core.workspace import data_dir_path
 
 
@@ -66,10 +67,35 @@ class PollingWatchBackend:
         return stop.wait(timeout)
 
 
+def _needs_sweep(root: Path, changes: Set[tuple[object, str]]) -> bool:
+    """Skip a hint only when every path is below a pruned directory."""
+    if not changes:
+        return False
+    # Prefer one normal scan to inspecting a large or ambiguous notification.
+    if len(changes) > 256:
+        return True
+    matcher = active_ignore_matcher(root)
+    for _, path in changes:
+        try:
+            parts = Path(path).relative_to(root).parts
+        except ValueError:
+            return True
+        if (
+            len(parts) < 2
+            or ".." in parts
+            or ".git" in parts
+            or parts[0] == PROJECT_CONFIG_DIR
+            or parts[-1] == "pyvenv.cfg"
+            or not matcher.ignores_relative_path(parts[:-1], is_dir=True)
+        ):
+            return True
+    return False
+
+
 class EventWatchBackend(PollingWatchBackend):
     """Native events are only hints. A lost hint cannot suppress the timer."""
 
-    _changes: Generator[object, None, None] | None = None
+    _changes: Generator[set[tuple[object, str]], None, None] | None = None
 
     def start(self) -> None:
         try:
@@ -95,7 +121,7 @@ class EventWatchBackend(PollingWatchBackend):
         if stop.is_set():
             return True
         try:
-            return bool(next(self._changes))
+            return _needs_sweep(self.root, next(self._changes))
         except Exception:
             # Reconcile once immediately on loss of the native stream.
             self.stop()

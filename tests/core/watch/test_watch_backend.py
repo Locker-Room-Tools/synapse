@@ -53,12 +53,12 @@ def test_raw_event_defaults_and_kinds() -> None:
 def test_native_wakes_fall_back_on_stream_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def stream(root: Path, **options: object) -> Iterator[set[str]]:
+    def stream(root: Path, **options: object) -> Iterator[set[tuple[int, str]]]:
         assert root == tmp_path
         assert options["yield_on_timeout"]
         yield set()
         yield set()
-        yield {"hint"}
+        yield {(1, str(root / "hint.py"))}
         raise OSError("overflow")
 
     monkeypatch.setattr(watch_module, "import_module", lambda name: SimpleNamespace(watch=stream))
@@ -92,19 +92,55 @@ def test_native_events_are_optional(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     wake.stop()
 
 
+def test_only_hints_below_ignored_directories_are_skipped(tmp_path: Path) -> None:
+    config = tmp_path / ".synapseignore"
+    config.write_text("output/\n")
+    ignored = {(1, str(tmp_path / "output/nested/generated.py"))}
+    assert not watch_module._needs_sweep(tmp_path, ignored)
+    for path in (
+        "src/kept.py",
+        "output",
+        ".git/HEAD",
+        ".synapse/config.json",
+        ".synapseignore",
+        "output/pyvenv.cfg",
+        "output/../kept.py",
+        "../outside.py",
+    ):
+        assert watch_module._needs_sweep(tmp_path, ignored | {(2, str(tmp_path / path))})
+    assert watch_module._needs_sweep(
+        tmp_path, {(1, str(tmp_path / f"output/{i}")) for i in range(257)}
+    )
+    config.write_text("")
+    assert watch_module._needs_sweep(tmp_path, ignored)
+
+
 def test_silent_event_loss_still_reconciles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "repo"
     root.mkdir()
+    (root / ".synapseignore").write_text("output/\n")
     target = root / "probe.py"
     target.write_text("def first(): pass\n")
     index_workspace(root)
     index = SymbolIndex(db_file_path(root), read_only=True)
     stop = threading.Event()
 
-    def silent(*args: object, **kwargs: object) -> Iterator[set[str]]:
+    slots = threading.BoundedSemaphore()
+    acquire = slots.acquire
+    queued = False
+
+    def busy_once(*, timeout: float) -> bool:
+        nonlocal queued
+        if not queued:
+            queued = True
+            return False
+        return acquire(timeout=timeout)
+
+    def silent(*args: object, **kwargs: object) -> Iterator[set[tuple[int, str]]]:
         yield set()
+        monkeypatch.setattr(slots, "acquire", busy_once)
         target.write_text("def second(): pass\n")
         assert not index.search_symbols("second")
         for _ in range(20):
@@ -112,10 +148,12 @@ def test_silent_event_loss_still_reconciles(
                 stop.set()
                 return
             time.sleep(0.1)
-            yield set()
+            yield {(1, str(root / "output/generated.py"))}
         stop.set()
 
     monkeypatch.setattr(watch_module, "import_module", lambda name: SimpleNamespace(watch=silent))
-    status = run_watch_foreground(root, events=True, poll_interval_s=1, stop_event=stop)
-    assert status.backend == "events"
+    status = run_watch_foreground(
+        root, events=True, poll_interval_s=1, stop_event=stop, work_slots=slots
+    )
+    assert queued and status.backend == "events"
     assert index.search_symbols("second") and not index.search_symbols("first")
