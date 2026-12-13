@@ -6,14 +6,18 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
+from research.navigation import review_mcp
 from research.navigation.test_change_impact import _commit, _git
+from synapse.core.indexing import index_workspace
 from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
+from synapse.core.workspace import data_dir_path, db_file_path
 
 
 async def _call(session: ClientSession, **params: Any) -> dict[str, Any]:
@@ -78,3 +82,51 @@ def test_stdio_checkout(tmp_path: Path) -> None:
     before = _git(tmp_path, "status", "--porcelain")
     asyncio.run(_exercise(tmp_path, target))
     assert _git(tmp_path, "status", "--porcelain") == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX Git process groups only")
+def test_reuse_reconciles_then_revalidates_unchanged_witness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    module = root / "lib.py"
+    witness = root / "test_lib.py"
+    module.write_text("def f(): return 1\n")
+    witness.write_text("from lib import f\ndef test_f(): f()\n")
+    _commit(root)
+    monkeypatch.setenv("SYNAPSE_NO_IGNORE_BOOTSTRAP", "1")
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "donor"))
+    monkeypatch.delenv("SYNAPSE_WORKTREE_REUSE", raising=False)
+    index_workspace(root, force=True)
+    donor = data_dir_path(root)
+    original = db_file_path(root)
+    contents = original.read_bytes()
+    module.write_text("def f(): return 2\n")
+
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "private"))
+    session = review_mcp.ReviewSession(root, "HEAD", donor)
+    assert not db_file_path(root).exists()
+    with patch.object(review_mcp, "index_workspace", wraps=index_workspace) as build:
+        first = json.loads(review_mcp._reply(session, None, None, None))
+        assert first["direct"]
+        build.assert_called_once_with(root, force=False)
+    with patch.object(review_mcp, "impact", side_effect=AssertionError):
+        opened = json.loads(review_mcp._reply(session, None, first["snapshot"], ["0"]))
+        assert opened["rows"][0]["source"]["after"]["lines"] == [[1, "def f(): return 2\n"]]
+        # Hold discovery constant to exercise the witness hash independently.
+        with patch.object(review_mcp, "_checkout", return_value=session.checkout):
+            witness.write_text("def test_f(): pass\n")
+            rejected = json.loads(review_mcp._reply(session, None, first["snapshot"], ["0"]))
+            assert rejected["rejected"] == "checkout changed, restart review"
+    assert session.cached is None
+    assert original.read_bytes() == contents
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX Git process groups only")
+def test_invalid_request_does_not_start_index(tmp_path: Path) -> None:
+    session = review_mcp.ReviewSession(tmp_path, "HEAD", None)
+    with patch.object(review_mcp, "index_workspace", side_effect=AssertionError):
+        assert "rejected" in json.loads(review_mcp._reply(session, None, None, ["0"]))
+    assert session.index is None

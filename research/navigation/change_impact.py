@@ -67,6 +67,7 @@ class Lines:
 @dataclass(slots=True)
 class Details:
     snapshot: str = ""
+    witnesses: tuple[str, ...] = ()
     sources: dict[tuple[str, str, str], dict[str, Changed]] = field(default_factory=dict)
     indirect: dict[str, list[list[Site]]] = field(default_factory=dict)
     python_sources: dict[str, bytes] | None = None
@@ -525,6 +526,14 @@ def _file_cursor(state: str, start: int) -> str:
     return f"files:{start}:{_digest((state, 'files', start))}"
 
 
+def _check_witnesses(root: Path, paths: tuple[str, ...], reads: ReadProjections) -> None:
+    try:
+        for path in paths:
+            _read_current(root, path, reads)
+    except (OSError, ValueError) as exc:
+        raise CheckoutChanged("stale witness or checkout changed during review") from exc
+
+
 def impact(
     root: Path,
     base: str,
@@ -639,14 +648,12 @@ def impact(
             raise ValueError("Git review witness file limit exceeded")
         if _checkout(root, base, git) != checkout:
             raise CheckoutChanged("checkout changed during review")
-        try:
-            for path in sorted(
-                witnesses | {current for i in by_file if (current := deltas[i].after)}
-            ):
-                _read_current(root, path, reads)
-        except (OSError, ValueError) as exc:
-            raise CheckoutChanged("stale witness or checkout changed during review") from exc
+        checked = tuple(
+            sorted(witnesses | {current for i in by_file if (current := deltas[i].after)})
+        )
+        _check_witnesses(root, checked, reads)
         if details is not None:
+            details.witnesses = checked
             details.snapshot = _digest((state, start, offsets, results, list(groups)))
     return dict(
         base=commit,
