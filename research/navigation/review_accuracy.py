@@ -1,4 +1,4 @@
-"""Check the pinned Git labels and replay loss of review tables. See DIFF43.md."""
+"""Check the pinned Git labels and replay loss of review tables. See DIFF43.md and DIFF44.md."""
 
 import ast
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from research.navigation.change_impact import Details, compact, impact, review
-from research.navigation.review_cases import CASES, Case, Chain
+from research.navigation.review_cases import CASES, FILE_CASES, Case, Chain
 from research.navigation.review_replay import bounded
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
@@ -68,11 +68,17 @@ def oracle(root: Path, base: str, names: set[str]) -> tuple[dict[str, str], set[
 
 
 def replay(
-    first: str, details: Details, targets: list[int], *, lose_after: int | None = None
+    first: str,
+    details: Details,
+    targets: list[int],
+    *,
+    lose_after: int | None = None,
+    symbol_page: str = "",
 ) -> tuple[Counter[str], set[Line], list[Chain]]:
     data = json.loads(first)
+    prefix = f"--page {symbol_page} " if symbol_page else ""
     counts: Counter[str] = Counter(
-        calls=1, replies=estimate_tokens(first), inputs=estimate_tokens("--compact")
+        calls=1, replies=estimate_tokens(first), inputs=estimate_tokens(prefix + "--compact")
     )
     groups = list(data["groups"])
     sites: list[list[Any]] = []
@@ -107,7 +113,7 @@ def replay(
             groups.clear()
             sites.clear()
             args.append("--local-tables")
-        counts["inputs"] += estimate_tokens(" ".join(args))
+        counts["inputs"] += estimate_tokens(prefix + " ".join(args))
         raw = bounded(review(first, details, details.snapshot, request, local_tables=local))
         batch = json.loads(raw)
         assert batch["snapshot"] == details.snapshot and "path_gap" not in batch
@@ -149,6 +155,7 @@ def score(root: Path, sha: str, first: str, details: Details, case: Case) -> Non
     for i, (file_id, kind, name, change, *_) in enumerate(data["symbols"]):
         path = data["files"][file_id][0]
         if path.startswith("src/") and kind in ("function", "method"):
+            assert name not in actual
             actual[name] = change
             assert paths.get(name) == path and change == expected[name]
             targets.append(i)
@@ -157,11 +164,13 @@ def score(root: Path, sha: str, first: str, details: Details, case: Case) -> Non
     # First select rows with hand-labelled paths, then fill up to the batch cap.
     labelled = {name for name, _ in case.chains}
     targets.sort(key=lambda i: data["symbols"][i][2] not in labelled)
-    targets = targets[:8]
+    targets, rest = targets[:8], targets[8:]
     selected = {data["symbols"][i][2] for i in targets}
     assert labelled <= selected
+    all_lines = wanted
     wanted = {line for line in wanted if line[0] in selected}
     normal, lines, chains = replay(first, details, targets)
+    assert lines == wanted
     local, recovered, decoded = replay(first, details, targets, lose_after=1)
     assert recovered == lines and decoded == chains
     if normal["calls"] > 2:
@@ -175,9 +184,6 @@ def score(root: Path, sha: str, first: str, details: Details, case: Case) -> Non
     missing = set(case.chains) - set(chains)
     for chain in sorted(missing):
         print(sha, "hint" if chain in hints else "no match", chain)
-    for label, delta in (("missed", wanted - lines), ("extra", lines - wanted)):
-        if delta:
-            print(sha, label, sorted((name, side, line) for name, side, line, _ in delta)[:15])
     print(
         sha,
         len(actual),
@@ -195,6 +201,141 @@ def score(root: Path, sha: str, first: str, details: Details, case: Case) -> Non
         flush=True,
     )
 
+    if rest:
+        cost, recovered, _ = replay(first, details, rest)
+        cost.subtract(
+            dict(calls=1, replies=estimate_tokens(first), inputs=estimate_tokens("--compact"))
+        )
+        assert recovered == {line for line in all_lines - wanted if line[0] in actual}
+        print(sha, "other visible", len(rest), len(recovered), dict(cost))
+
+    needed = expected.keys() - actual.keys()
+    cursors = [
+        token
+        for i, token in data.get("next_symbols", {}).items()
+        if data["files"][int(i)][0].startswith("src/")
+    ]
+    assert not needed or cursors
+    if cursors:
+        page = ",".join(cursors)
+        index = SymbolIndex(db_file_path(root), read_only=True)
+        more = Details()
+        report = impact(root, case.base, index, more, page=page)
+        raw = bounded(compact(report, more.snapshot))
+        resumed = json.loads(raw)
+        extra = []
+        for i, (file_id, kind, name, change, *_) in enumerate(resumed["symbols"]):
+            if kind in ("function", "method"):
+                assert name in needed and change == expected[name]
+                assert resumed["files"][file_id][0] == paths[name]
+                extra.append(i)
+        assert not resumed.get("next_symbols")
+        assert {resumed["symbols"][i][2] for i in extra} == needed
+        cost, recovered, _ = replay(raw, more, extra, symbol_page=page)
+        assert recovered == {line for line in all_lines if line[0] in needed}
+        print(sha, "resumed", len(extra), len(recovered), estimate_tokens(raw), dict(cost))
+
+
+def mixed(root: Path) -> None:
+    """Combine exact historical blobs, staging just the two moves."""
+    root.mkdir()
+    git(root, "init", "-q")
+    lines: set[Line] = set()
+    labels = {}
+    for case in FILE_CASES:
+        if case.before:
+            path = root / case.before
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(git(Path.cwd(), "show", f"{case.commit}^:{case.before}"))
+    git(root, "add", ".")
+    git(
+        root,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=Replay",
+        "-c",
+        "user.email=replay@example.org",
+        "commit",
+        "-qm",
+        "base",
+        "--no-gpg-sign",
+    )
+    for case in FILE_CASES:
+        if case.before:
+            (root / case.before).unlink()
+        if case.after:
+            path = root / case.after
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(git(Path.cwd(), "show", f"{case.commit}:{case.after}"))
+            if not case.untracked:
+                assert case.before
+                git(root, "add", "--", case.before, case.after)
+        for name, (change, before, after) in case.functions.items():
+            labels[name] = ([case.before, case.after], change)
+            for side, numbers, file in (
+                ("before", before, case.before),
+                ("after", after, case.after),
+            ):
+                if not numbers:
+                    continue
+                assert file
+                content = (
+                    git(root, "show", "HEAD:" + file)
+                    if side == "before"
+                    else (root / file).read_bytes()
+                )
+                text = content.decode().splitlines(keepends=True)
+                lines.update((name, side, n, text[n - 1]) for n in numbers)
+    assert git(root, "ls-files", "--others", "--exclude-standard").decode().splitlines() == [
+        case.after for case in FILE_CASES if case.untracked
+    ]
+    os.environ["SYNAPSE_DATA_DIR"] = str(root.parent / "mixed-index")
+    index_workspace(root)
+    details = Details()
+    result = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = bounded(compact(result, details.snapshot))
+    data = json.loads(first)
+    targets = []
+    actual = {}
+    for i, (file_id, kind, name, change, *_) in enumerate(data["symbols"]):
+        if kind in ("function", "method"):
+            assert name not in actual
+            actual[name] = (data["files"][file_id][0], change)
+            if change != "moved":
+                targets.append(i)
+    counts, shown, _ = replay(first, details, targets)
+    print(
+        "mixed",
+        sum(labels.get(k) == v for k, v in actual.items()),
+        len(labels),
+        len(actual),
+        len(lines & shown),
+        len(lines),
+        len(shown),
+        dict(counts),
+    )
+    print("mixed omitted", sorted(labels.keys() - actual.keys()))
+    if data.get("next_symbols"):
+        page = ",".join(data["next_symbols"].values())
+        more = Details()
+        result = impact(
+            root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), more, page=page
+        )
+        raw = bounded(compact(result, more.snapshot))
+        resumed = json.loads(raw)
+        for file_id, kind, name, change, *_ in resumed["symbols"]:
+            if kind in ("function", "method"):
+                assert name not in actual and change == "moved"
+                actual[name] = (resumed["files"][file_id][0], change)
+        print(
+            "mixed resumed",
+            len(actual),
+            estimate_tokens(raw),
+            estimate_tokens("--page " + page + " --compact"),
+        )
+    assert actual == labels and shown == lines
+
 
 def main() -> None:
     os.environ.update(GIT_ALLOW_PROTOCOL="file", SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
@@ -203,6 +344,7 @@ def main() -> None:
         "normal local"
     )
     with tempfile.TemporaryDirectory() as tmp:
+        mixed(Path(tmp) / "mixed")
         root = Path(tmp) / "repo"
         git(Path.cwd(), "clone", "-q", "--no-checkout", str(Path.cwd()), str(root))
         for sha, case in CASES.items():
