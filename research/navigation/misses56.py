@@ -65,15 +65,12 @@ def supported(
     return verified(dict(nodes=nodes, hops=hops), graph, ids, pair)
 
 
-def measure(
+def load_replay(
     root: Path,
     sites: Path,
     language: str,
     trace: dict[str, Any],
-    *,
-    context: bool = False,
-    orient: bool = False,
-) -> Iterator[dict[str, Any]]:
+) -> tuple[SymbolIndex, Evidence, Graph, dict[Node, str]]:
     compiler = CompilerGraph()
     if language == "go":
         compiler.graph = compiler_graph(sites)
@@ -97,6 +94,19 @@ def measure(
             if node in keys:
                 raise ValueError(f"Duplicate declaration at {node}")
             keys[node] = key
+    return index, evidence, graph, keys
+
+
+def measure(
+    root: Path,
+    sites: Path,
+    language: str,
+    trace: dict[str, Any],
+    *,
+    context: bool = False,
+    orient: bool = False,
+) -> Iterator[dict[str, Any]]:
+    index, evidence, graph, keys = load_replay(root, sites, language, trace)
     if orient:
         yield from compare(root, index, evidence, graph, keys, trace)
         return
