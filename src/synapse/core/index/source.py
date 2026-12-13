@@ -2,6 +2,8 @@
 
 import hashlib
 from dataclasses import dataclass
+from io import BytesIO
+from itertools import islice
 from pathlib import Path
 
 from synapse.core.models import Symbol
@@ -57,26 +59,29 @@ def read_verified_source_window(
         return VerifiedWindow(slice=None, stale=False)
     if hash_source(source_bytes) != content_hash:
         return VerifiedWindow(slice=None, stale=True)
-    # Tree-sitter counts LF bytes. Unicode separators inside literals stay on the same row.
-    text = source_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
-    lines = text.removesuffix("\n").split("\n") if text else []
-    window = _window_from_lines(lines, symbol, start_line=start_line, max_lines=max_lines)
+    window = _window_from_bytes(source_bytes, symbol, start_line=start_line, max_lines=max_lines)
     return VerifiedWindow(slice=window, stale=False)
 
 
-def _window_from_lines(
-    lines: list[str], symbol: Symbol, *, start_line: int, max_lines: int
+def _window_from_bytes(
+    source: bytes, symbol: Symbol, *, start_line: int, max_lines: int
 ) -> SourceSlice | None:
-    if start_line < 1 or start_line > len(lines):
+    if start_line < 1 or start_line > len(source):
         return None
-    body_lines = lines[start_line - 1 : symbol.end_line]
-    normalized_max = max(1, max_lines)
-    truncated = len(body_lines) > normalized_max
+    # BytesIO counts LF like tree-sitter. Read one extra line to detect truncation.
+    limit = max(1, max_lines)
+    stop = min(start_line + limit, len(source))
+    lines = list(islice(BytesIO(source), start_line - 1, stop))
+    if not lines:
+        return None
+    body_lines = lines[: max(0, symbol.end_line - start_line + 1)]
+    truncated = len(body_lines) > limit
     if truncated:
-        body_lines = body_lines[:normalized_max]
+        body_lines.pop()
+    text = b"".join(body_lines).decode("utf-8", errors="replace")
     return SourceSlice(
         start_line=start_line,
         end_line=start_line + len(body_lines) - 1,
-        text="\n".join(body_lines),
+        text=text.replace("\r\n", "\n").removesuffix("\n"),
         truncated=truncated,
     )

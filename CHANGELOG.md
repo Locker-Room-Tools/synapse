@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Speed up inspection of large files by decoding only the requested source
+  lines after verifying the full file hash.
 - Speed up `synapse_inspect` for class methods by sizing peer additions
   without serializing the full reply for every candidate.
 - Speed up `synapse_orient` by counting matches for all terms and the scoped

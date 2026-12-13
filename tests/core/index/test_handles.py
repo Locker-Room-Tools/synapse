@@ -256,3 +256,21 @@ def test_verified_head_reads_bound_and_fail_closed(tmp_path: Path) -> None:
     out_of_span = _head(tmp_path, stale, 3)
     assert out_of_span.slice is None
     assert out_of_span.stale is False
+
+
+def test_verified_window_counts_lf_and_checks_for_an_extra_row(tmp_path: Path) -> None:
+    symbol = _symbol("py:wide", "wide", "one.py", line=2)
+    raw = b"skip\r\n\xff\rinside\xe2\x80\xa8\r\n\r\nafter\n"
+    (tmp_path / symbol.file_path).write_bytes(raw)
+
+    def window(limit: int) -> VerifiedWindow:
+        return read_verified_source_window(
+            tmp_path, symbol, start_line=2, max_lines=limit, content_hash=hash_source(raw)
+        )
+
+    first = window(1).slice
+    assert first is not None
+    assert (first.text, first.end_line, first.truncated) == ("\ufffd\rinside\u2028", 2, True)
+    full = window(2).slice
+    assert full is not None
+    assert (full.text, full.end_line, full.truncated) == ("\ufffd\rinside\u2028\n", 3, False)
