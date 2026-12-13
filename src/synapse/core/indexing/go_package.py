@@ -54,7 +54,7 @@ def _direct_type(base: Node) -> Node | None:
 
 
 def _binding_type(binding: Node, before: int) -> Node | None:
-    """Accept an explicit T or *T, or a single local initialized with T{} or &T{}."""
+    """Accept a direct type, or a single local bound by a literal or type assertion."""
     declaration = binding.parent
     if declaration and declaration.type == "expression_list":
         declaration = declaration.parent
@@ -78,6 +78,9 @@ def _binding_type(binding: Node, before: int) -> Node | None:
         if not values or values.named_child_count != 1:
             return None
         value: Node | None = values.named_child(0)
+        if value and value.type == "type_assertion_expression":
+            asserted = value.child_by_field_name("type")
+            return _direct_type(asserted) if asserted else None
         if value and value.type == "unary_expression":
             operator = value.child_by_field_name("operator")
             if operator and operator.type == "&":

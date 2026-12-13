@@ -434,6 +434,12 @@ def test_typed_selector_reconciliation(tmp_path: Path, watch: bool) -> None:
         "func call(a *A) { a, b := &A{}, B{}; a.Run(); _ = b }",
         "func call() { var a = someValue; a.Run() }",
         "func call() { a := <-A{}; a.Run() }",
+        "func call(in any) { a := in.(Runner); a.Run() }",
+        "func call(in any) { a := in.(pkg.A); a.Run() }",
+        "func call(in any) { a := in.(**A); a.Run() }",
+        "func call(in any) { a, ok := in.(*A); if ok { a.Run() } }",
+        "func call[A Runner](in any) { a := in.(A); a.Run() }",
+        "func call(in any) { a := in.(A); { a := in.(B); a.Run() }; _ = a }",
     ],
 )
 def test_unproven_typed_selectors(tmp_path: Path, caller: str) -> None:
@@ -672,3 +678,32 @@ def test_unproven_struct_field(tmp_path: Path, fields: str) -> None:
     )
     index_workspace(tmp_path)
     _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_asserted_receiver_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    caller = "package p\nfunc call(in any) { c := in.(*A); c.Run() }\n"
+    target = "package p\ntype A struct{}\nfunc (*A) Run() {}\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"a.go": target}, "a.go"),
+            ({"call.go": caller.replace("*A", "*B")}, "b.go"),
+            ({"call.go": caller.replace("c :=", "var c =").replace("*A", "B")}, "b.go"),
+            ({"call.go": caller.replace("c :=", "type A = B; c :=")}, None),
+            ({"call.go": caller}, "a.go"),
+            ({"other_windows.go": target}, None),
+            ({"other_windows.go": None}, "a.go"),
+            ({"a.go": "package p\ntype A = B\n"}, None),
+            ({"a.go": target}, "a.go"),
+            ({"a.go": None}, None),
+        ],
+    )
