@@ -24,6 +24,45 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-ninth cycle · Inspection after unsuccessful path queries
+
+Local work based on `38ab594`. Production changes only affect the cost
+of adding class methods. No change to tool behavior or persistence.
+
+- **[Engine](engine/INSPECT59.md).** Size class peer additions incrementally
+  and check the final wire string. All 6,849 fallback replies matched
+  byte for byte. Paired elapsed time fell 10.55%, CPU 10.99% and p95
+  12.17% in core inspection. Only C# exercised this optimization in
+  the replay. Evidence selection took 61% of sampled profile time.
+- **[Context](navigation/FALLBACK59.md).** Preserve both source windows
+  and all returned one-hop sites, dropping nearby declaration lists and
+  extra metadata only after a path miss. Each original fallback was
+  smaller. Total replay cost fell 18.12%, or 29.23% with exact-name
+  orientation and a file retry. Omitting destination source raised
+  that combined saving to 33.50%. Measure extra reads before choosing.
+- **[Weak sites](navigation/CONTROLS59.md).** A site alone lost complete
+  route line coverage on 421 questions. A hint alongside both directions
+  added 119 sets of lines. On 315,044 alternative destinations there
+  were 79 single-declaration leads. A compiled C# counterexample defeated
+  the strictest filter. Keep weak-site excerpts offline.
+- **Reading check.** Two isolated reviewers each selected a correct first
+  call line on all twelve cases. One projected response led to a claim
+  stronger than the indexed proof. The reviewers requested extra source
+  in 23 of 24 decisions. This was a small packet exercise with no tools
+  for follow-up. It did not test the preferred no-hint arm.
+
+Python 3.14 with events passed 2,761 package tests (20 skipped).
+Python 3.12 without events passed 2,760 (21 skipped). The research
+selection passed 210 tests. Ruff and strict mypy passed.
+
+### Cycle 60 candidate · Follow-up cost and evidence selection
+
+Compare the existing path-miss fallback with both no-hint projections on
+held-out agent tasks. Record actual extra inspections, file reads, total
+tokens and supported conclusions. Isolate orientation in a separate arm.
+Profile evidence selection by query family on this same workload before
+adding an index. Keep graph work on independent compiler fixtures.
+
 ## Fifty-eighth cycle · Orientation retries, grouped counts and typed calls
 
 Based on `353c166`. Production changes cover SQLite reads and orientation.
@@ -58,17 +97,6 @@ numbers with orientation savings. The package suites passed on Python
 604 index, navigation and MCP tests passed again on each interpreter.
 The research suite passed 203 tests plus two separate C# tests.
 Ruff and strict mypy passed.
-
-### Cycle 59 candidate · Inspect after a failed path
-
-Start with the 6,849 failed path calls from [cycle 56](navigation/MISSES56.md).
-Their unconditional ordinary inspection cost 14,108,864 reply tokens.
-Compare the original policy, no fallback as a loss control, and
-[verified source at a weak site](navigation/CONTEXT57.md) without a
-destination claim. Preserve non-exhaustive coverage. Score answer
-accuracy, unsupported claims, follow-up reads, calls and full reply
-cost. Hold orientation fixed first, then test interaction with exact
-lookup. Profile projection and budget enforcement on the same fixtures.
 
 ## Fifty-seventh cycle · Faster search and missing call evidence
 
