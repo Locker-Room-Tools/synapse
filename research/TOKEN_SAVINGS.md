@@ -1,10 +1,11 @@
 # Where Synapse saves tokens
 
-Through cycle 65, the largest confirmed release gain here is **51.24% fewer
-reply tokens** on Go path questions. [Cycle 65](benchmarks/TRIAL65.md)
-saved **36.05%** on six tasks with optional compact inspection after a
-miss. Qualified names saved **6.86%** against already compact orientation
-on six other tasks. Both experiments remain outside the release.
+Through cycle 66, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. [Cycle 66](benchmarks/TRIAL66.md)
+integrated optional compact inspection locally. It saved **32.57%** of
+reply tokens on 6,849 pairs and **17.07%** of visible interaction tokens
+on six selected tasks. Qualified orientation saved **11.82%** against
+default in a separate experiment. Neither change is in RC4.
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -71,7 +72,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–65 also count requests and submitted answers. None
+follow-ups. Cycles 62–66 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -85,6 +86,8 @@ measures full session billing.
 | [64](benchmarks/TRIAL64.md#choosing-an-implementation) · Qualified vs compact rows | 16,960 → 12,858 | 24.19% | Both locations correct on 4/4 in both arms. Behavioral passes fell from 4/4 to 3/4. |
 | [65](benchmarks/TRIAL65.md#choice-after-a-miss) · Optional compact vs full on demand | 16,501 → 10,553 | 36.05% | Both passed 6/6 in 16 calls. Four routes used compact. Both audits stopped at the miss. |
 | [65](benchmarks/TRIAL65.md#qualified-orientation-on-new-projects) · Qualified vs compact rows | 16,898 → 15,739 | 6.86% | Both passed 6/6 in 13 calls. Both targets in the first inspection rose from 5/6 to 6/6. |
+| [66](benchmarks/TRIAL66.md#agent-comparison-after-a-miss) · Integrated compact vs full | 33,389 → 27,691 | 17.07% | Both passed 6/6. Calls fell from 23 to 20. The separate marked version cost 28,829 and passed 5/6. |
+| [66](benchmarks/TRIAL66.md#orientation-against-the-default) · Qualified vs default rows | 29,385 → 25,913 | 11.82% | Both passed 9/9. Calls fell from 21 to 20. Excluding AsciiString leaves 4.38% savings. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -103,14 +106,14 @@ in the frozen workload before follow-ups. A bare miss costs far less
 when the client stops. [Cycle 65](benchmarks/TRIAL65.md#choice-after-a-miss)
 displaced 71.94% on six selected tasks. Compact on demand still cost
 2,357 fewer reply tokens than automatic inclusion, at the cost of four
-requests. Test the opt-in format separately from suggested lines. The
-[strict filter](benchmarks/TRIAL65.md#audit-of-candidate-lines) kept
-110 of 191 useful new lines and needs independent evaluation.
+requests. Use the integrated compact option for two endpoint inspections
+when structural neighbors are unnecessary. On six new questions, a
+separate line increased cost by 4.11% compared with compact. The
+[strict filter](benchmarks/TRIAL66.md#independent-candidate-check) covered
+only seven distinct locations across three new projects.
 
-Compare qualified orientation with the shipping format next. The first
-reply grew 7.74% relative to compact rows in cycle 65. Two of six tasks
-accounted for all the savings. Grade target selection and behavioral
-completeness independently.
+Qualified orientation improved first selection from 8/9 to 9/9 in
+cycle 66. Validate the benefit across more workloads before adoption.
 Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different

@@ -96,7 +96,9 @@ def main(tasks: tuple[Flow, ...] = TASKS, trial: Trial = TRIAL) -> None:
     else:
         task, action, *args = params
         if action == "show":
-            print(instructions("compact"))
+            print(
+                instructions("default" if trial.arm(command, int(task)) == "default" else "compact")
+            )
             if trial.arm(command, int(task)) == "qualified":
                 print("Optional q gives the qualified name of a same-file duplicate.")
         print(record(base, command, int(task), action, args, trial))

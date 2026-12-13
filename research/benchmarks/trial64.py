@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from research.benchmarks.follow60 import initial, prepare
+from research.benchmarks.follow60 import PathTasks, initial, prepare
 from research.benchmarks.follow61 import TASKS as OLD
 from research.benchmarks.trial import wire
 from research.benchmarks.trial62 import Row, Trial, blind, join, record
@@ -115,12 +115,12 @@ def assign(session: str, task: int) -> str:
 TRIAL = Trial("abc", len(TASKS), response, routes_only=True, assign=assign)
 
 
-def main() -> None:
+def main(tasks: PathTasks = TASKS, trial: Trial = TRIAL) -> None:
     folder, command, *params = sys.argv[1:]
     base = Path(folder)
     if command == "prepare":
-        prepare(base, Path(params[0]), params[1:], TASKS)
-        for task in range(1, len(TASKS) + 1):
+        prepare(base, Path(params[0]), params[1:], tasks)
+        for task in range(1, len(tasks) + 1):
             case = json.loads((base / str(task) / "case").read_text())
             root = Path(case["root"])
             handles = tuple(s["h"] for s in case["full"]["symbols"])
@@ -132,13 +132,13 @@ def main() -> None:
             if json.loads(raw)["status"] != "not-found":
                 raise ValueError("Expected a path miss")
     elif command == "blind":
-        blind(base, TRIAL)
+        blind(base, trial)
     elif command == "join":
-        for row in join(base, TRIAL):
+        for row in join(base, trial):
             print(wire(row))
     else:
         number, action, *args = params
-        print(record(base, command, int(number), action, args, TRIAL))
+        print(record(base, command, int(number), action, args, trial))
 
 
 if __name__ == "__main__":

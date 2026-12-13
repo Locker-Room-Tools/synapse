@@ -28,6 +28,43 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-sixth cycle · Compact inspection on request
+
+Based on `b2f84a5`. Local integration adds `mode="compact"` for exactly
+two endpoints. Default inspection, path misses and orientation keep their
+wire formats. The option skips structural neighbors and keeps source
+verification, relation evidence and omission reporting.
+
+- [Core replay](benchmarks/TRIAL66.md#engine-replay) saved 32.57% of reply
+  tokens and 27.25% of CPU across 6,849 pairs. No visible source or site
+  coordinates were lost. The ordinary reply digest matched cycle 59.
+- [Six agent routes](benchmarks/TRIAL66.md#agent-comparison-after-a-miss)
+  passed 6/6 in both full and compact arms. Compact used 17.07% fewer
+  visible tokens and 20 calls instead of 23. Adding a line cost 4.11%
+  more than compact and one explanation missed a required method name.
+- [Independent Roslyn check](benchmarks/TRIAL66.md#independent-candidate-check)
+  found 26 strict leads in 2,432 misses. All were on known routes but
+  covered only seven unique locations. Keep the line filter offline.
+- [Qualified orientation](benchmarks/TRIAL66.md#orientation-against-the-default)
+  saved 11.82% against default over nine flows. Both arms passed 9/9.
+  Median core CPU rose 4.41%. One task accounted for 70% of the savings.
+
+Python 3.14 with events passed 2,770 package tests (20 skipped).
+Python 3.12 without events passed 2,769 (21 skipped). The research
+selection passed 238 tests. Ruff and strict mypy passed. All 105
+evidence requests replayed exactly.
+
+### Cycle 67 candidate · Broader adoption checks
+
+- Replay voluntary compact selection using the integrated tool description.
+  Include questions that need structural neighbors, where full inspection
+  may be cheaper overall. Track recovery calls and exact locations.
+- Test qualified orientation on new projects and unambiguous tasks.
+  Measure the common case without same-file collisions and the cost of
+  schema instructions. Check whether packing can skip extra serialization.
+- Keep automatic path fallback and candidate lines out of the default.
+  Revisit hints if independent cases show fewer follow-ups.
+
 ## Sixty-fifth cycle · When to include evidence
 
 Based on `d1652bd`. Research only. The installed tools are unchanged.
@@ -51,7 +88,7 @@ All 58 evidence calls replayed exactly. The Python 3.14 research selection
 passed 236 tests. Ruff and strict mypy passed. See [token savings](TOKEN_SAVINGS.md)
 for the measurement scope.
 
-### Cycle 66 candidate · Compact inspection on request
+### Original cycle 66 plan · Compact inspection on request
 
 - Try explicit compact endpoint inspection in the existing inspect tool.
   Preserve ordinary full inspection, small path misses and an easy way
