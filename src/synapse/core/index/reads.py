@@ -927,7 +927,9 @@ class ReadProjections:
             paths.update(row[0] for row in rows if row[0] in candidates)
         return paths
 
-    def reference_source_files(self, names: Iterable[str]) -> set[str]:
+    def reference_source_files(
+        self, names: Iterable[str], *, exclude_scoped_calls: bool = False
+    ) -> set[str]:
         """Find files containing references to the given names."""
         ordered_names = sorted(set(names))
         if not ordered_names:
@@ -937,6 +939,12 @@ class ReadProjections:
         # For a few names the kind index can visit nearly the entire graph.
         # Let SQLite choose without a hint for larger, potentially dense sets.
         kind_filter = "likely(kind = ?)" if len(ordered_names) <= 8 else "kind = ?"
+        call_filter = (
+            "AND NOT (usage_kind IS 'invocation' AND resolution IS 'scoped' "
+            "AND to_symbol_id IS NOT NULL)"
+            if exclude_scoped_calls
+            else ""
+        )
         batch_size = 500
         for start in range(0, len(ordered_names), batch_size):
             batch = ordered_names[start : start + batch_size]
@@ -945,7 +953,7 @@ class ReadProjections:
                 f"""
                 SELECT DISTINCT file_id
                 FROM relations
-                WHERE {kind_filter} AND to_name IN ({placeholders})
+                WHERE {kind_filter} AND to_name IN ({placeholders}) {call_filter}
                 """,
                 [str(RelationKind.REFERENCES), *batch],
             ).fetchall()

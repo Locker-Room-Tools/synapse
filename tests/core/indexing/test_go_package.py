@@ -215,8 +215,12 @@ def test_changed_go_targets_only_reparse_matching_callers(tmp_path: Path, watch:
         assert _graph(root, expected) == _graph(clean, expected)
 
 
-def test_pending_sibling_blocks_incremental_target_reuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize("collision", [False, True])
+def test_pending_sibling_blocks_incremental_target_reuse(tmp_path: Path, collision: bool) -> None:
     target = tmp_path / "sink.go"
+    (tmp_path / "q").mkdir()
+    other = tmp_path / "q/export.go"
+    other.write_text("package q\n")
     pending = tmp_path / "pending.go"
     target.write_text(_TARGET)
     pending.write_text("package p\n")
@@ -224,10 +228,49 @@ def test_pending_sibling_blocks_incremental_target_reuse(tmp_path: Path) -> None
     index_workspace(tmp_path)
     worker = WatchWorker(tmp_path)
     pending.write_text("package p\nconst first, sink = 1, 2\n")
-    target.write_text(_TARGET + "func Fresh() {}\n")
-    worker.apply_batch(reindex_paths=["sink.go"], remove_paths=[])
+    if collision:
+        other.write_text("package q\nfunc sink() {}\n")
+        worker.apply_batch(reindex_paths=["q/export.go"], remove_paths=[])
+    else:
+        target.write_text(_TARGET + "func Fresh() {}\n")
+        worker.apply_batch(reindex_paths=["sink.go"], remove_paths=[])
     _graph(tmp_path, None)
     worker.apply_batch(reindex_paths=["pending.go"], remove_paths=[])
     updated = _graph(tmp_path, None)
     index_workspace(tmp_path, force=True)
     assert _graph(tmp_path, None) == updated
+
+
+@pytest.mark.parametrize("watch", [False, True])
+@pytest.mark.parametrize(
+    ("caller", "expected", "reparsed"),
+    [
+        (_CALLER, "sink.go", []),
+        (_CALLER.replace("sink()", "local()") + "func local() {}\n", "caller.go", []),
+        (_CALLER.replace("sink() }", "sink(); x.sink() }"), "sink.go", ["caller.go"]),
+        (_CALLER.replace("sink() }", "sink(); other() }"), "sink.go", ["caller.go"]),
+    ],
+)
+def test_go_collision_only_skips_proven_calls(
+    tmp_path: Path, watch: bool, caller: str, expected: str, reparsed: list[str]
+) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    for folder in (root, clean):
+        (folder / "q").mkdir(parents=True)
+        (folder / "q/export.go").write_text("package q\n")
+        (folder / "caller.go").write_text(caller)
+        (folder / "sink.go").write_text(_TARGET)
+    index_workspace(root)
+    worker = WatchWorker(root)
+    for extra in ("func sink() {}\nfunc local() {}\nfunc other() {}\n", ""):
+        for folder in (root, clean):
+            (folder / "q/export.go").write_text("package q\n" + extra)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if watch:
+                worker.apply_batch(reindex_paths=["q/export.go"], remove_paths=[])
+            else:
+                index_workspace(root)
+        assert [c.args[0].relative_to(root).as_posix() for c in parse.call_args_list] == reparsed
+        index_workspace(clean, force=True)
+        assert _graph(root, expected) == _graph(clean, expected)
