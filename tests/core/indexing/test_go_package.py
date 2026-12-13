@@ -3,11 +3,12 @@
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from synapse.core.index import ReadProjections, load_repo_map
-from synapse.core.indexing import index_workspace
+from synapse.core.indexing import index_workspace, parse_source, references
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
 
@@ -23,6 +24,7 @@ def _graph(root: Path, expected: str | None) -> tuple[object, ...]:
         return (
             db.execute("SELECT * FROM symbols ORDER BY id").fetchall(),
             db.execute("SELECT * FROM relations ORDER BY id").fetchall(),
+            db.execute("SELECT * FROM python_import_facts ORDER BY 1, 2, 3").fetchall(),
             load_repo_map(ReadProjections(db)),
         )
 
@@ -139,10 +141,6 @@ def test_symlink_cannot_supply_a_package_target(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("watch", [False, True])
 def test_body_edit_reuses_go_package_until_metadata_changes(tmp_path: Path, watch: bool) -> None:
-    from unittest.mock import patch
-
-    from synapse.core.indexing import parse_source, references
-
     caller, target = tmp_path / "caller.go", tmp_path / "sink.go"
     caller.write_text(_CALLER)
     target.write_text(_TARGET)
@@ -172,6 +170,64 @@ def test_body_edit_reuses_go_package_until_metadata_changes(tmp_path: Path, watc
         db.execute("DELETE FROM python_import_facts WHERE file_id='sink.go' AND kind='go:package'")
         db.commit()
     assert edit(caller, _CALLER + "\n") == 1
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        db.execute(
+            "UPDATE python_import_facts SET value='invalid' WHERE file_id='sink.go' "
+            "AND kind='go:package'"
+        )
+        db.commit()
+    assert edit(target, _TARGET + "\n") == 1
     updated = _graph(tmp_path, "sink.go")
     index_workspace(tmp_path, force=True)
     assert _graph(tmp_path, "sink.go") == updated
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_changed_go_targets_only_reparse_matching_callers(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    for folder in (root, clean):
+        (folder / "other").mkdir(parents=True)
+        (folder / "sink.go").write_text(_TARGET)
+        (folder / "caller.go").write_text(_CALLER)
+        (folder / "idle.go").write_text("package p\nfunc idle() {}\n")
+        (folder / "other/caller.go").write_text("package q\nfunc call() { Clash(); idle() }\n")
+        (folder / "other/idle.go").write_text("package q\nfunc unused() {}\n")
+    index_workspace(root)
+    worker = WatchWorker(root)
+    for source, expected, reparsed in [
+        (_TARGET + "func Fresh() {}\n", "sink.go", []),
+        (_TARGET + "func Clash() {}\n", "sink.go", ["other/caller.go"]),
+        (_TARGET, "sink.go", ["other/caller.go"]),
+        (_TARGET.replace("// ordinary", "//go:build debug"), None, ["caller.go"]),
+        (_TARGET, "sink.go", ["caller.go"]),
+        (_TARGET.replace("sink", "renamed"), None, ["caller.go"]),
+    ]:
+        for folder in (root, clean):
+            (folder / "sink.go").write_text(source)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if watch:
+                worker.apply_batch(reindex_paths=["sink.go"], remove_paths=[])
+            else:
+                index_workspace(root)
+        assert [c.args[0].relative_to(root).as_posix() for c in parse.call_args_list] == reparsed
+        index_workspace(clean, force=True)
+        assert _graph(root, expected) == _graph(clean, expected)
+
+
+def test_pending_sibling_blocks_incremental_target_reuse(tmp_path: Path) -> None:
+    target = tmp_path / "sink.go"
+    pending = tmp_path / "pending.go"
+    target.write_text(_TARGET)
+    pending.write_text("package p\n")
+    (tmp_path / "caller.go").write_text(_CALLER)
+    index_workspace(tmp_path)
+    worker = WatchWorker(tmp_path)
+    pending.write_text("package p\nconst first, sink = 1, 2\n")
+    target.write_text(_TARGET + "func Fresh() {}\n")
+    worker.apply_batch(reindex_paths=["sink.go"], remove_paths=[])
+    _graph(tmp_path, None)
+    worker.apply_batch(reindex_paths=["pending.go"], remove_paths=[])
+    updated = _graph(tmp_path, None)
+    index_workspace(tmp_path, force=True)
+    assert _graph(tmp_path, None) == updated
