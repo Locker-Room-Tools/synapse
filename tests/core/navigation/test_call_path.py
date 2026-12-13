@@ -194,6 +194,52 @@ def test_call_path_reports_incoming_truncation(tmp_path: Path) -> None:
     assert data["coverage"]["visited"] <= 64
 
 
+def test_wide_path_is_independent_of_incoming_and_outgoing_write_order(tmp_path: Path) -> None:
+    incoming = [edge(f"noise{i:03}", "end") for i in range(128)]
+    outgoing = [edge("caller", f"noise{i:03}") for i in range(128)]
+    root = [edge("start", "caller"), edge("start", "unused")]
+    join = edge("caller", "end", line=3)
+
+    first = graph(tmp_path / "first", [*root, join, *incoming, *outgoing])
+    last = graph(tmp_path / "last", [*root, *incoming, *outgoing, join])
+    data = search(first, "start", "end")
+    assert data == search(last, "start", "end")
+    assert [node["n"] for node in data["nodes"]] == ["start", "caller", "end"]
+    assert data["coverage"]["limits_hit"] == ["fanin", "fanout"]
+
+
+def test_capped_reverse_list_cannot_choose_between_two_callers(tmp_path: Path) -> None:
+    root = [edge("start", "a"), edge("start", "b")]
+    noise = [edge(f"noise{i:03}", "end") for i in range(127)]
+    a, b = edge("a", "end"), edge("b", "end")
+    first = graph(tmp_path / "first", [*root, a, *noise, b])
+    last = graph(tmp_path / "last", [*root, b, *noise, a])
+    data = search(first, "start", "end")
+    assert data == search(last, "start", "end")
+    assert data["coverage"]["limits_hit"] == ["fanin"]
+    assert [node["n"] for node in data["nodes"]] == ["start", "a", "end"]
+
+
+def test_outgoing_scan_ceiling_allows_one_last_reverse_join(tmp_path: Path) -> None:
+    other = [edge("start", f"noise{i:04}") for i in range(1023)]
+    direct = edge("start", "end", line=3)
+    fits = graph(tmp_path / "fits", [*other, direct])
+    large = graph(tmp_path / "large", [direct, *other, edge("start", "extra")])
+    for index in (fits, large):
+        data = search(index, "start", "end")
+        assert data["status"] == "found"
+        assert data["coverage"]["visited"] == 2
+        assert data["coverage"]["max_outgoing_scan"] == 1024
+        assert data["coverage"]["limits_hit"] == ["fanout"]
+
+    incoming = [edge(f"other{i}", "end") for i in range(128)]
+    both = graph(tmp_path / "both", [direct, *other, edge("start", "extra"), *incoming])
+    miss = search(both, "start", "end")
+    assert miss["status"] == "not-found"
+    assert miss["coverage"]["limits_hit"] == ["fanin", "fanout"]
+    assert miss["coverage"]["visited"] == 2
+
+
 def test_many_callers_leave_room_to_expand_the_forward_chain(tmp_path: Path) -> None:
     incoming = [edge(f"noise{i:03}", "end") for i in range(60)]
     path = [
@@ -327,7 +373,7 @@ def test_intermediate_never_returns_cycles_or_partial_evidence(
 def test_intermediate_shares_limits_across_legs(tmp_path: Path) -> None:
     edges = [edge(str(i), str(i + 1)) for i in range(6)]
     edges += [edge("wide", f"x{i:03}") for i in range(128)]
-    edges += [edge("wide", "bridge", line=3), edge("x000", "bridge"), edge("bridge", "last")]
+    edges += [edge("wide", "other", line=3), edge("x000", "bridge"), edge("bridge", "last")]
     index = graph(tmp_path, edges)
     assert search(index, "0", "5", via="4")["status"] == "found"
     for via, leg in (("5", "start-via"), ("2", "via-end")):

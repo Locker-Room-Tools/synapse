@@ -1150,6 +1150,48 @@ class ReadProjections:
         )
         return [_map_relation(row) for row in rows]
 
+    def path_relations(
+        self,
+        symbol_id: str,
+        *,
+        reverse: bool,
+        targets: Collection[str],
+        limit: int,
+        outgoing_scan: int,
+    ) -> tuple[list[Relation], bool]:
+        """Sample within one read snapshot. Never join a partial incoming list."""
+        if not 0 < limit <= outgoing_scan:
+            raise ValueError("invalid path relation limits")
+        column = "to_symbol_id" if reverse else "from_symbol_id"
+        ceiling = limit if reverse else outgoing_scan
+        # Probe only the covering index. A popular callee can have tens of
+        # thousands of sites, but the sentinel ends the probe at the ceiling.
+        count = self.connection.execute(
+            f"SELECT count(*) FROM (SELECT 1 FROM relations INDEXED BY idx_relations_{column} "
+            f"WHERE {column} = ? LIMIT ?)",
+            (symbol_id, ceiling + 1),
+        ).fetchone()[0]
+        if count > ceiling:
+            return [], True
+        if count <= limit:
+            fetch = self.incoming_prefix if reverse else self.outgoing_prefix
+            return fetch(symbol_id, limit=limit), False
+
+        # Only bounded, wide callers reach this sort. Favor joins to the
+        # opposite frontier. The caller still verifies each site's evidence.
+        placeholders = ", ".join("?" for _ in targets)
+        rows = self.connection.execute(
+            f"""
+            SELECT * FROM relations INDEXED BY idx_relations_from_symbol_id
+            WHERE from_symbol_id = ?
+            ORDER BY resolution IN ('exact', 'scoped') DESC,
+                     to_symbol_id IN ({placeholders}) DESC, start_line, id
+            LIMIT ?
+            """,
+            (symbol_id, *targets, limit),
+        )
+        return [_map_relation(row) for row in rows], True
+
     def relations_from_symbols(
         self,
         symbol_ids: Sequence[str],
