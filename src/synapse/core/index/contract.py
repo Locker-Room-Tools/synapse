@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 40 invariants:
+Contract 41 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacement is atomic and preserves matching declarations in file order;
@@ -60,6 +60,9 @@ Contract 40 invariants:
   - Go package receiver proofs include factory result types and their dependencies;
   - C# imported extensions and foreach bindings respect import and scope evidence;
   - Rust module calls track file dependencies and nested functions own their references;
+  - Go field selectors track direct field types and method dependencies across package edits;
+  - Rust inherent methods check compatible implementation headers and module aliases;
+  - C# indexed string receivers track the declaring field, property and their types;
   - Go receiver chains include direct method results and track both method bindings;
   - Rust checks inherent self calls and dependencies through explicit public re-exports;
   - C# scalar extension proofs require explicit receiver types and check competing members;
@@ -76,4 +79,4 @@ Contract 40 invariants:
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 40
+INDEX_WRITER_CONTRACT_VERSION = 41
