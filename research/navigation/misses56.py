@@ -18,6 +18,7 @@ from research.navigation.context57 import overload_page, site_excerpt
 from research.navigation.flows52 import Graph, Node, Pair, compiler_graph, tasks, verified
 from research.navigation.flows53 import CompilerGraph
 from research.navigation.leads56 import Evidence, Sites
+from research.navigation.orient58 import compare
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.navigation import InspectRequest, OrientRequest, inspect_symbols, orient_workspace
@@ -65,7 +66,13 @@ def supported(
 
 
 def measure(
-    root: Path, sites: Path, language: str, trace: dict[str, Any], *, context: bool = False
+    root: Path,
+    sites: Path,
+    language: str,
+    trace: dict[str, Any],
+    *,
+    context: bool = False,
+    orient: bool = False,
 ) -> Iterator[dict[str, Any]]:
     compiler = CompilerGraph()
     if language == "go":
@@ -90,6 +97,9 @@ def measure(
             if node in keys:
                 raise ValueError(f"Duplicate declaration at {node}")
             keys[node] = key
+    if orient:
+        yield from compare(root, index, evidence, graph, keys, trace)
+        return
     handles = {n: evidence.nodes[k]["handle"] for n, k in keys.items()}
     ids = {v: n for n, v in handles.items()}
     by_name: dict[str, list[Node]] = defaultdict(list)
@@ -220,8 +230,12 @@ if __name__ == "__main__":
     cli.add_argument("root", type=Path)
     cli.add_argument("sites", type=Path)
     cli.add_argument("trace", type=Path)
-    cli.add_argument(
+    policy = cli.add_mutually_exclusive_group()
+    policy.add_argument(
         "--context", action="store_true", help="Measure qualified retries and source-only hints"
+    )
+    policy.add_argument(
+        "--orient", action="store_true", help="Compare file-aware retrieval policies"
     )
     args = cli.parse_args()
     with TemporaryDirectory() as tmp:
@@ -232,6 +246,11 @@ if __name__ == "__main__":
             if r["project"] == args.root.name
         )
         for row in measure(
-            args.root.resolve(), args.sites, args.language, trace, context=args.context
+            args.root.resolve(),
+            args.sites,
+            args.language,
+            trace,
+            context=args.context,
+            orient=args.orient,
         ):
             print(json.dumps(row, ensure_ascii=False))

@@ -91,6 +91,7 @@ def test_replay_diagnostics_preserve_cost_and_reject_misaligned_trace(
     with (
         patch("research.navigation.flows52.import_module", return_value=tokenizer),
         patch("research.navigation.misses56.import_module", return_value=tokenizer),
+        patch("research.navigation.orient58.import_module", return_value=tokenizer),
     ):
         (base,) = replay(root, graph, None)
         (trace,) = replay(root, graph, None, diagnostics=True)
@@ -100,6 +101,14 @@ def test_replay_diagnostics_preserve_cost_and_reject_misaligned_trace(
         (result,) = measure(root, sites, "go", run)
         assert result["reason"] == "disconnected" and result["gaps"] == 1
         assert result["fallback"] == trace["parts"][-1]
+        (comparison,) = measure(root, sites, "go", run, orient=True)
+        arms = comparison["arms"]
+        assert arms["original"]["tokens"] == trace["tokens"]
+        assert all(result["status"] == "not-found" for result in arms.values())
+        assert all(
+            result["tokens"] - result["orient"] == sum(trace["parts"][1:])
+            for result in arms.values()
+        )
         trace["pair"] = []
         with pytest.raises(ValueError, match="Trace"):
             list(measure(root, sites, "go", run))
