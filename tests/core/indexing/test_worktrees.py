@@ -333,3 +333,37 @@ def test_shared_seed_falls_back_to_rebuild(
     monkeypatch.setattr(worktrees, "_reflink", clone)
     assert index_workspace(main, force=reason == "force").indexed_files == 3
     assert _rows(main)
+
+
+def test_private_copy_reconciles_without_editing_donor(
+    checkouts: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _ = checkouts
+    donor = data_dir_path(main)
+    original = _rows(main)
+    (main / "lib.py").write_text("def helper(): return 42\n")
+    (main / "private.py").unlink()
+    (main / "new.py").write_text("def f(): pass\n")
+    with monkeypatch.context() as patch:
+        patch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "store"))
+        target = db_file_path(main)
+        target.parent.mkdir(parents=True)
+        assert worktrees.copy_workspace_seed(main, donor, target)
+        with pytest.raises(FileExistsError):
+            worktrees.copy_workspace_seed(main, donor, target)
+        stats = index_workspace(main)
+        assert (stats.skipped_files, stats.indexed_files, stats.removed_files) == (1, 2, 1)
+        actual = _rows(main)
+        index_workspace(main, force=True)
+        assert _rows(main) == actual
+    assert _rows(main) == original
+
+
+def test_private_copy_rejects_bad_stamp(checkouts: tuple[Path, Path], tmp_path: Path) -> None:
+    main, _ = checkouts
+    donor = data_dir_path(main)
+    stamp = donor / "worktree-seed.json"
+    stamp.write_text(json.dumps({**json.loads(stamp.read_bytes()), "sha256": "0" * 64}))
+    target = tmp_path / "rejected.db"
+    assert not worktrees.copy_workspace_seed(main, donor, target)
+    assert not target.exists()

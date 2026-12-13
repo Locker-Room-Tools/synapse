@@ -262,8 +262,29 @@ def seed_worktree(root: Path, staging: Path) -> bool:
         return False
     try:
         main = _main_checkout(root)
-        source = db_file_path(main)
-        directory = source.parent
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return _copy_seed(root, main, data_dir_path(main), staging)
+
+
+def copy_workspace_seed(root: Path, directory: Path, staging: Path) -> bool:
+    """Copy a certified index for the same checkout into a new private file.
+
+    Reconcile the copy with the filesystem before querying it. Never reuse
+    a caller-supplied existing destination, even when the donor is absent.
+    """
+    if os.getenv("SYNAPSE_WORKTREE_REUSE") == "0":
+        return False
+    staging.touch(mode=0o600, exist_ok=False)
+    if _copy_seed(root, root, directory, staging):
+        return True
+    cleanup_database_files(staging)
+    return False
+
+
+def _copy_seed(root: Path, main: Path, directory: Path, staging: Path) -> bool:
+    try:
+        source = directory / DEFAULT_DB_NAME
         for path in (directory.parent, directory):
             if path.is_symlink() or path.is_junction():
                 return False
@@ -277,10 +298,15 @@ def seed_worktree(root: Path, staging: Path) -> bool:
                 info = sidecar.lstat()
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     return False
-        metadata = read_metadata(main)
-        if not metadata or metadata.path != str(main) or metadata.workspace_id != directory.name:
+        metadata = read_metadata_file(directory / "metadata.json")
+        if (
+            not metadata
+            or metadata.path != str(main)
+            or metadata.workspace_id != workspace_id(main)
+            or directory.name != metadata.workspace_id
+        ):
             return False
-        stamp = _read_stamp(main, metadata.languages)
+        stamp = _read_stamp(main, metadata.languages, directory=directory)
         if stamp is None:
             return False
         if "sha256" in stamp:
@@ -295,7 +321,7 @@ def seed_worktree(root: Path, staging: Path) -> bool:
                 copy_verified_rows(copy, stamp["logical"])
         else:
             return False
-        if _main_checkout(root) != main:
+        if root != main and _main_checkout(root) != main:
             raise ValueError("Unverified snapshot")
         return True
     except (OSError, sqlite3.Error, ValueError, RuntimeError):

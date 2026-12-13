@@ -35,7 +35,11 @@ from synapse.core.indexing.resolution import (
     build_resolution_facts,
     resolve_reference,
 )
-from synapse.core.indexing.worktrees import prepare_seed_stamp, publish_seed_stamp
+from synapse.core.indexing.worktrees import (
+    copy_workspace_seed,
+    prepare_seed_stamp,
+    publish_seed_stamp,
+)
 
 __all__ = [
     "REFERENCE_FINGERPRINT_KEY",
@@ -53,6 +57,7 @@ __all__ = [
     "build_resolution_facts",
     "build_relations",
     "competing_module_exists",
+    "copy_workspace_seed",
     "extract_references",
     "hash_file",
     "hash_source",
