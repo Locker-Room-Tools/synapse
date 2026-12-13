@@ -160,3 +160,141 @@ def test_nested_function_does_not_dispatch_to_enclosing_method(tmp_path: Path) -
             FROM relations r JOIN symbols c ON c.id = r.from_symbol_id
             WHERE r.kind = 'references' AND r.to_name = 'push'
         """).fetchall() == [("S::push::inner", "unresolved", None)]
+
+
+def test_same_impl_methods_match_receiver_and_owner(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+use core::mem::{self, size_of};
+struct S<T>(T);
+impl<T> S<T> {
+    fn direct(&mut self) { self.change(); }
+    fn change(&mut self) {}
+    fn read(&self) { self.check::<i32>(); }
+    fn check<U>(&self) {}
+    fn associated() { Self::create(); }
+    fn create() {}
+    fn own(self) { self.consume(); }
+    fn consume(mut self) {}
+}
+struct Other;
+impl Other { fn change(&mut self) {} }
+""")
+    index_workspace(tmp_path)
+    assert [(owner.split("::")[-1], name) for owner, _, name in _calls(tmp_path)] == [
+        ("direct", "change"),
+        ("read", "check"),
+        ("associated", "create"),
+        ("own", "consume"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "impl S { fn f(&self){ self.run(); } fn run(&mut self){} }",
+        "impl S { fn f(&self){ self.run(); } fn run(self){} }",
+        "impl S { fn f(&self){ self.run(); } fn run(#[cfg(unix)] &self){} }",
+        "impl S { fn f(&self){ self.run(); } #[cfg(unix)] fn run(&self){} }",
+        "impl S { fn f(&self){ self.run(); } fn run(&self){} fn run(&self){} }",
+        "#[cfg(unix)] impl S { fn f(&self){ self.run(); } fn run(&self){} }",
+        "impl S { fn f(&self){ self.run(); } } impl S { fn run(&self){} }",
+        "impl S { fn f(&self, x: &S){ x.run(); } fn run(&self){} }",
+        "impl S { fn f(self: Box<Self>){ self.run(); } fn run(&self){} }",
+        "impl S { fn f(&self){ let g = || self.run(); } fn run(&self){} }",
+        "impl S { fn f(&self){ #[cfg(test)] let _ = self.run(); } fn run(&self){} }",
+        "impl S { fn f(){ fn g(){ Self::run(); } } fn run(){} }",
+        "impl Trait for S { fn f(&self){ self.run(); } fn run(&self){} }",
+        "type Alias = S; impl Alias { fn f(&self){ self.run(); } fn run(&self){} }",
+    ],
+)
+def test_no_receiver_or_impl_guess(tmp_path: Path, items: str) -> None:
+    (tmp_path / "lib.rs").write_text("struct S; " + items)
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+
+
+def test_watch_rechecks_export_chain_and_missing_destinations(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text(
+        "mod caller; mod facade; mod api; mod other; pub use facade::dispatch as run;"
+    )
+    (tmp_path / "caller.rs").write_text("fn f(){ crate::run(); }")
+    facade = tmp_path / "facade.rs"
+    api = tmp_path / "api.rs"
+    other = tmp_path / "other.rs"
+    export = "pub use super::api::{work as dispatch};"
+    function = "pub fn work() {}"
+    facade.write_text(export)
+    index_workspace(tmp_path)
+
+    def state() -> tuple[str, str | None, str | None]:
+        with closing(sqlite3.connect(db_path(tmp_path))) as db:
+            (row,) = db.execute("""
+                SELECT r.resolution, r.usage_kind, t.file_path FROM relations r
+                LEFT JOIN symbols t ON t.id = r.to_symbol_id
+                WHERE r.kind = 'references' AND r.from_file_path = 'caller.rs'
+            """).fetchall()
+            return row[0], row[1], row[2]
+
+    missing = ("unresolved", None, None)
+    hit = ("scoped", "invocation", "api.rs")
+    assert state() == missing
+    for path, source, expected in [
+        (api, function, hit),
+        (facade, "#[cfg(test)] " + export, missing),
+        (facade, export + " pub use super::other::work as dispatch;", missing),
+        (facade, "pub use crate::run as dispatch;", missing),
+        (facade, "use super::api::work as dispatch;", missing),
+        (facade, export.replace("api", "other"), missing),
+        (other, function, ("scoped", "invocation", "other.rs")),
+        (other, None, missing),
+        (facade, export, hit),
+        (api, "pub fn renamed() {}", missing),
+        (api, function, hit),
+    ]:
+        if source is None:
+            path.unlink()
+        else:
+            path.write_text(source)
+        reconcile_workspace(tmp_path)
+        assert state() == expected
+        index_workspace(tmp_path, force=True)
+        assert state() == expected
+
+
+def test_same_named_value_does_not_hide_module(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+mod api;
+pub use api::{api, work as run};
+fn f(){ crate::run(); api(); run(); }
+""")
+    (tmp_path / "api.rs").write_text("pub fn api() {} pub fn work() {}")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [
+        ("f", "api.rs", "work"),
+        ("f", "api.rs", "api"),
+        ("f", "api.rs", "work"),
+    ]
+
+
+def test_watch_rechecks_self_calls_when_receiver_or_target_changes(tmp_path: Path) -> None:
+    root = tmp_path / "lib.rs"
+
+    def write(method: str) -> None:
+        root.write_text("struct S; impl S { fn call(&self){ self.run(); } " + method + " }")
+
+    write("")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+    for method, trusted in [
+        ("fn run(&self) {}", True),
+        ("fn run(&mut self) {}", False),
+        ("#[cfg(test)] fn run(&self) {}", False),
+        ("fn run(&self) {}", True),
+        ("", False),
+    ]:
+        write(method)
+        reconcile_workspace(tmp_path)
+        expected = [("S::call", "lib.rs", "run")] if trusted else []
+        assert _calls(tmp_path) == expected
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == expected
