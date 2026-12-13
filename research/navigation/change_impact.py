@@ -255,8 +255,8 @@ def related_tests(
     )
 
 
-def _changed_lines(old: bytes, new: bytes, git: Git | None = None) -> tuple[set[int], set[int]]:
-    """Run Git on the two verified byte streams, independent of pathspecs and filters."""
+def _changed_lines(old: bytes, new: bytes, diff: bytes) -> tuple[set[int], set[int]]:
+    """Expand one file at a time, including trivial changes that need no Git process."""
     before: set[int] = set()
     after: set[int] = set()
     if old == new:
@@ -265,34 +265,19 @@ def _changed_lines(old: bytes, new: bytes, git: Git | None = None) -> tuple[set[
         return set(range(1, len(BytesIO(old).readlines()) + 1)), set(
             range(1, len(BytesIO(new).readlines()) + 1)
         )
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "old").write_bytes(old)
-        (Path(tmp) / "new").write_bytes(new)
-        diff = (git or Git()).run(
-            Path(tmp),
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            f"core.attributesFile={os.devnull}",
-            "diff",
-            "--no-index",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--text",
-            "--diff-algorithm=myers",
-            "--inter-hunk-context=0",
-            "-U0",
-            "--",
-            "old",
-            "new",
-            expected=1,
-        )
-    for a, count, b, size in re.findall(
-        rb"^@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", diff, re.M
-    ):
-        before.update(range(int(a), int(a) + int(count or 1)))
-        after.update(range(int(b), int(b) + int(size or 1)))
+    limits = (
+        old.count(b"\n") + int(not old.endswith(b"\n")),
+        new.count(b"\n") + int(not new.endswith(b"\n")),
+    )
+    for header in re.finditer(rb"^@@[^\n]*", diff, re.M):
+        match = re.match(rb"@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", header[0])
+        if match is None:
+            raise ValueError("invalid Git hunk header")
+        for index, lines, limit in ((1, before, limits[0]), (3, after, limits[1])):
+            start, count = int(match[index]), int(match[index + 1] or 1)
+            if (count and start == 0) or start + max(count - 1, 0) > limit:
+                raise ValueError("invalid Git hunk range")
+            lines.update(range(start, start + count))
     if not before and not after:
         raise ValueError("Git returned no hunk coordinates")
     return before, after
@@ -311,39 +296,63 @@ def _read_current(root: Path, path: str, reads: ReadProjections) -> bytes:
     return data
 
 
-def _changes(
+@dataclass(slots=True)
+class Comparison:
+    language: str
+    old: bytes
+    new: bytes
+    normalized: bytes
+
+
+def _prepare(
     root: Path,
     blobs: dict[str, bytes],
+    delta: Delta,
+    reads: ReadProjections,
+    checkout: "Checkout",
+) -> Comparison:
+    if delta.gap:
+        raise ValueError(delta.gap)
+    before, after = delta.before, delta.after
+    path = after or before
+    assert path
+    attrs = checkout.attributes.get(path, {})
+    if before and after and attrs != checkout.attributes.get(before, {}):
+        raise ValueError("Git attributes differ across rename")
+    language = detect_language(Path(path))
+    if not language or (before and detect_language(Path(before)) != language):
+        raise ValueError("unsupported language or language change")
+    new = _read_current(root, after, reads) if after else b""
+    if before and before not in blobs:
+        raise ValueError("old file too large")
+    old = blobs[before] if before else b""
+    if b"\0" in old:
+        raise ValueError("binary Git blob")
+    return Comparison(language, old, new, comparison_bytes(new, attrs, checkout.autocrlf))
+
+
+def _changes(
+    root: Path,
+    source: Comparison,
     delta: Delta,
     reads: ReadProjections,
     targets: dict[str, Symbol],
     edited: set[str],
     details: Details | None,
     skip: int,
-    git: Git,
-    attrs: dict[str, str],
-    autocrlf: str,
+    patch: bytes,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     before, after = delta.before, delta.after
     path = after or before
     assert path
-    language = detect_language(Path(path))
-    if not language or (before and detect_language(Path(before)) != language):
-        raise ValueError("unsupported language or language change")
-    old, new = b"", b""
-    left: list[Symbol] = []
-    right: list[Symbol] = []
-    if after:
-        new = _read_current(root, after, reads)
-        right = reads.list_symbols_for_file(after)
-    if before:
-        if before not in blobs:
-            raise ValueError("old file too large")
-        old = blobs[before]
-        left = list(parse_source(root / before, language, old, workspace_root=root).symbols)
-    if b"\0" in old:
-        raise ValueError("binary Git blob")
-    old_lines, new_lines = _changed_lines(old, comparison_bytes(new, attrs, autocrlf), git)
+    old, new, language = source.old, source.new, source.language
+    old_lines, new_lines = _changed_lines(old, source.normalized, patch)
+    left = (
+        list(parse_source(root / before, language, old, workspace_root=root).symbols)
+        if before
+        else []
+    )
+    right = reads.list_symbols_for_file(after) if after else []
     touched, unmapped_old = _touched(left, old_lines)
     changed, unmapped_new = _touched(right, new_lines)
     prior: dict[Key, list[Symbol]] = defaultdict(list)
@@ -500,7 +509,6 @@ def impact(
             raise ValueError("review cursor too long")
     checkout = _checkout(root, base, git)
     commit, deltas = checkout.commit, checkout.deltas
-    attributes, autocrlf = checkout.attributes, checkout.autocrlf
     results: list[dict[str, object]] = []
     by_file: dict[int, list[dict[str, object]]] = {}
     targets: dict[str, Symbol] = {}
@@ -534,26 +542,31 @@ def impact(
             ],
             MAX_BYTES,
         )
+        sources = {}
+        gaps = {}
+        for i in selected:
+            try:
+                sources[i] = _prepare(root, blobs, deltas[i], reads, checkout)
+            except (OSError, ValueError) as exc:
+                gaps[i] = str(exc)
+        patches = git.hunks({i: (s.old, s.normalized) for i, s in sources.items()})
+        patches.update(gaps)
         for i in selected:
             delta = deltas[i]
             try:
-                if delta.gap:
-                    raise ValueError(delta.gap)
-                attrs = attributes.get(delta.after or delta.before or "", {})
-                if delta.before and delta.after and attrs != attributes.get(delta.before, {}):
-                    raise ValueError("Git attributes differ across rename")
+                patch = patches[i]
+                if isinstance(patch, str):
+                    raise ValueError(patch)
                 entry, by_file[i] = _changes(
                     root,
-                    blobs,
+                    sources[i],
                     delta,
                     reads,
                     targets,
                     edited,
                     details,
                     offsets.get(i, 0),
-                    git,
-                    attrs,
-                    autocrlf,
+                    patch,
                 )
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
