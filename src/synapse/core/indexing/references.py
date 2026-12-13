@@ -39,7 +39,7 @@ from synapse.core.indexing.resolution import (
     ResolvedReference,
     build_resolution_facts,
 )
-from synapse.core.languages import name_separator
+from synapse.core.languages import detect_language, name_separator, resolution_languages
 from synapse.core.languages.queries import PACKAGED_QUERIES
 from synapse.core.models import Confidence, ResolutionMethod, SourceFile, Symbol, SymbolKind
 from synapse.core.workspace import db_path
@@ -138,11 +138,15 @@ def symbol_names(symbols: Iterable[Symbol]) -> set[str]:
 
 
 def _incremental_facts(
-    reads: ReadProjections, kinds: dict[str, str], names: Iterable[str] = ()
+    reads: ReadProjections,
+    kinds: dict[str, str],
+    names: Iterable[str] = (),
+    *,
+    languages: tuple[str, ...] = (),
 ) -> ResolutionFacts:
     """Load complete dotted-name buckets on demand within this transaction."""
     exceptions: dict[str, list[sqlite3.Row]] = {}
-    for row in reads.resolution_candidates():
+    for row in reads.resolution_candidates(languages=languages):
         exceptions.setdefault(row[2].rpartition(".")[2], []).append(row)
     loaded: set[str] = set()
     qualified_names: dict[str, str] = {}
@@ -154,7 +158,9 @@ def _incremental_facts(
             return
         loaded.update(terminals)
         bucket: dict[str, str] = {}
-        for symbol_id, kind, qualified in reads.resolution_candidates(terminals):
+        for symbol_id, kind, qualified in reads.resolution_candidates(
+            terminals, languages=languages
+        ):
             if qualified.rpartition(".")[2] in terminals:
                 kinds[symbol_id] = kind
                 bucket[symbol_id] = qualified
@@ -494,6 +500,15 @@ def reconcile_affected_references(
     dependent_paths = index.reference_source_files(names, connection=connection)
     imports = ImportFacts(connection)
     dependent_paths.update(imports.resolution_dependents(names))
+    if dependent_paths:
+        # A mixed batch may recheck extra names within its participating groups.
+        # Keep path-based imports and package invalidation independent below.
+        edited = {detect_language(Path(p)) for p in (*raw_references_by_file, *removed_paths)}
+        if edited and None not in edited:
+            allowed = {lang for key in edited if key for lang in resolution_languages(key)}
+            dependent_paths = {
+                path for path in dependent_paths if detect_language(Path(path)) in allowed
+            }
     known_scopes = scopes_by_file or {}
     modules: dict[str, ModuleBindings | None] = {
         path: scope.module for path, scope in known_scopes.items() if path.endswith(".ts")
@@ -533,8 +548,10 @@ def reconcile_affected_references(
     if touched is not None:
         touched.update(raw_references_by_file)
     dependents_changed = False
-    # One facts table per language separator, shared by every file in the batch.
-    facts_by_separator: dict[str, ResolutionFacts] = {}
+    pools: dict[tuple[tuple[str, ...], str], ResolutionFacts] = {}
+    kinds: dict[str, str] = {}
+    qualified: dict[tuple[str, ...], dict[str, str]] = {}
+    preload: dict[tuple[str, ...], set[str]] = {}
 
     # Full builds can defer the name index. Keep their single streaming read,
     # and bound point lookups to small incremental batches.
@@ -548,20 +565,15 @@ def reconcile_affected_references(
         )
     )
     if sparse:
-        kinds: dict[str, str] = {}
-        qualified_names: dict[str, str] = {}
-        facts_by_separator["."] = _incremental_facts(
-            reads,
-            kinds,
-            (
-                ref.name
-                for refs in raw_references_by_file.values()
-                for ref in refs
-                if ref.local_target_id is None
-            ),
-        )
+        for path, refs in raw_references_by_file.items():
+            group = resolution_languages(current_files[path].language)
+            preload.setdefault(group, set()).update(
+                ref.name for ref in refs if ref.local_target_id is None
+            )
     else:
-        kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
+        for symbol_id, kind, name, language in reads.resolution_rows():
+            kinds[symbol_id] = kind
+            qualified.setdefault(resolution_languages(language), {})[symbol_id] = name
 
     lookup = lru_cache(maxsize=1024)(reads.get_symbol)
     competing: dict[str, bool] = {}
@@ -632,14 +644,17 @@ def reconcile_affected_references(
             raw_references = parsed.references
             scope = parsed.scope
         separator = name_separator(source_file.language)
-        facts = facts_by_separator.get(separator)
+        group = resolution_languages(source_file.language)
+        key = (group, separator)
+        facts = pools.get(key)
         if facts is None:
-            facts = build_resolution_facts(
-                kinds=kinds,
-                qualified_names=qualified_names,
-                separator=separator,
-            )
-            facts_by_separator[separator] = facts
+            if sparse:
+                facts = _incremental_facts(reads, kinds, preload.get(group, ()), languages=group)
+            else:
+                facts = build_resolution_facts(
+                    kinds=kinds, qualified_names=qualified.get(group, {}), separator=separator
+                )
+            pools[key] = facts
         resolved_calls: dict[tuple[int, int, str], ResolvedReference] = {}
         dependencies: set[str] = set()
         signatures: set[str] = set()

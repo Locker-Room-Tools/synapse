@@ -716,7 +716,7 @@ def test_competing_python_class_invalidates_annotated_calls_in_other_files(
 
 
 @pytest.mark.parametrize("watch", [False, True])
-def test_receiver_changes_follow_the_type_lookup_across_files(
+def test_foreign_types_do_not_change_python_receiver_lookups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
 ) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
@@ -745,10 +745,10 @@ def test_receiver_changes_follow_the_type_lookup_across_files(
             assert calls == [expected]
         _check_rebuild(root, worker, [client.name, "source.py", other.name])
 
-    update(other, "class Sink {}", "unique-name")
+    update(other, "class Sink {}", "exact")
     update(other, "class Unrelated {}", "exact")
     update(client, "def run(s: Missing):\n    s.save()\n", "unique-name")
-    update(other, "class Missing { public void save() {} }", "exact")
+    update(other, "class Missing { public void save() {} }", "unique-name")
 
 
 @pytest.mark.parametrize("watch", [False, True])

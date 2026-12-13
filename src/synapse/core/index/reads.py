@@ -813,27 +813,41 @@ class ReadProjections:
         qualified_names: dict[str, str] = {}
         # The resolver sorts candidate IDs per lookup. Stream the table once
         # without an additional global sort or retaining a list of Row objects.
-        rows = self.connection.execute(
-            "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols"
-        )
-        for symbol_id, kind, qualified_name in rows:
+        for symbol_id, kind, qualified_name, _ in self.resolution_rows():
             kinds[symbol_id] = kind
             qualified_names[symbol_id] = qualified_name
         return kinds, qualified_names
 
+    def resolution_rows(self) -> Iterator[sqlite3.Row]:
+        """Stream declarations once while indexing a multilingual workspace."""
+        yield from self.connection.execute(
+            "SELECT id, kind, COALESCE(qualified_name, name), language FROM symbols"
+        )
+
     def resolution_candidates(
-        self, name: str | Collection[str] | None = None
+        self, name: str | Collection[str] | None = None, *, languages: tuple[str, ...] = ()
     ) -> Iterator[sqlite3.Row]:
         """Yield indexed simple names or exceptions to the dotted-name shortcut."""
         query = "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols WHERE "
+        # Keep the more selective name and exception indexes for small edits.
+        language_filter = ""
+        if languages:
+            choices = ", ".join("?" for _ in languages)
+            language_filter = f" AND +language IN ({choices})"
         if name is None:
-            yield from self.connection.execute(query + RESOLUTION_EXCEPTION_PREDICATE)
+            yield from self.connection.execute(
+                query + RESOLUTION_EXCEPTION_PREDICATE + language_filter, languages
+            )
         elif isinstance(name, str):
-            yield from self.connection.execute(query + "name = ?", (name,))
+            yield from self.connection.execute(
+                query + "name = ?" + language_filter, (name, *languages)
+            )
         else:
             for batch in _sorted_batches(name):
                 placeholders = ", ".join("?" for _ in batch)
-                yield from self.connection.execute(query + f"name IN ({placeholders})", batch)
+                yield from self.connection.execute(
+                    query + f"name IN ({placeholders})" + language_filter, (*batch, *languages)
+                )
 
     def symbol_kinds_by_id(self, ids: Iterable[str]) -> dict[str, str]:
         """Check target existence and kind without loading the complete declarations."""

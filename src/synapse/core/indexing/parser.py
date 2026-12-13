@@ -1554,6 +1554,10 @@ def build_reference_relations(
             or (raw_ref.lexical_lookup and target_kind == SymbolKind.METHOD)
             or (raw_ref.self_member_call and target_kind == SymbolKind.FUNCTION)
             or (
+                raw_ref.usage_kind == "object-creation"
+                and target_kind in LANGUAGES[raw_ref.language].creation_non_target_kinds
+            )
+            or (
                 raw_ref.external_member_call
                 and raw_ref.usage_kind is None
                 and resolved.resolution == ResolutionMethod.UNIQUE_NAME

@@ -137,6 +137,8 @@ class LanguageSpec:
     indirect_call_ancestors: frozenset[str] = frozenset()
     # Impossible name-only targets for untyped @dispatch.external captures.
     external_non_target_kinds: tuple[str, ...] = ()
+    # Value declarations that cannot be the target of an object creation.
+    creation_non_target_kinds: tuple[str, ...] = ()
 
 
 CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
@@ -363,6 +365,14 @@ LANGUAGES: dict[str, LanguageSpec] = {
             "extension-methods",
             "inherited-members",
             "partial-classes",
+        ),
+        creation_non_target_kinds=(
+            "property",
+            "field",
+            "variable",
+            "constant",
+            "function",
+            "method",
         ),
         reference_syntax=CSHARP_REFERENCE_SYNTAX,
         file_scoped_container_types=("file_scoped_namespace_declaration",),
@@ -819,6 +829,25 @@ def to_treesitter_name(language: str) -> str:
 def tree_sitter_language_names() -> tuple[str, ...]:
     """Return the deduplicated parser names required by the language registry."""
     return tuple(sorted({spec.tree_sitter_name for spec in LANGUAGES.values()}))
+
+
+# Shared declaration pools allow name matching across related source languages.
+# Membership alone never upgrades a reference to a trusted call.
+_RESOLUTION_LANGUAGES = {
+    language: group
+    for group in (
+        ("javascript", "typescript", "tsx"),
+        ("c", "cpp", "cuda", "objc"),
+        ("csharp", "fsharp"),
+        ("java", "kotlin", "scala", "groovy"),
+    )
+    for language in group
+}
+
+
+def resolution_languages(language: str) -> tuple[str, ...]:
+    """Languages whose declarations may compete for a reference in this file."""
+    return _RESOLUTION_LANGUAGES.get(language, (language,))
 
 
 def name_separator(language: str) -> str:
