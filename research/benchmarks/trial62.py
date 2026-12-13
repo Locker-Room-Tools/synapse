@@ -3,6 +3,8 @@
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from secrets import SystemRandom, token_hex
@@ -83,8 +85,23 @@ def replay(case: Row, arm: str, task: int, action: str, args: list[str]) -> str:
         return wire(dict(error=str(exc)))
 
 
-def record(base: Path, session: str, task: int, action: str, args: list[str]) -> str:
-    arm = assignment(session, task)
+@dataclass(frozen=True, slots=True)
+class Trial:
+    sessions: str = SESSIONS
+    count: int = len(TASKS)
+    reply: Callable[[Row, str, int, str, list[str]], str] = replay
+    routes_only: bool = False
+
+    def arm(self, session: str, task: int) -> str:
+        if session not in tuple(self.sessions) or not 1 <= task <= self.count:
+            raise ValueError("Unknown session or task")
+        return assignment(session, task)
+
+
+def record(
+    base: Path, session: str, task: int, action: str, args: list[str], trial: Trial = Trial()
+) -> str:
+    arm = trial.arm(session, task)
     folder = base / str(task)
     log = folder / session
     rows = load(log) if log.exists() else []
@@ -106,7 +123,7 @@ def record(base: Path, session: str, task: int, action: str, args: list[str]) ->
         if len(rows) >= 7:
             raise ValueError("Submit an answer after six follow-ups")
         case = json.loads((folder / "case").read_text())
-        reply = replay(case, arm, task, action, args)
+        reply = trial.reply(case, arm, task, action, args)
     with log.open("a") as stream:
         print(wire(dict(action=action, args=args, reply=reply)), file=stream)
     return reply
@@ -121,14 +138,14 @@ def location_ok(case: Row, task: int, route: bool, sites: list[list[Any]]) -> bo
     )
 
 
-def blind(base: Path) -> None:
+def blind(base: Path, trial: Trial = Trial()) -> None:
     tokenize = import_module("tiktoken").get_encoding("o200k_base").encode_ordinary
     records, packets = [], []
-    for session in SESSIONS:
-        for task in range(1, len(TASKS) + 1):
+    for session in trial.sessions:
+        for task in range(1, trial.count + 1):
             folder = base / str(task)
             case = json.loads((folder / "case").read_text())
-            arm = assignment(session, task)
+            arm = trial.arm(session, task)
             log = load(folder / session)
             if (
                 not 2 <= len(log) <= 8
@@ -138,10 +155,10 @@ def blind(base: Path) -> None:
             ):
                 raise ValueError("Incomplete session")
             for row in log[:-1]:
-                if row["reply"] != replay(case, arm, task, row["action"], row["args"]):
+                if row["reply"] != trial.reply(case, arm, task, row["action"], row["args"]):
                     raise ValueError(f"Changed reply in session {session}, task {task}")
             answer = json.loads(log[-1]["args"][0])
-            route = arm in ("plain", "numbered")
+            route = trial.routes_only or arm in ("plain", "numbered")
             alias = token_hex(8)
             packets.append(
                 dict(
@@ -171,14 +188,14 @@ def blind(base: Path) -> None:
     save(base / "judge.jsonl", packets)
 
 
-def join(base: Path) -> list[Row]:
+def join(base: Path, trial: Trial = Trial()) -> list[Row]:
     records = load(base / "private.jsonl")
     scores = load(base / "scores.jsonl")
     by_id = {r["id"]: r["pass"] for r in scores}
     if (
         len(by_id) != len(scores)
         or len(by_id) != len(records)
-        or len(records) != len(SESSIONS) * len(TASKS)
+        or len(records) != len(trial.sessions) * trial.count
         or by_id.keys() != {r["id"] for r in records}
         or any(type(s) is not bool for s in by_id.values())
     ):

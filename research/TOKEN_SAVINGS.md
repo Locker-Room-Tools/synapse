@@ -1,9 +1,10 @@
 # Where Synapse saves tokens
 
-Through cycle 62, the largest confirmed release gain here is **51.24% fewer
-reply tokens** on Go path questions. The latest blind agent comparison saved
-**8.69% of the visible exchange** on declaration lookups with an experimental
-format. The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
+Through cycle 63, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. Compact orientation saved **8.69%**
+on agent lookups in cycle 62. In cycle 63 it **cost 11.71% more** on
+cross-file flows because extra inspections outweighed smaller pages.
+The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
 Read each comparison against its own baseline. Counts use `o200k_base` unless
@@ -69,7 +70,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycle 62 also counts requests and submitted answers. None
+follow-ups. Cycles 62 and 63 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -77,14 +78,27 @@ measures full session billing.
 | [60](benchmarks/TRIAL60.md) · Known names | 8,784 → 5,695 | 35.17% | Both checks passed on 5/6 → 6/6. In [61](benchmarks/TRIAL61.md), inexact names saved only 1.21%. |
 | [61](benchmarks/TRIAL61.md) · Compact inspection after a miss, both windows | 26,576 → 18,802 | 29.25% | Correct routes fell from 8/8 to 7/8. Manual reads rose from 7 to 11. Keep full inspection. |
 | [62](benchmarks/TRIAL62.md) · Shared fields in orientation | 33,621 → 30,700 | 8.69% | Both arms passed 14/16. Calls fell from 43 to 41. Two blocks used the same eight projects. |
+| [63](benchmarks/TRIAL63.md) · Shared fields on flows | 18,637 → 20,819 | 11.71% more | Both arms passed 6/6. Two extra calls on one Rust task erased savings on five tasks. |
+| [63](benchmarks/TRIAL63.md) · Numbered inspection alone | 11,616 → 11,991 | 3.23% more | Both arms passed 6/6 with seven calls. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
 10 previously visible targets on prefixes and six on case changes.
 [Cycle 62's shared fields](navigation/ORIENT62.md) saved **16.93%** on
-6,135 first replies. All reconstructed exactly. Next, test shared fields
-under the actual MCP budget on mixed tasks with unseen projects. Count
-manual reads, retries, total input and correct answers together.
+6,135 first replies. All reconstructed exactly. [Cycle 63](benchmarks/TRIAL63.md#spend-the-space-on-disambiguation)
+spent some of the freed space on qualified names for same-file collisions
+and still saved **14.44%** on the same probes. Agent impact remains open.
+
+### Adoption decisions
+
+Keep compact orientation experimental until agents disambiguate overloads
+without spending the saving on extra calls. For the larger inspection
+savings, test a narrower option after path misses. Keep both source windows
+and one-hop sites, then check whether agents can recover omitted structure
+on demand. Compare exact locations, behavior, incorrect confident answers,
+manual reads and total input. Report costs per correct answer alongside
+failure counts. A missing call location and a wrong target have different
+consequences. Keep stale or ambiguous handles fail-closed in every option.
 
 ### Other proposals
 

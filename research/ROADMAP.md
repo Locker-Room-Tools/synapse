@@ -28,6 +28,37 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-third cycle · Cross-file choices and grouping cost
+
+Based on `05a4b94`. Only inspection grouping changed in the package.
+
+- [Engine](engine/RELATIONS63.md) reused the existing evidence order.
+  Median paired inspection CPU fell 1.20% over four passes. All 6,849
+  batch and 2,064 focused single replies matched byte for byte.
+  Delaying full relation objects showed no consistent gain.
+- [Blinded navigation](benchmarks/TRIAL63.md) scored 6/6 on each arm.
+  Shared fields saved 19.69% on the initial mixed name/path evidence.
+  Two extra requests on Rust method selection drove visible exchange
+  cost up 11.71%. Inspection-only line numbers cost 3.23% more.
+  Keep both projections experimental.
+- [Token savings](TOKEN_SAVINGS.md) now records both outcomes. Adding
+  qualified names for same-file collisions offline still saved 14.44%
+  across 6,135 name probes. Ordering, coverage and file matches survived.
+
+Python 3.14 with events passed 2,766 package tests (20 skipped).
+Python 3.12 without events passed 2,765 (21 skipped). The research
+selection passed 230 tests, plus a separate qualification regression.
+Ruff and strict mypy passed.
+
+### Cycle 64 candidate · Distinguishing implementations
+
+Compare compact rows with and without qualified names on ambiguous
+cross-file flows. Score first-choice handle accuracy, retries, full
+exchange cost and joint answers. Measure the cost of obtaining qualifiers
+during search. Separately test a compact post-miss inspection with both
+source windows, including how often agents need to recover omitted
+context. Profile endpoint symbol loading before grouping.
+
 ## Sixty-second cycle · Compact orientation and exact line citations
 
 Local work based on `60d2ebf`. The runtime reuses validated enum values
