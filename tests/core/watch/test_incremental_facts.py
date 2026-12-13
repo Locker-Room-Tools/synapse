@@ -382,3 +382,52 @@ def test_watch_updates_receiver_binding_at_unchanged_offsets(
         ]
         assert call["to_symbol_id"] == target["id"]
         _check_rebuild(root, worker, [filename])
+
+
+def test_isolated_add_and_rename_preserve_the_graph_and_refresh_entrypoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    (root / "app").mkdir(parents=True)
+    (root / "lib").mkdir()
+    paths = ["app/client.py", "lib/types.py"]
+    (root / paths[0]).write_text("import lib.pending\ndef isolated(): return isolated()\n")
+    # Classes fill the declaration pool so an isolated function cannot displace an anchor.
+    (root / paths[1]).write_text("".join(f"class C{i}: pass\n" for i in range(200)))
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    paths.append("lib/isolated.py")
+    for name in ("main", "renamed"):
+        (root / paths[-1]).write_text(f"def {name}(): pass\n")
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                "synapse.core.watch.worker.refresh_repo_map",
+                lambda *args, **kwargs: pytest.fail("unexpected full map refresh"),
+            )
+            worker.apply_batch(reindex_paths=paths[-1:], remove_paths=[])
+        _check_rebuild(root, worker, paths)
+        with worker.index.read_session() as reads:
+            stored = load_repo_map(reads)
+            assert stored and stored.areas[0].path == "lib"
+            assert bool(stored.entrypoints) == (name == "main")
+
+    # A higher-priority declaration can change anchors with no reference edits.
+    (root / paths[-1]).write_text("class A: pass\n")
+    worker.apply_batch(reindex_paths=paths[-1:], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+
+    # An empty new file can complete a previously unresolved import.
+    paths.append("lib/pending.py")
+    (root / paths[-1]).write_text("")
+    worker.apply_batch(reindex_paths=paths[-1:], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    with worker.index.read_session() as reads:
+        stored = load_repo_map(reads)
+        assert stored and stored.bridges[0].imports == 1
+
+    # A new area changes the partition even without any additional declarations.
+    paths.append("empty.py")
+    (root / paths[-1]).write_text("")
+    worker.apply_batch(reindex_paths=paths[-1:], remove_paths=[])
+    _check_rebuild(root, worker, paths)
