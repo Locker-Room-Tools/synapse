@@ -35,13 +35,14 @@ type Key = tuple[str, str]
 type Hop = tuple[Symbol, Relation]
 type Group = tuple[str, str | None, str, str | None]
 type Groups = dict[Group, int]
+type Changed = tuple[list[bytes], list[int]]
 type Site = tuple[str, int | None, Group]
 
 
 @dataclass(slots=True)
 class Details:
     snapshot: str = ""
-    excerpts: dict[tuple[str, str, str], dict[str, Any]] = field(default_factory=dict)
+    sources: dict[tuple[str, str, str], dict[str, Changed]] = field(default_factory=dict)
     indirect: dict[str, list[list[Site]]] = field(default_factory=dict)
 
 
@@ -137,7 +138,7 @@ def _excerpt(lines: list[bytes], changed: list[int]) -> dict[str, Any]:
         if line != start + len(excerpt):
             break
         try:
-            text = lines[line - 1].decode()
+            text = lines[line - 1].rstrip(b"\r\n").decode()
         except UnicodeDecodeError:
             return dict(gap="non-UTF-8", omitted=len(changed))
         if len(json.dumps([*excerpt, text])) > 3200:
@@ -312,6 +313,8 @@ def _changes(
     entries: list[dict[str, object]] = []
     edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
+    if details is not None:
+        old_text, new_text = old.splitlines(keepends=True), new.splitlines(keepends=True)
     for key in ordered[:MAX_CHANGES]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
@@ -319,11 +322,11 @@ def _changes(
             item["change"] = "ambiguous"
             continue
         if details is not None and key in modified:
-            excerpts = details.excerpts[path, *key] = {}
+            sources = details.sources[path, *key] = {}
             if key in touched:
-                excerpts["before"] = _excerpt(old_text, touched[key])
+                sources["before"] = old_text, touched[key]
             if key in changed:
-                excerpts["after"] = _excerpt(new_text, changed[key])
+                sources["after"] = new_text, changed[key]
         prev = prior[key][0] if prior[key] else None
         cur = now[key][0] if now[key] else None
         if prev:
@@ -533,6 +536,47 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
     return render()
 
 
+def _source(projected: dict[str, Any], details: Details, target: int) -> dict[str, Changed]:
+    file, kind, name, *_ = projected["symbols"][target]
+    paths = projected["files"][file][0]
+    path = paths if isinstance(paths, str) else paths[1] or paths[0]
+    return details.sources.get((path, kind, name), {})
+
+
+def _paths_for_row(
+    projected: dict[str, Any],
+    details: Details,
+    target: int,
+    data: dict[str, Any],
+    row: dict[str, Any],
+    site_ids: dict[Site, int],
+) -> None:
+    handle = projected["symbols"][target][-1]
+    shown = Counter(
+        tuple((caller, line, tuple(projected["groups"][group])) for caller, line, group in sites)
+        for index, sites in projected["indirect"]
+        if index == target
+    )
+    for witness in details.indirect.get(handle, []):
+        if shown[tuple(witness)]:
+            shown[tuple(witness)] -= 1
+            continue
+        start = len(site_ids)
+        for site in witness:
+            if site not in site_ids:
+                site_ids[site] = len(site_ids)
+                caller, line, group = site
+                data["sites"].append([caller, line, *group])
+        row["indirect"].append([site_ids[site] for site in witness])
+        row["indirect_omitted"] -= 1
+        if estimate_tokens(json.dumps(data, separators=(",", ":"))) > INSPECT_DEFAULT_TOKEN_BUDGET:
+            row["indirect"].pop()
+            row["indirect_omitted"] += 1
+            while len(site_ids) > start:
+                site_ids.popitem()
+                data["sites"].pop()
+
+
 def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
     """Recover changed lines and unseen exact/scoped witnesses for one displayed row."""
     projected = json.loads(first)
@@ -540,15 +584,9 @@ def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
         return '{"rejected":"stale snapshot"}'
     if not 0 <= target < len(projected["symbols"]):
         return '{"rejected":"unknown symbol row"}'
-    file, kind, name, _, _, _, handle = projected["symbols"][target]
-    paths = projected["files"][file][0]
-    path = paths if isinstance(paths, str) else paths[1] or paths[0]
-    source = details.excerpts.get((path, kind, name), {"gap": "no unique changed lines"})
-    shown = Counter(
-        tuple((caller, line, tuple(projected["groups"][group])) for caller, line, group in sites)
-        for row, sites in projected["indirect"]
-        if row == target
-    )
+    source: dict[str, Any] = {
+        side: _excerpt(*value) for side, value in _source(projected, details, target).items()
+    } or {"gap": "no unique changed lines"}
     walk = next((w for w in projected["walks"] if w[0] == target), None)
     data: dict[str, Any] = dict(
         snapshot=snapshot,
@@ -562,28 +600,94 @@ def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
         exhaustive=False,
     )
 
+    _paths_for_row(projected, details, target, data, data, {})
+    return json.dumps(data, separators=(",", ":"))
+
+
+def review(first: str, details: Details, snapshot: str, selectors: list[str]) -> str:
+    """Open changed lines for up to eight rows. ROW:SIDE:LINE resumes one side only."""
+    projected = json.loads(first)
+    if not snapshot or snapshot != details.snapshot or snapshot != projected.get("snapshot"):
+        return '{"rejected":"stale snapshot"}'
+    if not 1 <= len(selectors) <= 8:
+        return '{"rejected":"expected 1-8 selectors"}'
+    rows: list[dict[str, Any]] = []
+    data = dict(
+        snapshot=snapshot,
+        rows=rows,
+        sites=[],
+        exhaustive=False,
+        site_fields=["caller", "line", "file", "resolution", "confidence", "usage"],
+    )
+    pending: list[tuple[dict[str, Any], list[bytes], list[int]]] = []
+    seen: set[tuple[int, str]] = set()
+    for selector in selectors:
+        parts = selector.split(":")
+        try:
+            target = int(parts[0])
+            start = int(parts[2]) if len(parts) == 3 else 1
+        except ValueError:
+            return '{"rejected":"invalid selector"}'
+        if len(parts) not in (1, 3) or not 0 <= target < len(projected["symbols"]) or start < 1:
+            return '{"rejected":"invalid selector"}'
+        sources = _source(projected, details, target)
+        row: dict[str, Any] = dict(symbol=target, source={})
+        rows.append(row)
+        if len(parts) == 3:
+            side = parts[1]
+            if side not in sources or start not in sources[side][1]:
+                return '{"rejected":"not a changed line on this row"}'
+            sources = {side: sources[side]}
+        else:
+            walk = next((w for w in projected["walks"] if w[0] == target), None)
+            row.update(
+                indirect=[],
+                indirect_omitted=walk[5] if walk else None,
+                limits=walk[2] if walk else None,
+            )
+        if not sources:
+            row["source"]["gap"] = "no unique changed lines"
+        for side, (lines, changed) in sources.items():
+            if (target, side) in seen:
+                return '{"rejected":"duplicate source"}'
+            seen.add((target, side))
+            offset = changed.index(start) if len(parts) == 3 else 0
+            page: dict[str, Any] = dict(
+                lines=[], skipped=offset, remaining=len(changed) - offset, next=changed[offset]
+            )
+            row["source"][side] = page
+            pending.append((page, lines, changed))
+
     def render() -> str:
         return json.dumps(data, separators=(",", ":"))
 
+    # One line per side per pass avoids starving later targets.
+    while pending:
+        following = []
+        for page, lines, changed in pending:
+            line = page["next"]
+            try:
+                text = lines[line - 1].decode()
+            except UnicodeDecodeError:
+                page["gap"] = "non-UTF-8"
+                continue
+            page["lines"].append([line, text])
+            page["remaining"] -= 1
+            page["next"] = changed[-page["remaining"]] if page["remaining"] else None
+            # Reserve up to 40 JSON characters per side for a source gap.
+            if estimate_tokens(render()) + 10 * len(pending) > INSPECT_DEFAULT_TOKEN_BUDGET:
+                page["lines"].pop()
+                page["remaining"] += 1
+                page["next"] = line
+                if not page["lines"]:
+                    page["gap"] = "line exceeds available budget"
+            elif page["remaining"]:
+                following.append((page, lines, changed))
+        pending = following
     site_ids: dict[Site, int] = {}
-    for witness in details.indirect.get(handle, []):
-        if shown[tuple(witness)]:
-            shown[tuple(witness)] -= 1
-            continue
-        start = len(site_ids)
-        for site in witness:
-            if site not in site_ids:
-                site_ids[site] = len(site_ids)
-                caller, line, group = site
-                data["sites"].append([caller, line, *group])
-        data["indirect"].append([site_ids[site] for site in witness])
-        data["indirect_omitted"] -= 1
-        if estimate_tokens(render()) > INSPECT_DEFAULT_TOKEN_BUDGET:
-            data["indirect"].pop()
-            data["indirect_omitted"] += 1
-            while len(site_ids) > start:
-                site_ids.popitem()
-                data["sites"].pop()
+    for row in rows:
+        if "indirect" in row:
+            _paths_for_row(projected, details, row["symbol"], data, row, site_ids)
     return render()
 
 
@@ -596,6 +700,12 @@ if __name__ == "__main__":
     mode.add_argument(
         "--follow", nargs=2, metavar=("SNAPSHOT", "SYMBOL"), help="Open a compact row"
     )
+    mode.add_argument(
+        "--review",
+        nargs="+",
+        metavar="SELECTOR",
+        help="SNAPSHOT and 1-8 ROW or ROW:SIDE:LINE selectors",
+    )
     args = parser.parse_args()
     if args.follow:
         try:
@@ -605,11 +715,16 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as store:
         os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
         index_workspace(args.root)
-        details = Details() if args.compact or args.follow else None
+        details = Details() if args.compact or args.follow or args.review else None
         index = SymbolIndex(db_file_path(args.root), read_only=True)
         report = impact(args.root, args.base, index, details)
         if details is None:
             print(json.dumps(report, separators=(",", ":")))
         else:
             first = compact(report, details.snapshot)
-            print(follow_up(first, details, args.follow[0], row) if args.follow else first)
+            if args.review:
+                print(review(first, details, args.review[0], args.review[1:]))
+            elif args.follow:
+                print(follow_up(first, details, args.follow[0], row))
+            else:
+                print(first)

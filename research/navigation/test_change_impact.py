@@ -305,3 +305,79 @@ def test_follow_added_deleted_oversized_and_ambiguous_source(root: Path) -> None
     assert sources["large"] == {"after": {"start": 1, "lines": [], "omitted": 1}}
     assert sources["duplicate"]["gap"]
     assert sources["added"]["after"]["omitted"] == 2
+
+
+def test_review_targets_and_later_changed_line(root: Path) -> None:
+    module = root / "module.py"
+    original = b"def f():\r\n    a()\r\n    b()\r\n    c()\r\ndef g(): return 42"
+    (root / ".gitattributes").write_text("module.py -text\n")
+    module.write_bytes(original)
+    _commit(root)
+    module.write_bytes(
+        original.replace(b"a()", b"d()").replace(b"c()", "c('ü')".encode()).replace(b"42", b"43")
+    )
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+
+    def request(*selectors: str) -> dict[str, Any]:
+        raw = change_impact.review(first, details, details.snapshot, list(selectors))
+        assert len(raw) <= 9600
+        return dict(json.loads(raw))
+
+    f, g = request("0", "1")["rows"]
+    assert f["source"]["before"]["lines"] == [[2, "    a()\r\n"], [4, "    c()\r\n"]]
+    assert g["source"]["after"]["lines"] == [[5, "def g(): return 43"]]
+    (later,) = request("0:after:4")["rows"]
+    assert later["source"] == {
+        "after": dict(lines=[[4, "    c('ü')\r\n"]], skipped=1, remaining=0, next=None)
+    }
+    assert "indirect" not in later
+    for args in (
+        [],
+        ["0", "0"],
+        ["-1"],
+        ["2"],
+        ["0:after:3"],
+        ["0:after:5"],
+        ["0:bogus:4"],
+        ["0:after:x"],
+        ["0"] * 9,
+    ):
+        assert request(*args)["rejected"]
+    assert "stale snapshot" in change_impact.review(first, details, "stale", ["0"])
+
+
+def test_review_continuation_budget_and_missing_source(root: Path) -> None:
+    module = root / "module.py"
+    module.write_text("")
+    _commit(root)
+    module.write_text(
+        "def f():\n" + "    run('" + "x" * 10000 + "')\n"
+        "def g():\n" + ("    run('" + "💬" * 100 + "')\n") * 20 + "def h(): pass\ndef h(): pass\n"
+    )
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+
+    def request(*selectors: str) -> list[dict[str, Any]]:
+        raw = change_impact.review(first, details, details.snapshot, list(selectors))
+        assert len(raw) <= 9600
+        return list(json.loads(raw)["rows"])
+
+    f, g, h = request("0", "1", "2")
+    assert h["source"]["gap"]
+    assert f["source"]["after"]["next"] == 2
+    assert request("0:after:2")[0]["source"]["after"]["gap"]
+    page = g["source"]["after"]
+    assert page["lines"] and page["remaining"]
+    lines = []
+    while True:
+        lines.extend(page["lines"])
+        if not page["remaining"]:
+            break
+        page = request(f"1:after:{page['next']}")[0]["source"]["after"]
+        assert page["lines"] and page["skipped"] == len(lines)
+    assert [number for number, text in lines] == list(range(3, 24))
