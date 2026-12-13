@@ -190,6 +190,43 @@ def replace_symbols_for_file(
     _insert_relation_rows(connection, relation_rows)
 
 
+def _update_shifted_references(
+    connection: sqlite3.Connection,
+    first_rowid: int,
+    existing: sqlite3.Cursor,
+    rows: Sequence[tuple[object, ...]],
+) -> bool:
+    """Update an edited reference followed by uses shifted in the same order."""
+    if len(rows) < 2 or rows[0][2] != RelationKind.REFERENCES:
+        return False
+    moves = []
+    for old, new in zip_longest(existing, islice(rows, 1, None)):
+        if old is None or new is None:
+            return False
+        # Ignore only the ID (includes absolute byte position), line and column.
+        if old[2:11] != new[1:10] or old[13:] != new[12:]:
+            return False
+        if old[1] != new[0] or old[11:13] != new[10:12]:
+            moves.append((new[0], new[10], new[11], old[0]))
+    if not moves:
+        return False
+
+    # A duplicate or overlapping ID skips an update. The caller rewrites the
+    # whole suffix in that case, including any rows already updated in place.
+    first = connection.execute(
+        f"UPDATE OR IGNORE relations SET ({_RELATION_COLUMNS}) = {_RELATION_PLACEHOLDERS} "
+        "WHERE rowid = ?",
+        (*rows[0], first_rowid),
+    )
+    if first.rowcount != 1:
+        return False
+    changed = connection.executemany(
+        "UPDATE OR IGNORE relations SET id = ?, start_line = ?, start_byte_col = ? WHERE rowid = ?",
+        moves,
+    )
+    return changed.rowcount == len(moves)
+
+
 def add_relations_for_file(
     connection: sqlite3.Connection,
     file_id: str,
@@ -198,8 +235,8 @@ def add_relations_for_file(
     """Refresh references for one file and report whether rows were rewritten."""
     relation_rows = _relation_rows(file_id, relations)
     scope = (file_id, str(RelationKind.REFERENCES))
-    # Keep only an identical prefix. Replacing the tail in input order
-    # preserves rowid order and last-write-wins for repeated IDs.
+    # Keep the identical prefix. If the remaining sites do not line up,
+    # replay the tail in input order for last-write-wins on repeated IDs.
     if connection.in_transaction:
         existing = connection.execute(
             f"SELECT rowid, {_RELATION_COLUMNS} FROM relations "
@@ -209,13 +246,17 @@ def add_relations_for_file(
         for offset, (old, new) in enumerate(zip_longest(existing, relation_rows)):
             if old is not None and old[1:] == new:
                 continue
+            relation_rows = relation_rows[offset:]
+            if old is not None and _update_shifted_references(
+                connection, old[0], existing, relation_rows
+            ):
+                return True
             existing.close()
             if old is not None:
                 connection.execute(
                     "DELETE FROM relations WHERE file_id = ? AND kind = ? AND rowid >= ?",
                     (*scope, old[0]),
                 )
-            relation_rows = relation_rows[offset:]
             break
         else:
             return False

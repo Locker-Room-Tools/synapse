@@ -933,6 +933,58 @@ def test_reference_refresh_skips_only_identical_rows(tmp_path: Path) -> None:
         assert refresh() == 0
 
 
+def test_shifted_references_keep_position_and_write_all_changed_fields(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    ref = _reference_relation(
+        relation_id="before",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="saved",
+    )
+    old = [ref, replace(ref, id="edited"), replace(ref, id="use"), replace(ref, id="last")]
+    new = [
+        ref,
+        replace(old[1], id="replacement", to_name="other", usage_kind="invocation"),
+        replace(old[2], id="moved", start_line=2, start_byte_col=4),
+        replace(old[3], id="shifted"),
+    ]
+    with index.transaction() as connection:
+        index.add_relations_for_file("sample.py", old, connection=connection)
+        before = connection.total_changes
+        assert index.add_relations_for_file("sample.py", new, connection=connection)
+        assert connection.total_changes - before == 3
+        assert not index.add_relations_for_file("sample.py", new, connection=connection)
+        changed = [*new[:-1], replace(new[-1], id="again", resolution=ResolutionMethod.EXACT)]
+        changed[1] = replace(changed[1], id="second-edit")
+        assert index.add_relations_for_file("sample.py", changed, connection=connection)
+        assert not index.add_relations_for_file("sample.py", changed, connection=connection)
+
+
+@pytest.mark.parametrize("collision", ["a", "moved", "d"])
+def test_shifted_reference_conflicts_replay_the_entire_suffix(
+    tmp_path: Path, collision: str
+) -> None:
+    index, symbols = _build_index(tmp_path)
+    ref = _reference_relation(
+        relation_id="a",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="saved",
+    )
+    old = [replace(ref, id=name) for name in "abcd"]
+    new = [
+        ref,
+        replace(ref, id="moved"),
+        replace(ref, id=collision, start_line=3),
+        replace(ref, id="last", start_line=4),
+    ]
+    with index.transaction() as connection:
+        index.add_relations_for_file("sample.py", old, connection=connection)
+        assert index.add_relations_for_file("sample.py", new, connection=connection)
+        expected = [r for r in new[:2] if r.id != collision] + new[2:]
+        assert not index.add_relations_for_file("sample.py", expected, connection=connection)
+
+
 def test_reference_tail_collision_preserves_last_occurrence_order(tmp_path: Path) -> None:
     index, symbols = _build_index(tmp_path)
     first = _reference_relation(
