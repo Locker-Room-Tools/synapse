@@ -24,6 +24,7 @@ from synapse.core.indexing.resolution import (
     MethodCall,
     ResolutionFacts,
     ResolvedReference,
+    resolve_constructor,
     resolve_method_call,
     resolve_name_only,
     resolve_reference,
@@ -53,7 +54,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 23
+REFERENCE_EXTRACTOR_VERSION = 24
 
 
 @dataclass(slots=True)
@@ -95,6 +96,8 @@ class TypeBinding:
     # True only for untyped parameter-list bindings: a parameter *introduces* the
     # name, so it never counts as a local reassignment of `self`/`cls`.
     parameter: bool = False
+    local_function: Symbol | None = None
+    type_arity: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,11 +175,11 @@ class FileScope:
             return None
         span = (innermost.scope_start_byte, innermost.scope_end_byte)
         distinct = {
-            binding.type_name
+            (binding.type_name, binding.type_arity)
             for binding in covering
             if (binding.scope_start_byte, binding.scope_end_byte) == span
         }
-        if distinct != {innermost.type_name}:
+        if distinct != {(innermost.type_name, innermost.type_arity)}:
             return None
         for binding in bindings:
             if binding is innermost:
@@ -190,9 +193,23 @@ class FileScope:
                 binding.frame_start_byte == innermost.frame_start_byte
                 and binding.frame_end_byte == innermost.frame_end_byte
             )
-            if nested and same_frame and binding.type_name != innermost.type_name:
+            if (
+                nested
+                and same_frame
+                and (binding.type_name, binding.type_arity)
+                != (innermost.type_name, innermost.type_arity)
+            ):
                 return None
         return innermost
+
+    def local_function_at(self, name: str, position: int) -> Symbol | None:
+        """A block-local function is callable before its declaration, unless shadowed."""
+        covering = [
+            binding
+            for binding in self._by_name.get(name, ())
+            if binding.scope_start_byte <= position < binding.scope_end_byte
+        ]
+        return covering[0].local_function if len(covering) == 1 else None
 
     def binds_name_at(self, name: str, start_byte: int) -> bool:
         """Return whether any binding (typed or not) covers the offset for this name."""
@@ -241,6 +258,7 @@ class RawReference:
     lexical_lookup: bool = False
     method_call: MethodCall | None = None
     local_target_id: str | None = None
+    constructor_arguments: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +536,17 @@ def _extract_symbols(
                 header = header.next_sibling
             if header is not None:
                 signature_start = header.start_byte
+        signature = _signature_for_range(source_bytes, signature_start, definition_node.end_byte)
+        if body := captures.get("signature.body"):
+            # Attributes and conditional modifiers can occupy their own lines.
+            # Keep the header through the opening brace, including primary parameters.
+            line_start = source_bytes.rfind(b"\n", signature_start, name_node.start_byte) + 1
+            header_start = max(signature_start, line_start)
+            header_end = body[0].start_byte + 1
+            if header_end - header_start <= 512:
+                signature = " ".join(
+                    _decode_node_text(source_bytes, header_start, header_end).split()
+                )
         extracted.append(
             _ExtractedSymbol(
                 language=language,
@@ -531,11 +560,7 @@ def _extract_symbols(
                 end_line=end_node.end_point[0] + 1,
                 start_byte=start_node.start_byte,
                 end_byte=end_node.end_byte,
-                signature=_signature_for_range(
-                    source_bytes,
-                    signature_start,
-                    definition_node.end_byte,
-                ),
+                signature=signature,
             )
         )
 
@@ -743,6 +768,13 @@ def _base_type_name(source_bytes: bytes, node: Node, syntax: ReferenceSyntax) ->
     return None
 
 
+def _type_arity(node: Node | None, syntax: ReferenceSyntax) -> int:
+    if node is None or node.type not in syntax.generic_types or not node.named_child_count:
+        return 0
+    arguments = node.named_children[-1]
+    return sum(not child.is_extra for child in arguments.named_children)
+
+
 def _direct_base(source: bytes, node: Node, syntax: ReferenceSyntax) -> str | None:
     owner = node.parent
     while owner is not None:
@@ -909,6 +941,7 @@ def _build_file_scope(
     source_bytes: bytes,
     tree: Tree,
     nodes: Sequence[Node],
+    symbols: Sequence[Symbol],
     module: ModuleBindings | None,
     package: PackageFile | None,
 ) -> FileScope:
@@ -922,6 +955,11 @@ def _build_file_scope(
     bindings: list[TypeBinding] = []
     return_types: dict[str, str] = {}
     conflicting_returns: set[str] = set()
+    local_functions = (
+        {s.start_byte: s for s in symbols if s.native_kind == syntax.local_function_type}
+        if syntax.local_function_type
+        else {}
+    )
 
     for node in nodes:
         if node.type in syntax.namespace_types:
@@ -993,6 +1031,10 @@ def _build_file_scope(
                     bindings.append(
                         TypeBinding(
                             name=target_name,
+                            # Conditional declarations stay shadows without a target.
+                            local_function=local_functions.get(node.start_byte)
+                            if node.parent and node.parent.type in syntax.scope_types
+                            else None,
                             type_name=None,
                             scope_start_byte=scope[0],
                             scope_end_byte=scope[1],
@@ -1088,6 +1130,7 @@ def _build_file_scope(
                     type_name=type_name,
                     scope_start_byte=scope[0],
                     scope_end_byte=scope[1],
+                    type_arity=_type_arity(type_node, syntax),
                     annotated=type_node is not None and type_name is not None,
                     frame_start_byte=frame[0],
                     frame_end_byte=frame[1],
@@ -1117,6 +1160,7 @@ def _build_file_scope(
                         type_name=declared,
                         scope_start_byte=scope[0],
                         scope_end_byte=scope[1],
+                        type_arity=_type_arity(type_node, syntax),
                         annotated=declared is not None,
                         frame_start_byte=frame[0],
                         frame_end_byte=frame[1],
@@ -1177,7 +1221,7 @@ def _extract_references(
                 ):
                     continue
                 anchors[span] = (node, usage_kind, dispatch)
-                if dispatch == "dispatch.method":
+                if dispatch in ("dispatch.method", "dispatch.constructor"):
                     method_calls[node.start_byte] = captures
 
     local_targets: dict[int, str] = {}
@@ -1243,11 +1287,12 @@ def _extract_references(
                 owner_base=owner_base,
                 argument_names=tuple(
                     _node_text(source_bytes, arg)
-                    if arg.named_child_count == 1 and arg.named_children[0].type == "identifier"
+                    if arg.named_child_count == 1
+                    and arg.named_children[0].type in ("identifier", *syntax.member_access_types)
                     else ""
                     for arg in arguments
                 )
-                if owner_base
+                if owner_base or (receiver and len(arguments) == 1)
                 else (),
                 type_arguments=sum(
                     not child.is_extra for child in captures["type_args"][0].named_children
@@ -1283,6 +1328,12 @@ def _extract_references(
                 lexical_lookup=lexical_lookup,
                 method_call=method_call,
                 local_target_id=local_target,
+                constructor_arguments=sum(
+                    not c.is_extra
+                    for c in method_calls[node.start_byte][dispatch][0].named_children
+                )
+                if dispatch == "dispatch.constructor"
+                else None,
             )
         )
     return raw_refs
@@ -1339,6 +1390,7 @@ def parse_source(
             source_bytes,
             tree,
             scope_nodes,
+            symbols,
             package=package,
             module=_collect_bindings(module_captures, source_bytes, symbols)
             if module_query
@@ -1453,6 +1505,16 @@ def build_reference_relations(
 
             resolved = resolve_method_call(
                 argument_type=argument_type,
+                argument_root_bound=bool(
+                    raw_ref.method_call.argument_names
+                    and file_scope.binds_name_at(
+                        raw_ref.method_call.argument_names[0].partition(".")[0], raw_ref.start_byte
+                    )
+                ),
+                receiver_arity=binding.type_arity if binding else 0,
+                local_function=file_scope.local_function_at(raw_ref.name, raw_ref.start_byte)
+                if receiver is None
+                else None,
                 name=raw_ref.name,
                 receiver=receiver,
                 call=raw_ref.method_call,
@@ -1542,6 +1604,8 @@ def build_reference_relations(
                 receiver_call_bound_locally=receiver_call_bound_locally,
             )
         assert resolved is not None
+        if raw_ref.constructor_arguments is not None and facts and lookup:
+            resolved = resolve_constructor(resolved, raw_ref.constructor_arguments, facts, lookup)
         anchor = raw_ref.from_symbol.id if raw_ref.from_symbol is not None else raw_ref.file_path
         target_kind = (
             facts.kinds.get(resolved.to_symbol_id)

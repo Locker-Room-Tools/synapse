@@ -4,8 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from synapse.core.indexing import build_reference_relations, build_resolution_facts, parse_source
+from synapse.core.indexing import (
+    build_reference_relations,
+    build_resolution_facts,
+    index_workspace,
+    parse_source,
+)
 from synapse.core.models import ResolutionMethod
+from synapse.core.watch.worker import WatchWorker
 
 
 def _calls(root: Path, source: str) -> list[tuple[str, str | None, ResolutionMethod | None]]:
@@ -105,7 +111,15 @@ def test_shadows_and_delegates_do_not_prove_method_calls(tmp_path: Path) -> None
     """,
     )
     assert [name for name, _, _ in calls] == ["Go", "Go", "Field", "Go", "Go", "Go", "Go"]
-    assert [target for _, target, _ in calls] == [None, "Hub.Go", None, None, None, None, None]
+    assert [target for _, target, _ in calls] == [
+        None,
+        "Hub.Go",
+        None,
+        None,
+        "Hub.C.Go",
+        None,
+        None,
+    ]
 
 
 def test_generic_calls_are_not_generic_type_uses(tmp_path: Path) -> None:
@@ -174,3 +188,176 @@ def test_override_with_inherited_overloads_requires_argument_evidence(
         ("Walk", "Child.Walk", ResolutionMethod.SCOPED) if kind == "Leaf" else ambiguous,
         ambiguous,
     ]
+
+
+def test_local_functions_bind_by_block_even_before_declaration(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        class C {
+            void Walk() {}
+            void Run() {
+                { Walk<int>(); void Walk<T>() { Walk<T>(); } }
+                Walk();
+                { void Walk() {} Action<Action> callback = Walk => Walk(); }
+            }
+        }
+        """,
+    ) == [
+        ("Walk", "C.Run.Walk", ResolutionMethod.SCOPED),
+        ("Walk", "C.Run.Walk", ResolutionMethod.SCOPED),
+        ("Walk", "C.Walk", ResolutionMethod.SCOPED),
+        ("Walk", None, ResolutionMethod.AMBIGUOUS),
+    ]
+
+
+def test_conditional_local_is_only_a_shadow(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        class C {
+            void Walk() {}
+            void Run() {
+#if FLAG
+                void Walk() {}
+#endif
+                Walk();
+            }
+        }
+        """,
+    ) == [("Walk", None, ResolutionMethod.AMBIGUOUS)]
+
+
+def test_reduced_extension_requires_receiver_and_uncontested_scope(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        namespace N {
+            enum Flag { A, B }
+            struct Data { public void Show() {} }
+            class Other {}
+            static class Extensions {
+                public static bool Includes(this Flag flag, Flag mask) => true;
+                public static void Show(this Data data) {}
+                public static void Print(this Data data) {}
+                public static void Hide(this Data data) {}
+                public static void Skip(this Other data) {}
+            }
+            static class More {
+                public static void Hide(this Data data) {}
+            }
+            class C { void Run(Flag f, Data d, Other o) {
+                f.Includes(Flag.A); f.Includes(o); d.Show(); d.Print(); d.Hide();
+                o.Skip(); unknown.Print();
+            }}
+        }
+        namespace Elsewhere { class X { void Run(Data d) { d.Print(); } } }
+        """,
+    ) == [
+        ("Includes", "N.Extensions.Includes", ResolutionMethod.SCOPED),
+        ("Includes", None, ResolutionMethod.UNRESOLVED),
+        ("Show", "N.Data.Show", ResolutionMethod.EXACT),
+        ("Print", "N.Extensions.Print", ResolutionMethod.SCOPED),
+        ("Hide", None, ResolutionMethod.AMBIGUOUS),
+        ("Skip", None, ResolutionMethod.UNRESOLVED),
+        ("Print", None, ResolutionMethod.UNRESOLVED),
+        ("Print", None, ResolutionMethod.UNRESOLVED),
+    ]
+
+
+def test_generic_interface_receiver_rejects_wrong_owner_and_overloads(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        interface I<T> { void Run(); void Only(); void Over(); void Over(int x); }
+        interface I<T,U> { void Run(); }
+        class C { void Use(I<int, string> pair, I<int> one) {
+            pair.Run(); one.Run(); pair.Only(); one.Over();
+        }}
+        """,
+    ) == [
+        ("Run", "I.Run", ResolutionMethod.EXACT),
+        ("Run", "I.Run", ResolutionMethod.EXACT),
+        ("Only", None, ResolutionMethod.UNRESOLVED),
+        ("Over", None, ResolutionMethod.AMBIGUOUS),
+    ]
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_signature_edits_revisit_dependent_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    client = root / "Client.cs"
+    client.write_text(
+        "namespace N { class C { void Run(Flag f, I<int> obj) {"
+        " f.Print(); obj.Take(); new Box(); } } }"
+    )
+    library = root / "Library.cs"
+    source = """namespace N {
+        enum Flag { A }
+        static class Extensions {
+            public static void Print(this Flag value) {}
+        }
+        interface I<T> { void Take(); }
+        interface I<T,U> { void Take(); }
+        class Box {
+            public Box() {}
+        }
+    }"""
+    library.write_text(source)
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def targets() -> list[tuple[str, str | None, int | None]]:
+        with worker.index.read_session() as reads:
+            return [
+                tuple(row)
+                for row in reads.connection.execute(
+                    "SELECT r.to_name, s.kind, s.start_line FROM relations r "
+                    "LEFT JOIN symbols s ON s.id=r.to_symbol_id WHERE r.file_id=? "
+                    "AND r.usage_kind IN ('invocation','object-creation') "
+                    "ORDER BY r.start_byte_col",
+                    (client.name,),
+                )
+            ]
+
+    baseline = [("Print", "method", 4), ("Take", "method", 6), ("Box", "constructor", 9)]
+    assert targets() == baseline
+    changed = (
+        source.replace("this Flag", "Flag")
+        .replace("I<T>", "I<T,U,V>")
+        .replace("Box()", "Box(int i)")
+    )
+    for text, expected in (
+        (changed, [("Print", None, None), ("Take", None, None), ("Box", "class", 8)]),
+        (source, baseline),
+    ):
+        library.write_text(text)
+        if watch:
+            worker.apply_batch(reindex_paths=[library.name], remove_paths=[])
+        else:
+            index_workspace(root)
+        assert targets() == expected
+        index_workspace(root, force=True)
+        assert targets() == expected
+
+
+def test_conditional_generic_arity_is_not_an_interface_proof(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        interface Handler<T> { void Run(); }
+        interface Handler<T,U> { void Run(); }
+        class C {
+#if USE_ONE
+            Handler<int> target;
+#else
+            Handler<int,string> target;
+#endif
+            void Work() { target.Run(); }
+        }
+        """,
+    ) == [("Run", None, ResolutionMethod.AMBIGUOUS)]

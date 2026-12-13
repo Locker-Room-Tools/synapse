@@ -103,3 +103,90 @@ def test_compiler_errors_stop_audit(tmp_path: Path) -> None:
     (tmp_path / "Error.cs").write_text("class C { void M() => Missing(); }")
     with pytest.raises(subprocess.CalledProcessError):
         check(tmp_path, Path("."), [], [], None)
+
+
+def test_reduced_extension_local_generic_and_constructor_endpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Library.cs").write_text("""
+        namespace N {
+            enum Flag { First, Last }
+            static class Operations {
+                public static bool Includes(this Flag f, Flag value) => f == value;
+            }
+            interface Handler<T> { void Run(); }
+            interface Handler<T,U> { void Run(); }
+            class Box {
+                public Box(int size) {}
+            }
+            class Primary
+                (int value) {
+                public Primary(string other) : this(42) {}
+            }
+            class Choice {
+                public Choice(int value) {}
+                public Choice(string value) {}
+            }
+        }
+        """)
+    (root / "Use.cs").write_text("""
+        namespace N {
+            class C {
+                void Run(Handler<int> h, Handler<int, string> g, Flag f) {
+                    h.Run();
+                    g.Run();
+                    f.Includes(Flag.First);
+                    Visit(1);
+                    void Visit(int n) { if (n > 0) Visit(n-1); }
+                    new Box(1);
+                    new Choice(1);
+                    new Primary("value");
+                }
+            }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    joined = list(compare(files, predictions(root, files)))
+    active = [row for row in joined if row["site"][0] == "Use.cs"]
+    assert [(row["compiler"]["kind"], row["status"]) for row in active] == [
+        ("interface", "call-hit"),
+        ("interface", "call-hit"),
+        ("extension", "call-hit"),
+        ("function", "call-hit"),
+        ("function", "call-hit"),
+        ("constructor", "call-hit"),
+        ("constructor", "call-type"),
+        ("constructor", "call-type"),
+    ]
+    assert active[0]["index"]["target"]["offset"] != active[1]["index"]["target"]["offset"]
+
+
+def test_shadowed_enum_argument_selects_an_imported_extension(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Shadow.cs").write_text("""
+        namespace M {
+            static class Imported {
+                public static void Includes(this N.Flag f, string x) {}
+            }
+        }
+        namespace N {
+            using M;
+            enum Flag { First }
+            class Holder { public string First; }
+            static class Local {
+                public static void Includes(this Flag f, Flag value) {}
+            }
+            class C { void Run(Flag f, Holder Flag) { f.Includes(Flag.First); } }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    (site,) = compare(files, predictions(root, files))
+    assert "M.Imported" in site["compiler"]["binding"]
+    assert site["status"] == "ambiguous"

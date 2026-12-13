@@ -12,7 +12,7 @@ Two honesty rules shape the whole module:
   names it and precisely one indexed declaration answers to that name".
 * Everything weaker stays explicitly weaker. Scope narrowing (namespaces, imports,
   enclosing type) is reported as `SCOPED` at medium confidence, because a syntactic
-  index cannot see extension methods, inherited members, or partial declarations.
+  index cannot fully model extension methods, inheritance, or partial declarations.
 
 Nothing is ever promoted because it is nearby, in the same file, or popular.
 """
@@ -318,6 +318,49 @@ def resolve_name_only(candidates: Sequence[str]) -> ResolvedReference:
     return _AMBIGUOUS if candidates else _UNRESOLVED
 
 
+def resolve_constructor(
+    target: ResolvedReference,
+    arguments: int,
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> ResolvedReference:
+    """Refine a proven type only when a single explicit constructor fits."""
+    type_id = target.to_symbol_id
+    if (
+        not type_id
+        or target.resolution not in (ResolutionMethod.EXACT, ResolutionMethod.SCOPED)
+        or facts.kinds.get(type_id) not in (SymbolKind.CLASS, SymbolKind.STRUCT)
+    ):
+        return target
+    owner = facts.qualified_names[type_id]
+    name = owner.rpartition(facts.separator)[2]
+    constructor_id = _unique(facts.exact_targets_for(f"{owner}{facts.separator}{name}"))
+    if not constructor_id or facts.kinds.get(constructor_id) != SymbolKind.CONSTRUCTOR:
+        return target
+    constructor = lookup(constructor_id)
+    declaration = lookup(type_id)
+    if (
+        not constructor
+        or constructor.container_id != type_id
+        or constructor.language != "csharp"
+        or not declaration
+        or not re.match(
+            rf"^(?:\w+\s+)*(?:class|struct)\s+{re.escape(name)}\s*[{{:]",
+            declaration.signature or "",
+        )
+    ):
+        return target
+    header = re.match(
+        rf"(?:public|internal)\s+{re.escape(name)}\s*\(([\w.,?\s]*)\)",
+        constructor.signature or "",
+    )
+    if header and "params" not in header[1].split():
+        arity = header[1].count(",") + 1 if header[1].strip() else 0
+        if arity == arguments:
+            return _scoped(constructor_id)
+    return target
+
+
 @dataclass(frozen=True, slots=True)
 class MethodCall:
     """An invocation with explicit receiver and argument evidence."""
@@ -371,10 +414,132 @@ class MethodCall:
         return self.arguments == parameters.count(",") + 1
 
 
+def _interface_member(
+    owners: Sequence[str],
+    methods: Sequence[str],
+    arity: int,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Distinguish I<T> from I<T,U> by the declaration owning the method."""
+    matches = []
+    for owner in owners:
+        interface = lookup(owner)
+        if (
+            not interface
+            or interface.kind != SymbolKind.INTERFACE
+            or interface.language != "csharp"
+        ):
+            return None
+        header = re.search(
+            rf"\binterface\s+{re.escape(interface.name)}\s*<([\w,\s]+)>",
+            interface.signature or "",
+        )
+        if not header:
+            return None
+        if header[1].count(",") + 1 == arity:
+            matches.append(owner)
+    selected = _unique(matches)
+    if not selected:
+        return None
+    return _unique(
+        [key for key in methods if (symbol := lookup(key)) and symbol.container_id == selected]
+    )
+
+
+def _reduced_extension(
+    name: str,
+    receiver_type: str,
+    enclosing: str,
+    call: MethodCall,
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Match a simple extension in the value type's own namespace.
+
+    Value types have no user-defined base class. An existing member,
+    a competing declaration or an incomplete signature defeats the proof.
+    """
+    if call.type_arguments or call.arguments > 1 or not receiver_type.isidentifier():
+        return None
+    if name in {
+        "ToString",
+        "Equals",
+        "GetHashCode",
+        "GetType",
+        "CompareTo",
+        "HasFlag",
+        "GetTypeCode",
+    }:
+        return None
+    owner = _resolve_type_name(receiver_type, facts)
+    if not owner or facts.exact_targets_for(f"{owner}.{name}"):
+        return None
+    type_id = _unique(facts.exact_targets_for(owner))
+    if not type_id or facts.kinds.get(type_id) not in (SymbolKind.ENUM, SymbolKind.STRUCT):
+        return None
+    declaration = lookup(type_id)
+    if not declaration or declaration.language != call.language:
+        return None
+    if declaration.kind == SymbolKind.STRUCT and not re.fullmatch(
+        rf"(?:(?:public|internal|readonly)\s+)*struct\s+{re.escape(receiver_type)}\s*(?:\{{.*)?",
+        declaration.signature or "",
+    ):
+        return None
+    namespace = owner.rpartition(".")[0]
+    caller = _enclosing_type_qualified_name(enclosing, facts)
+    if not caller or caller.rpartition(".")[0] != namespace:
+        return None
+    candidates = facts.targets_for(name)
+    # A same-named imported extension may accept a different argument type.
+    if call.arguments and (not call.argument_names or len(candidates) != 1):
+        return None
+    target = None
+    for candidate in candidates:
+        if facts.kinds.get(candidate) != SymbolKind.METHOD:
+            continue
+        container = facts.qualified_names[candidate].rpartition(".")[0]
+        if container.rpartition(".")[0] != namespace:
+            continue
+        method = lookup(candidate)
+        if not method or method.language != call.language:
+            return None
+        match = re.match(
+            rf"(public|internal|private)\s+static\s+[\w.?]+\s+{re.escape(name)}"
+            r"\s*\(\s*this\s+(\w+)\s+@?\w+((?:\s*,\s*[\w.?]+\s+@?\w+)*)\s*\)",
+            method.signature or "",
+        )
+        if not match:
+            return None
+        if match[2] != receiver_type:
+            continue
+        if (
+            target
+            or match[3].count(",") != call.arguments
+            or (match[1] == "private" and caller != container)
+        ):
+            return None
+        if call.arguments:
+            if declaration.kind != SymbolKind.ENUM or not re.fullmatch(
+                rf"\s*,\s*{re.escape(receiver_type)}\s+@?\w+", match[3]
+            ):
+                return None
+            root, _, member = call.argument_names[0].partition(".")
+            if root != receiver_type or not member.isidentifier():
+                return None
+            field = _unique(facts.exact_targets_for(f"{owner}.{member}"))
+            if not field or facts.kinds.get(field) != SymbolKind.CONSTANT:
+                return None
+        target = candidate
+    return target
+
+
 def resolve_method_call(
     *,
     name: str,
     call: MethodCall,
+    local_function: Symbol | None,
+    receiver_arity: int,
+    argument_root_bound: bool,
     argument_type: Callable[[str], str | None],
     lookup: Callable[[str], Symbol | None] | None,
     receiver: str | None,
@@ -386,6 +551,8 @@ def resolve_method_call(
     facts: ResolutionFacts,
 ) -> ResolvedReference:
     """A method must belong to the selected receiver, even for a unique name."""
+    if local_function is not None and call.compatible(local_function, facts, argument_type):
+        return _scoped(local_function.id)
     own = receiver is None or receiver_is_self
     method_id: str | None = None
     if own:
@@ -398,7 +565,14 @@ def resolve_method_call(
         type_name = aliases.get(root, root) + sep + rest
         # Resolve the full pair. A partial type can appear several times while
         # only one declaration in it provides this method.
-        method_id = _unique(facts.targets_for(f"{type_name}{facts.separator}{name}"))
+        methods = facts.targets_for(f"{type_name}{facts.separator}{name}")
+        method_id = _unique(methods)
+        if receiver_arity and lookup and methods:
+            owners = [
+                key for key in facts.targets_for(type_name) if facts.kinds.get(key) in _TYPE_KINDS
+            ]
+            if any(facts.kinds[key] == SymbolKind.INTERFACE for key in owners):
+                method_id = _interface_member(owners, methods, receiver_arity, lookup)
         if method_id is not None:
             owner = facts.qualified_names[method_id].rpartition(facts.separator)[0]
             allowed = {SymbolKind.CLASS} if call.base else _TYPE_KINDS
@@ -415,5 +589,16 @@ def resolve_method_call(
         )
     ):
         return _scoped(method_id) if own or call.base else _exact(method_id)
+    if (
+        receiver_type
+        and not own
+        and not call.base
+        and enclosing
+        and lookup
+        and receiver_type not in aliases
+        and not argument_root_bound
+        and (extension := _reduced_extension(name, receiver_type, enclosing, call, facts, lookup))
+    ):
+        return _scoped(extension)
     candidates = facts.targets_for(name)
     return _AMBIGUOUS if len(candidates) > 1 else _UNRESOLVED

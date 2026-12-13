@@ -5,13 +5,16 @@
   name: (_) @name) @definition.namespace
 
 (class_declaration
-  name: (identifier) @name) @definition.class
+  name: (identifier) @name
+  body: (declaration_list)? @signature.body) @definition.class
 
 (struct_declaration
-  name: (identifier) @name) @definition.struct
+  name: (identifier) @name
+  body: (declaration_list)? @signature.body) @definition.struct
 
 (interface_declaration
-  name: (identifier) @name) @definition.interface
+  name: (identifier) @name
+  body: (declaration_list)? @signature.body) @definition.interface
 
 (enum_declaration
   name: (identifier) @name) @definition.enum

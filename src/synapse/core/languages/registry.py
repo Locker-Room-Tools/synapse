@@ -93,6 +93,8 @@ class ReferenceSyntax:
     # targets, comprehension targets, walrus): recorded as untyped bindings that
     # shadow type names but never prove a type.
     untyped_binder_types: tuple[str, ...] = ()
+    # Local callable declarations visible throughout the enclosing block.
+    local_function_type: str = ""
     # Wrapper holding a decorated definition together with its decorators.
     decorator_wrapper_types: tuple[str, ...] = ()
     decorator_types: tuple[str, ...] = ()
@@ -176,6 +178,7 @@ CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
         "local_function_statement",
         "declaration_expression",
     ),
+    local_function_type="local_function_statement",
     binder_name_child_types=("identifier", "implicit_parameter"),
     generic_types=("generic_name",),
     opaque_type_types=("implicit_type", "predefined_type"),
