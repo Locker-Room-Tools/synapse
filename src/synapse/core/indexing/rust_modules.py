@@ -244,6 +244,11 @@ def rust_module(
             elif first in module.exports and not rest:
                 parts = ("self", first)
             elif first in imports:
+                # A bare import can only resolve through a declared child at
+                # the crate root. Reject other prefixes before walking parents.
+                head = imports[first][0]
+                if head not in {"self", "super", "crate"} and head not in module.children:
+                    continue
                 expanded = _expand(imports[first], rest)
                 if not expanded:
                     continue

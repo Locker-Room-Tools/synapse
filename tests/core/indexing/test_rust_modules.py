@@ -21,6 +21,37 @@ def _calls(root: Path) -> list[tuple[str, str, str]]:
         """).fetchall()
 
 
+def test_bare_import_needs_a_declared_child_before_tracking_paths(tmp_path: Path) -> None:
+    root = tmp_path / "lib.rs"
+    caller = "use api::run; fn f() { run(); }"
+    root.write_text(caller)
+    api = tmp_path / "api.rs"
+    api.write_text("pub fn run() {}")
+    index_workspace(tmp_path)
+
+    def dependencies() -> int:
+        with closing(sqlite3.connect(db_path(tmp_path))) as db:
+            return int(
+                db.execute(
+                    "SELECT COUNT(*) FROM python_import_facts WHERE kind='dep:path'"
+                ).fetchone()[0]
+            )
+
+    assert _calls(tmp_path) == []
+    assert dependencies() == 0
+    worker = WatchWorker(tmp_path)
+    root.write_text(caller + " mod api;")
+    worker.apply_batch(reindex_paths=["lib.rs"], remove_paths=[])
+    assert _calls(tmp_path) == [("f", "api.rs", "run")]
+    assert dependencies() > 0
+    api.write_text("pub fn changed() {}")
+    worker.apply_batch(reindex_paths=["api.rs"], remove_paths=[])
+    assert _calls(tmp_path) == []
+    root.write_text(caller)
+    index_workspace(tmp_path)
+    assert dependencies() == 0
+
+
 def test_explicit_module_chains_and_nested_owners(tmp_path: Path) -> None:
     (tmp_path / "lib.rs").write_text("mod api; mod outer; fn root() {}")
     (tmp_path / "api.rs").write_text("pub fn target<T>() {}")
