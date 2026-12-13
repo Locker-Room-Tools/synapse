@@ -24,6 +24,47 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-second cycle · Compact orientation and exact line citations
+
+Local work based on `60d2ebf`. The runtime reuses validated enum values
+when reading relations. Navigation formats remain experimental.
+
+- **[Engine](engine/RELATIONS62.md).** Caching the small set of valid enum
+  strings saved 12.95% of row conversion CPU on high-degree reads and
+  0.81% of complete inspection CPU in four paired passes. All 198,559
+  ordered relations and 6,849 replies matched. Wall-time changes were
+  inconclusive. Of 188,780 reference sites, 65,560 disappeared during
+  group selection and 7,133 during subsequent projection.
+- **[New A/B protocol](benchmarks/CODEX_AB.md).** Use isolated Codex
+  sessions with GPT-6.2 Sol High for both arms and a separate GPT-6.1
+  Terra xhigh judge. No Claude login required. The first run collected
+  64 answers in two paired blocks, replayed 167 requests and scored
+  behavior blind, with independent checks of exact locations.
+- **[Orientation](navigation/ORIENT62.md).** One ordinary search with
+  shared row fields saved 16.93% of reply tokens on 6,135 probes at
+  1.25% extra CPU. All probes and 45 controls reconstructed exactly.
+  [Agent lookup tasks](benchmarks/TRIAL62.md) used 8.69% fewer visible
+  exchange tokens and two fewer calls, scoring 14/16 in each arm.
+- **[Line numbers](benchmarks/TRIAL62.md#line-labels).** Exact route
+  locations rose from 12/16 to 16/16 at 2.69% more visible tokens.
+  All four plain misses involved manual reads. Numbering both kinds of
+  source window leaves the effect of inspect alone unresolved.
+
+Python 3.14 with events passed 2,765 package tests (20 skipped).
+Python 3.12 without events passed 2,764 (21 skipped). The research
+selection passed 228 tests. Ruff and strict mypy passed.
+
+### Cycle 63 candidate · Applying the results
+
+Test compact orientation with the actual MCP instructions, final
+budget estimate and mixed name/path queries on multi-file flows.
+Keep file-only matches, ordering and coverage. Compare numbered
+inspection windows with the same manual reads in both arms. Select
+questions whose decisive lines appear in the inspection window.
+Profile delaying relation object construction until group selection,
+preserving ranking, test diversity, omitted counts and site ordering.
+Require identical full replies before adopting an engine change.
+
 ## Sixty-first cycle · Relation reads and independent navigation tasks
 
 Based on published `v0.8.0rc4` (`e39c742`). Only the shared relation
@@ -55,17 +96,6 @@ Python 3.12 without events passed 2,761 (21 skipped). The research
 selection passed 218 tests before the final policy check was added.
 All six follow-up tests including that check passed on both versions.
 Ruff and strict mypy passed.
-
-### Cycle 62 candidate · Candidate preservation and line accuracy
-
-Measure a single-pass compact orientation using the existing search
-results. Retain all returned handles, matched files, ordering and
-coverage. Include the CPU cost, spelling collisions, ambiguous names
-and file-only matches in the comparison. For inspection, test whether
-line anchors in source excerpts improve exact call citations and reduce
-manual reads. Change one variable at a time. Run the Sonnet 5 evaluation
-before adopting either format. For engine work, profile field access,
-enum validation and object construction on high-degree relations.
 
 ## Sixtieth cycle · Inspection speed and follow-up costs
 
