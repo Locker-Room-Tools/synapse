@@ -12,6 +12,7 @@ from typing import Literal
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 
 from synapse.core.indexing.conditional_recovery import recover_functions
+from synapse.core.indexing.go_package import PackageFile, package_file
 from synapse.core.indexing.local_calls import local_function_targets, ordered_function_targets
 from synapse.core.indexing.module_calls import (
     ImportedCall,
@@ -115,6 +116,7 @@ class FileScope:
     self_receivers: tuple[str, ...] = ()
 
     module: ModuleBindings | None = None
+    package: PackageFile | None = None
 
     _by_name: dict[str, list[TypeBinding]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -908,10 +910,11 @@ def _build_file_scope(
     tree: Tree,
     nodes: Sequence[Node],
     module: ModuleBindings | None,
+    package: PackageFile | None,
 ) -> FileScope:
     """Collect namespaces, imports, and declared-type bindings from one syntax tree."""
     if syntax is None:
-        return FileScope(module=module)
+        return FileScope(module=module, package=package)
 
     namespaces: list[tuple[str, int, int]] = []
     imported: list[str] = []
@@ -1142,6 +1145,7 @@ def _extract_references(
     tree: Tree,
     symbols: Sequence[Symbol],
     file_path: str,
+    package: PackageFile | None = None,
 ) -> list[RawReference]:
     syntax = get_reference_syntax(language)
 
@@ -1183,7 +1187,10 @@ def _extract_references(
         )
     elif has_local_calls and not tree.root_node.has_error:
         local_targets = local_function_targets(
-            symbols, matches, get_file_scoped_container_types(language)
+            symbols,
+            matches,
+            get_file_scoped_container_types(language),
+            package.calls if package and not package.conditional else None,
         )
     raw_refs: list[RawReference] = []
     spans = sorted(anchors)
@@ -1314,6 +1321,7 @@ def parse_source(
             for key, nodes in match[1].items():
                 module_captures[key].extend(nodes)
     symbols = _extract_symbols(path, language, source_bytes, definitions, workspace_root)
+    package = package_file(language, path, source_bytes, tree, symbols, usages)
     references = _extract_references(
         language,
         source_bytes,
@@ -1321,6 +1329,7 @@ def parse_source(
         tree,
         symbols,
         _stored_file_path(path, workspace_root),
+        package,
     )
     return ParsedSource(
         symbols=symbols,
@@ -1330,6 +1339,7 @@ def parse_source(
             source_bytes,
             tree,
             scope_nodes,
+            package=package,
             module=_collect_bindings(module_captures, source_bytes, symbols)
             if module_query
             else None,

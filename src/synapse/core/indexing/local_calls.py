@@ -19,6 +19,7 @@ def local_function_targets(
     symbols: Sequence[Symbol],
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
     file_scope_types: tuple[str, ...],
+    package_calls: set[int] | None = None,
 ) -> dict[int, str]:
     """Accept only unshadowed bare calls in a function's own package or module."""
     if file_scope_types:
@@ -37,8 +38,7 @@ def local_function_targets(
         if symbol.kind == SymbolKind.FUNCTION:
             functions[symbol.container_id, symbol.name].append(symbol)
 
-    # A shadow only matters if a bare call could reach a function in this file.
-    if not functions:
+    if not functions and package_calls is None:
         return {}
     names = {name for _, name in functions}
     calls = [
@@ -46,6 +46,7 @@ def local_function_targets(
         for _, match in captures
         for node in match.get("dispatch.local_function", ())
         if (name := (node.text or b"").decode("utf8", "replace")) in names
+        or package_calls is not None
     ]
     if not calls:
         return {}
@@ -97,6 +98,8 @@ def local_function_targets(
         candidates = functions.get((caller.container_id, name), ())
         if len(candidates) == 1 and candidates[0].start_byte not in attributed:
             targets[node.start_byte] = candidates[0].id
+        elif not candidates and package_calls is not None:
+            package_calls.add(node.start_byte)
     return targets
 
 

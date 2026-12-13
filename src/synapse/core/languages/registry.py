@@ -455,7 +455,9 @@ LANGUAGES: dict[str, LanguageSpec] = {
         reference_usage_kinds=("invocation",),
         call_usage_kinds=("invocation",),
         reference_limitations=(
-            "same-file-functions-only",
+            "package-functions-only",
+            "cross-file-tests",
+            "unindexed-package-members",
             "receiver-dispatch",
             "build-constraints",
         ),

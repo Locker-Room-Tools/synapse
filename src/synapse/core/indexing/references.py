@@ -16,6 +16,7 @@ from synapse.core.index import (
     SymbolIndex,
 )
 from synapse.core.indexing.crawler import hash_source
+from synapse.core.indexing.go_package import PackageFile, package_member, package_targets
 from synapse.core.indexing.import_facts import ImportFacts
 from synapse.core.indexing.module_calls import (
     ImportedCall,
@@ -236,6 +237,66 @@ def _reuse_module_calls(
     return True
 
 
+def _go_packages(
+    root: Path,
+    files: Mapping[str, SourceFile],
+    dependents: set[str],
+    removed: Iterable[str],
+    references: Mapping[str, Sequence[RawReference]],
+    scopes: Mapping[str, FileScope],
+) -> dict[str, tuple[Sequence[RawReference], FileScope]]:
+    """Revisit whole directories even for build edits that preserve every symbol ID."""
+    directories = {
+        path.rpartition("/")[0]
+        for path in chain(dependents, removed)
+        if path.endswith(".go") and package_member(path.rpartition("/")[2])
+    }
+    if not directories:
+        return {}
+    groups: dict[str, list[PackageFile | None]] = {}
+    snapshots: dict[str, tuple[Sequence[RawReference], FileScope]] = {}
+    for path, file in files.items():
+        directory, _, name = path.rpartition("/")
+        if directory not in directories or file.language != "go" or not package_member(name):
+            continue
+        members = groups.setdefault(directory, [])
+        absolute = root / path
+        if path in references and path in scopes:
+            refs, scope = references[path], scopes[path]
+        else:
+            try:
+                source = None if absolute.is_symlink() else absolute.read_bytes()
+            except OSError:
+                source = None
+            if source is None or hash_source(source) != file.content_hash:
+                members.append(None)
+                continue
+            parsed = parse_source(absolute, "go", source, workspace_root=root)
+            refs, scope = parsed.references, parsed.scope
+        snapshots[path] = refs, scope
+        members.append(None if absolute.is_symlink() else scope.package)
+    dependents.update(snapshots)
+    packages = {d: package_targets(group) for d, group in groups.items()}
+    for path, (refs, scope) in snapshots.items():
+        if not scope.package or not scope.package.calls:
+            continue
+        targets = packages[path.rpartition("/")[0]]
+        calls = scope.package.calls
+        snapshots[path] = (
+            [
+                replace(ref, usage_kind="invocation", local_target_id=targets[ref.name])
+                if ref.start_byte in calls
+                and ref.name in targets
+                and ref.from_symbol
+                and ref.from_symbol.kind in (SymbolKind.METHOD, SymbolKind.FUNCTION)
+                else ref
+                for ref in refs
+            ],
+            scope,
+        )
+    return snapshots
+
+
 def reconcile_affected_references(
     root: Path,
     index: SymbolIndex,
@@ -257,6 +318,7 @@ def reconcile_affected_references(
     reads = ReadProjections(connection)
     # Export and competitor changes follow the imported path. Actual declaration
     # changes still invalidate name-based fallback resolution across files.
+    removed_paths = tuple(removed_paths)
     changed_modules: set[str] = set()
     if len(raw_references_by_file) < len(current_files):
         for path in (*raw_references_by_file, *removed_paths):
@@ -275,6 +337,9 @@ def reconcile_affected_references(
 
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
+    go_snapshots = _go_packages(
+        root, current_files, dependent_paths, removed_paths, raw_references_by_file, known_scopes
+    )
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
     fingerprints: dict[str, str] = {}
     prior: dict[str, str] = {}
@@ -365,6 +430,8 @@ def reconcile_affected_references(
             continue
         raw_references = raw_references_by_file.get(relative_path)
         scope = known_scopes.get(relative_path)
+        if relative_path in go_snapshots:
+            raw_references, scope = go_snapshots[relative_path]
         indexed_snapshot = True
         if raw_references is None or scope is None:
             absolute_path = root / relative_path
