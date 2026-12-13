@@ -252,10 +252,13 @@ def _match_all_terms(
         if not cleaned or cleaned in seen_terms:
             continue
         seen_terms.add(cleaned)
-        # Counted over the same declaration-only, scoped space the page retrieves from,
-        # so crowding compares like with like: a term that is generic workspace-wide but
-        # rare inside the scope is not demoted, and imports never inflate the count.
-        total = reads.symbol_name_match_count(cleaned, path_scope=scope, declarations_only=True)
+        page_symbols, page = reads.search_symbol_names_page(
+            cleaned,
+            path_scope=scope,
+            declarations_only=True,
+            limit=lambda count: CROWDED_PAGE_LIMIT if count > limit else SEARCH_PAGE_LIMIT,
+        )
+        total = cast(int, page["total"])
         term_totals[cleaned] = total
         generic = total > limit
         if generic:
@@ -266,17 +269,6 @@ def _match_all_terms(
                 continue
             _merge(candidates, symbol, TermMatch.EXACT, cleaned, via_path=False)
             matched_any = True
-        # Every narrowing binds inside the query, before the page bound. The name channel
-        # excludes file paths so path-only rows cannot fill the page; the scope and the
-        # import exclusion are there for the same reason — filtering a global page
-        # afterwards lets out-of-scope rows or import statements consume it and hide a
-        # real in-scope declaration.
-        page_symbols, _ = reads.search_symbol_names_page(
-            cleaned,
-            path_scope=scope,
-            declarations_only=True,
-            limit=CROWDED_PAGE_LIMIT if generic else SEARCH_PAGE_LIMIT,
-        )
         name_omitted += max(0, total - len(page_symbols))
         for symbol in page_symbols:
             if symbol.kind is SymbolKind.IMPORT or not name_matches(symbol, cleaned):

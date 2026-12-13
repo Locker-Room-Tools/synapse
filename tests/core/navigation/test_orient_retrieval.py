@@ -6,8 +6,10 @@ declarations produced no match object at all — only an unreferenced `files` ro
 """
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
@@ -783,3 +785,24 @@ def test_a_punctuated_term_reaches_its_literal_declaration(tmp_path: Path) -> No
     assert "foo.bar" not in payload.get("unmatched_terms", [])
     # No tokenizer look-alike is projected as evidence.
     assert not [name for name in projected if name.startswith("foo-bar-")]
+
+
+def test_one_name_count_per_distinct_term(tmp_path: Path) -> None:
+    workspace, index = _indexed(
+        tmp_path,
+        {
+            "app/a.py": "import run_other\ndef run_me(): pass\ndef runXme(): pass\n",
+            "lib/b.py": "def run_me(): pass\n",
+        },
+    )
+    statements: list[str] = []
+    with (
+        index.read_session() as reads,
+        patch.object(SymbolIndex, "read_session", return_value=nullcontext(reads)),
+    ):
+        reads.connection.set_trace_callback(statements.append)
+        payload = _orient(index, workspace, ("run_me", " run_me ", "%", "absent"), path_scope="app")
+    counts = [s for s in statements if "SELECT COUNT(*)" in s and "symbols.name LIKE" in s]
+    assert len(counts) == 3
+    assert [row["n"] for row in payload["matches"]] == ["run_me"]
+    assert set(payload["unmatched_terms"]) == {"%", "absent"}

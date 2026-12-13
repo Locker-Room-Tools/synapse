@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Speed up `synapse_orient` by counting each distinct name once when
+  choosing the result limit and reporting omitted matches.
+
 ## [0.8.0rc3] - 2026-12-13
 
 ### Changed

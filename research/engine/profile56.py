@@ -2,6 +2,7 @@
 
 import argparse
 import cProfile
+import hashlib
 import json
 import sqlite3
 import sys
@@ -117,31 +118,36 @@ def compare_counts(calls: list[Call]) -> dict[str, object]:
     results: dict[str, list[dict[str, float]]] = defaultdict(list)
     for arm in "ABBA" * 2:
         with patch("sqlite3.connect", reuse if arm == "B" else sqlite3.connect):
-            wall = perf_counter_ns()
-            cpu = process_time_ns()
-            orient = 0
-            outputs = []
-            for call in calls:
-                start = perf_counter_ns()
-                outputs.append(invoke(*call))
-                if call[1] == "orient":
-                    orient += perf_counter_ns() - start
-            results[arm].append(
-                {
-                    "wall": (perf_counter_ns() - wall) / 1e6,
-                    "cpu": (process_time_ns() - cpu) / 1e6,
-                    "orient_wall": orient / 1e6,
-                }
-            )
-        assert outputs == expected
+            results[arm].append(measured_pass(calls, expected))
+        if arm == "B" and not hits:
+            return {"hits_per_pass": 0}
     assert hits == 195 * len(results["B"])
     return {"wall_cpu_ms": results, "hits_per_pass": hits // len(results["B"])}
+
+
+def measured_pass(calls: list[Call], expected: list[str]) -> dict[str, float]:
+    """Time one warm pass, keeping byte equivalence checks outside the timer."""
+    outputs = []
+    orient_ns = 0
+    start, cpu = perf_counter_ns(), process_time_ns()
+    for call in calls:
+        before = perf_counter_ns()
+        outputs.append(invoke(*call))
+        if call[1] == "orient":
+            orient_ns += perf_counter_ns() - before
+    wall_ms = (perf_counter_ns() - start) / 1e6
+    cpu_ms = (process_time_ns() - cpu) / 1e6
+    assert outputs == expected
+    return dict(wall=wall_ms, cpu=cpu_ms, orient_wall=orient_ns / 1e6)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("py", type=Path)
     parser.add_argument("ts", type=Path)
+    parser.add_argument(
+        "--once", action="store_true", help="Measure one warm pass for cross-version comparisons"
+    )
     args = parser.parse_args()
     roots = {"py": args.py.resolve(), "ts": args.ts.resolve()}
     recorded: list[Call] = []
@@ -153,6 +159,11 @@ def main() -> None:
         for step in steps:
             recorded.append((roots[lang], "orient" if "terms" in step else "inspect", step))
     assert len(recorded) == 162
+    if args.once:
+        expected = [invoke(*call) for call in recorded]
+        digest = hashlib.sha256(json.dumps(expected).encode()).hexdigest()
+        print(json.dumps(dict(digest=digest, **measured_pass(recorded, expected))))
+        return
     with closing(sqlite3.connect(db_file_path(roots["ts"]).as_uri() + "?mode=ro", uri=True)) as db:
         common: list[Call] = [
             (roots["ts"], "inspect", {"symbols": [h]})

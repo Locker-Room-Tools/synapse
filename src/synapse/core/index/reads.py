@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -471,7 +471,7 @@ class ReadProjections:
         language: str | None = None,
         path_scope: str | None = None,
         declarations_only: bool = False,
-        limit: int = 20,
+        limit: int | Callable[[int], int] = 20,
         offset: int = 0,
     ) -> tuple[list[Symbol], dict[str, object]]:
         """Search declarations by name or qualified name only, never by file path.
@@ -481,6 +481,7 @@ class ReadProjections:
         filled entirely by path-only rows, hiding every real name match. This is the
         name-only half; literal path matching belongs to ``files_matching_path``. The
         reported total therefore agrees with ``symbol_name_match_count``.
+        A callable limit selects the page size from that same exact total.
 
         ``path_scope`` and ``declarations_only`` narrow the search space *before* the page
         bound, so out-of-scope rows and import statements can never consume the page and
@@ -506,11 +507,9 @@ class ReadProjections:
         language: str | None = None,
         path_scope: str | None = None,
         declarations_only: bool = False,
-        limit: int = 20,
+        limit: int | Callable[[int], int] = 20,
         offset: int = 0,
     ) -> tuple[list[Symbol], dict[str, object]]:
-        normalized_limit, normalized_offset = normalize_pagination(limit, offset)
-        fetch_limit = normalized_offset + normalized_limit
         # Every fragment below is shared by the FTS branch, the LIKE fallback, and the
         # COUNT. The FTS branch joins `symbols_fts`, which declares `name`,
         # `qualified_name`, and `file_path` too, so every symbols column must be
@@ -555,6 +554,22 @@ class ReadProjections:
             filters = "".join(f" AND {clause}" for clause in filter_clauses)
             like = "%" + _escape_like(query) + "%"
             like_values = [like] * len(match_clauses)
+            count_sql = f"""
+                SELECT COUNT(*)
+                FROM symbols
+                WHERE (
+                    {matches}
+                ){filters}
+            """
+            total = int(
+                connection.execute(
+                    count_sql,
+                    [*like_values, *filter_params],
+                ).fetchone()[0]
+            )
+            size = limit(total) if callable(limit) else limit
+            normalized_limit, normalized_offset = normalize_pagination(size, offset)
+            fetch_limit = normalized_offset + normalized_limit
             # FTS5 only proposes candidates: its tokenizer treats `.`, `-`, and `_` as
             # separators, so `foo-bar-00` matches a search for `foo.bar`. The same
             # literal predicate the fallback and the COUNT use is applied here, in SQL
@@ -607,19 +622,6 @@ class ReadProjections:
                         symbols.append(symbol)
                         if len(symbols) >= fetch_limit:
                             break
-            count_sql = f"""
-                SELECT COUNT(*)
-                FROM symbols
-                WHERE (
-                    {matches}
-                ){filters}
-            """
-            total = int(
-                connection.execute(
-                    count_sql,
-                    [*like_values, *filter_params],
-                ).fetchone()[0]
-            )
         page_items = symbols[normalized_offset : normalized_offset + normalized_limit]
         return page_items, page_metadata(
             total,
