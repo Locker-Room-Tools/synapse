@@ -53,7 +53,12 @@
 ; --- construction and generics ----------------------------------------------------
 
 (object_creation_expression
-  type: (identifier) @reference.object_creation)
+  type: (identifier) @reference.object_creation
+  arguments: (argument_list) @dispatch.constructor)
+
+(object_creation_expression
+  type: (identifier) @reference.object_creation
+  !arguments)
 
 (generic_name
   (identifier) @reference.generic_type)
@@ -145,7 +150,13 @@
 
 (object_creation_expression
   type: (qualified_name
-    name: (identifier) @reference.object_creation))
+    name: (identifier) @reference.object_creation)
+  arguments: (argument_list) @dispatch.constructor)
+
+(object_creation_expression
+  type: (qualified_name
+    name: (identifier) @reference.object_creation)
+  !arguments)
 
 (type_argument_list
   (qualified_name

@@ -104,7 +104,14 @@ def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> 
         symbol.name
         for key, symbol in new.items()
         if symbol.language == "csharp"
-        and symbol.kind == SymbolKind.METHOD
+        and symbol.kind
+        in (
+            SymbolKind.METHOD,
+            SymbolKind.CONSTRUCTOR,
+            SymbolKind.STRUCT,
+            SymbolKind.CLASS,
+            SymbolKind.INTERFACE,
+        )
         and key in old
         and old[key].signature != symbol.signature
     }
