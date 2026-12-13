@@ -288,3 +288,62 @@ func (c *C) call(f Field) {
         (root / "variant.go").write_text("//go:build alt\n\n" + variant)
         assert check(root, ["."])[0] == files
         assert hits() == expected
+
+
+def test_direct_struct_field_against_compiler(root: Path) -> None:
+    (root / "a.go").write_text("package p\ntype A struct{}\nfunc (*A) Run() {}\n")
+    (root / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    (root / "types.go").write_text("""package p
+type Runner interface { Run() }
+type Alias = *A
+type Embedded struct{ *A }
+type Other struct{ item B }
+type Promoted struct{ Other }
+type Callback struct{ Run func() }
+type C struct{
+    item *A
+    left, right B
+    value A
+    viaAlias Alias
+    dynamic Runner
+    embed Embedded
+    callback Callback
+    other Other
+}
+""")
+    (root / "caller.go").write_text("""package p
+func (c *C) call(p Promoted, e Embedded) {
+    c.item.Run()
+    defer c.right.Run()
+    c.value.Run()
+    c.viaAlias.Run()
+    c.dynamic.Run()
+    c.embed.Run()
+    c.callback.Run()
+    c.other.item.Run()
+    p.item.Run()
+    e.A.Run()
+    { c := Other{}; c.item.Run() }
+    go func() { c.item.Run() }()
+}
+func local() { x := &Other{}; x.item.Run() }
+func parameter(x C) { x.left.Run() }
+func shadow() { type C = Other; var x C; x.item.Run() }
+func nested(c C) { if c := (Other{}); true { c.item.Run() } }
+""")
+    files, _ = check(root, ["."])
+
+    def hits() -> list[int]:
+        rows = list(compare(files, predictions(root, files)))
+        assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
+        return [r["site"][1] for r in rows if r["status"] == "call-hit"]
+
+    assert hits() == [3, 4, 5, 16, 17]
+    for variant, expected in [
+        ("type C struct{ item B }", [16]),
+        ("type A struct{}", [4, 16, 17]),
+        ("func (B) Run() {}", [3, 5]),
+    ]:
+        (root / "variant.go").write_text(f"//go:build alt\n\npackage p\n{variant}\n")
+        assert check(root, ["."])[0] == files
+        assert hits() == expected

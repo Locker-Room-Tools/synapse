@@ -606,3 +606,69 @@ def test_method_chain_requires_direct_result(tmp_path: Path, signature: str) -> 
     )
     index_workspace(tmp_path)
     _graph(tmp_path, "caller.go")
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_struct_field_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    caller = "package p\nfunc (c *C) call() { c.item.Run() }\n"
+    owner = "package p\ntype C struct{ item *A }\n"
+    target = "package p\nfunc (*A) Run() {}\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "a.go").write_text(target)
+        (folder / "types.go").write_text(
+            "package p\ntype A struct{}\ntype B struct{}\ntype Other struct{ item B }\n"
+        )
+        (folder / "b.go").write_text("package p\nfunc (B) Run() {}\n")
+    tagged = "//go:build alt\n\n"
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"owner.go": owner}, "a.go"),
+            ({"owner.go": owner.replace("*A", "*B")}, "b.go"),
+            ({"owner.go": owner.replace("*A", "A")}, "a.go"),
+            ({"owner.go": owner.replace("item *A", "Other")}, None),
+            ({"owner.go": owner.replace("item", "other")}, None),
+            ({"owner.go": owner}, "a.go"),
+            ({"alt.go": tagged + owner.replace("*A", "*B")}, None),
+            ({"alt.go": tagged + "package p\ntype A int\n"}, None),
+            ({"alt.go": tagged + target}, None),
+            ({"alt.go": None}, "a.go"),
+            ({"call.go": caller.replace("c.item.Run()", "{ c := Other{}; c.item.Run() }")}, None),
+            ({"call.go": caller}, "a.go"),
+            ({"a.go": None}, None),
+            ({"a.go": target}, "a.go"),
+            ({"owner.go": tagged + owner}, None),
+            ({"owner.go": owner}, "a.go"),
+            ({"owner.go": None}, None),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "item *A; item B",
+        "item []B; item *A",
+        "item *A; item func() B",
+        "item **A",
+        "item pkg.A",
+        "item struct{ *A }",
+        "item Alias",
+        "item Runner",
+        "nested struct{ item *A }",
+    ],
+)
+def test_unproven_struct_field(tmp_path: Path, fields: str) -> None:
+    (tmp_path / "caller.go").write_text(
+        "package p\ntype A struct{}\ntype Alias = A\ntype B struct{}\n"
+        "type Runner interface { Run() }\nfunc (*A) Run() {}\nfunc (B) Run() {}\n"
+        f"type C struct{{ {fields} }}\nfunc call(c C) {{ c.item.Run() }}\n"
+    )
+    index_workspace(tmp_path)
+    _graph(tmp_path, None)
