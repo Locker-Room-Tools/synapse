@@ -1,4 +1,4 @@
-// Count compiler-classified calls in the active encoding/json package.
+// Count compiler-classified calls in an active standard library package.
 package main
 
 import (
@@ -16,8 +16,9 @@ import (
 
 func main() {
 	sites := flag.Bool("sites", false, "emit bare call sites and package targets as TSV")
+	path := flag.String("package", "encoding/json", "standard library import path")
 	flag.Parse()
-	pkg, err := build.Default.Import("encoding/json", "", 0)
+	pkg, err := build.Default.Import(*path, "", 0)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func main() {
 	}
 	facts := types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
 	cfg := types.Config{Importer: importer.Default()}
-	if _, err := cfg.Check("encoding/json", fs, files, &facts); err != nil {
+	if _, err := cfg.Check(*path, fs, files, &facts); err != nil {
 		log.Fatal(err)
 	}
 	tally := map[string]int{}
@@ -60,7 +61,7 @@ func main() {
 				}
 				decl := token.Position{}
 				if tag == "call" {
-					if obj, ok := facts.Uses[id].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == "encoding/json" {
+					if obj, ok := facts.Uses[id].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == *path {
 						tag = "local-function"
 						tally[tag]++
 						decl = fs.Position(obj.Pos())
