@@ -98,6 +98,12 @@ class TypeBinding:
     parameter: bool = False
     local_function: Symbol | None = None
     type_arity: int = 0
+    element: tuple[str, int] | None = None
+    iterable: str | None = None
+
+    @property
+    def evidence(self) -> tuple[str | None, int, tuple[str, int] | None, str | None]:
+        return self.type_name, self.type_arity, self.element, self.iterable
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +115,7 @@ class FileScope:
 
     namespaces: tuple[tuple[str, int, int], ...] = ()
     imported_namespaces: tuple[str, ...] = ()
+    using_scopes: tuple[tuple[str | None, int, int], ...] = ()
     aliases: tuple[tuple[str, str], ...] = ()
     bindings: tuple[TypeBinding, ...] = ()
     # Same-file callables with an explicit, resolvable return annotation, so a
@@ -147,6 +154,16 @@ class FileScope:
             return None
         return min(covering, key=lambda entry: entry[1])[0]
 
+    def imports_at(self, position: int) -> tuple[str, ...]:
+        """Only unconditional namespace imports in the containing block qualify."""
+        names = []
+        for name, start, end in self.using_scopes:
+            if start <= position < end:
+                if name is None:
+                    return ()
+                names.append(name)
+        return tuple(names)
+
     def declared_type_at(self, name: str, start_byte: int) -> TypeBinding | None:
         """Return the typed binding of `name` in the innermost scope covering an offset.
 
@@ -171,15 +188,14 @@ class FileScope:
             covering,
             key=lambda binding: binding.scope_end_byte - binding.scope_start_byte,
         )
-        if innermost.type_name is None:
+        if innermost.type_name is None and not innermost.iterable:
             return None
         span = (innermost.scope_start_byte, innermost.scope_end_byte)
-        distinct = {
-            (binding.type_name, binding.type_arity)
+        if any(
+            (binding.scope_start_byte, binding.scope_end_byte) == span
+            and binding.evidence != innermost.evidence
             for binding in covering
-            if (binding.scope_start_byte, binding.scope_end_byte) == span
-        }
-        if distinct != {(innermost.type_name, innermost.type_arity)}:
+        ):
             return None
         for binding in bindings:
             if binding is innermost:
@@ -193,12 +209,7 @@ class FileScope:
                 binding.frame_start_byte == innermost.frame_start_byte
                 and binding.frame_end_byte == innermost.frame_end_byte
             )
-            if (
-                nested
-                and same_frame
-                and (binding.type_name, binding.type_arity)
-                != (innermost.type_name, innermost.type_arity)
-            ):
+            if nested and same_frame and binding.evidence != innermost.evidence:
                 return None
         return innermost
 
@@ -547,6 +558,16 @@ def _extract_symbols(
                 signature = " ".join(
                     _decode_node_text(source_bytes, header_start, header_end).split()
                 )
+        if (
+            kind == SymbolKind.METHOD
+            and signature
+            and re.search(r"\(\s*this\s", signature)
+            and (syntax := get_reference_syntax(language))
+            and syntax.conditional_types
+            and _conditional(source_bytes, definition_node, syntax)
+        ):
+            # A conditional extension declaration cannot establish a reduced call.
+            signature = None
         extracted.append(
             _ExtractedSymbol(
                 language=language,
@@ -768,6 +789,46 @@ def _base_type_name(source_bytes: bytes, node: Node, syntax: ReferenceSyntax) ->
     return None
 
 
+def _conditional(source: bytes, node: Node, syntax: ReferenceSyntax) -> bool:
+    current = node.parent
+    while current is not None:
+        # Recovery can nest a whole type under a conditional modifier.
+        if current.type in syntax.conditional_types and not (
+            current.has_error
+            and re.match(
+                rb"#if[^\n]*\s+(?:public|internal)\s+#else\s+(?:public|internal)\s+#endif\s+",
+                source[current.start_byte : min(current.start_byte + 256, node.start_byte)],
+            )
+        ):
+            return True
+        current = current.parent
+    return False
+
+
+def _sequence_element(
+    source: bytes, node: Node | None, syntax: ReferenceSyntax
+) -> tuple[str, int] | None:
+    if (
+        not syntax.sequence_types
+        or not node
+        or node.type not in syntax.generic_types
+        or node.has_error
+    ):
+        return None
+    if (
+        _base_type_name(source, node, syntax) not in syntax.sequence_types
+        or _type_arity(node, syntax) != 1
+    ):
+        return None
+    element = node.named_children[-1].named_children[0]
+    if element.type not in ("identifier", *syntax.generic_types) or _conditional(
+        source, node, syntax
+    ):
+        return None
+    name = _base_type_name(source, element, syntax)
+    return (name, _type_arity(element, syntax)) if name else None
+
+
 def _type_arity(node: Node | None, syntax: ReferenceSyntax) -> int:
     if node is None or node.type not in syntax.generic_types or not node.named_child_count:
         return 0
@@ -951,6 +1012,7 @@ def _build_file_scope(
 
     namespaces: list[tuple[str, int, int]] = []
     imported: list[str] = []
+    using_scopes: list[tuple[str | None, int, int]] = []
     aliases: list[tuple[str, str]] = []
     bindings: list[TypeBinding] = []
     return_types: dict[str, str] = {}
@@ -992,6 +1054,14 @@ def _build_file_scope(
                 aliases.append((_node_text(source_bytes, alias_node), target_text))
             else:
                 imported.append(target_text)
+                parent = node.parent
+                if parent and syntax.conditional_types:
+                    if _conditional(source_bytes, node, syntax) or any(
+                        c.type == "static" for c in node.children
+                    ):
+                        using_scopes.append((None, 0, tree.root_node.end_byte))
+                    else:
+                        using_scopes.append((target_text, parent.start_byte, parent.end_byte))
             continue
         if node.type in syntax.alias_import_types:
             # An import alias rebinds a local name; only `alias_field` names the
@@ -1122,6 +1192,22 @@ def _build_file_scope(
             if scope is None:
                 continue
             frame = _binder_frame(node, syntax, tree.root_node)
+            iterable = None
+            if node.type == syntax.iteration_type:
+                body = _field_child(node, "body")
+                items = _field_child(node, "right")
+                if body:
+                    scope = (body.start_byte, body.end_byte)
+                    if (
+                        type_node
+                        and type_node.type in syntax.implicit_types
+                        and items
+                        and items.type == "identifier"
+                        and name_node.type == "identifier"
+                        and not _conditional(source_bytes, node, syntax)
+                        and not any(child.type == "await" for child in node.children)
+                    ):
+                        iterable = _node_text(source_bytes, items)
             # An untyped binding (`x = value`) proves no type but still shadows the
             # name, so it is recorded and gates type-name receiver proofs.
             bindings.append(
@@ -1132,6 +1218,8 @@ def _build_file_scope(
                     scope_end_byte=scope[1],
                     type_arity=_type_arity(type_node, syntax),
                     annotated=type_node is not None and type_name is not None,
+                    element=_sequence_element(source_bytes, type_node, syntax),
+                    iterable=iterable,
                     frame_start_byte=frame[0],
                     frame_end_byte=frame[1],
                 )
@@ -1162,6 +1250,7 @@ def _build_file_scope(
                         scope_end_byte=scope[1],
                         type_arity=_type_arity(type_node, syntax),
                         annotated=declared is not None,
+                        element=_sequence_element(source_bytes, type_node, syntax),
                         frame_start_byte=frame[0],
                         frame_end_byte=frame[1],
                     )
@@ -1170,6 +1259,7 @@ def _build_file_scope(
     return FileScope(
         namespaces=tuple(namespaces),
         imported_namespaces=tuple(dict.fromkeys(imported)),
+        using_scopes=tuple(using_scopes),
         aliases=tuple(dict.fromkeys(aliases)),
         bindings=tuple(bindings),
         return_types=tuple(
@@ -1503,7 +1593,16 @@ def build_reference_relations(
                 declared = file_scope.declared_type_at(name, position)
                 return declared.type_name if declared else None
 
+            collection = (
+                file_scope.declared_type_at(binding.iterable, binding.scope_start_byte - 1)
+                if binding and binding.iterable
+                else None
+            )
             resolved = resolve_method_call(
+                imports=file_scope.imports_at(raw_ref.start_byte),
+                collection=(collection.type_name, *collection.element)
+                if collection and collection.type_name and collection.element
+                else None,
                 argument_type=argument_type,
                 argument_root_bound=bool(
                     raw_ref.method_call.argument_names

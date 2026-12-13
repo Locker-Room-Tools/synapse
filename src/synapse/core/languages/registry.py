@@ -68,6 +68,9 @@ class ReferenceSyntax:
     expression_wrappers: tuple[str, ...] = ()
     method_owners: tuple[str, ...] = ()
     implicit_types: tuple[str, ...] = ()
+    iteration_type: str = ""
+    sequence_types: tuple[str, ...] = ()
+    conditional_types: tuple[str, ...] = ()
     base_receiver: str = ""
     base_list_type: str = ""
     # Type wrappers to unwrap when reading a declared type (nullable, array, generic).
@@ -172,6 +175,9 @@ CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
         "interface_declaration",
     ),
     implicit_types=("implicit_type",),
+    iteration_type="foreach_statement",
+    sequence_types=("IEnumerable", "IReadOnlyList", "IReadOnlyCollection", "IList", "List"),
+    conditional_types=("preproc_if", "preproc_elif", "preproc_else"),
     type_wrapper_types=("nullable_type",),
     untyped_binder_types=(
         "implicit_parameter",

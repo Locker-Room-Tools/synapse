@@ -450,11 +450,12 @@ def _reduced_extension(
     name: str,
     receiver_type: str,
     enclosing: str,
+    imports: Sequence[str],
     call: MethodCall,
     facts: ResolutionFacts,
     lookup: Callable[[str], Symbol | None],
 ) -> str | None:
-    """Match a simple extension in the value type's own namespace.
+    """Match a simple extension in the caller's namespace or a visible import.
 
     Value types have no user-defined base class. An existing member,
     a competing declaration or an incomplete signature defeats the proof.
@@ -487,7 +488,11 @@ def _reduced_extension(
         return None
     namespace = owner.rpartition(".")[0]
     caller = _enclosing_type_qualified_name(enclosing, facts)
-    if not caller or caller.rpartition(".")[0] != namespace:
+    if not caller:
+        return None
+    local = caller.rpartition(".")[0]
+    visible = {local, *imports}
+    if namespace not in visible:
         return None
     candidates = facts.targets_for(name)
     # A same-named imported extension may accept a different argument type.
@@ -498,7 +503,15 @@ def _reduced_extension(
         if facts.kinds.get(candidate) != SymbolKind.METHOD:
             continue
         container = facts.qualified_names[candidate].rpartition(".")[0]
-        if container.rpartition(".")[0] != namespace:
+        scope = container.rpartition(".")[0]
+        if scope not in visible:
+            if local.startswith(scope + ".") or any(scope.endswith("." + ns) for ns in imports):
+                other = lookup(candidate)
+                if not other or not re.match(
+                    r"(?:public|internal|private|protected)\s+[\w.?]+\s+\w+\s*\(",
+                    other.signature or "",
+                ):
+                    return None
             continue
         method = lookup(candidate)
         if not method or method.language != call.language:
@@ -539,6 +552,8 @@ def resolve_method_call(
     call: MethodCall,
     local_function: Symbol | None,
     receiver_arity: int,
+    imports: Sequence[str],
+    collection: tuple[str, str, int] | None,
     argument_root_bound: bool,
     argument_type: Callable[[str], str | None],
     lookup: Callable[[str], Symbol | None] | None,
@@ -555,6 +570,31 @@ def resolve_method_call(
         return _scoped(local_function.id)
     own = receiver is None or receiver_is_self
     method_id: str | None = None
+    if collection and "System.Collections.Generic" in imports:
+        sequence, element, arity = collection
+        if (
+            "var" not in aliases
+            and sequence not in aliases
+            and element not in aliases
+            and not any(
+                facts.kinds.get(key) in _TYPE_KINDS
+                for spelling in ("var", sequence)
+                for key in facts.targets_for(spelling)
+            )
+        ):
+            caller = _enclosing_type_qualified_name(enclosing, facts)
+            visible = {*imports, caller.rpartition(".")[0] if caller else ""}
+            owners = [
+                key for key in facts.targets_for(element) if facts.kinds.get(key) in _TYPE_KINDS
+            ]
+            scopes = {facts.qualified_names[key].rpartition(".")[0] for key in owners}
+            if (
+                len(scopes) == 1
+                and scopes <= visible
+                and (len(owners) == 1 or arity)
+                and (not arity or all(facts.kinds[key] == SymbolKind.INTERFACE for key in owners))
+            ):
+                receiver_type, receiver_arity = element, arity
     if own:
         if receiver_is_self or not bound:
             owner = _enclosing_type_qualified_name(enclosing, facts)
@@ -588,7 +628,7 @@ def resolve_method_call(
             or ((method := lookup(method_id)) and call.compatible(method, facts, argument_type))
         )
     ):
-        return _scoped(method_id) if own or call.base else _exact(method_id)
+        return _scoped(method_id) if own or call.base or collection else _exact(method_id)
     if (
         receiver_type
         and not own
@@ -597,7 +637,11 @@ def resolve_method_call(
         and lookup
         and receiver_type not in aliases
         and not argument_root_bound
-        and (extension := _reduced_extension(name, receiver_type, enclosing, call, facts, lookup))
+        and (
+            extension := _reduced_extension(
+                name, receiver_type, enclosing, imports, call, facts, lookup
+            )
+        )
     ):
         return _scoped(extension)
     candidates = facts.targets_for(name)

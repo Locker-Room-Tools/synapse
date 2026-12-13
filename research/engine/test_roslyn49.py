@@ -190,3 +190,98 @@ def test_shadowed_enum_argument_selects_an_imported_extension(
     (site,) = compare(files, predictions(root, files))
     assert "M.Imported" in site["compiler"]["binding"]
     assert site["status"] == "ambiguous"
+
+
+def test_imported_extensions_and_loop_receivers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Library.cs").write_text("""
+        namespace Library {
+            enum Flag { First }
+            struct Data { public void Show() {} }
+            static class Extensions {
+                public static void Print(this Flag value) {}
+                public static void Show(this Data value) {}
+                public static void Choose(this Flag value) {}
+                public static void Choose(this Flag value, int i) {}
+#if OPTIONAL
+                public static void Hidden(this Flag value) {}
+#endif
+            }
+            interface Handler<T> { void Run(); }
+            interface Handler<T,U> { void Run(); }
+        }
+        namespace Alternative {
+            using Library;
+            static class More {
+                public static void Print(this Flag value, int i = 1) {}
+            }
+        }
+        """)
+    (root / "Use.cs").write_text("""
+        using System.Collections.Generic;
+        using Library;
+        namespace Client {
+            class C {
+                Handler<int> entry;
+                void Call(Flag value, Data data, IEnumerable<Handler<int, string>> sequence) {
+                    value.Print();
+                    data.Show();
+                    value.Choose();
+                    value.Hidden();
+                    foreach (var entry in sequence) entry.Run();
+                    entry.Run();
+                }
+            }
+        }
+        namespace Competing {
+            using Alternative;
+            class C {
+                void Call(Flag value) { value.Print(); }
+            }
+        }
+        """)
+    files, _ = check(root, Path("."), [], ["OPTIONAL"], None)
+    joined = [r for r in compare(files, predictions(root, files)) if r["site"][0] == "Use.cs"]
+    assert [(r["compiler"]["kind"], r["status"]) for r in joined] == [
+        ("extension", "call-hit"),
+        ("method", "call-hit"),
+        ("extension", "ambiguous"),
+        ("extension", "unresolved"),
+        ("interface", "call-hit"),
+        ("interface", "call-hit"),
+        ("extension", "ambiguous"),
+    ]
+    assert joined[4]["index"]["target"]["offset"] != joined[5]["index"]["target"]["offset"]
+
+
+def test_foreach_pattern_can_disagree_with_the_collection_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Custom.cs").write_text("""
+        using System.Collections.Generic;
+        namespace Client {
+            interface First { void Run(); }
+            interface Actual { void Run(); }
+            class IEnumerable<T> {
+                public IEnumerable<T> GetEnumerator() => this;
+                public Actual Current => null;
+                public bool MoveNext() => false;
+            }
+            class C {
+                void Call(IEnumerable<First> sequence) {
+                    foreach (var item in sequence) item.Run();
+                }
+            }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    (site,) = compare(files, predictions(root, files))
+    assert "Actual.Run" in site["compiler"]["binding"]
+    assert site["status"] == "ambiguous"
