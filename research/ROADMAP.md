@@ -24,6 +24,40 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-first cycle · File modules, receiver types and private Git review
+
+- **[Rust module paths](engine/RUST51.md).** Rustc confirms 120/2,502
+  calls after prefix checks, including 54/1,088 across files. All
+  additions are free functions. Next test explicit re-exports across
+  feature configurations and measure root-module edit costs.
+- **[Nested Rust functions](engine/RUST51.md#what-changed).** Four
+  mismatched neutral caller hints now point at the nested owner.
+  Eight same-file hints became ambiguous. Track both coverage and
+  incorrect external hints before considering method dispatch.
+- **[Go](engine/GO51.md).** Recovered 165 calls on pflag's CommandLine
+  for 1,142/1,308 overall and 401/457 across files. Next audit chained
+  calls after Cobra Root and Parent with return-type edits.
+- **[C#](engine/CS51.md).** Imported extensions and foreach element
+  types add 22 strict cross-file hits, reaching 2,425/4,646. Test
+  primitive receivers and competing imports next.
+- **[Cold builds](engine/COLD51.md).** The extra Go work is visible on
+  Cobra against RC2. Direct identifier checks reduce isolated binding
+  time, but the integrated cold measurements remain noisy and all
+  three medians rose. Repeat adjacent trials under stable load.
+- **[Git review](navigation/DIFF51.md).** A verified donor lowered
+  median first request time from 4,619 to 827 ms on six pinned reviews.
+  Revalidating a cached page took 144 ms versus 428 ms to recompute.
+  Next exercise a live donor, cancellation and Windows cleanup.
+  Keep the tool outside the default and full profiles.
+
+The combined writer 39 replay matched all 36 incremental states
+against clean builds on eight projects. The compiler joins reproduced
+the Go and C# counts above. Rust JSONL matched the isolated branch
+byte for byte across all twelve crates. The full Python 3.14 suite
+passed 2,663 tests (20 skipped, 93% coverage), the Python 3.12
+core and MCP selection passed 1,837 (one skipped), and 192 research
+checks passed. The storage layout remains at schema 8.
+
 ## Fiftieth cycle · Compiler evidence, Git review and RC2 comparison
 
 - **[Go](engine/GO50.md).** Typed parameters and locals recover 68
