@@ -3,11 +3,13 @@
 import hashlib
 import json
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote
 
 from synapse.core.index import (
@@ -164,6 +166,32 @@ def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> Resolut
         suffixes.update(facts.suffix_index)
 
     return ResolutionFacts(kinds, qualified_names, exact, suffixes, ".", load)
+
+
+# Keep only the surface used by importers, never source, trees or call sites.
+_imported_modules: OrderedDict[tuple[Path, str, str], ModuleBindings | None] = OrderedDict()
+_module_lock = Lock()
+_MODULE_CACHE_LIMIT = 256
+
+
+def _imported_module(
+    root: Path, target: str, source: bytes, content_hash: str
+) -> ModuleBindings | None:
+    key = root, target, content_hash
+    with _module_lock:
+        if key in _imported_modules:
+            _imported_modules.move_to_end(key)
+            return _imported_modules[key]
+
+    module = parse_source(root / target, "typescript", source, workspace_root=root).scope.module
+    if module is not None:
+        module = replace(module, calls={}, imports={})
+    if len(source) <= 512 * 1024:
+        with _module_lock:
+            _imported_modules[key] = module
+            if len(_imported_modules) > _MODULE_CACHE_LIMIT:
+                _imported_modules.popitem(last=False)
+    return module
 
 
 def _module_signature(target: str, module: ModuleBindings) -> str:
@@ -511,10 +539,9 @@ def reconcile_affected_references(
                 source = absolute.read_bytes()
             except (OSError, RuntimeError):
                 return None
-            if hash_source(source) == current_files[target].content_hash:
-                modules[target] = parse_source(
-                    absolute, "typescript", source, workspace_root=root
-                ).scope.module
+            content_hash = hash_source(source)
+            if content_hash == current_files[target].content_hash:
+                modules[target] = _imported_module(root, target, source, content_hash)
         module = modules[target]
         if module is None:
             return None

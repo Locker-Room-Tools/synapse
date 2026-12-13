@@ -1,6 +1,7 @@
 """Structural call evidence for TypeScript module functions."""
 
 import sqlite3
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from tree_sitter import Parser
 from synapse.core.indexing import (
     ParsedSource,
     extract_references,
+    hash_source,
     index_workspace,
     parse_file,
     parse_source,
@@ -550,3 +552,80 @@ def test_pending_change_blocks_missing_import_reuse(tmp_path: Path, pending: str
         assert not db.execute(
             "SELECT value FROM python_import_facts WHERE file_id='main.ts' AND kind='ts:module'"
         ).fetchall()
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_caller_edits_reuse_verified_exports_and_inherited_methods(
+    tmp_path: Path, writer: str
+) -> None:
+    main = tmp_path / "main.ts"
+    main.write_text(
+        "import {Base, run} from './lib.js'; class C extends Base { f(){ run(); super.step() } }"
+    )
+    lib = tmp_path / "lib.ts"
+    lib.write_text("export function run(){} export class Base { step(){} }")
+    index_workspace(tmp_path)
+
+    def update() -> list[str]:
+        main.write_text(main.read_text() + "\n")
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if writer == "index":
+                index_workspace(tmp_path)
+            else:
+                WatchWorker(tmp_path).apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+        actual = _rows(tmp_path)
+        index_workspace(tmp_path, force=True)
+        assert _rows(tmp_path) == actual
+        return [call.args[0].name for call in parse.call_args_list]
+
+    assert update() == ["lib.ts"]
+    assert update() == []
+    assert _trusted(tmp_path) == [("run", "lib.ts"), ("step", "lib.ts")]
+    lib.write_text("function run(){} export class Base { other(){} }")
+    index_workspace(tmp_path)
+    assert update() == ["lib.ts"]
+    assert update() == []
+    assert _trusted(tmp_path) == []
+
+
+@pytest.mark.parametrize("pending", ["modified", "deleted", "competitor", "symlink"])
+def test_warm_target_cache_cannot_certify_pending_changes(tmp_path: Path, pending: str) -> None:
+    main, lib = _index_with_missing_import(tmp_path)
+    worker = WatchWorker(tmp_path)
+
+    def edit() -> None:
+        main.write_text(main.read_text() + "\n")
+        worker.apply_batch(reindex_paths=["main.ts"], remove_paths=[])
+
+    edit()
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+    if pending == "modified":
+        lib.write_text("function run(){}")
+    elif pending == "deleted":
+        lib.unlink()
+    elif pending == "competitor":
+        (tmp_path / "lib.d.ts").touch()
+    else:
+        copy = lib.rename(tmp_path / "copy.ts")
+        try:
+            lib.symlink_to(copy)
+        except OSError as exc:
+            pytest.skip(f"file symlinks unavailable: {exc}")
+    edit()
+    assert _trusted(tmp_path) == []
+
+
+def test_import_cache_eviction_and_workspace_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(references, "_MODULE_CACHE_LIMIT", 1)
+    monkeypatch.setattr(references, "_imported_modules", OrderedDict())
+    source = b"export function run(){} function local(){run()}"
+    digest = hash_source(source)
+    with patch.object(references, "parse_source", wraps=parse_source) as parse:
+        for folder in ("first", "first", "second", "first"):
+            result = references._imported_module(tmp_path / folder, "lib.ts", source, digest)
+            assert result and "run" in result.exports
+            assert not result.calls and not result.imports
+            assert len(references._imported_modules) == 1
+        assert parse.call_count == 3
