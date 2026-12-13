@@ -521,12 +521,27 @@ package's internal decomposition, not separate import targets.
   falls back to replaying the suffix. This preserves order within a file.
   A bounded incoming graph sample ordered by rowid across files can select
   different witnesses depending on edit history.
-  Writer 35 rechecks Python member calls when candidate classes change.
-  The annotation in `def run(s: Sink)` can affect resolution of `s.save()`
-  without a stored reference to `Sink`. For changed Python bindings, both
-  incremental writers include member names of surviving matching classes
-  in the reverse lookup. This covers a competing class in a third file
-  even if it has no methods. Older indexes rebuild on the next use.
+  Writer 36 records indirect lookup dependencies for each file.
+  A call to `s.save()` in `def run(s: Sink)` can depend on the presence
+  or uniqueness of `Sink` even without a reference site named `Sink`.
+  Writer 35 expanded changed names to members of surviving Python classes.
+  That missed a competing type introduced by a different language.
+
+  Both incremental writers now record exact and suffix lookups, including
+  misses, on the per-file view of the shared resolution facts. Only final
+  components absent from the file's direct reference names need extra rows.
+  These use `dep:resolution` in `python_import_facts` and a partial index
+  on the lookup key. Long names and expression fragments use fixed-length
+  digests. A collision can only cause an extra file to be checked.
+  The facts are replaced with the reference edges in one transaction
+  and participate in worktree seed checksums. The writer fingerprint
+  forces a one-time rebuild. The table layout remains at schema 8.
+
+  Changes to Python and C# declarations invalidate both direct and indirect
+  users of changed bindings. A changed C# method signature also invalidates
+  users of its name. Recheck the edited files themselves, import dependents
+  and package candidates separately. A common name can still select many
+  callers. Resolution continues to use the workspace-wide symbol pool.
   Ordinary inspection checks unresolved sites for each selected name. The
   partial index supports both the ordered page and the count. The nearest
   class methods and their total use `idx_symbols_file_id` to avoid scanning

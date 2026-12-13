@@ -24,6 +24,35 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-eighth cycle · Resolution inputs and compiler evidence
+
+- **[Incremental dependencies](engine/DEPENDENCIES48.md).** Writer 36
+  tracks indirect lookups including misses. Dapper and pytest now parse
+  zero dependents for unrelated additions and seven and one respectively
+  for method renames. All 36 states matched clean builds. Eight databases
+  grew by 320 KiB combined. Next measure crowded names, import changes
+  and ordinary editor traces. Investigate cross-language type competition.
+- **[Go graph accuracy](engine/GRAPH48.md).** All 379 trusted calls
+  matched the compiler, covering 379/1,308 eligible sites and 116/457
+  across files. The receiver probe found another 530 correct targets
+  but failed a shadowing control. Prioritize lexical guards and build
+  selection before promoting method calls. Extend independent checks to
+  another language.
+- **[Native watcher](engine/PARSER48.md).** Two cached trees hit 7/72
+  direct parses from Synapse history and 11/16 on a VS Code locality
+  control. All 88 extractions matched. Keep reuse offline pending editor
+  traces, stable timing, a shared memory bound and generation checks.
+- **[C# directives](engine/PARSER48.md#c-conditional-argument).** The
+  minimized grammar error blocks reuse in Dapper but both constant
+  variants preserve the indexed graph. Inactive conditional calls can
+  still appear. Retest the reproducer on grammar updates and distinguish
+  conditional evidence before using it as build-specific proof.
+- **[Git review](navigation/DIFF48.md).** Batch hunks in one comparison.
+  Git commands dropped from 48 to 17 for 32 files. All ten sustained
+  edit trials rejected the changing checkout. Recovery remains at 37/37
+  declarations and 19/22 strict paths. Measure peak memory on large
+  patches and portable subprocess limits before MCP integration.
+
 ## Forty-seventh cycle · Watch costs and evidence across languages
 
 - **[File metadata and dependencies](engine/MAP47.md).** Read file rows

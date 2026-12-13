@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Recheck callers of changed Python and C# declarations using the names
+  consulted during resolution. An unrelated declaration in the same file
+  no longer forces a reparse of all its callers. Writer 36 rebuilds older
+  indexes once to populate the additional dependencies.
 - Load file metadata on demand for small watcher updates. Large workspaces
   avoid constructing a Python object for every file on each edit.
 - Make call-path results independent of SQLite insertion order. For wide
@@ -80,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a change in the installed package version. Manual watchers stay running.
 
 ### Fixed
+- Refresh Python calls on annotated receivers when a competing type appears
+  or disappears in a different language in the same workspace.
 - Recheck Python calls on annotated receivers when a second class of the
   same name appears or disappears in another module. Writer 35 rebuilds
   older indexes once on first use to clear stale call evidence.
