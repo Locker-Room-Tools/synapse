@@ -24,6 +24,41 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-second cycle · Method calls, navigation cost and Git review cancellation
+
+- **[Go](engine/GO52.md).** Calls on a method result recovered 18 Cobra
+  sites. Compiler matches reached 1,160/1,308 overall and 412/457 across
+  files. Next verify direct struct fields with pointer, embedded field,
+  shadowing and type edit controls.
+- **[Navigation cost](navigation/FLOWS52.md).** The fixed Go client
+  verified 979/1,164 paths, up from 973, with six fewer calls and
+  9,927 fewer reply tokens. Adding one missing Chi call through
+  `mx.tree` to a temporary graph connected 101 of its 150 unresolved
+  pairs. Test this first and replay the actual bounded search. Extend
+  the client to Rust and C# before drawing broader conclusions.
+- **[Rust](engine/RUST52.md).** After checking declaration prefixes,
+  compiler matches rose from 120 to 263 of 2,502. Gains include 125
+  calls within an inherent implementation and 18 cross-file functions,
+  three via public exports. Check split implementations and module
+  aliases across more feature sets next.
+- **[C#](engine/CS52.md).** Twelve new Scriban calls on scalar receivers
+  raised strict matches to 2,437/4,646. Investigate indexed receivers
+  such as `text[i].HexToInt()` across partial declarations.
+- **[Cold builds](engine/COLD52.md).** Reusing qualified names lowered
+  median Dapper CPU by 3.7% in isolation. Integrated medians fell on
+  all three inputs, with overlapping ranges. Repeat on larger projects
+  including Rust.
+- **[Git review](navigation/DIFF52.md).** The experimental POSIX server
+  isolates cancellable builds in a worker. Tests verified live watcher
+  reuse between edits, stale rejection, cancellation and timeout. Next
+  measure concurrent writes, process startup and Windows cleanup.
+
+Writer 40 rebuilds older indexes once. All 36 edit states across eight
+projects matched clean builds. Python 3.14 passed 2,693 tests with 20
+skips and 94% coverage. The research selection passed 199 tests and the
+Python 3.12 compatibility selection passed 1,867 with one skip. Ruff and
+strict mypy passed.
+
 ## Fifty-first cycle · File modules, receiver types and private Git review
 
 - **[Rust module paths](engine/RUST51.md).** Rustc confirms 120/2,502
