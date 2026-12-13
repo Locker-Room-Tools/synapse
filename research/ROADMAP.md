@@ -24,6 +24,38 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-seventh cycle · Faster search and missing call evidence
+
+Local branch `feat/cycle57` from `4a0747a`. Only search and orientation
+changed in the package. The MCP and persistence contracts are unchanged.
+
+- **[Engine](engine/ORIENT57.md).** Count each distinct term once and
+  avoid full fallback scans after finding every match. Paired warm wall
+  time fell 46.9% and CPU 46.4% on 162 recorded calls with identical
+  replies. Search pagination stays consistent across a concurrent write.
+  All 13,033 compiler replay records matched the baseline.
+- **[Graph](navigation/GAPS57.md).** Ranked 884 missing pairs behind
+  3,198 one-gap questions. Six Roslyn-confirmed Dapper sites recovered
+  99 verified answers offline. Test partial owners against shadowing,
+  multiline receivers and unrelated assemblies before changing resolution.
+  Next investigate Scriban overloads with the compiler oracle.
+- **[Context](navigation/CONTEXT57.md).** A known qualified name restored
+  652/1,380 hidden starts, a compact first page 367. All 550 weak sites
+  had readable excerpts. Test false claims and actual inspection savings
+  before returning these to agents.
+- **[Git review](navigation/DIFF57.md).** A private donor let the first
+  writer proceed during a stalled backup. Two first reviews took about
+  one third of fresh-build time. Measure checkpoint churn, physical
+  copy cost and Windows cleanup next.
+- **[Agent trial](benchmarks/TRIAL57.md).** Expanded the historical
+  comparison to eight tasks across five languages and four arms.
+  All 15 engine/language probes passed. Live blind scoring remains open.
+
+Python 3.14 with events passed 2,756 package tests (20 skipped).
+Python 3.12 without events passed 2,755 (21 skipped). The research
+selection passed 193 tests, followed by a five-test context rerun
+including a new overload-page test. Ruff and strict mypy passed.
+
 ## Fifty-sixth cycle · Failed paths, warm requests and review isolation
 
 Research branch based on v0.8.0rc3 (`7f230a3`). No changes to the
