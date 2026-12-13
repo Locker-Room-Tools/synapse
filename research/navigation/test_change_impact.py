@@ -225,3 +225,83 @@ def test_compact_omits_whole_rows_and_rolls_back_groups(
     assert len(raw) <= 9600 and projected["coverage"]["files_omitted"] == 1
     assert projected["files"] == [["module.py", 1, [0, 0], None]]
     assert projected["symbols"][0][2] == "target"
+
+
+def test_follow_only_unseen_witnesses_and_reject_same_shape_edit(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = root / "module.py"
+    module.write_text("def target(): return 1\ndef helper(): return target()\n")
+    (root / "tests/test_helper.py").write_text(
+        "from module import helper\n"
+        + "".join(f"def test_indirect_{i}_{'x' * 180}(): helper()\n" for i in range(60))
+    )
+    _commit(root)
+    monkeypatch.setattr(change_impact, "MAX_PATHS", 1)
+
+    def review() -> tuple[str, change_impact.Details]:
+        index = SymbolIndex(db_file_path(root), read_only=True)
+        details = change_impact.Details()
+        report = impact(root, "HEAD", index, details)
+        return change_impact.compact(report, details.snapshot), details
+
+    module.write_text(module.read_text().replace("1", "2"))
+    index_workspace(root)
+    first, details = review()
+    projected = json.loads(first)
+    ((_, shown),) = projected["indirect"]
+    assert projected["walks"][0][-1] == 59
+    raw = change_impact.follow_up(first, details, projected["snapshot"], 0)
+    answer = json.loads(raw)
+    assert len(raw) <= 9600
+    assert answer["source"] == {
+        "before": {"start": 1, "lines": ["def target(): return 1"], "omitted": 0},
+        "after": {"start": 1, "lines": ["def target(): return 2"], "omitted": 0},
+    }
+    assert len(answer["indirect"]) + answer["indirect_omitted"] == 59
+    assert answer["indirect_omitted"] and answer["indirect"]
+    assert len(answer["sites"]) == len(answer["indirect"]) + 1
+    for ids in answer["indirect"]:
+        caller, helper = (answer["sites"][i] for i in ids)
+        assert caller[0] != shown[0][0]
+        assert caller[2] == "tests/test_helper.py" and caller[-1] == "invocation"
+        assert helper[:3] == ["helper", 2, "module.py"]
+    for row in (-1, 1):
+        assert json.loads(change_impact.follow_up(first, details, details.snapshot, row)) == {
+            "rejected": "unknown symbol row"
+        }
+
+    module.write_text(module.read_text().replace("2", "3"))
+    for refreshed in (False, True):
+        if refreshed:
+            index_workspace(root)
+        newer, current = review()
+        assert json.loads(change_impact.follow_up(newer, current, details.snapshot, 0)) == {
+            "rejected": "stale snapshot"
+        }
+        if refreshed:
+            assert json.loads(newer)["symbols"] == projected["symbols"]
+
+
+def test_follow_added_deleted_oversized_and_ambiguous_source(root: Path) -> None:
+    module = root / "module.py"
+    module.write_text("def gone(): pass\n")
+    _commit(root)
+    module.write_text(
+        "def large(): return '" + "x" * 10000 + "'\n"
+        "def duplicate(): pass\ndef duplicate(): pass\n"
+        "def added():\n" + "    pass\n" * 6
+    )
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+    sources = {}
+    for i, row in enumerate(json.loads(first)["symbols"]):
+        raw = change_impact.follow_up(first, details, details.snapshot, i)
+        assert len(raw) <= 9600
+        sources[row[2]] = json.loads(raw)["source"]
+    assert sources["gone"] == {"before": {"start": 1, "lines": ["def gone(): pass"], "omitted": 0}}
+    assert sources["large"] == {"after": {"start": 1, "lines": [], "omitted": 1}}
+    assert sources["duplicate"]["gap"]
+    assert sources["added"]["after"]["omitted"] == 2
