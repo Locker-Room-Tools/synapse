@@ -1,4 +1,4 @@
-"""Check the pinned Git labels and replay loss of review tables. See DIFF43.md and DIFF44.md."""
+"""Check the pinned Git labels and replay loss of review tables. See DIFF43.md through DIFF45.md."""
 
 import ast
 import json
@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from research.navigation.change_impact import Details, compact, impact, review
+from research.navigation.change_impact import Details, compact, factory_hints, impact, review
 from research.navigation.review_cases import CASES, FILE_CASES, Case, Chain
 from research.navigation.review_replay import bounded
 from synapse.core.index import SymbolIndex
@@ -182,8 +182,37 @@ def score(root: Path, sha: str, first: str, details: Details, case: Case) -> Non
         for i, [(_, line, group)] in data["unverified"]
     }
     missing = set(case.chains) - set(chains)
+    raw_hints = bounded(factory_hints(first, details, details.snapshot))
+    leads = json.loads(raw_hints)
+    candidates: set[Chain] = set()
+    for lead in leads["unverified"]:
+        for cls, target, via in lead["targets"]:
+            assert cls in {name for name, _ in lead["returns"]}
+            file_id, _, name, *_ = data["symbols"][target]
+            assert data["files"][file_id][0] == lead["module"]
+            sites = [(lead["file"], lead["line"])]
+            if via is not None:
+                sites.append((lead["module"], via))
+            candidates.add((name, tuple(sites)))
+    print(
+        sha,
+        "factory candidates",
+        len(candidates),
+        "missing matched",
+        len(missing & candidates),
+        "reply",
+        estimate_tokens(raw_hints),
+        "selector",
+        estimate_tokens("--factories " + details.snapshot),
+        "limits",
+        leads["coverage"]["limits"],
+    )
     for chain in sorted(missing):
-        print(sha, "hint" if chain in hints else "no match", chain)
+        print(
+            sha,
+            "hint" if chain in hints else "factory" if chain in candidates else "no match",
+            chain,
+        )
     print(
         sha,
         len(actual),
@@ -351,7 +380,7 @@ def main() -> None:
             git(root, "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha)
             os.environ["SYNAPSE_DATA_DIR"] = str(Path(tmp) / sha)
             index_workspace(root)
-            details = Details()
+            details = Details(python_sources={})
             result = impact(
                 root, case.base, SymbolIndex(db_file_path(root), read_only=True), details
             )
