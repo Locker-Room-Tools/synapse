@@ -61,6 +61,9 @@ class _Imported(NamedTuple):
 class _Bindings(TypedDict):
     declarations: dict[str, tuple[int, str]]
     imports: dict[str, _Imported]
+    patches: list[str]
+    factories: list[str]
+    decorated: dict[str, tuple[int, str]]
     names: list[str]
     blocked: bool
 
@@ -183,8 +186,40 @@ def _mutations(path: str, imports: Sequence[Import], writes: set[str]) -> set[st
     return mutations
 
 
+def _identity_factory(node: ast.FunctionDef) -> bool:
+    """Recognize a registration factory that returns its decorated function unchanged."""
+    body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+    match body:
+        case [ast.FunctionDef() as inner, ast.Return(value=ast.Name(id=name))]:
+            if inner.name != name or inner.decorator_list or inner.type_params:
+                return False
+        case _:
+            return False
+    args = inner.args
+    positional = args.posonlyargs + args.args
+    if len(positional) != 1 or args.vararg or args.kwarg or args.kwonlyargs or args.defaults:
+        return False
+    last = inner.body[-1]
+    if not (
+        isinstance(last, ast.Return)
+        and isinstance(last.value, ast.Name)
+        and last.value.id == positional[0].arg
+    ):
+        return False
+    return all(
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and not any(
+            isinstance(n, (ast.NamedExpr, ast.Yield, ast.YieldFrom)) for n in ast.walk(stmt)
+        )
+        for stmt in inner.body[:-1]
+    )
+
+
 def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite], set[str]]:
-    blocked_module = _Bindings(declarations={}, imports={}, names=[], blocked=True)
+    blocked_module = _Bindings(
+        declarations={}, imports={}, patches=[], factories=[], decorated={}, names=[], blocked=True
+    )
     # shortcut: large modules receive ordinary resolution, revisit after measuring parser costs.
     if source is None or len(source) > _MAX_SOURCE_BYTES:
         return blocked_module, [], set()
@@ -222,6 +257,8 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
     aliases: dict[str, set[str]] = defaultdict(set)
     mutators = {"setattr", "delattr", "builtins.setattr", "builtins.delattr"}
     calls: list[ast.Call] = []
+    patches: set[str] = set()
+    static_patches: set[ast.Attribute] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             import_sites.append(node)
@@ -251,13 +288,28 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             and isinstance(node.args[0], (ast.Name, ast.Attribute))
         ):
             calls.append(node)
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"setattr", "delattr"}
+                and len(node.args) == (3 if node.func.attr == "setattr" else 2)
+                and not node.keywords
+                and _dotted(node.func)
+                and _dotted(node.args[0])
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and node.args[1].value.isidentifier()
+                and not node.args[1].value.startswith("__")
+                and node.args[1].value not in _REFLECTIVE_ATTRIBUTES
+            ):
+                static_patches.add(node.func)
+                patches.add(node.args[1].value)
         elif isinstance(node, ast.Global):
             for name in node.names:
                 bindings[name].append(node)
         elif isinstance(node, ast.Name) and node.id in _REFLECTIVE_NAMES:
             blocked = True
         elif isinstance(node, ast.Attribute):
-            if node.attr in _REFLECTIVE_ATTRIBUTES or (
+            if (node.attr in _REFLECTIVE_ATTRIBUTES and node not in static_patches) or (
                 node.attr == "modules"
                 and isinstance(node.value, ast.Name)
                 and node.value.id == "sys"
@@ -281,6 +333,8 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
 
     declarations: dict[str, tuple[int, str]] = {}
     imports: dict[str, _Imported] = {}
+    factories: list[str] = []
+    decorated: dict[str, tuple[int, str]] = {}
     call_nodes: dict[str, CallBinding] = {}
     top_level = set(tree.body)
     for name, sites in bindings.items():
@@ -292,6 +346,12 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             declarations[name] = (candidate.lineno, str(kind))
             if isinstance(candidate, _FUNCTIONS):
                 call_nodes[name] = candidate
+            if isinstance(candidate, ast.FunctionDef) and _identity_factory(candidate):
+                factories.append(name)
+        elif isinstance(candidate, _FUNCTIONS):
+            match candidate.decorator_list:
+                case [ast.Call(func=ast.Name(id=factory))] if factory in imports:
+                    decorated[name] = (candidate.lineno, factory)
         if isinstance(candidate, (ast.Import, ast.ImportFrom)):
             alias = next(
                 alias for alias in candidate.names if _alias_name(candidate, alias) == name
@@ -303,11 +363,21 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
                 imports[name] = _Imported(candidate.module or "", candidate.level, alias.name, "")
             call_nodes[name] = candidate
 
+    # With literal attribute patches only bare imports of unrelated names remain eligible.
+    if patches:
+        call_nodes = {
+            name: site
+            for name, site in call_nodes.items()
+            if isinstance(site, ast.ImportFrom) and name not in patches
+        }
     facts = _Bindings(
         declarations=declarations,
         imports=imports,
         names=sorted(bindings.keys() | writes),
-        blocked=blocked,
+        patches=sorted(patches),
+        factories=factories,
+        decorated=decorated,
+        blocked=blocked or bool(patches),
     )
     return (
         facts,
@@ -425,6 +495,7 @@ class PythonImportBatch:
         suffix: ModuleName,
         dependencies: set[tuple[str, str]],
         seen: frozenset[str],
+        patches: frozenset[str],
     ) -> tuple[str, int, str, str] | None:
         prefix = tuple(binding.prefix.split(".")) if binding.prefix else ()
         if suffix[: len(prefix)] != prefix or len(seen) == _MAX_IMPORT_HOPS:
@@ -447,6 +518,8 @@ class PythonImportBatch:
             ):
                 return None
             name = package[: len(package) - binding.level + 1] + name
+        if patches and (suffix or binding.name in patches or any(part in patches for part in name)):
+            return None
         target = self._resolve_module(name, roots, dependencies)
         if (
             target is None
@@ -465,9 +538,29 @@ class PythonImportBatch:
         ):
             line, kind = declaration
             return target.path, line, first, kind
+        if len(chain) == 1 and (decorated := target.bindings["decorated"].get(first)):
+            line, factory = decorated
+            if factory in patches:
+                return None
+            imported = target.bindings["imports"][factory]
+            found = self._follow(
+                target, _Imported(*imported), (), dependencies, seen | {owner.path}, patches
+            )
+            if found is not None:
+                module = self._bindings(found[0])
+                if module and found[2] in module["factories"]:
+                    return target.path, line, first, str(SymbolKind.FUNCTION)
+            return None
+        if patches:
+            return None
         if (next_binding := target.bindings["imports"].get(first)) is not None:
             return self._follow(
-                target, _Imported(*next_binding), chain[1:], dependencies, seen | {owner.path}
+                target,
+                _Imported(*next_binding),
+                chain[1:],
+                dependencies,
+                seen | {owner.path},
+                patches,
             )
         return None
 
@@ -504,11 +597,17 @@ class PythonImportBatch:
             package = local.stem == "__init__"
             name = local.parts[:-1] if package else (*local.parts[:-1], local.stem)
             owner = _Module(path, name, package, root, bindings)
+            patches = frozenset(bindings["patches"])
             for line, column, dotted in sites:
                 first, *suffix = dotted.split(".")
                 if imported := bindings["imports"].get(first):
                     target = self._follow(
-                        owner, _Imported(*imported), tuple(suffix), dependencies, frozenset()
+                        owner,
+                        _Imported(*imported),
+                        tuple(suffix),
+                        dependencies,
+                        frozenset(),
+                        patches,
                     )
                 else:
                     if self._is_mutated(name, dependencies) or self._has_submodule(
