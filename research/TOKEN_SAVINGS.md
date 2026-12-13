@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 69, the largest confirmed release gain here is **51.24% fewer
+Through cycle 70, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -84,10 +84,20 @@ token count](navigation/MISSES56.md). Compacting those inspections saved
 tasks](benchmarks/TRIAL60.md), dropping the destination saved 1,219 tokens
 initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 
+### Repeated evidence in inspection
+
+[Cycle 70](benchmarks/TRIAL70.md#sibling-arrays) replayed agent requests
+from cycles 68–70. Source sharing saved 151 of 202,299 tokens across
+127 inspections. Sharing identical ordered sibling arrays independently
+saved 16,854 of 199,271 tokens (**8.46%**) across 124 ordinary replies.
+That projects to **3.87%** of the recorded visible exchange if every action
+stays fixed. Neither representation has been tested with live solvers.
+The same projections saved zero on 6,849 path fallback pairs.
+
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–69 also count requests and submitted answers. None
+follow-ups. Cycles 62–70 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -108,6 +118,7 @@ measures full session billing.
 | [67](benchmarks/TRIAL67.md#fresh-orientation-tasks) · Packed vs default orientation | 20,351 → 19,346 | 4.94% | Both passed 6/6. First replies fell 18.62%. One extra manual read, 13 → 14 calls. |
 | [68](benchmarks/TRIAL68.md#whole-tasks) · Integrated MCP vs RC4 including schemas and server instructions | 91,505 → 81,859 | 10.54% | Both passed 20/20 on ten questions repeated twice. Calls fell 54 → 53. No manual reads. |
 | [69](benchmarks/TRIAL69.md#results) · Fixed vs free first query on RC5 | 74,988 → 77,091 | 2.80% more | Both passed 16/16. Calls rose 39 → 41. The two blocks disagreed. |
+| [70](benchmarks/TRIAL70.md#impact-queries) · Broad vs targeted first terms for impact | 57,323 → 53,225 | 7.15% | Both passed 12/12. Calls fell 34 → 28. Excluding Click left 0.14% savings. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid

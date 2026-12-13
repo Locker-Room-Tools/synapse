@@ -28,6 +28,36 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventieth cycle · Source overlap and impact queries
+
+Based on `030b803` with RC5 production code. Keep both new projections
+offline and leave the installed guidance unchanged.
+
+- [Source replay](benchmarks/TRIAL70.md#source-replay) saved 151 tokens
+  across 127 agent inspections. In 6,849 path fallback replies there was
+  no overlap. Direct container pairs saved 1.23% across 15,930 replies.
+- [Identical sibling arrays](benchmarks/TRIAL70.md#sibling-arrays) repeated
+  in 64 of 124 ordinary agent replies. Reusing the first array saved
+  8.46% of those replies in offline replay. Both projections independently
+  restored all 22,906 original JSON strings exactly.
+- [Impact tasks](benchmarks/TRIAL70.md#impact-queries) passed 12/12 for
+  both query sets. Targeted starts reduced evidence calls from 34 to 28.
+  The visible saving was 7.15% overall and 0.14% excluding Click.
+
+The research selection passed 250 tests plus a sibling round-trip check.
+Ruff and strict mypy passed. No runtime or MCP contract changed.
+
+### Cycle 71 candidate · Shared sibling arrays
+
+- Compare exact same-file sibling reuse with the current RC5 representation
+  on fresh multi-symbol questions. Include tasks requiring a sibling from
+  a later symbol, reordered requests and single-symbol controls.
+- Preserve omitted counts, order and scope. Check round trips with partial
+  lists, different files, missing source and budget trimming. Measure
+  ordinary inspection CPU, p95 and byte stability for unaffected replies.
+- Include the decoding instruction in the visible cost and judge exact
+  coordinates, repeat calls and behavior before changing MCP defaults.
+
 ## Sixty-ninth cycle · Free first queries on RC5
 
 Released [0.8.0rc5](https://github.com/Locker-Room-Tools/synapse/releases/tag/v0.8.0rc5)
@@ -45,7 +75,7 @@ The PyPI and GitHub source distributions had the same SHA-256.
   The research suite passed 245 checks plus a new overlap and handle test.
   Ruff and strict mypy passed.
 
-### Cycle 70 candidate · Nested source and endpoint selection
+### Original cycle 70 plan · Nested source and endpoint selection
 
 - Count overlapping verified source windows in multi-symbol inspections
   across languages. Separate identical spans, strict containment and
