@@ -7,7 +7,10 @@ that names the constant, so such a change fails a test that points straight at i
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SymbolIndex, symbol_handle
 from synapse.core.models import Confidence, SourceFile, Symbol, SymbolKind
@@ -73,8 +76,8 @@ def test_contract_invariant_every_written_symbol_carries_its_derived_handle(
     }
 
 
-def test_contract_invariant_replacing_a_file_deletes_before_it_inserts(tmp_path: Path) -> None:
-    """Invariant two: a file's previous rows never survive its replacement."""
+def test_contract_invariant_file_replacement_removes_superseded_symbols(tmp_path: Path) -> None:
+    """No superseded row survives a file replacement."""
     index = _index(tmp_path)
     index.replace_symbols_for_file(
         "app/one.py", [_symbol("py:one", "alpha", file_path="app/one.py")]
@@ -97,3 +100,113 @@ def test_contract_invariant_persisted_handles_are_unique(tmp_path: Path) -> None
             for row in connection.execute("PRAGMA index_list(symbols)").fetchall()
         }
     assert indexes["idx_symbols_handle"] is True
+
+
+def _incremental(index: SymbolIndex, symbols: list[Symbol]) -> None:
+    with index.transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        index.replace_symbols_for_file(
+            "app/one.py", symbols, connection=connection, reconcile_references=True
+        )
+
+
+def test_ordered_replacement_skips_stable_rows_and_only_updates_locations(tmp_path: Path) -> None:
+    index = _index(tmp_path)
+    path = "app/one.py"
+    a, b, c = [_symbol(name, name, file_path=path) for name in ("alpha", "beta", "gamma")]
+    index.replace_symbols_for_file(path, [a, b])
+    with index.transaction() as db:
+        db.executescript("""
+            CREATE TABLE changes(op TEXT, id TEXT);
+            CREATE TRIGGER record_insert AFTER INSERT ON symbols
+            BEGIN INSERT INTO changes VALUES('add', new.id); END;
+            CREATE TRIGGER record_delete AFTER DELETE ON symbols
+            BEGIN INSERT INTO changes VALUES('remove', old.id); END;
+            CREATE TRIGGER record_update AFTER UPDATE ON symbols
+            BEGIN INSERT INTO changes VALUES('update', new.id); END;
+        """)
+    shifted = replace(b, start_line=2, end_line=3, start_byte=50, end_byte=80, signature=None)
+    _incremental(index, [a, shifted, c])
+    _incremental(index, [a, shifted, c])
+    _incremental(index, [a, shifted])
+    with index.transaction() as db:
+        assert [tuple(row) for row in db.execute("SELECT * FROM changes")] == [
+            ("update", "beta"),
+            ("add", "gamma"),
+            ("remove", "gamma"),
+        ]
+        db.execute("INSERT INTO symbols_fts(symbols_fts, rank) VALUES ('integrity-check', 1)")
+    assert index.list_symbols_for_file(path) == [a, shifted]
+    assert not index.search_symbols("gamma")
+    _incremental(index, [c, a, shifted])
+    with index.transaction() as db:
+        assert [row[0] for row in db.execute("SELECT id FROM symbols ORDER BY rowid")] == [
+            "gamma",
+            "alpha",
+            "beta",
+        ]
+    _incremental(index, [])
+    assert not index.search_symbols("alpha")
+
+
+def test_retention_rejects_duplicate_ids_and_rolls_back(tmp_path: Path) -> None:
+    index = _index(tmp_path)
+    path = "app/one.py"
+    a = _symbol("alpha", "alpha", file_path=path)
+    b = _symbol("beta", "beta", file_path=path)
+    index.replace_symbols_for_file(path, [a, b])
+    with pytest.raises(sqlite3.IntegrityError):
+        _incremental(index, [replace(a, end_byte=20), a])
+    assert index.list_symbols_for_file(path) == [a, b]
+    assert index.search_symbols("beta") == [b]
+
+
+def test_version_seven_migrates_fts_trigger_and_keeps_search_current(tmp_path: Path) -> None:
+    index = _index(tmp_path)
+    path = "app/one.py"
+    a = _symbol("alpha", "alpha", file_path=path)
+    index.replace_symbols_for_file(path, [a])
+    with index.transaction() as db:
+        db.executescript("""
+            DROP TRIGGER symbols_fts_after_update;
+            CREATE TRIGGER symbols_fts_after_update AFTER UPDATE ON symbols
+            BEGIN SELECT RAISE(ABORT, 'unexpected old trigger'); END;
+            PRAGMA user_version=7;
+        """)
+    for _ in range(2):
+        reopened = SymbolIndex(index.db_path)
+        with reopened.transaction() as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] >= 8
+            before = db.total_changes
+            db.execute("UPDATE symbols SET end_byte=end_byte+1, signature=NULL")
+            assert db.total_changes - before == 1
+            db.execute("INSERT INTO symbols_fts(symbols_fts, rank) VALUES ('integrity-check', 1)")
+    with index.transaction() as db:
+        for statement in (
+            "UPDATE symbols SET qualified_name=NULL",
+            "UPDATE symbols SET name='bravo', qualified_name='BravoNamespace'",
+            "UPDATE symbols SET file_path='another.py'",
+            "UPDATE symbols SET rowid=rowid+1",
+        ):
+            db.execute(statement)
+            db.execute("INSERT INTO symbols_fts(symbols_fts, rank) VALUES ('integrity-check', 1)")
+    assert not index.search_symbols("alpha")
+    assert [s.id for s in index.search_symbols("bravo")] == ["alpha"]
+
+
+def test_same_id_cannot_keep_stale_fields_or_handle(tmp_path: Path) -> None:
+    index = _index(tmp_path)
+    path = "app/one.py"
+    a = _symbol("alpha", "alpha", file_path=path)
+    b = _symbol("beta", "beta", file_path=path)
+    index.replace_symbols_for_file(path, [a, b])
+    with index.transaction() as db:
+        db.execute("UPDATE symbols SET handle=? WHERE id='alpha'", (symbol_handle("wrong"),))
+    changed = replace(b, qualified_name="Renamed.beta", container_id="alpha")
+    _incremental(index, [a, changed])
+    with index.transaction() as db:
+        assert db.execute("SELECT handle FROM symbols WHERE id='alpha'").fetchone()[
+            0
+        ] == symbol_handle(a.id)
+        db.execute("INSERT INTO symbols_fts(symbols_fts, rank) VALUES ('integrity-check', 1)")
+    assert index.search_symbols("Renamed") == [changed]

@@ -16,6 +16,7 @@ __all__ = [
     "RESOLUTION_EXCEPTION_PREDICATE",
     "SCHEMA",
     "SCHEMA_VERSION",
+    "SYMBOL_COLUMNS",
     "atomic_replace_database",
     "cleanup_database_files",
     "connection_scope",
@@ -162,7 +163,10 @@ END;""",
     INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
     VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
 END;""",
-    """CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols BEGIN
+    """CREATE TRIGGER IF NOT EXISTS symbols_fts_after_update AFTER UPDATE ON symbols
+WHEN old.rowid IS NOT new.rowid OR old.name IS NOT new.name
+    OR old.qualified_name IS NOT new.qualified_name OR old.file_path IS NOT new.file_path
+BEGIN
     INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, file_path)
     VALUES ('delete', old.rowid, old.name, old.qualified_name, old.file_path);
     INSERT INTO symbols_fts(rowid, name, qualified_name, file_path)
@@ -251,7 +255,7 @@ def _migrate_columns(
             connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
 
-_SYMBOL_COPY_COLUMNS = (
+SYMBOL_COLUMNS = (
     "id, file_id, language, kind, native_kind, name, qualified_name, file_path, "
     "container_id, start_line, end_line, start_byte, end_byte, signature, source, "
     "confidence, handle"
@@ -286,8 +290,7 @@ def _rebuild_symbols_table(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE symbols RENAME TO symbols_migrating")
         connection.execute(SYMBOLS_TABLE_SQL)
         connection.execute(
-            f"INSERT INTO symbols ({_SYMBOL_COPY_COLUMNS}) "
-            f"SELECT {_SYMBOL_COPY_COLUMNS} FROM symbols_migrating"
+            f"INSERT INTO symbols ({SYMBOL_COLUMNS}) SELECT {SYMBOL_COLUMNS} FROM symbols_migrating"
         )
         # Inside the rebuild, so a collision rolls the whole migration back instead of
         # surfacing later against a table that has already been committed. `SCHEMA`
@@ -316,6 +319,13 @@ def initialize_schema(
         repair_symbol_handles(connection)
         _rebuild_symbols_table(connection)
     connection.executescript(_BASE_SCHEMA if defer_secondary_indexes else SCHEMA)
+    if 6 <= version < 8:
+        # IF NOT EXISTS leaves the unconditional update trigger on existing stores.
+        if not connection.in_transaction:
+            connection.execute("BEGIN")
+        connection.execute("DROP TRIGGER IF EXISTS symbols_fts_after_update")
+        for statement in _FTS_TRIGGERS:
+            connection.execute(statement)
     if version < 6 and not defer_secondary_indexes:
         # The symbols-table rebuild invalidates FTS rowids.
         connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")

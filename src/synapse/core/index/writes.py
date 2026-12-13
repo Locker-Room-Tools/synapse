@@ -5,6 +5,7 @@ from collections.abc import Iterable, Sequence
 from itertools import chain, islice, zip_longest
 
 from synapse.core.index.handles import symbol_handle
+from synapse.core.index.schema import SYMBOL_COLUMNS
 from synapse.core.models import Relation, RelationKind, SourceFile, Symbol
 
 
@@ -98,6 +99,37 @@ def upsert_file(connection: sqlite3.Connection, source_file: SourceFile) -> None
     )
 
 
+def _symbol_tail(
+    connection: sqlite3.Connection, file_id: str, rows: list[tuple[object, ...]]
+) -> list[tuple[object, ...]]:
+    """Update the matching prefix in place and return the rows left to insert."""
+    existing = connection.execute(
+        f"SELECT rowid, {SYMBOL_COLUMNS} FROM symbols WHERE file_id = ? ORDER BY rowid",
+        (file_id,),
+    )
+    updates: list[tuple[object, ...]] = []
+    retained = 0
+    for old, new in zip_longest(existing, rows):
+        # The five fields between container_id and source are safe to update in place.
+        if old is None or new is None or old[1:10] != new[:9] or old[15:] != new[14:]:
+            existing.close()
+            if old is not None:
+                connection.execute(
+                    "DELETE FROM symbols WHERE file_id = ? AND rowid >= ?", (file_id, old[0])
+                )
+            break
+        if old[10:15] != new[9:14]:
+            updates.append((*new[9:14], old[0]))
+        retained += 1
+    if updates:
+        connection.executemany(
+            "UPDATE symbols SET start_line=?, end_line=?, start_byte=?, end_byte=?, signature=? "
+            "WHERE rowid=?",
+            updates,
+        )
+    return rows[retained:]
+
+
 def replace_symbols_for_file(
     connection: sqlite3.Connection,
     file_id: str,
@@ -107,7 +139,7 @@ def replace_symbols_for_file(
     reconcile_references: bool = False,
 ) -> None:
     """Replace declarations, optionally deferring references to the same transaction."""
-    symbol_rows = [
+    symbol_rows: list[tuple[object, ...]] = [
         (
             symbol.id,
             file_id,
@@ -145,17 +177,14 @@ def replace_symbols_for_file(
         relation_rows = []
     else:
         connection.execute("DELETE FROM relations WHERE file_id = ?", (file_id,))
-    connection.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
+    if reconcile_references and connection.in_transaction:
+        symbol_rows = _symbol_tail(connection, file_id, symbol_rows)
+    else:
+        connection.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
     if symbol_rows:
         connection.executemany(
-            """
-            INSERT INTO symbols (
-                id, file_id, language, kind, native_kind, name, qualified_name, file_path,
-                container_id, start_line, end_line, start_byte, end_byte, signature,
-                source, confidence, handle
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            f"INSERT INTO symbols ({SYMBOL_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             symbol_rows,
         )
     _insert_relation_rows(connection, relation_rows)

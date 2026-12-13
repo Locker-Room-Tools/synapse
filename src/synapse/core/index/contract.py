@@ -10,10 +10,11 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 33 invariants:
+Contract 34 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
-  - replacing the symbols of a file is delete-then-insert inside one transaction;
+  - replacement is atomic and preserves matching declarations in file order;
+  - updates to locations and signatures alone do not rewrite full-text postings;
   - persisted handles are unique across the symbol table;
   - source directories named venv are eligible unless excluded by a rule or marked
     as virtual environments by pyvenv.cfg;
@@ -60,5 +61,5 @@ Contract 33 invariants:
   - literal top-level sys.modules test patches veto matching import proofs.
 """
 
-SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 33
+SCHEMA_VERSION = 8
+INDEX_WRITER_CONTRACT_VERSION = 34
