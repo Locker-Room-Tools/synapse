@@ -72,3 +72,28 @@ up per reply. Python 3.14.4, Git 2.54.0. No reviewer follow-ups, elapsed
 time or project test runs are included. Next audit the additional indirect
 paths and measure first-screen usefulness on larger reviews before
 considering an agent-facing surface.
+
+## Larger review
+
+A replay of `a1e2318` against `d5abebe` exposed starvation by the first
+files in Git order. The first ten non-test files consumed all 32 change
+slots. Five later files, including the Python import resolver, supervisor
+and worker, returned no declarations. The replay now gives each file a
+first slot before assigning seconds within the same tier. Non-test files
+still precede tests. Per-file omissions and skipped files remain explicit.
+
+On that patch all 15 non-test source files now show at least one change.
+The 32-change limit held, but the newly visible functions brought in
+more related tests. Compact output grew from 14,624 to 21,193 characters.
+All thirteen earlier review rows, including the holdout, stayed identical.
+Next measure a separate budget for indirect test paths on larger patches.
+
+To inspect the current checkout against a local commit, run this from
+the development checkout with the relevant grammars installed.
+
+```sh
+python -m research.navigation.change_impact /path/to/checkout --base HEAD
+```
+
+This offline research command builds a temporary index. It does not
+change the MCP interface or run any of the suggested tests.

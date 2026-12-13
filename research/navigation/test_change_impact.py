@@ -159,3 +159,21 @@ def test_rank_coedited_calls_even_when_test_changes_are_omitted(
     assert paths["unverified_omitted"] == 1, paths
     assert paths["unverified"][0][0] == "test_both"
     assert report["groups"][paths["unverified"][0][2]][1] == "unique-name"
+
+
+def test_review_shares_slots_across_production_files_before_tests(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(change_impact, "MAX_CHANGES", 3)
+    (root / "readme.md").write_text("baseline")
+    _commit(root)
+    (root / "a.py").write_text("".join(f"def a{i}(): pass\n" for i in range(10)))
+    (root / "z.py").write_text("def z(): pass\n")
+    (root / "tests/test_z.py").write_text("from z import z\ndef test_z(): z()\n")
+    index_workspace(root)
+    report: dict[str, Any] = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True))
+    a, z, tests = report["files"]
+    assert [s["name"] for s in a["symbols"]] == ["a0", "a1"]
+    assert a["omitted"] == 8 and not tests["symbols"] and tests["omitted"]
+    assert not z["omitted"] and z["symbols"][0]["name"] == "z"
+    assert z["symbols"][0]["tests"]["candidates"][0]["via"][0][0] == "test_z"

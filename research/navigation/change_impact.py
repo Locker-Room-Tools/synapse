@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -30,7 +30,6 @@ MAX_DEPTH = 3
 type Key = tuple[str, str]
 type Hop = tuple[Symbol, Relation]
 type Groups = dict[tuple[str, str | None, str, str | None], int]
-type Target = tuple[Symbol, dict[str, object]]
 
 
 @dataclass(frozen=True)
@@ -215,10 +214,9 @@ def _changes(
     commit: str,
     delta: Delta,
     reads: ReadProjections,
-    remaining: int,
-    targets: list[Target],
+    targets: dict[str, Symbol],
     edited: set[str],
-) -> tuple[dict[str, object], int]:
+) -> tuple[dict[str, object], list[dict[str, object]]]:
     before, after = delta.before, delta.after
     path = after or before
     assert path
@@ -270,7 +268,7 @@ def _changes(
     entries: list[dict[str, object]] = []
     edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
-    for key in ordered[:remaining]:
+    for key in ordered[:MAX_CHANGES]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
         if len(prior[key]) > 1 or len(now[key]) > 1:
@@ -281,9 +279,10 @@ def _changes(
         if prev:
             item["old_line"] = prev.start_line
         if cur:
-            item.update(line=cur.start_line, h=symbol_handle(cur.id))
+            handle = symbol_handle(cur.id)
+            item.update(line=cur.start_line, h=handle)
             if cur.kind in CALLABLES and not _test(cur):
-                targets.append((cur, item))
+                targets[handle] = cur
         if not prev or not cur:
             item["change"] = "added" if cur else "deleted"
         elif key not in modified:
@@ -299,10 +298,9 @@ def _changes(
     return dict(
         before=before,
         after=after,
-        symbols=entries,
         unmapped_lines=[unmapped_old, unmapped_new],
-        omitted=len(keys) - len(entries),
-    ), len(entries)
+        omitted=len(keys),
+    ), entries
 
 
 def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
@@ -314,22 +312,35 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
     )
     deltas = _paths(root, commit)
     results: list[dict[str, object]] = []
-    remaining = MAX_CHANGES
-    targets: list[Target] = []
+    by_file: dict[int, list[dict[str, object]]] = {}
+    targets: dict[str, Symbol] = {}
     edited: set[str] = set()
     groups: Groups = {}
     with index.read_session() as reads:
-        for delta in deltas[:MAX_FILES]:
+        for i, delta in enumerate(deltas[:MAX_FILES]):
             try:
                 if delta.gap:
                     raise ValueError(delta.gap)
-                entry, count = _changes(root, commit, delta, reads, remaining, targets, edited)
-                remaining -= count
+                entry, by_file[i] = _changes(root, commit, delta, reads, targets, edited)
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
             results.append(entry)
-        for symbol, item in targets:
-            item["tests"] = related_tests(reads, symbol, edited, groups)
+        # Round-robin within each tier so one large patch cannot hide later files.
+        slots = sorted(
+            (is_test_path(deltas[i].after or deltas[i].before or ""), rank, i)
+            for i, entries in by_file.items()
+            for rank in range(len(entries))
+        )
+        counts = Counter(i for _, _, i in slots[:MAX_CHANGES])
+        for i, entries in by_file.items():
+            visible = entries[: counts[i]]
+            results[i]["symbols"] = visible
+            total = results[i]["omitted"]
+            assert isinstance(total, int)
+            results[i]["omitted"] = total - len(visible)
+            for item in visible:
+                if isinstance(handle := item.get("h"), str) and (symbol := targets.get(handle)):
+                    item["tests"] = related_tests(reads, symbol, edited, groups)
     return dict(
         base=commit,
         groups=list(groups),
