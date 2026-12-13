@@ -216,6 +216,27 @@ def _identity_factory(node: ast.FunctionDef) -> bool:
     )
 
 
+def _patch_name(call: ast.Call, method: str) -> str | None:
+    if method not in {"setattr", "delattr"} or call.keywords or not _dotted(call.func):
+        return None
+    size = 3 if method == "setattr" else 2
+    dotted = len(call.args) == size - 1
+    if not dotted and (len(call.args) != size or not _dotted(call.args[0])):
+        return None
+    name = call.args[0 if dotted else 1]
+    if not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+        return None
+    if dotted and "." not in name.value:
+        return None
+    parts = name.value.split(".") if dotted else [name.value]
+    if any(
+        not part.isidentifier() or part.startswith("__") or part in _REFLECTIVE_ATTRIBUTES
+        for part in parts
+    ):
+        return None
+    return parts[-1]
+
+
 def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite], set[str]]:
     blocked_module = _Bindings(
         declarations={}, imports={}, patches=[], factories=[], decorated={}, names=[], blocked=True
@@ -282,27 +303,14 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
             for target in targets:
                 if isinstance(target, ast.Name):
                     aliases[target.id].add(origin.split(".", 1)[0])
-        elif (
-            isinstance(node, ast.Call)
-            and node.args
-            and isinstance(node.args[0], (ast.Name, ast.Attribute))
-        ):
-            calls.append(node)
-            if (
-                isinstance(node.func, ast.Attribute)
-                and node.func.attr in {"setattr", "delattr"}
-                and len(node.args) == (3 if node.func.attr == "setattr" else 2)
-                and not node.keywords
-                and _dotted(node.func)
-                and _dotted(node.args[0])
-                and isinstance(node.args[1], ast.Constant)
-                and isinstance(node.args[1].value, str)
-                and node.args[1].value.isidentifier()
-                and not node.args[1].value.startswith("__")
-                and node.args[1].value not in _REFLECTIVE_ATTRIBUTES
+        elif isinstance(node, ast.Call) and node.args:
+            if isinstance(node.args[0], (ast.Name, ast.Attribute)):
+                calls.append(node)
+            if isinstance(node.func, ast.Attribute) and (
+                patched := _patch_name(node, node.func.attr)
             ):
                 static_patches.add(node.func)
-                patches.add(node.args[1].value)
+                patches.add(patched)
         elif isinstance(node, ast.Global):
             for name in node.names:
                 bindings[name].append(node)
@@ -363,7 +371,7 @@ def _extract(path: str, source: bytes | None) -> tuple[_Bindings, list[CallSite]
                 imports[name] = _Imported(candidate.module or "", candidate.level, alias.name, "")
             call_nodes[name] = candidate
 
-    # With literal attribute patches only bare imports of unrelated names remain eligible.
+    # With literal attribute patches only unrelated from-imports remain eligible.
     if patches:
         call_nodes = {
             name: site
@@ -518,9 +526,26 @@ class PythonImportBatch:
             ):
                 return None
             name = package[: len(package) - binding.level + 1] + name
-        if patches and (suffix or binding.name in patches or any(part in patches for part in name)):
+        if patches and (binding.name in patches or patches.intersection(name + suffix)):
             return None
         target = self._resolve_module(name, roots, dependencies)
+        if (
+            target is not None
+            and binding.name
+            and len(suffix) == 1
+            and self._has_submodule(target, binding.name, dependencies)
+        ):
+            # Implicit or dynamic package attributes can hide an indexed child.
+            if (
+                target.path in seen
+                or binding.name.startswith("__")
+                or "__getattr__" in target.bindings["names"]
+            ):
+                return None
+            target = self._resolve_module((*name, binding.name), roots, dependencies)
+            chain = suffix
+        elif patches and suffix:
+            return None
         if (
             target is None
             or target.path == owner.path

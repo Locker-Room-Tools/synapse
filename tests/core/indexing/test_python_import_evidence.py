@@ -441,7 +441,7 @@ def test_decorated_import_requires_an_unshadowed_factory_and_target(
     assert _calls(tmp_path) == [("run", "unresolved", None)]
 
 
-def test_literal_patch_only_relaxes_bare_direct_imports(tmp_path: Path) -> None:
+def test_literal_patch_blocks_plain_imports_and_reexports(tmp_path: Path) -> None:
     _write(
         tmp_path,
         {
@@ -463,3 +463,116 @@ def test_literal_patch_only_relaxes_bare_direct_imports(tmp_path: Path) -> None:
     assert direct == ("run", "scoped", "impl.py:start")
     assert qualified[1] not in {"scoped", "exact"}
     assert indirect[1] not in {"scoped", "exact"}
+
+
+def test_package_submodule_calls_follow_aliases_and_literal_patches(tmp_path: Path) -> None:
+    caller = "src/pkg/consumer.py"
+    _write(
+        tmp_path,
+        {
+            "src/pkg/__init__.py": "",
+            "src/pkg/impl.py": _ENDPOINT,
+            "src/registry.py": _REGISTRY,
+            "other.py": "def start(): ...",
+            caller: """
+                from pkg import impl
+                from . import impl as api
+                def use(monkeypatch):
+                    monkeypatch.setattr("pkg.other.value", 1)
+                    monkeypatch.setattr(api, "other", 2)
+                    impl.start()
+                    api.start()
+                def shadowed(api): api.start()
+            """,
+        },
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path, caller)[-3:] == [
+        ("impl.start", "scoped", "src/pkg/impl.py:start"),
+        ("api.start", "scoped", "src/pkg/impl.py:start"),
+        ("api.start", "ambiguous", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        'patch.setattr(api, "start", replacement)',
+        'patch.setattr("pkg.impl.start", replacement)',
+        'patch.setattr("consumer.api", replacement)',
+        'patch.setattr("pkg.impl", replacement)',
+        'patch.delattr("external.pkg")',
+        'patch.setattr("registry.register", replacement)',
+        'patch.setattr("pkg..other", replacement)',
+        'patch.setattr("pkg.__dict__.other", replacement)',
+        'patch.setattr(f"pkg.{name}", replacement)',
+        "patch.setattr(api, name, replacement)",
+        "api = other",
+    ],
+)
+def test_patched_submodule_calls_remain_unproven(tmp_path: Path, patch: str) -> None:
+    _write(
+        tmp_path,
+        {
+            "pkg/__init__.py": "",
+            "pkg/impl.py": _ENDPOINT,
+            "registry.py": _REGISTRY,
+            "consumer.py": f"from pkg import impl as api\n{patch}\napi.start()",
+        },
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path)[-1][1] not in {"scoped", "exact"}
+
+
+def test_implicit_package_attribute_hides_submodule(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "pkg/__init__.py": "",
+            "pkg/__name__.py": "def start(): ...",
+            "consumer.py": "from pkg import __name__ as api\napi.start()",
+        },
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path)[0][1] not in {"scoped", "exact"}
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_submodule_changes_refresh_unchanged_importers(tmp_path: Path, writer: str) -> None:
+    _write(
+        tmp_path,
+        {
+            "consumer.py": "from pkg import impl as api\napi.start()",
+            "pkg/__init__.py": "",
+            "other.py": "def start(): ...",
+        },
+    )
+    index_workspace(tmp_path)
+    refresh = reconcile_workspace if writer == "watch" else index_workspace
+    scoped = [("api.start", "scoped", "pkg/impl.py:start")]
+    assert _calls(tmp_path)[0][1] not in {"scoped", "exact"}
+    _write(tmp_path, {"pkg/impl.py": "def start(): ..."})
+    refresh(tmp_path)
+    assert _calls(tmp_path) == scoped
+    for path, source in (
+        ("pkg/__init__.py", "impl = replacement"),
+        ("pkg/__init__.py", "from other import start as impl"),
+        ("pkg/__init__.py", "def __getattr__(name): return replacement"),
+        ("pkg/impl.py", "def start(): ...\nstart = other"),
+        ("pkg/impl/__init__.py", "def start(): ..."),
+        ("mutator.py", "from pkg import impl as alias\nalias.start = other"),
+    ):
+        target = tmp_path / path
+        prior = target.read_text() if target.exists() else None
+        _write(tmp_path, {path: source})
+        refresh(tmp_path)
+        assert _calls(tmp_path)[0][1] not in {"scoped", "exact"}
+        if prior is None:
+            target.unlink()
+        else:
+            target.write_text(prior)
+        refresh(tmp_path)
+        assert _calls(tmp_path) == scoped
+    (tmp_path / "pkg/impl.py").unlink()
+    refresh(tmp_path)
+    assert _calls(tmp_path)[0][1] not in {"scoped", "exact"}
