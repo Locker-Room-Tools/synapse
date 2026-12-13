@@ -197,7 +197,16 @@ impl Other { fn change(&mut self) {} }
         "impl S { fn f(&self){ self.run(); } #[cfg(unix)] fn run(&self){} }",
         "impl S { fn f(&self){ self.run(); } fn run(&self){} fn run(&self){} }",
         "#[cfg(unix)] impl S { fn f(&self){ self.run(); } fn run(&self){} }",
-        "impl S { fn f(&self){ self.run(); } } impl S { fn run(&self){} }",
+        "impl S { fn f(&self){ self.run(); } } impl S { fn run(&mut self){} }",
+        "impl S { fn f(&self){ self.run(); } } #[cfg(test)] impl S { fn run(&self){} }",
+        "impl S { fn f(&self){ self.run(); } } impl Trait for S { fn run(&self){} }",
+        "impl S { fn run(){} } fn f<S>() { S::run(); }",
+        "impl S { fn run(){} } fn f() { struct S; S::run(); }",
+        "impl S { fn run(){} } fn f() { type S = Other; S::run(); }",
+        "impl S { fn run(){} } fn f() { use other::S; S::run(); }",
+        "impl S { fn run(){} } impl S { fn run(){} } fn f() { S::run(); }",
+        "enum E { run } impl E { fn run(){} } fn f() { E::run(); }",
+        "struct T<A>(A); impl<A> T<A> { fn run(){} } fn f() { T::run(); }",
         "impl S { fn f(&self, x: &S){ x.run(); } fn run(&self){} }",
         "impl S { fn f(self: Box<Self>){ self.run(); } fn run(&self){} }",
         "impl S { fn f(&self){ let g = || self.run(); } fn run(&self){} }",
@@ -298,3 +307,85 @@ def test_watch_rechecks_self_calls_when_receiver_or_target_changes(tmp_path: Pat
         assert _calls(tmp_path) == expected
         index_workspace(tmp_path, force=True)
         assert _calls(tmp_path) == expected
+
+
+def test_split_impls_need_the_same_type_and_bounds(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+struct Container<T>(T);
+impl<T> Container<T> {
+    fn check(&self) { self.run(); self.copy(); self.specialized(); Self::build(); }
+}
+impl<T> Container<T> { fn run(&self) {} fn build() {} }
+impl<T> Container<T> where T: Copy { fn copy(&self) {} }
+impl Container<u8> { fn specialized(&self) {} }
+""")
+    index_workspace(tmp_path)
+    assert [name for _, _, name in _calls(tmp_path)] == ["run", "build"]
+
+
+def test_watch_split_impls_and_qualified_calls(tmp_path: Path) -> None:
+    root = tmp_path / "lib.rs"
+    caller = "struct S; impl S { fn call(&self){ self.run(); } } fn f(s: &S){ S::run(s); }"
+    target = "impl S { fn run(&self) {} }"
+    root.write_text(caller)
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+    for item, trusted in [
+        (target, True),
+        ("#[cfg(test)] " + target, False),
+        (target, True),
+        (target + " #[cfg(test)] " + target, False),
+        ("impl Trait for S { fn run(&self) {} }", False),
+        (target, True),
+        ("", False),
+    ]:
+        root.write_text(caller + item)
+        reconcile_workspace(tmp_path)
+        expected = [("S::call", "lib.rs", "run"), ("f", "lib.rs", "run")] if trusted else []
+        assert _calls(tmp_path) == expected
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == expected
+
+
+def test_watch_module_alias_prefixes(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("mod caller; mod facade; pub mod api; pub mod other;")
+    (tmp_path / "caller.rs").write_text("""
+use crate::facade::service::{self as svc};
+fn f(){ svc::run(); crate::facade::service::run(); }
+""")
+    facade = tmp_path / "facade.rs"
+    export = "pub use crate::api::{self as service};"
+    facade.write_text(export)
+    api = tmp_path / "api.rs"
+    other = tmp_path / "other.rs"
+    definition = "pub fn run() {}"
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
+    for path, content, expected in [
+        (api, definition, "api.rs"),
+        (facade, "#[cfg(unix)] " + export, None),
+        (facade, "pub use self::service as service;", None),
+        (facade, export + " pub use super::other as service;", None),
+        (facade, "pub use super::other as service;", None),
+        (other, definition, "other.rs"),
+        (other, "", None),
+        (facade, export, "api.rs"),
+    ]:
+        path.write_text(content)
+        reconcile_workspace(tmp_path)
+        actual = _calls(tmp_path)
+        assert actual == ([("f", expected, "run")] * 2 if expected else [])
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == actual
+
+
+def test_root_alias_and_grouped_self_namespaces(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+mod api;
+use api as svc;
+use crate::api::other::{self as alias};
+fn f(){ svc::run(); alias(); }
+""")
+    (tmp_path / "api.rs").write_text("pub fn other() {} pub fn run() {}")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [("f", "api.rs", "run")]
