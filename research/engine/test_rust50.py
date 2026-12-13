@@ -286,3 +286,36 @@ impl<'a> View<'a> { pub fn new() {} }
         assert {
             k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
         } == {9: "trusted-hit", 10: "trusted-hit", 11: "trusted-hit"}
+
+
+def test_field_type_and_trait_dispatch_under_both_builds(tmp_path: Path) -> None:
+    fixture(
+        tmp_path,
+        """#![allow(dead_code)]
+mod api;
+use crate::api::Value as Item;
+trait Take { fn take(self); }
+impl<'a> Take for Item<'a> { fn take(self) {} }
+struct Holder<'a> { item: Item<'a> }
+impl<'a> Take for Holder<'a> { fn take(self) { self.item.take(); } }
+struct Conditional {
+    #[cfg(feature="alt")] item: Item<'static>,
+    #[cfg(not(feature="alt"))] item: Other,
+}
+struct Other;
+impl Other { fn take(self) {} }
+impl Conditional { fn run(self) { self.item.take(); } }
+""",
+    )
+    (tmp_path / "src/api.rs").write_text(
+        "pub struct Value<'a>(&'a str); impl<'a> Value<'a> { pub fn take(self) {} }"
+    )
+    for flags, selected in [([], "src/lib.rs"), (["alt"], "src/api.rs")]:
+        data = check(tmp_path, flags)
+        rows = list(compare(data, predictions(tmp_path, data)))
+        assert len(rows) == 2
+        by_line = {r["site"][1]: r for r in rows}
+        assert by_line[7]["target"]["path"] == "src/api.rs"
+        assert by_line[7]["status"] == "trusted-hit"
+        assert by_line[14]["target"]["path"] == selected
+        assert not by_line[14]["status"].startswith("trusted")
