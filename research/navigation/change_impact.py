@@ -21,18 +21,23 @@ from synapse.core.workspace import db_file_path
 MAX_FILES = 32
 MAX_CHANGES = 32
 MAX_BYTES = 512 * 1024
-MAX_TESTS = 5
+MAX_DIRECT = 16
+MAX_PATHS = 5
+CALLABLES = (SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CONSTRUCTOR)
 MAX_NODES = 64
 MAX_DEPTH = 3
 
 type Key = tuple[str, str]
 type Hop = tuple[Symbol, Relation]
+type Groups = dict[tuple[str, str | None, str, str | None], int]
+type Target = tuple[Symbol, dict[str, object]]
 
 
 @dataclass(frozen=True)
 class Delta:
     before: str | None
     after: str | None
+    gap: str | None = None
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -51,6 +56,11 @@ def _paths(root: Path, commit: str) -> list[Delta]:
         commit,
         "--",
     )
+    conflicts = {
+        row.split(b"\t", 1)[1].decode()
+        for row in _git(root, "ls-files", "--unmerged", "-z").split(b"\0")
+        if row
+    }
     parts = iter(raw.decode().split("\0")[:-1])
     result = []
     for status in parts:
@@ -60,10 +70,24 @@ def _paths(root: Path, commit: str) -> list[Delta]:
         elif status in {"A", "M", "D"}:
             result.append(Delta(None if status == "A" else name, None if status == "D" else name))
         else:
-            raise ValueError(f"Unsupported Git status {status} for {name}")
+            result.append(Delta(name, name, f"unsupported Git status {status}"))
+    if conflicts:
+        for i, delta in enumerate(result):
+            if delta.before in conflicts or delta.after in conflicts:
+                result[i] = Delta(delta.before, delta.after, "unmerged")
+                if delta.before:
+                    conflicts.discard(delta.before)
+                if delta.after:
+                    conflicts.discard(delta.after)
+        result.extend(Delta(name, name, "unmerged") for name in sorted(conflicts))
     others = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     result.extend(Delta(None, name) for name in others.decode().split("\0") if name)
-    return result
+
+    def priority(delta: Delta) -> tuple[bool, bool]:
+        path = delta.after or delta.before or ""
+        return (bool(delta.gap) or not detect_language(Path(path)), is_test_path(path))
+
+    return sorted(result, key=priority)
 
 
 def _key(symbol: Symbol) -> Key:
@@ -98,7 +122,9 @@ def _test(symbol: Symbol) -> bool:
     )
 
 
-def related_tests(reads: ReadProjections, start: Symbol) -> dict[str, object]:
+def related_tests(
+    reads: ReadProjections, start: Symbol, edited: set[str], groups: Groups
+) -> dict[str, object]:
     """One shortest witness per candidate. Do not follow heuristic or non-call edges."""
     queue: deque[tuple[Symbol, list[Hop]]] = deque([(start, [])])
     seen = {start.id}
@@ -130,16 +156,23 @@ def related_tests(reads: ReadProjections, start: Symbol) -> dict[str, object]:
             else:
                 queue.append((caller, path))
     hits.sort(
-        key=lambda path: (len(path), sum(e.resolution != "exact" for _, e in path), path[0][0].id)
+        key=lambda path: (
+            len(path),
+            path[0][0].id not in edited,
+            sum(e.resolution != "exact" for _, e in path),
+            path[0][0].id,
+        )
     )
-    hints: dict[str, dict[str, object]] = {}
+    # An indirect path does not disprove a separate direct name match.
+    direct = {path[0][0].id for path in hits if len(path) == 1}
+    hints: dict[str, Hop] = {}
     possible = [
         e
         for e in reads.incoming_prefix(start.id, limit=MAX_ROWS)
         if e.kind is RelationKind.REFERENCES
         and e.resolution == "unique-name"
         and e.from_symbol_id
-        and e.from_symbol_id not in seen
+        and e.from_symbol_id not in direct
         and is_test_path(e.from_file_path)
     ]
     callers = reads.get_symbols_by_ids([e.from_symbol_id for e in possible if e.from_symbol_id])
@@ -151,46 +184,40 @@ def related_tests(reads: ReadProjections, start: Symbol) -> dict[str, object]:
             and _inside(edge, caller)
             and is_call_usage(caller.language, edge.usage_kind)
         ):
-            hints.setdefault(
-                caller.id,
-                dict(
-                    test=caller.qualified_name or caller.name,
-                    file=edge.from_file_path,
-                    line=edge.start_line,
-                    resolution=edge.resolution,
-                    confidence=edge.confidence,
-                    usage=edge.usage_kind,
-                ),
-            )
+            hints.setdefault(caller.id, (caller, edge))
+
+    def site(caller: Symbol, edge: Relation) -> tuple[str, int | None, int]:
+        group = (edge.from_file_path, edge.resolution, edge.confidence, edge.usage_kind)
+        return (
+            caller.qualified_name or caller.name,
+            edge.start_line,
+            groups.setdefault(group, len(groups)),
+        )
+
+    ranked = sorted(hints.values(), key=lambda hop: hop[0].id not in edited)
+    visible = hits[: max(MAX_PATHS, min(MAX_DIRECT, len(direct)))]
     return dict(
-        unverified=list(hints.values())[:MAX_TESTS],
-        unverified_omitted=max(0, len(hints) - MAX_TESTS),
+        unverified=[site(*hint) for hint in ranked[:MAX_DIRECT]],
+        unverified_omitted=max(0, len(hints) - MAX_DIRECT),
         candidates=[
-            dict(
-                test=s[0][0].qualified_name or s[0][0].name,
-                h=symbol_handle(s[0][0].id),
-                via=[
-                    [
-                        c.name,
-                        e.from_file_path,
-                        e.start_line,
-                        e.resolution,
-                        e.confidence,
-                        e.usage_kind,
-                    ]
-                    for c, e in s
-                ],
-            )
-            for s in hits[:MAX_TESTS]
+            dict(h=symbol_handle(path[0][0].id), via=[site(*hop) for hop in path])
+            for path in visible
         ],
-        omitted=max(0, len(hits) - MAX_TESTS),
+        omitted=len(hits) - len(visible),
+        direct_omitted=max(0, len(direct) - MAX_DIRECT),
         visited=len(seen),
         limits=sorted(limits),
     )
 
 
 def _changes(
-    root: Path, commit: str, delta: Delta, reads: ReadProjections, remaining: int
+    root: Path,
+    commit: str,
+    delta: Delta,
+    reads: ReadProjections,
+    remaining: int,
+    targets: list[Target],
+    edited: set[str],
 ) -> tuple[dict[str, object], int]:
     before, after = delta.before, delta.after
     path = after or before
@@ -233,14 +260,17 @@ def _changes(
         prior[_key(symbol)].append(symbol)
     for symbol in right:
         now[_key(symbol)].append(symbol)
-    keys = touched | changed
+    modified = touched | changed
+    keys = modified.copy()
     if before and after and before != after:
         keys.update(now)
         keys.update(prior)
     py = language == "python"
     oh, nh = (_headers(old), _headers(new)) if py else ({}, {})
     entries: list[dict[str, object]] = []
-    for key in sorted(keys)[:remaining]:
+    edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
+    ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
+    for key in ordered[:remaining]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
         if len(prior[key]) > 1 or len(now[key]) > 1:
@@ -252,15 +282,11 @@ def _changes(
             item["old_line"] = prev.start_line
         if cur:
             item.update(line=cur.start_line, h=symbol_handle(cur.id))
-            if cur.kind in (
-                SymbolKind.FUNCTION,
-                SymbolKind.METHOD,
-                SymbolKind.CONSTRUCTOR,
-            ) and not _test(cur):
-                item["tests"] = related_tests(reads, cur)
+            if cur.kind in CALLABLES and not _test(cur):
+                targets.append((cur, item))
         if not prev or not cur:
             item["change"] = "added" if cur else "deleted"
-        elif key not in touched | changed:
+        elif key not in modified:
             item["change"] = "moved"
         elif py and (prev.start_line, prev.name) in oh and (cur.start_line, cur.name) in nh:
             item["change"] = (
@@ -289,18 +315,24 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
     deltas = _paths(root, commit)
     results: list[dict[str, object]] = []
     remaining = MAX_CHANGES
+    targets: list[Target] = []
+    edited: set[str] = set()
+    groups: Groups = {}
     with index.read_session() as reads:
         for delta in deltas[:MAX_FILES]:
-            if not remaining:
-                break
             try:
-                entry, count = _changes(root, commit, delta, reads, remaining)
+                if delta.gap:
+                    raise ValueError(delta.gap)
+                entry, count = _changes(root, commit, delta, reads, remaining, targets, edited)
                 remaining -= count
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
             results.append(entry)
+        for symbol, item in targets:
+            item["tests"] = related_tests(reads, symbol, edited, groups)
     return dict(
         base=commit,
+        groups=list(groups),
         files=results,
         coverage=dict(
             scope="net checkout vs base",
@@ -310,7 +342,8 @@ def impact(root: Path, base: str, index: SymbolIndex) -> dict[str, object]:
             max_hops=MAX_DEPTH,
             graph="current exact/scoped calls only",
             unverified="direct unique-name calls only, never traversed",
-            via_fields=["caller", "file", "line", "resolution", "confidence", "usage"],
+            site_fields=["caller", "line", "group"],
+            group_fields=["file", "resolution", "confidence", "usage"],
         ),
     )
 

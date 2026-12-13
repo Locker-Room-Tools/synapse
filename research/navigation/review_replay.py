@@ -1,4 +1,4 @@
-"""Replay twelve Python reviews against local history. See REVIEW37.md for the label audit."""
+"""Replay twelve Python reviews and one holdout. See REVIEW37.md and DIFF38.md."""
 
 import argparse
 import ast
@@ -21,6 +21,17 @@ SYNAPSE = {
         signature="retry_windows_sharing_violation", body="collect_cache read_watch_status"
     ),
     "683ce0b": dict(added="_limit_incoming", body="_build_selected _pop_caller_group"),
+}
+# Separate comparison for the co-edit ranking experiment in DIFF38.md.
+HOLDOUT = {
+    "c78710e": dict(
+        added="_workspace_state _await_watch_start",
+        signature="_prepare_workspace",
+        body=(
+            "workspace_status_payload navigation_repair_reason ensure_workspace "
+            "ensure_watch_daemon read_watch_status"
+        ),
+    )
 }
 PONYTAIL = {
     "8b50c44": dict(deleted="_normalize_config_mode", body="build_injected_context"),
@@ -99,11 +110,12 @@ def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
                 hidden_hints += tests["unverified_omitted"]
                 for hit in tests["candidates"]:
                     if len(hit["via"]) == 1:
-                        direct.add((name, hit["via"][0][1], hit["test"]))
+                        test, _, group = hit["via"][0]
+                        direct.add((name, report["groups"][group][0], test))
                     else:
                         indirect += 1
-                for hit in tests["unverified"]:
-                    hints.add((name, hit["file"], hit["test"]))
+                for test, _, group in tests["unverified"]:
+                    hints.add((name, report["groups"][group][0], test))
     assert direct.isdisjoint(hints), "A call appeared in both evidence groups"
     print(
         sha,
@@ -136,7 +148,12 @@ if __name__ == "__main__":
         "sha correct expected extra known direct hints outside controls hits indirect "
         "omitted hidden_hints limited tokens patch"
     )
-    for repo, cases in ((Path.cwd(), SYNAPSE), (args.ponytail, PONYTAIL), (args.ohmyzsh, OHMYZSH)):
+    for repo, cases in (
+        (Path.cwd(), SYNAPSE),
+        (args.ponytail, PONYTAIL),
+        (args.ohmyzsh, OHMYZSH),
+        (Path.cwd(), HOLDOUT),
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             checkout = Path(tmp) / "repo"
             subprocess.run(
