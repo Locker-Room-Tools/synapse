@@ -24,6 +24,40 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-fifth cycle · Verified call paths and the RC3 rehearsal
+
+- **[C#](engine/CS55.md).** Nested classes and typed property arguments
+  added 17 Roslyn-confirmed cross-file calls. Strict invocation matches
+  reached 2,475/4,646. Limit the new argument checks to partial classes
+  to preserve ordinary class behavior around preprocessor directives.
+- **[Go](engine/GO55.md).** Ranges over direct slice-returning methods
+  raised matches to 1,217/1,308 (+9). All 1,682 controls stayed clean.
+- **[Rust](engine/RUST55.md).** Concrete by-value field calls recovered
+  two memchr sites, reaching 319/2,502. Borrowed and generic dispatch
+  still need stronger evidence.
+- **[Navigation cost](navigation/FLOWS55.md).** Of 13,033 questions,
+  4,773 now have verified answers (+551). All prior successes survived.
+  The client used 551 fewer calls and 1,130,116 fewer response tokens.
+  After RC3, test Dapper generic calls with ref arguments, Chi variadic
+  function results and hashbrown field ownership.
+- **[Cold builds](engine/COLD55.md).** The comparison driver can verify
+  and discard a warmup pair and report paired CPU and wall changes.
+  The local CPU median fell 5.6% but individual pairs changed sign.
+  Repeat on a dedicated host before claiming an improvement.
+- **[Git review](navigation/DIFF55.md).** A committed edit during a
+  full WAL backup followed by cancellation or resumption produced no
+  stale answer. Measure the first writer switching to WAL during a
+  long backup. Keep the experiment outside the default profile.
+- **[RC3 rehearsal](engine/RC55.md).** Freeze graph changes for RC3.
+  The wheel, CLI and isolated RC2 upgrade passed locally. No release
+  was published. Writer 43 and extractor 29 require one rebuild
+  under schema 8.
+
+All 36 edit states on eight projects matched clean builds. Python
+3.14 with events passed 2,753 tests with 20 skips. Python 3.12
+without events passed 2,752 with 21 skips. Both reported 94%
+coverage. All 223 selected research tests, Ruff and strict mypy passed.
+
 ## Fifty-fourth cycle · Compiler paths, Rust import pruning and SQLite overlap
 
 - **[C#](engine/CS54.md).** Static overload pairs and constrained
