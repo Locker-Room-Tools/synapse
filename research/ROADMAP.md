@@ -26,15 +26,21 @@ Keep structural evidence distinct from model interpretation.
 
 ## Thirty-seventh cycle · Review navigation and file events
 
-- **A · Python calls.** Check direct imports, aliases and shadowing against
-  the cycle 36 review. Reject uncertain targets and test incremental parity.
-- **B · Git review.** Replay historical changes across repositories and
-  check declaration mapping and related tests against independent evidence.
-- **C · Context.** Measure cross-call deduplication including request costs,
-  invalidation and recovery when the agent loses previous context.
-- **D · File events.** Integrate native wake hints with periodic recovery.
-  Check a large VS Code checkout, 10–20 active workspaces and Git and
-  generator bursts. Measure idle CPU and edit visibility before rollout.
+- **A · [Python calls](navigation/IMPORTS37.md).** Imported registration
+  decorators and unrelated literal patches now permit 384 more scoped
+  invocation sites on the pinned checkout. Retain the conservative gates.
+- **B · [Historical reviews](navigation/REVIEW37.md).** All 35 labels
+  matched across three histories. Only 7 of 62 direct test pairs were
+  visible as verified calls. Check submodule imports and the effect of
+  truncation before expanding the review surface.
+- **C · [Cross-call context](navigation/CONTEXT37.md).** Keep full replies.
+  Known projections saved 2.9% across 64 sessions and cost 15.2% extra
+  in the first-reuse-loss scenario.
+- **D · [Native wakeups](engine/CYCLE37.md).** Optional integration kept
+  periodic recovery. On VS Code an early edit after a sweep fell from
+  5.51 s to 0.71 s. Next profile idle scans, declaration invalidation and
+  map refresh on large checkouts, then test sustained noisy workspaces,
+  native queue overflow and portability before considering default use.
 
 ## Thirty-sixth cycle · Faster reads and navigation after edits
 

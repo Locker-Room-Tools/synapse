@@ -229,6 +229,11 @@ package's internal decomposition, not separate import targets.
   include direct references to unshadowed module functions in the same file.
   A unique undecorated top-level function must match a declaration by path,
   name and line. The proof checks lexical scope and recorded mutations.
+  Writer 28 and extractor 19 also follow explicit imports through a
+  registration decorator whose factory returns a single inner function
+  that returns its argument unchanged. The factory path participates in
+  invalidation. In a caller with a literal attribute patch, only unrelated
+  bare direct imports can qualify. Dynamic patch names block the proof.
   Both full indexing and watch update these facts in the symbol transaction.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore

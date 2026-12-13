@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Resolve more Python calls through explicit imports, including registration
+  decorators that preserve the function. Older indexes refresh on first
+  use for writer contract 28. Restart older MCP clients after upgrading.
 - Install the optional `events` extra and set `SYNAPSE_WATCH_EVENTS=1` to
   wake dedicated or shared watchers after file changes. The regular
   polling sweep still recovers missed notifications.
