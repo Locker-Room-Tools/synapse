@@ -23,8 +23,9 @@ def _snapshot(index: SymbolIndex) -> tuple[object, ...]:
 
 
 @pytest.mark.parametrize("watch", [False, True])
+@pytest.mark.parametrize("replacement", ["first(2)", "second(1000)"])
 def test_reconcile_edited_relations_matches_rebuild(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool, replacement: str
 ) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
     root = tmp_path / "workspace"
@@ -64,7 +65,7 @@ def test_reconcile_edited_relations_matches_rebuild(
             BEGIN SELECT RAISE(ABORT, 'unexpected relation insertion'); END;
             """
         )
-    caller.write_text(source.replace("first(1)", "first(2)"))
+    caller.write_text(source.replace("first(1)", replacement))
     ts.write_text("export function invoke() { return runTask(2); }\n")
     verify(caller.name, ts.name)
 
