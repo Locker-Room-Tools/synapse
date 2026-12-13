@@ -1,4 +1,4 @@
-"""Replay twelve Python reviews and one holdout. See REVIEW37.md and DIFF38.md."""
+"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF39.md."""
 
 import argparse
 import ast
@@ -8,8 +8,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from time import perf_counter
+from typing import Any
 
-from synapse.core.navigation import estimate_tokens
+from research.navigation.change_impact import compact
+from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
 
 # Production functions and methods independently labeled from each first-parent patch.
 SYNAPSE = {
@@ -70,27 +73,105 @@ def direct_calls(root: Path, names: set[str]) -> set[Pair]:
     return pairs
 
 
+def measure(report: dict[str, Any]) -> tuple[int, ...]:
+    started = perf_counter()
+    raw = compact(report)
+    projection_us = round((perf_counter() - started) * 1_000_000)
+    projected = json.loads(raw)
+    assert estimate_tokens(raw) <= INSPECT_DEFAULT_TOKEN_BUDGET
+    # Compare every returned site and label to the same snapshot, including longer paths.
+    originals = {file["after"] or file["before"]: file for file in report["files"]}
+    names = [
+        row[0] if isinstance(row[0], str) else row[0][1] or row[0][0] for row in projected["files"]
+    ]
+    matched = []
+    for i, *row in projected["symbols"]:
+        original = next(
+            s
+            for s in originals[names[i]]["symbols"]
+            if row == [s.get(k) for k in ("kind", "name", "change", "old_line", "line", "h")]
+        )
+        matched.append(original)
+    assert len(matched) == sum(len(f.get("symbols", [])) for f in report["files"])
+    assert len(names) == len(originals)
+    assert len(projected["walks"]) == sum("tests" in s for s in matched)
+    for target, visited, limits, direct, hints, longer in projected["walks"]:
+        tests = matched[target]["tests"]
+        assert (visited, limits) == (tests["visited"], tests["limits"])
+        paths = [candidate["via"] for candidate in tests["candidates"]]
+        for group, expected, omitted, previous in (
+            ("direct", [p for p in paths if len(p) == 1], direct, tests["direct_omitted"]),
+            (
+                "unverified",
+                [[site] for site in tests["unverified"]],
+                hints,
+                tests["unverified_omitted"],
+            ),
+            (
+                "indirect",
+                [p for p in paths if len(p) > 1],
+                longer,
+                tests["omitted"] - tests["direct_omitted"],
+            ),
+        ):
+            actual = [
+                [
+                    [caller, line, report["groups"].index(projected["groups"][key])]
+                    for caller, line, key in sites
+                ]
+                for index, sites in projected[group]
+                if index == target
+            ]
+            remaining = iter(expected)
+            assert all(path in remaining for path in actual)
+            assert len(actual) + omitted == len(expected) + previous
+            if group != "indirect":
+                assert omitted == previous
+    return (
+        estimate_tokens(raw),
+        len(matched),
+        len(projected["direct"]),
+        len(projected["unverified"]),
+        len(projected["indirect"]),
+        projection_us,
+    )
+
+
 def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha],
         cwd=root,
         check=True,
     )
+    base = "d5abebe" if sha == "a1e2318" else "HEAD^"
     patch = subprocess.check_output(
-        ["git", "diff", "--no-ext-diff", "--no-textconv", "HEAD^"], cwd=root, text=True
+        ["git", "diff", "--no-ext-diff", "--no-textconv", base], cwd=root, text=True
     )
     expected = {(name, label) for label, names in labels.items() for name in names.split()}
-    pairs = direct_calls(root, {name.split(".")[-1] for name, _ in expected})
+    pairs = direct_calls(root, {name.split(".")[-1] for name, _ in expected}) if labels else set()
     # All same-name main calls here import synapse.cli.main, outside the watch entrypoint.
     controls = {pair for pair in pairs if sha == "92edf38" and pair[0] == "main"}
     if sha == "92edf38":
         assert len(controls) == 84 and all(path.startswith("tests/cli/") for _, path, _ in controls)
     pairs -= controls
+    start = perf_counter()
     raw = subprocess.check_output(
-        [sys.executable, "-m", "research.navigation.change_impact", str(root), "--base", "HEAD^"],
+        [sys.executable, "-m", "research.navigation.change_impact", str(root), "--base", base],
         text=True,
     ).strip()
+    elapsed = perf_counter() - start
     report = json.loads(raw)
+    metrics = measure(report)
+    if not labels:
+        print(
+            sha,
+            *(["-"] * 13),
+            estimate_tokens(raw),
+            estimate_tokens(patch),
+            *metrics,
+            round(elapsed, 2),
+        )
+        return
     actual = set()
     direct: set[Pair] = set()
     hints: set[Pair] = set()
@@ -134,6 +215,8 @@ def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
         limited,
         estimate_tokens(raw),
         estimate_tokens(patch),
+        *metrics,
+        round(elapsed, 2),
         flush=True,
     )
 
@@ -146,13 +229,14 @@ if __name__ == "__main__":
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
     print(
         "sha correct expected extra known direct hints outside controls hits indirect "
-        "omitted hidden_hints limited tokens patch"
+        "omitted hidden_hints limited tokens patch compact symbols "
+        "direct_all hints_all indirect_all projection_us seconds"
     )
     for repo, cases in (
         (Path.cwd(), SYNAPSE),
         (args.ponytail, PONYTAIL),
         (args.ohmyzsh, OHMYZSH),
-        (Path.cwd(), HOLDOUT),
+        (Path.cwd(), {**HOLDOUT, "a1e2318": {}}),
     ):
         with tempfile.TemporaryDirectory() as tmp:
             checkout = Path(tmp) / "repo"
