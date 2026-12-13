@@ -461,7 +461,9 @@ JavaScript — `new Repo()` is a constructor invocation — and `invocation` for
 C, Go and Rust.
 
 A C# creation site may identify the type without identifying a constructor
-overload. A same-name property or field cannot supply that endpoint.
+overload. A simple creation with a single matching explicit constructor
+can return the constructor itself. A same-name property or field cannot
+supply that endpoint.
 
 Name resolution uses the source language by default. Four groups share
 candidates across languages, covering JavaScript/TypeScript/TSX,
@@ -505,7 +507,9 @@ active build before relying on a path that depends on a macro.
 
 C# checks method receivers, including generic and conditional calls. A
 matching name on a different type cannot by itself prove a call. Simple
-signature conflicts can rule out a target. Overloads, extension methods
+signature conflicts can rule out a target. Checks include local function
+scope, generic interface arity and some same-namespace extensions on
+enums and structs. Overloads, other extension methods
 and dynamic receivers can still leave gaps or incorrect targets.
 
 Everything else is returned as **neutral evidence** in `refs_in`/`refs_out` with its

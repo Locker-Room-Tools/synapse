@@ -552,7 +552,17 @@ package's internal decomposition, not separate import targets.
   paths and package checks still run separately. Changing the groups
   requires refreshing persisted reference evidence.
 
+  Writer 38 and extractor 24 track C# local function scope and the
+  declared generic arity of interface receivers. Simple value-type
+  extension calls require same-namespace evidence and signature checks.
+  A unique explicit constructor with matching arity can refine an
+  existing type endpoint. Changes to constructor, class, struct and
+  interface headers also invalidate dependent callers.
+
   A Go package can supply direct methods on the enclosing named receiver.
+  Writer 38 also accepts an unshadowed parameter or local explicitly
+  typed as T or *T and single locals initialized with T{} or &T{}.
+  The selector must follow the binding in a non-generic caller.
   Its facts include unconditional owner and method keys. Conditional
   declarations veto a competing key. A change to `T.M` invalidates
   uses of `M` in the package. The resolver limits this rule to selectors

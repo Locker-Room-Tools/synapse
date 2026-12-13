@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Go method calls through explicitly typed parameters and local
+  variables, including simple composite literals. Resolve more C# local
+  functions, value-type extensions and generic interface members. C#
+  object creation can now point directly to a unique explicit constructor.
+  Writer 38 rebuilds older indexes once.
 - Follow Go method calls through an unshadowed named receiver in the
   same indexed package, including across files. Build conditions,
   shadowing and competing declarations can prevent a match.

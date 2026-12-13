@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 37 invariants:
+Contract 38 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacement is atomic and preserves matching declarations in file order;
@@ -51,9 +51,12 @@ Contract 37 invariants:
   - resolution uses the same language groups for full builds and incremental edits;
   - C# object creation cannot resolve to a property, field, variable, constant or method;
   - C# method calls check receiver and signature evidence on full and incremental writes;
+  - C# local functions, reduced extensions, generic interfaces and explicit constructors
+    use lexical, receiver and signature checks with caller invalidation on header changes;
   - Go and Rust qualify method owners and check bare calls against lexical scope;
   - Go package calls track sibling declarations and persist file bindings on directory changes;
   - Go receiver calls track unshadowed selectors, owner types and direct package methods;
+  - Go typed parameters and locals can prove method receivers within lexical scope;
   - Rust inline hints alone do not block otherwise proven same-file calls;
   - path-shaped Rust macro arguments carry neutral evidence only;
   - Rust untyped external dispatch cannot resolve to a field by unique name;
@@ -67,4 +70,4 @@ Contract 37 invariants:
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 37
+INDEX_WRITER_CONTRACT_VERSION = 38
