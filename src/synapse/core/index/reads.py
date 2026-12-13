@@ -513,7 +513,9 @@ class ReadProjections:
         unique = dict.fromkeys(terms)
         filters, params = self._symbol_filters(path_scope=path_scope, declarations_only=True)
         predicate = " OR ".join(_NAME_MATCHES)
-        counts = ", ".join(["COUNT(*)", *[f"COUNT(*) FILTER (WHERE {predicate})"] * len(unique)])
+        counts = ", ".join(
+            ["COUNT(*)", *[f"COUNT(CASE WHEN {predicate} THEN 1 END)"] * len(unique)]
+        )
         patterns = [f"%{_escape_like(term)}%" for term in unique]
         with self._connection() as connection:
             population, *totals = connection.execute(
