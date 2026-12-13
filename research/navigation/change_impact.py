@@ -465,6 +465,10 @@ def _offsets(page: str, state: str) -> dict[int, int]:
     return offsets
 
 
+class CheckoutChanged(ValueError):
+    """The indexed checkout can no longer support this review."""
+
+
 @dataclass(slots=True)
 class Checkout:
     commit: str
@@ -528,6 +532,7 @@ def impact(
     details: Details | None = None,
     *,
     page: str | None = None,
+    expected_checkout: Checkout | None = None,
 ) -> dict[str, object]:
     root = root.resolve()
     git = Git()
@@ -537,6 +542,8 @@ def impact(
         if len(page) > MAX_FILES * 37:
             raise ValueError("review cursor too long")
     checkout = _checkout(root, base, git)
+    if expected_checkout is not None and checkout != expected_checkout:
+        raise CheckoutChanged("checkout changed since indexing")
     commit, deltas = checkout.commit, checkout.deltas
     results: list[dict[str, object]] = []
     by_file: dict[int, list[dict[str, object]]] = {}
@@ -631,14 +638,14 @@ def impact(
         if len(witnesses) > MAX_WITNESSES:
             raise ValueError("Git review witness file limit exceeded")
         if _checkout(root, base, git) != checkout:
-            raise ValueError("checkout changed during review")
+            raise CheckoutChanged("checkout changed during review")
         try:
             for path in sorted(
                 witnesses | {current for i in by_file if (current := deltas[i].after)}
             ):
                 _read_current(root, path, reads)
         except (OSError, ValueError) as exc:
-            raise ValueError("stale witness or checkout changed during review") from exc
+            raise CheckoutChanged("stale witness or checkout changed during review") from exc
         if details is not None:
             details.snapshot = _digest((state, start, offsets, results, list(groups)))
     return dict(
@@ -664,7 +671,9 @@ def impact(
     )
 
 
-def compact(report: dict[str, Any], snapshot: str = "") -> str:
+def compact(
+    report: dict[str, Any], snapshot: str = "", *, budget: int = INSPECT_DEFAULT_TOKEN_BUDGET
+) -> str:
     """Fit whole rows into one inspect-sized reply. References are zero-based."""
     files: list[list[Any]] = []
     symbols: list[list[Any]] = []
@@ -731,7 +740,6 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
                 data.pop("next_symbols", None)
         return json.dumps(data, separators=(",", ":"))
 
-    budget = INSPECT_DEFAULT_TOKEN_BUDGET
     slots = []
     ids = sorted(offsets) if offsets else range(file_start, file_start + len(report["files"]))
     for i, entry in zip(ids, report["files"], strict=True):
@@ -855,6 +863,7 @@ def _path_page(
     data: dict[str, Any],
     cursor: str | None,
     local_tables: bool,
+    budget: int,
 ) -> str:
     """Rebuild the site table from the compact reply and the consumed path prefix."""
     rows = {r["symbol"]: r for r in data["rows"] if "indirect" in r}
@@ -913,7 +922,7 @@ def _path_page(
             data["next_paths"] = token(offset + 1)
         else:
             data.pop("next_paths", None)
-        if estimate_tokens(json.dumps(data, separators=(",", ":"))) > INSPECT_DEFAULT_TOKEN_BUDGET:
+        if estimate_tokens(json.dumps(data, separators=(",", ":"))) > budget:
             row["indirect"].pop()
             row["indirect_omitted"] += 1
             del data["groups"][old_groups - data["group_start"] :]
@@ -979,7 +988,13 @@ def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
 
 
 def review(
-    first: str, details: Details, snapshot: str, selectors: list[str], *, local_tables: bool = False
+    first: str,
+    details: Details,
+    snapshot: str,
+    selectors: list[str],
+    *,
+    local_tables: bool = False,
+    budget: int = INSPECT_DEFAULT_TOKEN_BUDGET,
 ) -> str:
     """Open changed lines and paths. Resume a side with ROW:SIDE:LINE or paths with next_paths."""
     projected = json.loads(first)
@@ -1067,10 +1082,7 @@ def review(
             page["remaining"] -= 1
             page["next"] = changed[-page["remaining"]] if page["remaining"] else None
             # Reserve up to 40 JSON characters per side for a source gap.
-            if (
-                estimate_tokens(render()) + reserve + 10 * len(pending)
-                > INSPECT_DEFAULT_TOKEN_BUDGET
-            ):
+            if estimate_tokens(render()) + reserve + 10 * len(pending) > budget:
                 page["lines"].pop()
                 page["remaining"] += 1
                 page["next"] = line
@@ -1079,7 +1091,7 @@ def review(
             elif page["remaining"]:
                 following.append((page, lines, changed))
         pending = following
-    return _path_page(projected, details, data, cursor, local_tables)
+    return _path_page(projected, details, data, cursor, local_tables, budget)
 
 
 if __name__ == "__main__":
