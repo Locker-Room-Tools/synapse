@@ -5,6 +5,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections import Counter, defaultdict, deque
@@ -543,14 +544,8 @@ def _source(projected: dict[str, Any], details: Details, target: int) -> dict[st
     return details.sources.get((path, kind, name), {})
 
 
-def _paths_for_row(
-    projected: dict[str, Any],
-    details: Details,
-    target: int,
-    data: dict[str, Any],
-    row: dict[str, Any],
-    site_ids: dict[Site, int],
-) -> None:
+def _missing_paths(projected: dict[str, Any], details: Details, target: int) -> list[list[Site]]:
+    missing = []
     handle = projected["symbols"][target][-1]
     shown = Counter(
         tuple((caller, line, tuple(projected["groups"][group])) for caller, line, group in sites)
@@ -561,20 +556,80 @@ def _paths_for_row(
         if shown[tuple(witness)]:
             shown[tuple(witness)] -= 1
             continue
-        start = len(site_ids)
-        for site in witness:
-            if site not in site_ids:
-                site_ids[site] = len(site_ids)
-                caller, line, group = site
-                data["sites"].append([caller, line, *group])
-        row["indirect"].append([site_ids[site] for site in witness])
+        missing.append(witness)
+    return missing
+
+
+def _path_page(
+    projected: dict[str, Any],
+    details: Details,
+    data: dict[str, Any],
+    cursor: str | None,
+) -> str:
+    """Rebuild the site table from the compact reply and the consumed path prefix."""
+    rows = {r["symbol"]: r for r in data["rows"] if "indirect" in r}
+    paths = [(i, path) for i in rows for path in _missing_paths(projected, details, i)]
+    if not paths:
+        if cursor:
+            return '{"rejected":"invalid path cursor"}'
+        return json.dumps(data, separators=(",", ":"))
+
+    targets = ",".join(map(str, rows))
+    state = hashlib.sha256(json.dumps([projected, paths], separators=(",", ":")).encode())
+
+    def token(offset: int) -> str:
+        prefix = f"paths:{targets}:{offset}"
+        digest = state.copy()
+        digest.update(prefix.encode())
+        return f"{prefix}:{digest.hexdigest()[:24]}"
+
+    start = int(cursor.split(":")[2]) if cursor else 0
+    if cursor and (start >= len(paths) or cursor != token(start)):
+        return '{"rejected":"invalid path cursor"}'
+
+    groups = {tuple(group): i for i, group in enumerate(projected["groups"])}
+    sites: dict[Site, int] = {}
+    for tier in ("direct", "indirect"):
+        for _, witness in projected[tier]:
+            for caller, line, group in witness:
+                site: Site = caller, line, tuple(projected["groups"][group])
+                sites.setdefault(site, len(sites))
+    for target, path in paths[:start]:
+        rows[target]["indirect_omitted"] -= 1
+        for site in path:
+            groups.setdefault(site[2], len(groups))
+            sites.setdefault(site, len(sites))
+
+    data.update(site_start=len(sites), group_start=len(groups), groups=[])
+    for offset, (target, path) in enumerate(paths[start:], start):
+        old_groups, old_sites = len(groups), len(sites)
+        for site in path:
+            if site not in sites:
+                sites[site] = len(sites)
+                caller, line, group_key = site
+                if group_key not in groups:
+                    groups[group_key] = len(groups)
+                    data["groups"].append(group_key)
+                data["sites"].append([caller, line, groups[group_key]])
+        row = rows[target]
+        row["indirect"].append([sites[site] for site in path])
         row["indirect_omitted"] -= 1
+        if offset + 1 < len(paths):
+            data["next_paths"] = token(offset + 1)
+        else:
+            data.pop("next_paths", None)
         if estimate_tokens(json.dumps(data, separators=(",", ":"))) > INSPECT_DEFAULT_TOKEN_BUDGET:
             row["indirect"].pop()
             row["indirect_omitted"] += 1
-            while len(site_ids) > start:
-                site_ids.popitem()
-                data["sites"].pop()
+            del data["groups"][old_groups - data["group_start"] :]
+            del data["sites"][old_sites - data["site_start"] :]
+            if cursor and offset == start:
+                data.pop("next_paths", None)
+                data["path_gap"] = "witness exceeds available budget"
+            else:
+                data["next_paths"] = token(offset)
+            break
+    return json.dumps(data, separators=(",", ":"))
 
 
 def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
@@ -600,24 +655,45 @@ def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
         exhaustive=False,
     )
 
-    _paths_for_row(projected, details, target, data, data, {})
+    site_ids: dict[Site, int] = {}
+    for witness in _missing_paths(projected, details, target):
+        start = len(site_ids)
+        for site in witness:
+            if site not in site_ids:
+                site_ids[site] = len(site_ids)
+                caller, line, group = site
+                data["sites"].append([caller, line, *group])
+        data["indirect"].append([site_ids[site] for site in witness])
+        data["indirect_omitted"] -= 1
+        if estimate_tokens(json.dumps(data, separators=(",", ":"))) > INSPECT_DEFAULT_TOKEN_BUDGET:
+            data["indirect"].pop()
+            data["indirect_omitted"] += 1
+            while len(site_ids) > start:
+                site_ids.popitem()
+                data["sites"].pop()
     return json.dumps(data, separators=(",", ":"))
 
 
 def review(first: str, details: Details, snapshot: str, selectors: list[str]) -> str:
-    """Open changed lines for up to eight rows. ROW:SIDE:LINE resumes one side only."""
+    """Open changed lines and paths. Resume a side with ROW:SIDE:LINE or paths with next_paths."""
     projected = json.loads(first)
     if not snapshot or snapshot != details.snapshot or snapshot != projected.get("snapshot"):
         return '{"rejected":"stale snapshot"}'
     if not 1 <= len(selectors) <= 8:
         return '{"rejected":"expected 1-8 selectors"}'
+    cursor = selectors[0] if selectors[0].startswith("paths:") else None
+    if cursor:
+        if len(selectors) != 1 or not re.fullmatch(
+            r"paths:[0-9]{1,2}(?:,[0-9]{1,2}){0,7}:[0-9]{1,6}:[a-f0-9]{24}", cursor
+        ):
+            return '{"rejected":"invalid path cursor"}'
+        selectors = cursor.split(":")[1].split(",")
     rows: list[dict[str, Any]] = []
     data = dict(
         snapshot=snapshot,
         rows=rows,
         sites=[],
         exhaustive=False,
-        site_fields=["caller", "line", "file", "resolution", "confidence", "usage"],
     )
     pending: list[tuple[dict[str, Any], list[bytes], list[int]]] = []
     seen: set[tuple[int, str]] = set()
@@ -630,21 +706,26 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
             return '{"rejected":"invalid selector"}'
         if len(parts) not in (1, 3) or not 0 <= target < len(projected["symbols"]) or start < 1:
             return '{"rejected":"invalid selector"}'
-        sources = _source(projected, details, target)
-        row: dict[str, Any] = dict(symbol=target, source={})
-        rows.append(row)
-        if len(parts) == 3:
-            side = parts[1]
-            if side not in sources or start not in sources[side][1]:
-                return '{"rejected":"not a changed line on this row"}'
-            sources = {side: sources[side]}
-        else:
+        row: dict[str, Any] = dict(symbol=target)
+        if len(parts) == 1:
+            if any(r["symbol"] == target and "indirect" in r for r in rows):
+                return '{"rejected":"duplicate row"}'
             walk = next((w for w in projected["walks"] if w[0] == target), None)
             row.update(
                 indirect=[],
                 indirect_omitted=walk[5] if walk else None,
                 limits=walk[2] if walk else None,
             )
+        rows.append(row)
+        if cursor:
+            continue
+        row["source"] = {}
+        sources = _source(projected, details, target)
+        if len(parts) == 3:
+            side = parts[1]
+            if side not in sources or start not in sources[side][1]:
+                return '{"rejected":"not a changed line on this row"}'
+            sources = {side: sources[side]}
         if not sources:
             row["source"]["gap"] = "no unique changed lines"
         for side, (lines, changed) in sources.items():
@@ -661,6 +742,8 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
     def render() -> str:
         return json.dumps(data, separators=(",", ":"))
 
+    # Reserve room for table offsets and a cursor even if no path fits after source.
+    reserve = 40 if any(row.get("indirect_omitted") for row in rows) else 0
     # One line per side per pass avoids starving later targets.
     while pending:
         following = []
@@ -675,7 +758,10 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
             page["remaining"] -= 1
             page["next"] = changed[-page["remaining"]] if page["remaining"] else None
             # Reserve up to 40 JSON characters per side for a source gap.
-            if estimate_tokens(render()) + 10 * len(pending) > INSPECT_DEFAULT_TOKEN_BUDGET:
+            if (
+                estimate_tokens(render()) + reserve + 10 * len(pending)
+                > INSPECT_DEFAULT_TOKEN_BUDGET
+            ):
                 page["lines"].pop()
                 page["remaining"] += 1
                 page["next"] = line
@@ -684,11 +770,7 @@ def review(first: str, details: Details, snapshot: str, selectors: list[str]) ->
             elif page["remaining"]:
                 following.append((page, lines, changed))
         pending = following
-    site_ids: dict[Site, int] = {}
-    for row in rows:
-        if "indirect" in row:
-            _paths_for_row(projected, details, row["symbol"], data, row, site_ids)
-    return render()
+    return _path_page(projected, details, data, cursor)
 
 
 if __name__ == "__main__":
@@ -704,7 +786,7 @@ if __name__ == "__main__":
         "--review",
         nargs="+",
         metavar="SELECTOR",
-        help="SNAPSHOT and 1-8 ROW or ROW:SIDE:LINE selectors",
+        help="SNAPSHOT and 1-8 ROW or ROW:SIDE:LINE selectors, or one next_paths cursor",
     )
     args = parser.parse_args()
     if args.follow:
