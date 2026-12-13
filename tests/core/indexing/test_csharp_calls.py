@@ -284,15 +284,20 @@ def test_generic_interface_receiver_rejects_wrong_owner_and_overloads(tmp_path: 
 
 
 @pytest.mark.parametrize("watch", [False, True])
+@pytest.mark.parametrize("inferred", [False, True])
 def test_signature_edits_revisit_dependent_calls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool, inferred: bool
 ) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
     root = tmp_path / "root"
     root.mkdir()
     client = root / "Client.cs"
     client.write_text(
-        "namespace N { class C { void Run(Flag f, I<int> obj) {"
+        "using N; using System.Collections.Generic; namespace Client {"
+        " class C { void Run(Flag f, IEnumerable<I<int>> items) {"
+        " f.Print(); foreach (var obj in items) obj.Take(); new Box(); } } }"
+        if inferred
+        else "namespace N { class C { void Run(Flag f, I<int> obj) {"
         " f.Print(); obj.Take(); new Box(); } } }"
     )
     library = root / "Library.cs"
@@ -334,6 +339,20 @@ def test_signature_edits_revisit_dependent_calls(
     for text, expected in (
         (changed, [("Print", None, None), ("Take", None, None), ("Box", "class", 8)]),
         (source, baseline),
+        (
+            source
+            + """
+            namespace N {
+                static class Other { public static void Print(this Flag value) {} }
+                interface IEnumerable<T> {}
+            }""",
+            [
+                ("Print", None, None),
+                ("Take", None if inferred else "method", None if inferred else 6),
+                ("Box", "constructor", 9),
+            ],
+        ),
+        (source, baseline),
     ):
         library.write_text(text)
         if watch:
@@ -361,3 +380,122 @@ def test_conditional_generic_arity_is_not_an_interface_proof(tmp_path: Path) -> 
         }
         """,
     ) == [("Run", None, ResolutionMethod.AMBIGUOUS)]
+
+
+def test_import_scope_does_not_escape_or_trust_conditional_extensions(tmp_path: Path) -> None:
+    calls = _calls(
+        tmp_path,
+        """
+        namespace Model {
+            enum Flag { A }
+            static class Extensions {
+                public static void Print(this Flag value) {}
+#if OPTIONAL
+                public static void Hidden(this Flag value) {}
+#endif
+            }
+        }
+        namespace Client {
+            using Model;
+            class C { void Run(Flag f) { f.Print(); f.Hidden(); } }
+        }
+        namespace Elsewhere { class C { void Run(Flag f) { f.Print(); } } }
+        """,
+    )
+    assert calls == [
+        ("Print", "Model.Extensions.Print", ResolutionMethod.SCOPED),
+        ("Hidden", None, ResolutionMethod.UNRESOLVED),
+        ("Print", None, ResolutionMethod.UNRESOLVED),
+    ]
+
+
+@pytest.mark.parametrize(
+    "directive", ["#if MAYBE\nusing Extras;\n#endif", "using static Extras.E;"]
+)
+def test_uncertain_import_does_not_prove_an_extension(tmp_path: Path, directive: str) -> None:
+    assert _calls(
+        tmp_path,
+        directive
+        + """
+        namespace Model {
+            enum Flag { A }
+            class C { void Run(Flag f) { f.Print(); } }
+        }
+        namespace Extras {
+            using Model;
+            static class E { public static void Print(this Flag value) {} }
+        }
+        """,
+    ) == [("Print", None, ResolutionMethod.UNRESOLVED)]
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        "class IEnumerable<T> {}",
+        "using IEnumerable = Custom;",
+        "using var = Other;",
+        "class var {}",
+    ],
+)
+def test_foreach_rejects_shadowed_collections(tmp_path: Path, shadow: str) -> None:
+    source = (
+        "using System.Collections.Generic; "
+        + shadow
+        + """
+        interface Handler { void Run(); }
+        class C {
+            void Work(IEnumerable<Handler> items) {
+                foreach (var h in items) h.Run();
+            }
+        }
+    """
+    )
+    assert _calls(tmp_path, source) == [("Run", None, ResolutionMethod.UNRESOLVED)]
+
+
+def test_foreach_uses_only_visible_unconditional_collection_declarations(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        using System.Collections.Generic;
+        interface Handler<T> { void Run(); }
+        interface Handler<T,U> { void Run(); }
+        class C {
+            IEnumerable<Handler<int>> entries;
+#if SELECT
+            IEnumerable<Handler<int>> optional;
+#endif
+            void Work(object entries) {
+                foreach (var item in entries) item.Run();
+                foreach (var item in optional) item.Run();
+            }
+            void Other() {
+                foreach (var item in entries) item.Run();
+                item.Run();
+            }
+        }
+        """,
+    ) == [
+        ("Run", None, ResolutionMethod.AMBIGUOUS),
+        ("Run", None, ResolutionMethod.AMBIGUOUS),
+        ("Run", "Handler.Run", ResolutionMethod.SCOPED),
+        ("Run", None, ResolutionMethod.AMBIGUOUS),
+    ]
+
+
+def test_extension_namespace_can_differ_from_receiver_namespace(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        namespace Model {
+            using Operations;
+            enum Flag { First }
+            class C { void Run(Flag f) { f.Print(); } }
+        }
+        namespace Operations {
+            using Model;
+            static class Extensions { public static void Print(this Flag value) {} }
+        }
+        """,
+    ) == [("Print", "Operations.Extensions.Print", ResolutionMethod.SCOPED)]
