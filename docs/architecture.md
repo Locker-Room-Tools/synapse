@@ -151,6 +151,15 @@ package's internal decomposition, not separate import targets.
   evidence is judged against the language the indexer recorded for the file the
   usage was written in, a language advertising no call kinds yields no callers or
   callees at all — which `coverage.extraction[].call_kinds: []` states outright.
+  Bidirectional call-path search checks at most 128 candidate rows per
+  expanded node. It skips an incoming list that exceeds that bound and
+  continues forward. For 129 to 1,024 outgoing rows it ranks trusted
+  resolutions and possible joins to the other side first, then uses line
+  and relation ID. Call usage, source ranges and trust still require
+  validation. Larger lists are skipped. A final reverse join can recover
+  a missed edge if forward expansion stalls. Coverage reports the scan
+  ceiling and any fan-in or fan-out cap. A missed path under these bounds
+  cannot establish disconnection.
   Compact handles (`s_` + 22 base64url chars of a 128-bit blake2b digest of the
   stable ID) are stored in the index under a unique constraint — a collision
   fails indexing explicitly — and backfilled by a schema migration; stable IDs
@@ -355,15 +364,20 @@ package's internal decomposition, not separate import targets.
   scan to exceptional spellings such as qualified names with foreign separators.
   For up to eight changed names the referring-file query tells SQLite that
   most relations may be references, favoring a lookup by name.
-  These lookups expire with the transaction. When replacing an existing
-  file, writers can keep its relations until reconciliation if the ordered
-  structural rows match. Changed structural rows require full replacement.
-  Reference updates compare all persisted fields in file order and rewrite
-  from the first difference. This preserves within-file order. A sample
-  capped in global rowid order can vary with edit history.
+  These lookups expire with the transaction. A declaration ID contributes
+  at most once to each suffix bucket because suffixes strictly decrease
+  in length. The resolver can append without scanning that bucket.
+  Transactional file replacement retains the matching structural prefix
+  and reconciles references after declarations. Removing trailing structural
+  edges can preserve later references. Inserting a structural edge requires
+  replaying references after it to preserve within-file order. A changed
+  call followed by identical sites updates only that call. ID conflicts
+  fall back to replaying the suffix with the last occurrence winning.
 
-  For up to 16 existing edited files, watch compares persisted symbols
-  and relations in the same transaction.
+  For up to 16 existing edited files, watch compares map inputs in the
+  same transaction. The snapshot includes declaration identity, names,
+  location and ordering fields, containment, imports and trusted reference
+  sites. Unresolved and heuristic references stay available for navigation.
   It can reuse a valid map when these rows match and no dependent file rewrote
   references. Small local declaration changes can reuse the previous bridges
   while recomputing area counts, rankings and entrypoints. This requires stable
@@ -378,8 +392,10 @@ package's internal decomposition, not separate import targets.
   Same-line ties, dependent rewrites and changes to the area partition
   rule out this shortcut. A new file must also
   preserve the partition and match no existing import. The worker updates
-  counts, restores area ordering and selects entrypoints again in the
-  transaction. Otherwise the map is rebuilt.
+  counts and restores area ordering. It selects entrypoints again if the
+  path qualifies by filename or any old or new simple or qualified name
+  matches an entrypoint spelling. Other isolated edits retain the existing
+  entrypoints. When the reuse checks fail, the worker rebuilds the map.
   Narrowing by namespace, import, or enclosing type is weaker and recorded as `scoped`; a
   workspace-unique name match remains `unique-name` (a heuristic, never proof);
   multi-candidate names are `ambiguous` and unknown names `unresolved`. Each reference edge

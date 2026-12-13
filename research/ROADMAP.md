@@ -24,6 +24,34 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-sixth cycle · Stable call paths and lower edit costs
+
+- **A · [Bounded paths](engine/GRAPH46.md).** Across five VS Code row
+  orders, 888 queries returned identical replies. On the clean graph,
+  two-hop recall rose from 265/296 to 296/296 and three-hop reachability
+  from 293/296 to 296/296. A caller above 1,024 rows combined with a
+  destination above 128 can still hide a direct call. Test this case on
+  other languages and measure whether an extra endpoint index is justified.
+- **B · [Relation writes](engine/RELATIONS46.md).** Keep the matching
+  structural prefix and update a single changed call with a stable tail.
+  Across 32 edits, relation deletes and inserts fell from 4,015 to 972
+  each. Appending a structural edge still replays later references to
+  preserve file order. Recheck paths through Gin and Cobra after appends.
+- **C · [Git review](navigation/DIFF46.md).** All 29 negative factory
+  controls abstained. The six labelled changes still have 19/22 strict
+  paths, 37/37 recovered declarations and 416/416 Git lines. Bounded Git
+  operations and checkout checks added a median 137 ms per pair. Keep
+  review offline. Measure snapshot consistency, skipped files, repeated
+  Git calls and non-POSIX behavior before exposing this through MCP.
+- **D · [Watcher profile](engine/MAP46.md).** Compare only map inputs,
+  reuse entrypoints on unrelated edits and avoid repeated scans while
+  indexing qualified names. On 32 paired VS Code edits median wall time
+  fell from 1,113 to 847 ms and process CPU from 921 to 707 ms. On eight
+  other projects the new writer used less CPU in 94/128 pairs. Recheck Dapper and
+  pytest by edit type. Next isolate parser costs and the per-edit workspace
+  file listing. Any cached state needs a memory bound, cold parity and
+  invalidation across writers.
+
 ## Forty-fifth cycle · Incremental writes and review evidence
 
 - **A · [Git review paths](navigation/DIFF45.md).** Still 19/22 strict

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Make call-path results independent of SQLite insertion order. For wide
+  callers, prioritize potential joins within a bounded scan. Report skipped
+  lists in coverage when incoming or outgoing limits prevent a full search.
+- Reduce work on incremental edits by reusing unaffected entrypoints,
+  comparing only repository map inputs and keeping unchanged structural
+  edges. Avoid repeated scans of crowded name buckets during resolution.
 - Speed up edits in large files by retaining matching declarations and
   updating aligned references in place. Changes to source ranges and
   signatures skip full-text indexing. Schema 8 and writer 34 require a
