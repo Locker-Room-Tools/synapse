@@ -29,7 +29,7 @@ from synapse.core.indexing import (
     symbol_names,
 )
 from synapse.core.languages import detect_language
-from synapse.core.models import SourceFile, Symbol
+from synapse.core.models import Symbol
 from synapse.core.watch.state import append_journal_complete, append_journal_intent, utc_now
 from synapse.core.workspace import db_path, require_workspace_path, write_metadata
 
@@ -99,18 +99,16 @@ class WatchWorker:
         with self.index.transaction() as connection:
             connection.execute("BEGIN IMMEDIATE")
             python_imports = PythonImportBatch(self.index, connection)
-            existing_files = {
-                source_file.path: source_file
-                for source_file in self.index.list_indexed_files(connection=connection)
-            }
-            # Bound retained snapshots. Only a single addition can reuse the map.
             reads = ReadProjections(connection)
+            previous_hashes = reads.content_hashes_by_path(reindex_paths)
+            # Bound retained snapshots. Only a single addition can reuse the map.
             prior_graphs = (
                 {path: reads.file_graph(path) for path in reindex_paths}
                 if not remove_paths
                 and len(reindex_paths) <= 16
                 and (
-                    len(reindex_paths) == 1 or all(path in existing_files for path in reindex_paths)
+                    len(reindex_paths) == 1
+                    or all(path in previous_hashes for path in reindex_paths)
                 )
                 else None
             )
@@ -127,7 +125,7 @@ class WatchWorker:
             for rel_path in reindex_paths:
                 batch_update = self._reindex_file(
                     rel_path,
-                    existing_files.get(rel_path),
+                    previous_hashes.get(rel_path),
                     connection=connection,
                     prepared_source=prepared_sources.get(rel_path),
                     python_imports=python_imports,
@@ -148,10 +146,12 @@ class WatchWorker:
                     scopes_by_file[rel_path] = batch_update.scope
 
             touched = set(removed_paths)
+            current_files = reads.indexed_files_by_path()
             dependents_changed = reconcile_affected_references(
                 self.root,
                 self.index,
                 connection,
+                current_files=current_files,
                 # A changed receiver or alias can affect an unchanged declared name.
                 affected_names=affected_names,
                 previous_symbols=old_symbols,
@@ -167,29 +167,35 @@ class WatchWorker:
                 or dependents_changed
                 or (previous := load_repo_map(reads)) is None
             ):
-                refresh_repo_map(connection)
+                refresh_repo_map(connection, indexed_paths=current_files)
             else:
                 changed = False
                 bridges: tuple[MapBridge, ...] | None = previous.bridges
                 for path in raw_references_by_file:
                     before, after = prior_graphs[path], reads.file_graph(path)
-                    if path in existing_files and before == after:
+                    if path in previous_hashes and before == after:
                         continue
                     if len(prior_graphs) == 1 and refresh_isolated_file_map(
-                        reads, previous, path, before, after, existing_files
+                        reads,
+                        previous,
+                        path,
+                        before,
+                        after,
+                        current_files if path in previous_hashes else current_files.keys() - {path},
                     ):
                         continue
                     changed = True
-                    if path not in existing_files or not reads.bridge_inputs_unchanged(
+                    if path not in previous_hashes or not reads.bridge_inputs_unchanged(
                         path, before, after, edited=prior_graphs
                     ):
                         bridges = None
                         break
                 if changed:
-                    refresh_repo_map(connection, unchanged_bridges=bridges)
+                    refresh_repo_map(
+                        connection, indexed_paths=current_files, unchanged_bridges=bridges
+                    )
 
-            current_files_list = self.index.list_indexed_files(connection=connection)
-            languages = sorted({source_file.language for source_file in current_files_list})
+            languages = sorted({source_file.language for source_file in current_files.values()})
             pending = prepare_seed_stamp(self.root, connection, touched, languages)
         publish_seed_stamp(self.root, pending)
         write_metadata(self.root, last_indexed_at=utc_now(), languages=languages)
@@ -204,7 +210,7 @@ class WatchWorker:
     def _reindex_file(
         self,
         rel_path: str,
-        existing_file: SourceFile | None,
+        previous_hash: str | None,
         *,
         connection: sqlite3.Connection,
         prepared_source: tuple[bytes, str] | None,
@@ -226,7 +232,7 @@ class WatchWorker:
             content_hash = hash_source(source_bytes)
         else:
             source_bytes, content_hash = prepared_source
-        if existing_file is not None and existing_file.content_hash == content_hash:
+        if previous_hash == content_hash:
             return _FileUpdate(0, 1, 0, None, None)
 
         parsed_source = index_source_file(

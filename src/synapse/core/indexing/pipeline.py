@@ -264,10 +264,12 @@ def _index_workspace(
                 )
             )
             touched = set(removed_paths) if not staged or branch is not None else None
+            current_files = ReadProjections(connection).indexed_files_by_path()
             reconcile_affected_references(
                 root,
                 index,
                 connection,
+                current_files=current_files,
                 affected_names=affected_names,
                 previous_symbols=previous_symbols,
                 touched=touched,
@@ -292,9 +294,8 @@ def _index_workspace(
                 or removed_files
                 or load_repo_map(ReadProjections(connection)) is None
             ):
-                refresh_repo_map(connection)
-            current_files = index.list_indexed_files(connection=connection)
-            languages = sorted({source_file.language for source_file in current_files})
+                refresh_repo_map(connection, indexed_paths=current_files)
+            languages = sorted({source_file.language for source_file in current_files.values()})
             workspace_stats = index.workspace_stats(connection=connection)
             total_files = workspace_stats["files"]
             total_symbols = workspace_stats["symbols"]
@@ -314,7 +315,7 @@ def _index_workspace(
 
         if temporary_db_path is not None:
             if branch is not None:
-                hashes = {f.path: f.content_hash for f in current_files}
+                hashes = {f.path: f.content_hash for f in current_files.values()}
                 atomic_replace_database(
                     temporary_db_path,
                     target_db_path,

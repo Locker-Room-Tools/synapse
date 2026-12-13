@@ -7,7 +7,6 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache
-from itertools import chain
 from pathlib import Path
 from threading import Lock
 from urllib.parse import quote
@@ -137,7 +136,9 @@ def symbol_names(symbols: Iterable[Symbol]) -> set[str]:
     return names
 
 
-def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> ResolutionFacts:
+def _incremental_facts(
+    reads: ReadProjections, kinds: dict[str, str], names: Iterable[str] = ()
+) -> ResolutionFacts:
     """Load complete dotted-name buckets on demand within this transaction."""
     exceptions: dict[str, list[sqlite3.Row]] = {}
     for row in reads.resolution_candidates():
@@ -147,17 +148,17 @@ def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> Resolut
     exact: dict[str, tuple[str, ...]] = {}
     suffixes: dict[str, tuple[str, ...]] = {}
 
-    def load(name: str) -> None:
-        terminal = name.rpartition(".")[2]
-        if terminal in loaded:
+    def fill(terminals: set[str]) -> None:
+        if not terminals:
             return
-        loaded.add(terminal)
+        loaded.update(terminals)
         bucket: dict[str, str] = {}
-        for symbol_id, kind, qualified in chain(
-            reads.resolution_candidates(terminal),
-            exceptions.pop(terminal, ()),
-        ):
-            if qualified.rpartition(".")[2] == terminal:
+        for symbol_id, kind, qualified in reads.resolution_candidates(terminals):
+            if qualified.rpartition(".")[2] in terminals:
+                kinds[symbol_id] = kind
+                bucket[symbol_id] = qualified
+        for terminal in terminals:
+            for symbol_id, kind, qualified in exceptions.pop(terminal, ()):
                 kinds[symbol_id] = kind
                 bucket[symbol_id] = qualified
         facts = build_resolution_facts(kinds=kinds, qualified_names=bucket)
@@ -165,6 +166,13 @@ def _incremental_facts(reads: ReadProjections, kinds: dict[str, str]) -> Resolut
         exact.update(facts.exact_qualified)
         suffixes.update(facts.suffix_index)
 
+    def load(name: str) -> None:
+        terminal = name.rpartition(".")[2]
+        if terminal not in loaded:
+            fill({terminal})
+
+    # Receiver types, aliases and unedited dependents may need additional buckets.
+    fill({name.rpartition(".")[2] for name in names})
     return ResolutionFacts(kinds, qualified_names, exact, suffixes, ".", load)
 
 
@@ -450,13 +458,12 @@ def reconcile_affected_references(
     python_imports: PythonImportBatch,
     removed_paths: Iterable[str] = (),
     touched: set[str] | None = None,
+    current_files: Mapping[str, SourceFile] | None = None,
 ) -> bool:
     """Reconcile references and report any changes outside the edited files."""
-    current_files = {
-        source_file.path: source_file
-        for source_file in index.list_indexed_files(connection=connection)
-    }
     reads = ReadProjections(connection)
+    if current_files is None:
+        current_files = reads.indexed_files_by_path()
     # Export and competitor changes follow the imported path. Actual declaration
     # changes still invalidate name-based fallback resolution across files.
     removed_paths = tuple(removed_paths)
@@ -527,7 +534,16 @@ def reconcile_affected_references(
     if sparse:
         kinds: dict[str, str] = {}
         qualified_names: dict[str, str] = {}
-        facts_by_separator["."] = _incremental_facts(reads, kinds)
+        facts_by_separator["."] = _incremental_facts(
+            reads,
+            kinds,
+            (
+                ref.name
+                for refs in raw_references_by_file.values()
+                for ref in refs
+                if ref.local_target_id is None
+            ),
+        )
     else:
         kinds, qualified_names = index.symbol_resolution_facts(connection=connection)
 
@@ -619,6 +635,7 @@ def reconcile_affected_references(
             module = scope.module
             modules[relative_path] = module
             targets: dict[tuple[str, str], str | None] = {}
+            candidates: dict[tuple[int, int, str], str] = {}
             for ref in raw_references:
                 if ref.start_byte not in module.calls:
                     continue
@@ -628,17 +645,15 @@ def reconcile_affected_references(
                     if isinstance(call, ImportedCall)
                     else call
                 )
-                # An alias or lexical call can resolve by ID before any name lookup.
-                if (
-                    target_id is not None
-                    and sparse
-                    and target_id not in kinds
-                    and (declaration := reads.get_symbol(target_id))
-                ):
-                    kinds[target_id] = declaration.kind
-                if target_id is not None and target_id in kinds:
-                    resolved_calls[ref.start_line, ref.start_byte_col, ref.name] = (
-                        ResolvedReference(target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED)
+                if target_id is not None:
+                    candidates[ref.start_line, ref.start_byte_col, ref.name] = target_id
+            if sparse:
+                # Aliases and lexical bindings may target a different name.
+                kinds.update(reads.symbol_kinds_by_id(set(candidates.values()) - kinds.keys()))
+            for site, target_id in candidates.items():
+                if target_id in kinds:
+                    resolved_calls[site] = ResolvedReference(
+                        target_id, Confidence.MEDIUM, ResolutionMethod.SCOPED
                     )
         if source_file.language == "typescript":
             if indexed_snapshot:

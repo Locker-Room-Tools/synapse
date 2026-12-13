@@ -347,6 +347,10 @@ class ReadProjections:
         rows = self.connection.execute("SELECT * FROM files ORDER BY path").fetchall()
         return [_map_source_file(row) for row in rows]
 
+    def indexed_files_by_path(self) -> dict[str, SourceFile]:
+        """Capture file membership and hashes after the batch's final file write."""
+        return {f.path: f for f in self.list_indexed_files()}
+
     def list_symbols_for_file(
         self,
         file_path: str,
@@ -813,14 +817,31 @@ class ReadProjections:
             qualified_names[symbol_id] = qualified_name
         return kinds, qualified_names
 
-    def resolution_candidates(self, name: str | None = None) -> Iterator[sqlite3.Row]:
-        """Yield one indexed simple name, or all exceptions to the dotted-name shortcut."""
+    def resolution_candidates(
+        self, name: str | Collection[str] | None = None
+    ) -> Iterator[sqlite3.Row]:
+        """Yield indexed simple names or exceptions to the dotted-name shortcut."""
         query = "SELECT id, kind, COALESCE(qualified_name, name) FROM symbols WHERE "
         if name is None:
-            rows = self.connection.execute(query + RESOLUTION_EXCEPTION_PREDICATE)
+            yield from self.connection.execute(query + RESOLUTION_EXCEPTION_PREDICATE)
+        elif isinstance(name, str):
+            yield from self.connection.execute(query + "name = ?", (name,))
         else:
-            rows = self.connection.execute(query + "name = ?", (name,))
-        yield from rows
+            for batch in _sorted_batches(name):
+                placeholders = ", ".join("?" for _ in batch)
+                yield from self.connection.execute(query + f"name IN ({placeholders})", batch)
+
+    def symbol_kinds_by_id(self, ids: Iterable[str]) -> dict[str, str]:
+        """Check target existence and kind without loading the complete declarations."""
+        kinds: dict[str, str] = {}
+        for batch in _sorted_batches(ids):
+            placeholders = ", ".join("?" for _ in batch)
+            kinds.update(
+                self.connection.execute(
+                    f"SELECT id, kind FROM symbols WHERE id IN ({placeholders})", batch
+                )
+            )
+        return kinds
 
     def file_graph(self, file_id: str) -> FileGraph:
         """Snapshot every persisted map input belonging to one existing file."""

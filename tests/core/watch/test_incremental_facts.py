@@ -8,12 +8,15 @@ import pytest
 from synapse.core.index import ReadProjections, SymbolIndex, compute_repo_map, load_repo_map
 from synapse.core.indexing import build_resolution_facts, index_workspace
 from synapse.core.indexing.references import _incremental_facts
+from synapse.core.models import SourceFile
 from synapse.core.watch.worker import WatchWorker
+from synapse.core.workspace import read_metadata
 
 
 @pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("preload", [(), ("A.run", "alt", "nul", "missing")])
 def test_lazy_buckets_match_eager_for_nonstandard_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool, preload: tuple[str, ...]
 ) -> None:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
     root = tmp_path / "workspace"
@@ -34,7 +37,7 @@ def test_lazy_buckets_match_eager_for_nonstandard_names(
         reads = ReadProjections(connection)
         kinds, names = reads.symbol_resolution_facts()
         eager = build_resolution_facts(kinds=kinds, qualified_names=names)
-        lazy = _incremental_facts(reads, {})
+        lazy = _incremental_facts(reads, {}, preload)
         assert len(lazy.targets_for("run")) == 3
         assert len(lazy.kinds) < len(kinds)
         for key in (
@@ -115,7 +118,7 @@ def test_failed_batch_and_external_writer_discard_lookup_results(
     worker = WatchWorker(root)
     worker.apply_batch(reindex_paths=paths, remove_paths=[])
 
-    def fail_after_resolution(connection: sqlite3.Connection) -> None:
+    def fail_after_resolution(connection: sqlite3.Connection, **kwargs: object) -> None:
         assert (
             connection.execute("SELECT resolution FROM relations WHERE to_name='run'").fetchone()[0]
             == "ambiguous"
@@ -487,3 +490,59 @@ def test_isolated_add_and_rename_preserve_the_graph_and_refresh_entrypoints(
     (root / paths[-1]).write_text("")
     worker.apply_batch(reindex_paths=paths[-1:], remove_paths=[])
     _check_rebuild(root, worker, paths)
+
+
+def test_prefetch_batches_names_including_missing_and_still_loads_aliases(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "decl.py").write_text("def first(): pass\ndef last(): pass\ndef alias(): pass\n")
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=["decl.py"], remove_paths=[])
+    with worker.index.read_session() as reads:
+        names = ["first", "last", "first", *(f"missing{i}" for i in range(999))]
+        kinds, qualified = reads.symbol_resolution_facts()
+        eager = build_resolution_facts(kinds=kinds, qualified_names=qualified)
+        statements: list[str] = []
+        reads.connection.set_trace_callback(statements.append)
+        facts = _incremental_facts(reads, {}, names)
+        for name in names:
+            assert facts.targets_for(name) == eager.targets_for(name)
+        assert "alias" not in facts.exact_qualified
+        assert facts.targets_for("alias") == eager.targets_for("alias")
+        reads.connection.set_trace_callback(None)
+        queries = [s for s in statements if "FROM symbols WHERE name IN" in s]
+        assert len(queries) == 4  # Three batches and one on-demand alias.
+        for sql in queries:
+            plan = reads.connection.execute("EXPLAIN QUERY PLAN " + sql)
+            assert any("SEARCH symbols" in row["detail"] for row in plan)
+
+
+def test_watch_uses_one_post_write_file_listing_for_mixed_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "a.py").write_text("def first(): pass\n")
+    (root / "b.ts").write_text("export function old(){}")
+    (root / "c.py").write_text("def last(): pass\n")
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=["a.py", "b.ts", "c.py"], remove_paths=[])
+    (root / "a.py").write_text("def first(): return last()\n")
+    (root / "b.ts").unlink()
+    (root / "c.py").rename(root / "d.py")
+    captured: list[list[str]] = []
+    original = ReadProjections.list_indexed_files
+
+    def track(reads: ReadProjections) -> list[SourceFile]:
+        result = original(reads)
+        captured.append([f.path for f in result])
+        return result
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ReadProjections, "list_indexed_files", track)
+        result = worker.apply_batch(reindex_paths=["a.py", "b.ts", "d.py"], remove_paths=["c.py"])
+    assert (result.indexed_files, result.removed_files) == (2, 2)
+    assert captured == [["a.py", "d.py"]]
+    metadata = read_metadata(root)
+    assert metadata and metadata.languages == ["python"]
+    _check_rebuild(root, worker, ["a.py", "d.py"])

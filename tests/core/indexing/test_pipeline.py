@@ -245,9 +245,9 @@ def test_only_forced_rebuild_defers_secondary_indexes(
             "INSERT INTO symbols_fts(symbols_fts, rank) VALUES('integrity-check', 1)"
         )
 
-    def refresh(connection: sqlite3.Connection) -> None:
+    def refresh(connection: sqlite3.Connection, *, indexed_paths: dict[str, object]) -> None:
         assert catalog(connection) == eager
-        refresh_repo_map(connection)
+        refresh_repo_map(connection, indexed_paths=indexed_paths)
 
     index_workspace(root)
     with closing(sqlite3.connect(database)) as connection:
