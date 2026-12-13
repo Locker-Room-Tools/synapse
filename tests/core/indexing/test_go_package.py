@@ -285,7 +285,7 @@ def test_go_collision_only_skips_proven_calls(
         assert _graph(root, expected) == _graph(clean, expected)
 
 
-def test_receiver_calls_bind_only_the_enclosing_receiver(tmp_path: Path) -> None:
+def test_receiver_and_parameter_calls_respect_shadowing(tmp_path: Path) -> None:
     source = """package p
 type A struct{}
 type B int
@@ -319,6 +319,7 @@ func (a A) call(other A, values []B, ch chan B, x any) {
         ).fetchall()
         assert calls == [
             (7, "p.A.Run", "scoped", "medium"),
+            (20, "p.A.Run", "scoped", "medium"),
             (21, "p.A.Run", "scoped", "medium"),
         ]
 
@@ -375,3 +376,65 @@ def test_receiver_package_reconciliation(tmp_path: Path, watch: bool) -> None:
         ({"rename.go": None}, None),
     ]
     _check_edits(root, clean, watch, changes)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_typed_selector_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    a = "package p\ntype A struct{}\nfunc (*A) Run() {}\n"
+    b = "package p\ntype B struct{}\nfunc (B) Run() {}\n"
+    parameter = "package p\nfunc call(x *A) { x.Run() }\n"
+    local = "package p\nfunc call() { var x B; x.Run() }\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(parameter)
+        (folder / "b.go").write_text(b)
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"a.go": a}, "a.go"),
+            ({"a.go": "//go:build alt\n\n" + a}, None),
+            ({"a.go": a, "call.go": parameter.replace("*A", "*B")}, "b.go"),
+            ({"call.go": local}, "b.go"),
+            ({"call.go": local.replace("var x B", "type B = A; var x B")}, None),
+            ({"call.go": local.replace("var x B", "x := &A{}")}, "a.go"),
+            ({"more_windows.go": a}, None),
+            ({"more_windows.go": None}, "a.go"),
+            ({"a.go": None}, None),
+            ({"a.go": a}, "a.go"),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "func call(a Runner) { a.Run() }",
+        "func call[A Runner](a A) { a.Run() }",
+        "type H[T Runner] struct{}\nfunc (H[A]) call(a A) { a.Run() }",
+        "func call(_ A) { _.Run() }",
+        "func call(a ...A) { a.Run() }",
+        "func call(a **A) { a.Run() }",
+        "func call(a *A) { func() { a.Run() }() }",
+        "func call(a *A) { if a := (B{}); true { a.Run() } }",
+        "func call(a *A) { { var a B; a.Run() } }",
+        "func call() { type A = B; { var a A; a.Run() } }",
+        "func call() { type A = B; a := &A{}; a.Run() }",
+        "func call() { var f func(a A); _ = f; a.Run() }",
+        "func call() { a.Run(); a := A{}; _ = a }",
+        "func call() { a, b := A{}, B{}; a.Run(); _ = b }",
+        "func call(a *A) { a, b := &A{}, B{}; a.Run(); _ = b }",
+        "func call() { var a = someValue; a.Run() }",
+        "func call() { a := <-A{}; a.Run() }",
+    ],
+)
+def test_unproven_typed_selectors(tmp_path: Path, caller: str) -> None:
+    (tmp_path / "main.go").write_text(
+        "package p\ntype A struct{}\ntype B struct{}\ntype Runner interface{ Run() }\n"
+        "var a B\nfunc (A) Run() {}\nfunc (B) Run() {}\n" + caller + "\n"
+    )
+    index_workspace(tmp_path)
+    _graph(tmp_path, None)

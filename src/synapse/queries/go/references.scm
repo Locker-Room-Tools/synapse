@@ -10,9 +10,9 @@
 (method_declaration
   receiver: (parameter_list
     (parameter_declaration type: [
-      (type_identifier) @package.base
-      (pointer_type (type_identifier) @package.base)
-    ]) @package.receiver)) @package.method
+      (type_identifier)
+      (pointer_type (type_identifier))
+    ]))) @package.method
 (call_expression function: (selector_expression
   operand: (identifier) @package.operand
   field: (field_identifier) @package.selected))
