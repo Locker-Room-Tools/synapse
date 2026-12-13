@@ -238,6 +238,9 @@ package's internal decomposition, not separate import targets.
   imported from a regular package. Competing paths, shadowing, dynamic
   package lookup and relevant mutations prevent that resolution. Literal
   dotted patch targets also block matching names and aliases.
+  Writer 30 and extractor 21 also allow unrelated direct imports beside
+  a literal top-level module replacement via `monkeypatch.setitem(sys.modules,
+  "name", value)`. Dynamic or dotted keys still block the file.
   Both full indexing and watch update these facts in the symbol transaction.
   Even an absent or conflicting module path can change resolution when
   added or removed. An alias retarget can therefore
@@ -321,9 +324,13 @@ package's internal decomposition, not separate import targets.
   file membership, unchanged imports and cross-file evidence, and no external
   references to any added or removed symbol ID. Calls may change targets within
   an unedited file if the destination file, resolution and source line still
-  match with the same multiplicities. A single isolated file can reuse
-  anchors and bridges if it cannot affect rankings, incoming or outgoing
-  evidence, dependent files or area membership. A new file must also
+  match with the same multiplicities. A single edited file can reuse
+  anchors and bridges even with imports and calls when import edges,
+  containment counts and trusted target IDs, resolutions, source lines
+  and multiplicities stay stable. Changed declarations must have no
+  trusted incoming edges or children and cannot affect fallback ranking.
+  Same-line ties, dependent rewrites and changes to the area partition
+  rule out this shortcut. A new file must also
   preserve the partition and match no existing import. The worker updates
   counts, restores area ordering and selects entrypoints again in the
   transaction. Otherwise the map is rebuilt.
@@ -627,6 +634,8 @@ together. Sweeps read only path and content hash from SQLite.
 The key is the relative path. Reuse requires the same device, inode,
 size, nanosecond mtime and ctime, and the same content hash in SQLite.
 The crawl reads ignore rules on each pass and evicts missing entries.
+If a file disappears between enumeration and reading while the root still
+exists, the sweep treats it as missing. A later sweep catches recreations.
 The supervisor discards hints on branch transitions and when HEAD moves
 during a scan. Startup, wake, branch reconciliation and periodic checks
 read source bytes. On Windows ctime can indicate creation time, so the
@@ -634,9 +643,12 @@ supervisor always reads content. The explicit reconciliation API still
 computes its full result. The daemon skips summary queries.
 
 With the optional events extra and `SYNAPSE_WATCH_EVENTS=1`, the supervisor
-arms a native watchfiles stream before the first sweep. Each nonempty
-batch wakes the existing reconciliation loop. The supervisor never
-trusts paths from a notification. A bounded native wait lets the loop
+arms a native watchfiles stream before the first sweep. A nonempty
+batch wakes the reconciliation loop unless every hint is beneath an
+ignored directory. The supervisor checks current ignore rules on each
+batch. It scans on ambiguous paths, Git or project metadata, venv markers
+and batches over 256 events. It never writes directly from hints.
+A bounded native wait lets the loop
 continue checking shutdown and the periodic deadline. Setup failure
 leaves polling active. An error after startup triggers one immediate
 sweep and polling takes over. The shared host receives the client's

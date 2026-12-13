@@ -61,3 +61,21 @@ latency or how often edits qualify. Reconciliation remains expensive in
 `arrays.ts`. Adding the export took 175 parser calls versus 14 in
 `codiconsUtil.ts` in separate profiles. Next profile invalidation of
 importers when an unrelated export changes.
+
+## Full checkout check
+
+Repeat the four edits on `codiconsUtil.ts` in the full VS Code source
+fixture (16,734 files, 508,305 symbols). Use a separate APFS clone of
+the same closed index for each run, the same source path and no daemon.
+Compare the stored serialized map and ordered symbols and relations of
+the edited file by SHA-256 after each operation. All four pairs matched.
+
+| Worker seconds | Change error | Add export | Remove export | Restore |
+| --- | ---: | ---: | ---: | ---: |
+| `6304047` | 13.789 | 11.947 | 10.975 | 8.839 |
+| `444db2c` | 0.679 | 0.968 | 0.279 | 0.145 |
+
+One sequence per build, baseline first, with a preliminary candidate
+between builds. OS caches and competing loads can affect these timings.
+The full fixture comparison used the cycle 38 resolver throughout.
+The forced rebuild checks above cover the smaller fixture.

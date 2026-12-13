@@ -26,14 +26,24 @@ Keep structural evidence distinct from model interpretation.
 
 ## Thirty-ninth cycle · Review budgets and active workspaces
 
-- A. Bound indirect paths in Git review while preserving direct evidence,
-  test hints, changed files and explicit omissions on large patches.
-- B. Profile incremental edits with cross-file calls and imports. Compare
-  the resulting graph and repository map against complete recomputation.
-- C. Classify the 38 remaining Python hints, verify safe resolver changes
-  and check Go and Rust cross-file behavior.
-- D. Audit the completed overnight soak, then measure noisy workspaces,
-  interactive edits, notification loss and convergence to clean builds.
+- **A · [Git review budgets](navigation/DIFF39.md).** The offline compact
+  report kept 35/35 labels and all visible direct evidence. With writer
+  30, twelve reviews cost 9,510 → 7,695 estimated tokens. The holdout
+  lost all 17 indirect paths. Next measure follow-up calls and tokens
+  for source excerpts and omitted paths on larger reviews.
+- **B · [Incremental maps](engine/MAP39.md).** Reuse anchors and bridges
+  across edits that preserve trusted calls, imports and containment.
+  All 96 subset maps matched recomputation. Next profile the 175 parses
+  triggered by an unrelated export in a widely imported file.
+- **C · [Cross-file graph](navigation/GRAPH39.md).** Classified 38 hints.
+  Direct Python test pairs rose from 24 to 39 of 62, with 23 hints left.
+  Investigate Go package scopes and build constraints. Check Rust source
+  joins and mock targets before promoting any unique-name candidates.
+- **D · [Watcher load](engine/CYCLE39.md).** The [90-minute run](engine/CYCLE35.md#longer-run)
+  showed stable settled memory. Fixed a disappearing-file race. Filtering
+  ignored event bursts cut host CPU from 21.56% to 3.76% of one core.
+  Next measure sustained mixed writes, tail latency and missed events
+  across more concurrent roots.
 
 ## Thirty-eighth cycle · Watch performance and Git review
 

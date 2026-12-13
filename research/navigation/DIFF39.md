@@ -79,3 +79,17 @@ token, rounded up per reply. These timings do not include reviewer
 follow-ups or project test runs. Next measure total cost for reviews
 that require a specific indirect path or source excerpt after the first
 reply. Structural witnesses alone cannot establish runtime coverage.
+
+## Integrated replay
+
+With [writer 30](GRAPH39.md), the same twelve reviews matched all
+35 labels with zero extras and no hits on 84 controls. The compact
+projection preserved 39 direct pairs and 23 hints among the 62 known
+pairs, and 29 of 30 longer paths. Estimated tokens fell from 9,510 to
+7,695 (19.1%). The median fell from 768 to 651.
+
+The holdout went from 4,065 to 2,382 tokens, with 8/8 labels, 52 direct
+pairs, seven hints and no longer paths shown. On the large patch the
+report went from 5,369 to 2,385 tokens with 32 declarations, 31 direct
+witnesses, nine hints and two longer paths. The original measurements
+above isolate the projection change from the resolver change.

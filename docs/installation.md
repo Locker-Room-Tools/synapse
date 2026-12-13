@@ -181,7 +181,9 @@ setting applies to each new session.
 
 Check `synapse watch status --workspace PATH --json` for `events` or
 `shared-events`. A file notification wakes the normal reconciliation
-sweep early. With the default five-second interval, a quiet automatic
+sweep early. Events confined to files inside ignored directories usually
+skip the early sweep. Add noisy output directories to `.synapseignore`.
+With the default five-second interval, a quiet automatic
 watcher waits 5, 10, 20 and then up to 30 seconds between safety sweeps.
 A missed event can therefore delay detection by 30 seconds plus scan time.
 A detected edit returns the watcher to the initial interval. Manual polling,

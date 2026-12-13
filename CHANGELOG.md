@@ -8,14 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Update the repository map incrementally for isolated single-file
-  additions and declaration changes when anchors and bridges cannot change.
+  additions and edits that preserve map anchors and bridges, including
+  changes inside files with imports and cross-file calls.
 - Follow more Python calls through explicit submodule imports and aliases.
-  Older indexes refresh on first use for writer contract 29. Restart older
+  Unrelated literal replacements in `sys.modules` via `monkeypatch.setitem`
+  no longer block direct imports across the entire file.
+  Older indexes refresh on first use for writer contract 30. Restart older
   MCP clients after upgrading.
 - Reduce filesystem and index work during reconciliation. With native
   events, quiet automatic watchers at the default interval can wait up
   to 30 seconds between safety scans. A missed notification may delay
-  discovery by that interval plus scan time.
+  discovery by that interval plus scan time. Native events confined to
+  ignored directories can skip an early scan.
 - Resolve more Python calls through explicit imports, including registration
   decorators that preserve the function.
 - Install the optional `events` extra and set `SYNAPSE_WATCH_EVENTS=1` to
@@ -37,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `watch.reconcile_interval_s` to 1 to rehash at each poll.
 - Automatically started watchers now release their lock after detecting
   a change in the installed package version. Manual watchers stay running.
+
+### Fixed
+- Keep the watcher running when a file disappears between directory
+  enumeration and reading. Remove any stale entry during the same sweep.
 
 ## [0.8.0rc2] - 2026-12-13
 
