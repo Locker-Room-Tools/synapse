@@ -140,6 +140,13 @@ One batch inspection of the selected symbols under one read snapshot.
   is `"."`. The optional `line` opens [a source window](#opening-a-known-line)
   within one symbol. The server caps responses at 2400 estimated tokens.
   Only core callers can override `InspectRequest.token_budget`.
+- After a path miss, pass the two endpoints with `mode="compact"` to
+  inspect both definitions, bounded source and one-hop relations without
+  parents, children, siblings or class peers. This mode accepts exactly
+  two handles or stable IDs without a line, column, continuation or
+  non-default focus. Check `coverage.scope` (`compact-one-hop`), omissions,
+  stale source and missing selectors as in ordinary inspection. It does
+  not search for a route. Omit `mode` to restore structural context.
 - In ordinary inspection, each selected symbol includes the definition
   (qualified name, kind, `file` index, `lines`, signature), a bounded source
   slice (`src`, at most 40 lines, with `truncated` and `shortened` flags),

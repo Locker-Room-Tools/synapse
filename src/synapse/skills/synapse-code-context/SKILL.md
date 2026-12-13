@@ -37,12 +37,12 @@ Use `synapse_orient` with 4–8 discriminative terms.
 ## 3. Inspect
 
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
-For calls use `mode="path"` with `[start,end]` or `[start,via,end]`.
+For calls use `mode="path"` on `[start,end]` or `[start,via,end]`.
 Check `limits_hit`. Add `focus="source"` for POSIX excerpts.
+After a miss, `mode="compact"` on `[start,end]` skips hierarchy.
 
-Read endpoints by `group_fields`, nested sites and hypotheses by `site_fields`.
-Sites locate uses. `null` means unknown.
-Prefer production symbols unless tests are relevant.
+Decode endpoints by `group_fields`, sites and hypotheses by `site_fields`.
+`null` means unknown. Prefer production symbols unless tests are relevant.
 
 ## 4. Follow relations
 
@@ -54,17 +54,11 @@ from `columns` (1-based UTF-8 bytes) or use the line window. Refresh sites after
 
 ## 5. Close gaps
 
-For a partial or missing facet, make one targeted closing attempt:
-
-- the offered continuation token when the claim depends on a truncated
-  source slice;
-- a relation handle;
-- a refined orientation;
-- narrow shell fallback.
-
-Then stop investigating that facet and report it verified or
-unresolved; a facet carrying a requested deliverable may take one
-further facet-scoped attempt first.
+For each partial or missing facet, make one targeted closing attempt
+using a continuation token for truncated source, a relation handle,
+refined orientation or narrow shell fallback. Requested deliverables
+allow one further facet-scoped attempt. Then stop investigating that
+facet and report verified or unresolved.
 
 ## 6. Shell fallback
 

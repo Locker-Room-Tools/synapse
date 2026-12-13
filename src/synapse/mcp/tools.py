@@ -211,14 +211,15 @@ def synapse_inspect(
     mode: InspectMode = "default",
     column: _Coordinate = None,
 ) -> str:
-    """Inspect 1-8 handles from synapse_orient, relation handles or stable IDs.
+    """Inspect 1-8 orient handles, relation handles or stable IDs.
 
-    Inspect definitions, source and one-hop evidence for normally 2-3 diverse anchors.
+    Source and one-hop evidence for normally 2-3 anchors.
     focus=impact favors callers and refs_in. Omit focus with line or src.next.
     mode=path finds exact/scoped calls [start,end] or [start,via,end].
-    Check limits_hit. A miss cannot rule out a path.
+    Check limits_hit. Misses are inconclusive.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.
+    After a miss, mode=compact on [start,end] skips hierarchy. Omit mode for full detail.
     mode=di takes one TS service token for registerSingleton candidates (POSIX).
     callers/callees/refs_in/refs_out use group_fields
     [handle, name, file index, declaration line, sites, omitted count if nonzero].
@@ -226,12 +227,12 @@ def synapse_inspect(
     [file index, use line, resolution, confidence, usage kind]. null means unknown.
     Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    Pass a src.next continuation token alone in symbols for more source.
+    Pass a src.next continuation token alone for more source.
     Check continuation_rejected, missing and coverage.
-    Results bounded server-side. A full payload is not proof of completeness.
+    Results bounded server-side, not proof of completeness.
     Treat source as read.
 
-    Pass line (1-based) with one containing handle or ID. Check omissions or
+    Pass line (1-based) with one containing symbol. Check omissions or
     window_rejected. mode=snippet adds Python call and optional header on POSIX.
     Choose column from columns (1-based UTF-8 bytes) if ambiguous.
     On snippet_rejected retry line alone.

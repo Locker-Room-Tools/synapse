@@ -47,7 +47,7 @@ from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import one_hop
 
-InspectMode = Literal["default", "path", "snippet", "di"]
+InspectMode = Literal["default", "path", "snippet", "di", "compact"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
 
 # Under pressure defer reductions of the requested evidence. Never sacrifice
@@ -115,6 +115,13 @@ class InspectRequest:
             or looks_like_continuation(self.symbols[0])
         ):
             raise ValueError("di requires one service token or interface alone")
+        if self.mode == "compact" and (
+            len(self.symbols) != 2
+            or self.focus != "default"
+            or self.line is not None
+            or any(looks_like_continuation(key) for key in self.symbols)
+        ):
+            raise ValueError("compact requires two symbols without focus, line or continuation")
         if self.mode == "path" and (
             len(self.symbols) not in (2, 3)
             or self.focus not in ("default", "source")
@@ -416,6 +423,8 @@ def _build_selected(
     request_keys: tuple[str, ...],
     workspace_root: Path,
     focus: InspectFocus = "default",
+    *,
+    compact: bool = False,
 ) -> _Evidence:
     continuation_keys: list[str] = []
     for key in request_keys:
@@ -483,7 +492,7 @@ def _build_selected(
             item.src_max *= 2
         if single and focus == "structure":
             item.children_cap *= 2
-        if symbol.container_id is not None:
+        if not compact and symbol.container_id is not None:
             endpoint_ids.add(symbol.container_id)
         incoming = hop.incoming.get(symbol.id, [])
         outgoing = hop.outgoing.get(symbol.id, [])
@@ -491,12 +500,13 @@ def _build_selected(
         out_references = [r for r in outgoing if r.kind is RelationKind.REFERENCES]
         item.in_total = len(in_references)
         item.out_total = len(out_references)
-        children_by_id[symbol.id] = [
-            r.to_symbol_id
-            for r in outgoing
-            if r.kind is RelationKind.CONTAINS and r.to_symbol_id is not None
-        ]
-        endpoint_ids.update(children_by_id[symbol.id])
+        if not compact:
+            children_by_id[symbol.id] = [
+                r.to_symbol_id
+                for r in outgoing
+                if r.kind is RelationKind.CONTAINS and r.to_symbol_id is not None
+            ]
+            endpoint_ids.update(children_by_id[symbol.id])
         # Calls and neutral references share each direction's group limit.
         incoming_groups = _build_groups(
             in_references,
@@ -547,22 +557,23 @@ def _build_selected(
         for group in kept_groups:
             if group.endpoint_id is not None:
                 group.endpoint = endpoints.get(group.endpoint_id)
-        rosters = reads.top_level_symbols_by_paths(
-            sorted({item.symbol.file_path for item in selected}),
-            per_file_limit=MAX_SIBLINGS + 1,
-            imports_last=focus == "structure",
-        )
-        for item in selected:
-            if item.symbol.container_id is not None:
-                item.parent = endpoints.get(item.symbol.container_id)
-            child_ids = children_by_id[item.symbol.id]
-            item.children = [endpoints[cid] for cid in child_ids if cid in endpoints]
-            item.children.sort(key=lambda child: (child.start_byte, child.name))
-            item.children_total = len(item.children)
-            roster, total = rosters.get(item.symbol.file_path, ([], 0))
-            item.siblings = [s for s in roster if s.id != item.symbol.id][:MAX_SIBLINGS]
-            top_level = item.symbol.container_id is None
-            item.siblings_discovered = max(0, total - 1 if top_level else total)
+        if not compact:
+            rosters = reads.top_level_symbols_by_paths(
+                sorted({item.symbol.file_path for item in selected}),
+                per_file_limit=MAX_SIBLINGS + 1,
+                imports_last=focus == "structure",
+            )
+            for item in selected:
+                if item.symbol.container_id is not None:
+                    item.parent = endpoints.get(item.symbol.container_id)
+                child_ids = children_by_id[item.symbol.id]
+                item.children = [endpoints[cid] for cid in child_ids if cid in endpoints]
+                item.children.sort(key=lambda child: (child.start_byte, child.name))
+                item.children_total = len(item.children)
+                roster, total = rosters.get(item.symbol.file_path, ([], 0))
+                item.siblings = [s for s in roster if s.id != item.symbol.id][:MAX_SIBLINGS]
+                top_level = item.symbol.container_id is None
+                item.siblings_discovered = max(0, total - 1 if top_level else total)
 
     continuations: list[_Continuation] = []
     rejected: list[tuple[str, str]] = []
@@ -675,7 +686,11 @@ def inspect_symbols(
 def _inspect_in_session(
     reads: ReadProjections, request: InspectRequest, workspace_root: Path, token_budget: int
 ) -> str:
-    evidence = _build_selected(reads, request.symbols, workspace_root, request.focus)
+    compact = request.mode == "compact"
+    scope = "compact-one-hop" if compact else "selected-symbol-one-hop"
+    evidence = _build_selected(
+        reads, request.symbols, workspace_root, request.focus, compact=compact
+    )
     selected = evidence.selected
     missing = evidence.missing
     continuations = evidence.continuations
@@ -788,7 +803,7 @@ def _inspect_in_session(
         relations_total = sum(item.in_total + item.out_total for item in selected)
         hypotheses_total = sum(item.hypotheses_total for item in active)
         coverage: dict[str, object] = {
-            "scope": "selected-symbol-one-hop",
+            "scope": scope,
             "selected": len(active),
             "requested": len(request.symbols),
             "resolution_model": "syntactic-structural",
@@ -839,7 +854,7 @@ def _inspect_in_session(
             for item in selected
         ]
         minimal_coverage: dict[str, object] = {
-            "scope": "selected-symbol-one-hop",
+            "scope": scope,
             "requested": len(request.symbols),
         }
         if continuation_requested:
@@ -860,6 +875,8 @@ def _inspect_in_session(
     baseline = enforce_budget(
         assemble, steps, minimal, token_budget=token_budget, shrink_key="symbols"
     )
+    if compact:
+        return baseline
     return _add_class_peers(reads, selected, baseline, token_budget)
 
 

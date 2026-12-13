@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Request `synapse_inspect(mode="compact", symbols=[start, end])` for the
+  two endpoints' source and one-hop evidence without structural neighbors.
+  Ordinary inspection and path searches retain their existing defaults.
+
 ### Changed
 - Reduce CPU use during inspection by reading optional relation fields
   directly from SQLite rows and reusing validated relation kinds,

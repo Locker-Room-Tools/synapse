@@ -506,3 +506,51 @@ def test_inspection_only_loads_selected_callee_groups(
     assert sorted(loaded) == sorted(t.id for t in targets[:12])
     assert [g["n"] for g in result["callees"]] == [t.name for t in targets[:12]]
     assert result["out_total"] == 16 and result["out_omitted"] == 4
+
+
+def test_compact_pair_keeps_evidence_and_skips_structure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index, workspace = _service_index(tmp_path)
+    keys = (symbol_handle("py:method"), "py:service")
+    full = _inspect(index, workspace, keys)
+    assert full["symbols"][0]["parent"] and full["symbols"][1]["children"]
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("Compact mode should not read file rosters")
+
+    monkeypatch.setattr(ReadProjections, "top_level_symbols_by_paths", unexpected)
+    request = InspectRequest(keys, mode="compact")
+    raw = inspect_symbols(index, request, workspace_root=workspace)
+    assert len(raw) <= request.token_budget * CHARS_PER_TOKEN
+    compact = decode_inspection(raw)
+    assert compact["coverage"] == dict(full["coverage"], scope="compact-one-hop")
+    assert "status" not in compact
+    for original, reduced in zip(full["symbols"], compact["symbols"], strict=True):
+        structure = {
+            "parent",
+            "siblings",
+            "siblings_omitted",
+            "children",
+            "children_total",
+            "class_peers",
+        }
+        assert reduced == {k: v for k, v in original.items() if k not in structure}
+
+
+def test_compact_reports_missing_endpoint_and_rejects_stale_source(tmp_path: Path) -> None:
+    index, workspace = _service_index(tmp_path)
+    sync_disk_hashes(index, workspace)
+    (workspace / "app/service.py").write_text("changed")
+    handle = symbol_handle("py:method")
+    request = InspectRequest((handle, "gone"), mode="compact")
+    result = json.loads(inspect_symbols(index, request, workspace_root=workspace))
+    assert result["missing"] == ["gone"]
+    assert result["coverage"]["source_stale"] == [handle]
+    assert "src" not in result["symbols"][0]
+
+
+def test_compact_requires_a_pair_of_plain_selectors() -> None:
+    for symbols in ((), ("a",), ("a", "b", "c"), ("a", "c_" + "A" * 22 + "@3:1234567890abcdef")):
+        with pytest.raises(ValueError, match="compact"):
+            InspectRequest(symbols, mode="compact")
