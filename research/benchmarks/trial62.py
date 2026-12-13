@@ -91,11 +91,12 @@ class Trial:
     count: int = len(TASKS)
     reply: Callable[[Row, str, int, str, list[str]], str] = replay
     routes_only: bool = False
+    assign: Callable[[str, int], str] = assignment
 
     def arm(self, session: str, task: int) -> str:
         if session not in tuple(self.sessions) or not 1 <= task <= self.count:
             raise ValueError("Unknown session or task")
-        return assignment(session, task)
+        return self.assign(session, task)
 
 
 def record(

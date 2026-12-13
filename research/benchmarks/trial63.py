@@ -127,9 +127,13 @@ def reply(case: Row, arm: str, task: int, action: str, args: list[str]) -> str:
 TRIAL = Trial("abcd", len(TASKS), reply, routes_only=True)
 
 
-def prepare(base: Path, roots: dict[str, str]) -> None:
+type Witness = tuple[str, int, int]
+type Flow = tuple[str, str, str, Witness, Witness]
+
+
+def prepare(base: Path, roots: dict[str, str], tasks: tuple[Flow, ...] = TASKS) -> None:
     base.mkdir(mode=0o700)
-    for i, (project_name, terms, question, *sites) in enumerate(TASKS, 1):
+    for i, (project_name, terms, question, *sites) in enumerate(tasks, 1):
         root = Path(roots[project_name])
         handles = []
         with closing(sqlite3.connect(f"{db_file_path(root).as_uri()}?mode=ro", uri=True)) as db:

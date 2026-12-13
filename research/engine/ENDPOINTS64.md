@@ -19,8 +19,8 @@ endpoints, group limits and totals. No schema or writer change.
 | C# | 64,687 | 53,043 |
 | All | 83,453 | 67,498 |
 
-Count rows returned by get_symbols_by_ids, then compare the IDs with
-parents, children and the four retained group lists after _build_selected.
+Count rows returned by `get_symbols_by_ids`, then compare the IDs with
+parents, children and the four retained group lists after `_build_selected`.
 The new version fetched 19.12% fewer definitions. Both used 6,767 calls
 to that reader. Budget trimming happens later.
 
@@ -29,7 +29,7 @@ to that reader. Budget trimming happens later.
 Follow the cycle 63 procedure with separate copies of the inspection
 module in one Python 3.14 process. Alternate the first implementation
 on each request and reverse the starting order every pass. Time only
-inspect_symbols and compare full replies outside the timers.
+`inspect_symbols` and compare full replies outside the timers.
 
 | Pass | Baseline CPU, s | After CPU, s | Baseline elapsed, s | After elapsed, s |
 | --- | ---: | ---: | ---: | ---: |

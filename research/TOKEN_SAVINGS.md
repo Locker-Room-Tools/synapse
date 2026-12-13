@@ -1,9 +1,11 @@
 # Where Synapse saves tokens
 
-Through cycle 63, the largest confirmed release gain here is **51.24% fewer
-reply tokens** on Go path questions. Compact orientation saved **8.69%**
-on agent lookups in cycle 62. In cycle 63 it **cost 11.71% more** on
-cross-file flows because extra inspections outweighed smaller pages.
+Through cycle 64, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. [Cycle 64](benchmarks/TRIAL64.md)
+saved **41.88%** on three agent tasks requiring inspection after a miss
+and **24.19%** on four ambiguous lookups. The first trial selected tasks
+with useful hints. The second had one incomplete explanation. Both
+formats remain experimental.
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -70,7 +72,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62 and 63 also count requests and submitted answers. None
+follow-ups. Cycles 62–64 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -80,6 +82,8 @@ measures full session billing.
 | [62](benchmarks/TRIAL62.md) · Shared fields in orientation | 33,621 → 30,700 | 8.69% | Both arms passed 14/16. Calls fell from 43 to 41. Two blocks used the same eight projects. |
 | [63](benchmarks/TRIAL63.md) · Shared fields on flows | 18,637 → 20,819 | 11.71% more | Both arms passed 6/6. Two extra calls on one Rust task erased savings on five tasks. |
 | [63](benchmarks/TRIAL63.md) · Numbered inspection alone | 11,616 → 11,991 | 3.23% more | Both arms passed 6/6 with seven calls. |
+| [64](benchmarks/TRIAL64.md#after-a-path-miss) · Compact fallback with a call line vs full | 12,764 → 7,419 | 41.88% | Both passed 3/3. Unmarked compact passed 2/3 and cost 7,573. |
+| [64](benchmarks/TRIAL64.md#choosing-an-implementation) · Qualified vs compact rows | 16,960 → 12,858 | 24.19% | Both locations correct on 4/4 in both arms. Behavioral passes fell from 4/4 to 3/4. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -87,15 +91,18 @@ saved **45.71%** on 2,045 whole names under the Complete policy. It hid
 [Cycle 62's shared fields](navigation/ORIENT62.md) saved **16.93%** on
 6,135 first replies. All reconstructed exactly. [Cycle 63](benchmarks/TRIAL63.md#spend-the-space-on-disambiguation)
 spent some of the freed space on qualified names for same-file collisions
-and still saved **14.44%** on the same probes. Agent impact remains open.
+and still saved **14.44%** on the same probes. In cycle 64, agents selected both desired targets
+on the first inspection in 4/4 qualified and 3/4 compact trials.
 
 ### Adoption decisions
 
-Keep compact orientation experimental until agents disambiguate overloads
-without spending the saving on extra calls. For the larger inspection
-savings, test the [targeted call-line proposal](ROADMAP.md#compact-inspection-after-a-path-miss). Keep both source windows
-and one-hop sites, then check whether agents can recover omitted structure
-on demand. Compare exact locations, behavior, incorrect confident answers,
+Automatic fallback [breaks even](benchmarks/TRIAL64.md#should-every-miss-return-evidence)
+only if it replaces more than **64.55% of full inspection token volume**
+in the frozen workload before follow-ups. A bare miss costs far less
+when the client stops. Test explicit opt-in and measure actual demand.
+Keep the qualified-name comparison separate. Grade target selection
+and behavioral completeness independently on more projects.
+Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different
 consequences. Keep stale or ambiguous handles fail-closed in every option.

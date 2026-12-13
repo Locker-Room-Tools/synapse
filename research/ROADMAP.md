@@ -28,6 +28,39 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-fourth cycle · After a path miss and before symbol loading
+
+Based on `9a30cf0`. The engine change is local. MCP formats remain unchanged.
+
+- [Deferred endpoint reads](engine/ENDPOINTS64.md) loaded 67,498 symbol
+  definitions instead of 83,453 (−19.12%). Inspection CPU fell 1.03%
+  across four paired passes. All 8,913 batch and focused replies matched.
+- [Marked compact fallback](benchmarks/TRIAL64.md#after-a-path-miss) saved
+  41.88% of visible tokens on three tasks. Full and marked scored 3/3.
+  Compact alone repeated the FastMember line 63 error. Of 1,067 proposed
+  lines, 103 were outside the known compiler routes. Automatic fallback
+  needs to replace 64.55% of full inspection token volume to break even.
+- [Qualified rows](benchmarks/TRIAL64.md#choosing-an-implementation) saved
+  24.19% on four ambiguous tasks. Both first-choice targets appeared in
+  4/4 inspections, up from 3/4. All locations passed, but the judge
+  rejected one incomplete explanation. Reuse names from search candidates.
+- [Token savings](TOKEN_SAVINGS.md) separates the two changes and baselines.
+
+Python 3.14 with events passed 2,767 package tests (20 skipped).
+Python 3.12 without events passed 2,766 (21 skipped). The research
+selection passed 234 tests. Ruff and strict mypy passed.
+
+### Cycle 65 candidate · When to include evidence
+
+- Give agents a real choice to stop after a miss, ask for compact
+  evidence or recover full detail. Include tasks where a path miss
+  suffices. Measure displaced token volume and total calls per task.
+- Diagnose the 103 unmatched hints. Test alternative implementations,
+  stale files and name collisions before showing a candidate by default.
+- Repeat qualified orientation on new projects with a separate check
+  for correct implementation choice and completeness of the explanation.
+  Profile packing from existing candidates inside the normal budget.
+
 ## Sixty-third cycle · Cross-file choices and grouping cost
 
 Based on `05a4b94`. Only inspection grouping changed in the package.
@@ -50,7 +83,7 @@ Python 3.12 without events passed 2,765 (21 skipped). The research
 selection passed 230 tests, plus a separate qualification regression.
 Ruff and strict mypy passed.
 
-### Cycle 64 candidate · Distinguishing implementations
+### Original cycle 64 plan · Distinguishing implementations
 
 Compare compact rows with and without qualified names on ambiguous
 cross-file flows. Score first-choice handle accuracy, retries, full
