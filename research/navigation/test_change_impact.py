@@ -6,23 +6,46 @@ from typing import Any
 
 import pytest
 
+from research.navigation import change_impact
 from research.navigation.change_impact import impact
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.workspace import db_file_path
 
 
-def test_checkout_impact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "repo"
-    tests = root / "tests"
-    tests.mkdir(parents=True)
+def _git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    return subprocess.check_output(
+        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=root, input=data
+    )
+
+
+def _commit(root: Path) -> None:
+    _git(root, "add", ".")
+    _git(
+        root,
+        "-c",
+        "user.name=Replay",
+        "-c",
+        "user.email=replay@example.org",
+        "commit",
+        "-qm",
+        "base",
+        "--no-gpg-sign",
+    )
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SYNAPSE_NO_IGNORE_BOOTSTRAP", "1")
+    _git(repo, "init", "-q")
+    return repo
 
-    def git(*args: str) -> None:
-        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=root, check=True)
 
-    git("init", "-q")
+def test_checkout_impact(root: Path) -> None:
+    tests = root / "tests"
     module = tests / "test_unit.py"
     source = (
         "def target(): return 1\n"
@@ -38,21 +61,11 @@ def test_checkout_impact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     (root / "old.py").write_text("def moved(): pass\n")
     (root / "gone.py").write_text("def removed(): pass\n")
     (tests / "test_possible.py").write_text("def test_possible(): target()\n")
-    git("add", ".")
-    git(
-        "-c",
-        "user.name=Replay",
-        "-c",
-        "user.email=replay@example.org",
-        "commit",
-        "-qm",
-        "base",
-        "--no-gpg-sign",
-    )
-    git("mv", "old.py", "new.py")
+    _commit(root)
+    _git(root, "mv", "old.py", "new.py")
     (root / "gone.py").unlink()
     module.write_text(source.replace("return 1", "return 2"))
-    git("add", "tests")
+    _git(root, "add", "tests")
     module.write_text(
         module.read_text()
         .replace("update(value)", "update(value=1)")
@@ -76,14 +89,73 @@ def test_checkout_impact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert "h" not in symbols["removed"]
     assert any(f.get("gap") and f["after"] == "notes.md" for f in report["files"])
     paths = symbols["target"]["tests"]
-    assert [(t["test"], [e[2] for e in t["via"]]) for t in paths["candidates"]] == [
+    assert [(t["via"][0][0], [e[1] for e in t["via"]]) for t in paths["candidates"]] == [
         ("test_direct", [3]),
         ("test_nested", [4, 2]),
     ], paths
-    assert [t["test"] for t in paths["unverified"]] == ["test_possible"]
+    assert [t[0] for t in paths["unverified"]] == ["test_possible"]
+    assert report["groups"][paths["unverified"][0][2]] == (
+        "tests/test_possible.py",
+        "unique-name",
+        "medium",
+        "invocation",
+    )
+    for test in paths["candidates"]:
+        for _, _, group in test["via"]:
+            path, resolution, _, use = report["groups"][group]
+            assert path == "tests/test_unit.py" and resolution in {"exact", "scoped"}
+            assert use == "invocation"
     module.write_text("def newer(): pass\n")
     stale: dict[str, Any] = impact(root, "HEAD", index)
     assert any(
         f.get("gap") == "stale or unindexed file" and f["after"] == "tests/test_unit.py"
         for f in stale["files"]
     )
+
+
+def test_rank_coedited_calls_even_when_test_changes_are_omitted(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tests = root / "tests"
+    monkeypatch.setattr(change_impact, "MAX_CHANGES", 1)
+    monkeypatch.setattr(change_impact, "MAX_DIRECT", 1)
+    monkeypatch.setattr(change_impact, "MAX_PATHS", 1)
+
+    module = root / "unit.py"
+    source = "LIMIT = 1\ndef target(): return 1\ndef helper(): return target()\n"
+    module.write_text(source)
+    (tests / "test_old.py").write_text("def test_old(): target()\n")
+    (tests / "test_api.py").write_text("import unit\ndef test_api(): unit.target()\n")
+    (root / "conflict.py").write_text("def conflicted(): pass\n")
+    (root / "link.md").write_text("def old(): pass\n")
+    _commit(root)
+
+    # An unmerged index can have a working copy identical to HEAD.
+    blob = _git(root, "rev-parse", "HEAD:conflict.py").strip()
+    _git(root, "update-index", "--force-remove", "conflict.py")
+    _git(root, "update-index", "--index-info", data=b"100644 " + blob + b" 2\tconflict.py\n")
+    module.write_text(source.replace("1", "2"))
+    (root / "link.md").unlink()
+    (root / "link.md").symlink_to("unit.py")
+    (tests / "test_api.py").write_text(
+        "import unit\ndef test_api(): unit.target()\ndef test_new(): unit.target()\n"
+    )
+    (tests / "test_z.py").write_text(
+        "from unit import helper\ndef test_both(): helper(); target()\n"
+    )
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    report: dict[str, Any] = impact(root, "HEAD", index)
+    first, *rest = report["files"]
+    assert first["after"] == "unit.py" and first["omitted"] == 1
+    assert any(f.get("gap") == "unmerged" and f["after"] == "conflict.py" for f in rest)
+    assert any(f.get("gap") == "unsupported Git status T" for f in rest)
+    assert any(f.get("omitted") and not f["symbols"] for f in rest)
+    (target,) = first["symbols"]
+    assert target["name"] == "target"
+    paths = target["tests"]
+    assert paths["direct_omitted"] == 1 and paths["omitted"] == 2
+    assert paths["candidates"][0]["via"][0][0] == "test_new"
+    assert paths["unverified_omitted"] == 1, paths
+    assert paths["unverified"][0][0] == "test_both"
+    assert report["groups"][paths["unverified"][0][2]][1] == "unique-name"
