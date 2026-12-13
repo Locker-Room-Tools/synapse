@@ -436,10 +436,10 @@ def _collect_bindings(
 _COMPETITORS = (".tsx", ".d.ts", ".js", ".jsx")
 
 
-def competing_module_exists(root: Path, target: str) -> bool:
-    """Veto a pending or ignored sibling without using it as binding evidence."""
+def competing_module_exists(root: Path, target: str, *, include_target: bool = False) -> bool:
+    """Check for pending or ignored siblings and optionally the target itself."""
     stem = target.removesuffix(".ts")
-    for suffix in _COMPETITORS:
+    for suffix in (".ts", *_COMPETITORS) if include_target else _COMPETITORS:
         try:
             (root / (stem + suffix)).lstat()
         except FileNotFoundError:

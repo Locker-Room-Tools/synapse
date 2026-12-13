@@ -478,3 +478,75 @@ def test_reused_caller_checks_every_import_before_advancing_fingerprints(tmp_pat
     actual = _rows(tmp_path)
     index_workspace(tmp_path, force=True)
     assert actual == _rows(tmp_path)
+
+
+def _index_with_missing_import(root: Path) -> tuple[Path, Path]:
+    main = root / "main.ts"
+    main.write_text(
+        "import {run} from './lib.js'; import {log} from './extra.js'; function go(){run(); log()}"
+    )
+    lib = root / "lib.ts"
+    lib.write_text("export function run(){}")
+    index_workspace(root)
+    return main, lib
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_missing_import_reuse_tracks_target_creation_and_removal(
+    tmp_path: Path, writer: str
+) -> None:
+    main, lib = _index_with_missing_import(tmp_path)
+    extra = tmp_path / "extra.ts"
+
+    def update(path: Path) -> bool:
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if writer == "index":
+                index_workspace(tmp_path)
+            else:
+                WatchWorker(tmp_path).apply_batch(
+                    reindex_paths=[path.name] if path.exists() else [],
+                    remove_paths=[] if path.exists() else [path.name],
+                )
+        actual = _rows(tmp_path)
+        index_workspace(tmp_path, force=True)
+        assert actual == _rows(tmp_path)
+        return any(call.args[0] == main for call in parse.call_args_list)
+
+    lib.write_text("export function run(){}\nexport function unused(){}")
+    assert not update(lib)
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+    # No declaration name changes to trigger the fallback.
+    extra.write_text("// empty module")
+    assert update(extra)
+    extra.write_text("export function log(){}")
+    assert update(extra)
+    assert _trusted(tmp_path) == [("run", "lib.ts"), ("log", "extra.ts")]
+    extra.unlink()
+    assert update(extra)
+    assert _trusted(tmp_path) == [("run", "lib.ts")]
+    lib.write_text("export function run(){}")
+    assert not update(lib)
+
+
+@pytest.mark.parametrize("pending", ["extra.ts", "extra.d.ts", "dangling", "caller"])
+def test_pending_change_blocks_missing_import_reuse(tmp_path: Path, pending: str) -> None:
+    main, lib = _index_with_missing_import(tmp_path)
+    if pending == "caller":
+        main.write_text(main.read_text() + "\n")
+    elif pending == "dangling":
+        try:
+            (tmp_path / "extra.ts").symlink_to(tmp_path / "absent.ts")
+        except OSError as exc:
+            pytest.skip(f"file symlinks unavailable: {exc}")
+    else:
+        (tmp_path / pending).write_text("export function log(){}")
+    lib.write_text("export function run(){ return 1 }")
+    with patch.object(references, "parse_source", wraps=parse_source) as parse:
+        WatchWorker(tmp_path).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+        assert any(call.args[0] == main for call in parse.call_args_list)
+    if pending != "caller":
+        assert _trusted(tmp_path) == [("run", "lib.ts")]
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert not db.execute(
+            "SELECT value FROM python_import_facts WHERE file_id='main.ts' AND kind='ts:module'"
+        ).fetchall()

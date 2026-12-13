@@ -214,6 +214,10 @@ def _reuse_module_calls(
 
     updated = False
     for target in targets:
+        if f"missing:{target}" in signatures:
+            if target in files or competing_module_exists(root, target, include_target=True):
+                return False
+            continue
         if target not in files or competing_module_exists(root, target):
             return False
         if target in changed:
@@ -427,6 +431,14 @@ def reconcile_affected_references(
         if source_file.language == "typescript":
             if indexed_snapshot:
                 imports.store(relative_path, "dep:path", dependencies, touched=touched)
+                # A missing import has no bindings until the target or a sibling appears.
+                if signatures and len(signatures) < len(dependencies):
+                    signatures.update(
+                        f"missing:{target}"
+                        for target in dependencies
+                        if target not in current_files
+                        and not competing_module_exists(root, target, include_target=True)
+                    )
             # Only cache a complete set. A pending caller keeps its old paths
             # for later invalidation but cannot attest to their current bindings.
             if len(signatures) != len(dependencies):
