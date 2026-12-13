@@ -1,11 +1,12 @@
 # Where Synapse saves tokens
 
-Through cycle 66, the largest confirmed release gain here is **51.24% fewer
-reply tokens** on Go path questions. [Cycle 66](benchmarks/TRIAL66.md)
-integrated optional compact inspection locally. It saved **32.57%** of
-reply tokens on 6,849 pairs and **17.07%** of visible interaction tokens
-on six selected tasks. Qualified orientation saved **11.82%** against
-default in a separate experiment. Neither change is in RC4.
+Through cycle 67, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
+enabled packed MCP orientation locally. It saved **14.45%** of reply
+tokens across 6,180 probes and **4.94%** of visible interaction tokens
+on six fresh tasks. [Compact inspection](benchmarks/TRIAL66.md) saved
+**32.57%** on forced pairs, but agents vary in their choice of mode.
+Both changes are outside RC4.
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -72,7 +73,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–66 also count requests and submitted answers. None
+follow-ups. Cycles 62–67 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -88,6 +89,9 @@ measures full session billing.
 | [65](benchmarks/TRIAL65.md#qualified-orientation-on-new-projects) · Qualified vs compact rows | 16,898 → 15,739 | 6.86% | Both passed 6/6 in 13 calls. Both targets in the first inspection rose from 5/6 to 6/6. |
 | [66](benchmarks/TRIAL66.md#agent-comparison-after-a-miss) · Integrated compact vs full | 33,389 → 27,691 | 17.07% | Both passed 6/6. Calls fell from 23 to 20. The separate marked version cost 28,829 and passed 5/6. |
 | [66](benchmarks/TRIAL66.md#orientation-against-the-default) · Qualified vs default rows | 29,385 → 25,913 | 11.82% | Both passed 9/9. Calls fell from 21 to 20. Excluding AsciiString leaves 4.38% savings. |
+| [67](benchmarks/TRIAL67.md#voluntary-inspection) · Offering compact via the schema | 21,594 → 23,031 | 6.65% more | Both passed 6/6. No successful compact requests. Calls rose from 18 to 20. |
+| [67](benchmarks/TRIAL67.md#voluntary-inspection) · Clarifying the two-symbol rule | 19,013 → 18,204 | 4.25% | Both passed 6/6. No invalid requests with revised wording. A single task drove the difference. |
+| [67](benchmarks/TRIAL67.md#fresh-orientation-tasks) · Packed vs default orientation | 20,351 → 19,346 | 4.94% | Both passed 6/6. First replies fell 18.62%. One extra manual read, 13 → 14 calls. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -113,7 +117,10 @@ separate line increased cost by 4.11% compared with compact. The
 only seven distinct locations across three new projects.
 
 Qualified orientation improved first selection from 8/9 to 9/9 in
-cycle 66. Validate the benefit across more workloads before adoption.
+cycle 66. Both arms selected the right symbols first in all six new tasks
+in cycle 67. The [integrated projection](benchmarks/TRIAL67.md#engine-replay)
+adds 1.33% median paired CPU and keeps the original core format by default.
+Measure the combined workflow against RC4 with the final MCP schemas.
 Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different

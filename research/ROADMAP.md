@@ -28,6 +28,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-seventh cycle · Packed MCP orientation and mode selection
+
+Based on `2037fab`. The MCP tool now requests packed orientation. A
+`match_fields` array describes ranked and weak rows. Core requests keep
+object rows by default. Inspection guidance specifies exactly two endpoints.
+The installed RC4 remains unchanged.
+
+- [Engine replay](benchmarks/TRIAL67.md#engine-replay) saved 14.45% of
+  reply tokens at +1.33% median CPU on 6,180 probes. All decoded exactly.
+  Reusing surviving rows avoids reparsing the original JSON and avoids
+  extra SQL. Schema cost changed from 732 to 717 o200k_base tokens.
+- [Fresh lookups](benchmarks/TRIAL67.md#fresh-orientation-tasks) passed
+  6/6 in both arms. First replies fell 18.62%, visible exchange fell
+  4.94% and calls rose from 13 to 14. The extra read repeated source
+  already present. The benefit held on all six tasks.
+- [Voluntary compact mode](benchmarks/TRIAL67.md#voluntary-inspection)
+  initially cost 6.65% more. A single-symbol request failed. In a separate
+  block, clearer wording prevented the same error and saved 4.25% over
+  the old wording. Both arms passed 6/6 in each block. Mode choices varied
+  between blocks. Preserve full inspection and explicit opt-in.
+
+Python 3.14 with events passed 2,774 package tests (20 skipped).
+Python 3.12 without events passed 2,773 (21 skipped). The research
+selection passed 240 tests. Ruff and strict mypy passed. All 106
+evidence requests replayed identically, including two rejected calls.
+
+### Cycle 68 candidate · Combined navigation cost against RC4
+
+- Compare RC4 with the integrated MCP schemas on fresh mixed tasks.
+  Include flows, impact, structural neighbors and stop-after-miss audits.
+  Measure the actual choice of mode, exact sites and repeated source reads.
+- Attribute total input to schema, orientation, inspection and recovery.
+  Report results per project and sensitivity to the most expensive task.
+- Check time to first useful evidence, warm CPU and default tool schema
+  size. Keep speculative lines and automatic fallback offline.
+
 ## Sixty-sixth cycle · Compact inspection on request
 
 Based on `b2f84a5`. Local integration adds `mode="compact"` for exactly
@@ -54,7 +90,7 @@ Python 3.12 without events passed 2,769 (21 skipped). The research
 selection passed 238 tests. Ruff and strict mypy passed. All 105
 evidence requests replayed exactly.
 
-### Cycle 67 candidate · Broader adoption checks
+### Original cycle 67 plan · Broader adoption checks
 
 - Replay voluntary compact selection using the integrated tool description.
   Include questions that need structural neighbors, where full inspection
