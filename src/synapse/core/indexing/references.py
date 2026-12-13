@@ -91,7 +91,7 @@ def reference_index_is_stale(root: Path) -> bool:
 
 
 def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> set[str]:
-    """Invalidate changed module functions, widening to the file for scope changes."""
+    """Invalidate changed bindings, widening to the file for untracked scope changes."""
 
     def bindings(
         symbols: Sequence[Symbol],
@@ -109,6 +109,12 @@ def changed_binding_names(before: Sequence[Symbol], after: Sequence[Symbol]) -> 
     }
     for key in old.keys() ^ new.keys():
         symbol = old[key] if key in old else new[key]
+        # Go scope changes are reconciled separately through package targets.
+        if symbol.language == "go":
+            names.add(symbol.name)
+            if symbol.qualified_name is not None:
+                names.add(symbol.qualified_name)
+            continue
         if (
             symbol.language != "typescript"
             or symbol.kind != SymbolKind.FUNCTION
@@ -248,36 +254,66 @@ def _go_bindings(member: PackageFile | None) -> set[str]:
     return {json.dumps([member.name, member.conditional, member.declarations], sort_keys=True)}
 
 
-def _unchanged_package(
+def _go_source(absolute: Path, file: SourceFile) -> bytes | None:
+    try:
+        if absolute.is_symlink():
+            return None
+        source = absolute.read_bytes()
+    except OSError:
+        return None
+    return source if hash_source(source) == file.content_hash else None
+
+
+def _updated_package(
     root: Path,
     paths: list[str],
     files: Mapping[str, SourceFile],
-    imports: ImportFacts,
     scopes: Mapping[str, FileScope],
-) -> list[PackageFile] | None:
-    """A body-only edit needs the other files' declarations, not their call sites."""
-    members = []
+    imports: ImportFacts,
+    reads: ReadProjections,
+    affected: set[str],
+) -> tuple[dict[str, str], dict[str, bytes]] | None:
+    """Verify siblings and retain sources of affected callers for re-resolution."""
+    prior: list[PackageFile] = []
+    current: list[PackageFile | None] = []
     for path in paths:
         stored = imports.values(path, "go:package")
         if len(stored) != 1:
             return None
-        absolute = root / path
-        if absolute.is_symlink():
-            return None
-        if path in scopes:
-            member = scopes[path].package
-            if member is None or stored != _go_bindings(member):
-                return None
-        else:
-            try:
-                if hash_source(absolute.read_bytes()) != files[path].content_hash:
-                    return None
-            except OSError:
-                return None
+        try:
             name, conditional, declarations = json.loads(next(iter(stored)))
-            member = PackageFile(name, conditional, declarations)
-        members.append(member)
-    return members
+        except (ValueError, TypeError):
+            return None
+        if not (
+            isinstance(name, str)
+            and isinstance(conditional, bool)
+            and isinstance(declarations, dict)
+            and all(v is None or isinstance(v, str) for v in declarations.values())
+        ):
+            return None
+        member = PackageFile(name, conditional, declarations)
+        prior.append(member)
+        current.append(scopes[path].package if path in scopes else member)
+
+    targets = package_targets(current)
+    # Build tags and secondary constants can change targets without changing a symbol ID.
+    if not scopes.keys().isdisjoint(paths):
+        old = package_targets(prior)
+        changed = {key for key in old.keys() | targets.keys() if old.get(key) != targets.get(key)}
+        affected.update(reads.reference_source_files(changed).intersection(paths))
+
+    sources: dict[str, bytes] = {}
+    for path in paths:
+        if path in scopes:
+            if (root / path).is_symlink():
+                return None
+            continue
+        source = _go_source(root / path, files[path])
+        if source is None:
+            return None
+        if path in affected:
+            sources[path] = source
+    return targets, sources
 
 
 def _go_packages(
@@ -288,9 +324,10 @@ def _go_packages(
     references: Mapping[str, Sequence[RawReference]],
     scopes: Mapping[str, FileScope],
     imports: ImportFacts,
+    reads: ReadProjections,
     touched: set[str] | None,
 ) -> dict[str, tuple[Sequence[RawReference], FileScope]]:
-    """Revisit whole directories on membership, binding or build eligibility changes."""
+    """Verify indexed siblings before relying on cached package declarations."""
     removed_dirs = {p.rpartition("/")[0] for p in removed if package_member(p.rpartition("/")[2])}
     directories = removed_dirs | {
         path.rpartition("/")[0] for path in dependents if package_member(path.rpartition("/")[2])
@@ -307,16 +344,18 @@ def _go_packages(
     packages: dict[str, dict[str, str]] = {}
     for directory, paths in groups.items():
         affected = dependents.intersection(paths)
-        if (
-            directory not in removed_dirs
-            and len(affected) < len(paths)
-            and affected <= scopes.keys()
-        ):
-            prior = _unchanged_package(root, paths, files, imports, scopes)
-            if prior is not None:
-                packages[directory] = package_targets(prior)
-                for path in affected:
-                    snapshots[path] = references[path], scopes[path]
+        if directory not in removed_dirs and len(affected) < len(paths):
+            updated = _updated_package(root, paths, files, scopes, imports, reads, affected)
+            if updated is not None:
+                packages[directory], sources = updated
+                for path in sorted(affected):
+                    if path in scopes:
+                        snapshots[path] = references[path], scopes[path]
+                        bindings = _go_bindings(scopes[path].package)
+                        imports.store(path, "go:package", bindings, touched=touched)
+                    else:
+                        parsed = parse_source(root / path, "go", sources[path], workspace_root=root)
+                        snapshots[path] = parsed.references, parsed.scope
                 continue
         members: list[PackageFile | None] = []
         for path in paths:
@@ -324,11 +363,8 @@ def _go_packages(
             if path in references and path in scopes:
                 refs, scope = references[path], scopes[path]
             else:
-                try:
-                    source = None if absolute.is_symlink() else absolute.read_bytes()
-                except OSError:
-                    source = None
-                if source is None or hash_source(source) != files[path].content_hash:
+                source = _go_source(absolute, files[path])
+                if source is None:
                     members.append(None)
                     imports.store(path, "go:package", set(), touched=touched)
                     continue
@@ -408,6 +444,7 @@ def reconcile_affected_references(
         raw_references_by_file,
         known_scopes,
         imports,
+        reads,
         touched,
     )
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
