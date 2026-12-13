@@ -49,12 +49,18 @@ class CompilerGraph:
     def load(self, root: Path, sites: Path, language: str) -> None:
         for record in map(json.loads, sites.read_text().splitlines()):
             if language == "csharp":
-                for call in record["sites"]:
-                    if call["use"] == "invocation" and call["caller"] and call["target"]:
+                if "compiler" in record:
+                    path = record["site"][0]
+                    calls = [record["compiler"]]
+                else:
+                    path = record["file"]
+                    calls = record["sites"]
+                for call in calls:
+                    if call and call["use"] == "invocation" and call["caller"] and call["target"]:
                         self.add(
                             self.roslyn_node(call["caller"]),
                             self.roslyn_node(call["target"]),
-                            record["file"],
+                            path,
                             call["line"],
                         )
             elif record.get("caller") and record.get("target"):
