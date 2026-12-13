@@ -5,10 +5,12 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+from typing import NamedTuple
 
 from tree_sitter import Node, Parser
 
 from research.navigation.compilers.cross_file import rust_sites
+from research.navigation.compilers.rust_calls import Site
 from research.navigation.compilers.rust_wrappers import hidden_names
 from synapse.core.languages import get_installed_language
 from synapse.core.workspace import db_path
@@ -55,6 +57,30 @@ def guards(root: Path, paths: list[Path]) -> tuple[set[str], set[tuple[str, str]
     return modules, test & normal
 
 
+class Hint(NamedTuple):
+    name: str
+    kind: str
+    file: str
+    start: int
+    end: int
+
+    def matches(self, path: str, line: int) -> bool:
+        return self.kind == "function" and path == self.file and self.start <= line <= self.end
+
+
+def unique_hint(db: sqlite3.Connection, site: Site) -> Hint | None:
+    rows = db.execute(
+        """SELECT r.resolution,r.to_name,s.kind,s.file_path,s.start_line,s.end_line
+           FROM relations r LEFT JOIN symbols s ON s.id=r.to_symbol_id
+           WHERE r.kind='references' AND r.from_file_path=?
+           AND r.start_line=? AND r.start_byte_col=?""",
+        (site.file, site.line, site.column),
+    ).fetchall()
+    if len(rows) != 1 or rows[0][0] != "unique-name":
+        return None
+    return Hint(*rows[0][1:])
+
+
 def audit(root: Path, dump: Path) -> Counter[str]:
     results: Counter[str] = Counter()
     with closing(sqlite3.connect(db_path(root).as_uri() + "?mode=ro", uri=True)) as db:
@@ -64,21 +90,14 @@ def audit(root: Path, dump: Path) -> Counter[str]:
         modules, paired = guards(root, paths)
         hidden = hidden_names(paths)
         for site, path, line in rust_sites(root, dump):
-            rows = db.execute(
-                """SELECT r.resolution,r.to_name,s.kind,s.file_path,s.start_line,s.end_line
-                   FROM relations r LEFT JOIN symbols s ON s.id=r.to_symbol_id
-                   WHERE r.kind='references' AND r.from_file_path=?
-                   AND r.start_line=? AND r.start_byte_col=?""",
-                (site.file, site.line, site.column),
-            ).fetchall()
-            if len(rows) != 1 or rows[0][0] != "unique-name":
+            hint = unique_hint(db, site)
+            if hint is None:
                 results["other"] += 1
                 continue
-            _, name, kind, target, start, end = rows[0]
             bucket = "keep"
-            if kind == "function" and name in hidden and target in modules:
-                bucket = "paired" if (site.file, name) in paired else "module"
-            hit = kind == "function" and path == target and start <= line <= end
+            if hint.kind == "function" and hint.name in hidden and hint.file in modules:
+                bucket = "paired" if (site.file, hint.name) in paired else "module"
+            hit = hint.matches(path, line)
             results[bucket + ("_hit" if hit else "_miss")] += 1
     if not results:
         raise ValueError("No cross-file compiler sites. Check the dump and root.")
