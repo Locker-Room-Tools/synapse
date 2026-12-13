@@ -33,7 +33,7 @@ class PausedBackup(sqlite3.Connection):
         name: str = "main",
         sleep: float = 0.25,
     ) -> None:
-        store = Path(sys.argv[3])
+        store = Path(sys.argv[3]).parent
 
         def pause(status: int, remaining: int, total: int) -> None:
             if progress:
@@ -125,8 +125,11 @@ if __name__ == "__main__":
 
         if not copy_workspace_seed(root, donor, target):
             return False
-        (Path(sys.argv[3]) / "verified").touch()
+        (Path(sys.argv[3]).parent / "verified").touch()
         return True
+
+    if (Path(sys.argv[3]).parent / "legacy").exists():
+        review_worker._wal_donor = Path
 
     with (
         patch.object(sqlite3, "connect", partial(sqlite3.connect, factory=PausedBackup)),

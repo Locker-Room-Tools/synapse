@@ -135,14 +135,15 @@ def _reply(
 class ReviewWorker:
     """Serialize requests to a disposable process that owns the private index."""
 
-    def __init__(self, root: Path, base: str, donor: Path | None, store: str) -> None:
+    def __init__(self, root: Path, base: str, donor: Path | None, store: str | None = None) -> None:
+        self.store = TemporaryDirectory(dir=store)
         self.command = [
             sys.executable,
             "-m",
             "research.navigation.review_worker",
             str(root),
             base,
-            store,
+            self.store.name,
             str(donor) if donor else "",
         ]
         self.lock = anyio.Lock()
@@ -150,11 +151,13 @@ class ReviewWorker:
         self.closed = False
 
     async def close(self) -> None:
+        if self.closed:
+            return
         self.closed = True
         process, self.process = self.process, None
-        if process is None:
-            return
-        with anyio.CancelScope(shield=True):
+        with self.store, anyio.CancelScope(shield=True):
+            if process is None:
+                return
             if process.returncode is None:
                 try:
                     process.terminate()
@@ -227,12 +230,11 @@ def create_server(worker: ReviewWorker) -> FastMCP:
 
 
 async def _serve(root: Path, base: str, donor: Path | None) -> None:
-    with TemporaryDirectory() as store:
-        worker = ReviewWorker(root, base, donor, store)
-        try:
-            await create_server(worker).run_stdio_async()
-        finally:
-            await worker.close()
+    worker = ReviewWorker(root, base, donor)
+    try:
+        await create_server(worker).run_stdio_async()
+    finally:
+        await worker.close()
 
 
 def main() -> None:
