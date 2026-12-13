@@ -2,21 +2,26 @@
 
 import os
 import sqlite3
+import stat
+from _thread import LockType
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep
+from weakref import WeakValueDictionary
 
 from synapse.core.config import IgnoreWriteResult
 from synapse.core.config.ignore_presets import bootstrap_project_ignores
 from synapse.core.index import SymbolIndex, index_maintenance_reason
 from synapse.core.indexing import (
     REFERENCE_FINGERPRINT_KEY,
+    hash_source,
     index_workspace,
+    iter_source_entries,
     iter_source_files,
     reference_extraction_fingerprint,
     reference_index_is_stale,
@@ -290,20 +295,62 @@ def preview_if_cold(root: Path, request: OrientRequest) -> str | None:
     return result
 
 
+_resume_guard = Lock()
+_resume_locks: WeakValueDictionary[Path, LockType] = WeakValueDictionary()
+
+
+def _record_navigation(root: Path) -> None:
+    if os.getenv("SYNAPSE_WATCH_EVENTS") != "1":
+        record_workspace_use(root)
+        return
+    # Keep concurrent readers behind the request that consumes the idle marker.
+    with _resume_guard:
+        lock = _resume_locks.setdefault(root, Lock())
+    with lock:
+        resumed = record_workspace_use(root)
+        if resumed is not None:
+            _wait_for_resume(root, resumed)
+
+
 def ensure_navigation_ready(workspace_path: str | Path) -> Path:
     """Join a preview build for this workspace, then recheck its readiness."""
     root = require_workspace_path(workspace_path)
-    resumed = record_workspace_use(root)
-    if resumed is not None:
-        _wait_for_resume(root, resumed)
+    _record_navigation(root)
     _join_preview(root, wait=True)
     return _ensure_navigation_ready(root)
+
+
+def _small_workspace_unchanged(root: Path) -> bool:
+    """Skip waiting only when a small, complete source set matches one snapshot."""
+    deadline = monotonic() + 0.015
+    remaining = 1 << 20
+    try:
+        uri = db_file_path(root).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0)) as conn:
+            expected = dict(conn.execute("SELECT path, content_hash FROM files LIMIT 65"))
+        if len(expected) > 64:
+            return False
+        for path, relative, _ in iter_source_entries(root, max_entries=512):
+            if relative not in expected or monotonic() >= deadline:
+                return False
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
+                return False
+            with path.open("rb") as stream:
+                source = stream.read(remaining + 1)
+            remaining -= len(source)
+            if remaining < 0 or hash_source(source) != expected.pop(relative):
+                return False
+        return not expected and monotonic() < deadline
+    except (OSError, OverflowError, ValueError, sqlite3.Error):
+        return False
 
 
 def _wait_for_resume(root: Path, resumed: float) -> None:
     """Give the existing event writer a bounded head start after inactivity."""
     since = datetime.fromtimestamp(resumed, UTC).isoformat()
     deadline = monotonic() + 0.3
+    first = True
     while monotonic() < deadline:
         status = read_watch_status(root)
         if (
@@ -320,6 +367,9 @@ def _wait_for_resume(root: Path, resumed: float) -> None:
             )
         ):
             return
+        if first and _small_workspace_unchanged(root):
+            return
+        first = False
         sleep(0.01)
 
 

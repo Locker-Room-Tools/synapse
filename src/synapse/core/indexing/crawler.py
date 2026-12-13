@@ -35,7 +35,7 @@ def iter_source_files(root: Path, *, path_scope: str | None = None) -> Iterator[
 
 
 def iter_source_entries(
-    root: Path, *, path_scope: str | None = None
+    root: Path, *, path_scope: str | None = None, max_entries: int | None = None
 ) -> Iterator[tuple[Path, str, str]]:
     """Yield the absolute path, workspace-relative POSIX path and detected language."""
     normalized_root = root.resolve()
@@ -43,7 +43,16 @@ def iter_source_entries(
     matcher = active_ignore_matcher(normalized_root)
     scope_parts = tuple(path_scope.split("/")) if path_scope else ()
 
-    for current_root, dir_names, file_names in os.walk(normalized_root, topdown=True):
+    def require_complete(error: OSError) -> None:
+        raise error
+
+    for current_root, dir_names, file_names in os.walk(
+        normalized_root, topdown=True, onerror=require_complete if max_entries is not None else None
+    ):
+        if max_entries is not None:
+            max_entries -= len(dir_names) + len(file_names)
+            if max_entries < 0:
+                raise OverflowError("Source discovery exceeded the entry limit")
         directory = Path(current_root)
         if ".git" in file_names and directory != normalized_root and _is_linked_worktree(directory):
             dir_names.clear()

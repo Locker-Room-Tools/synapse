@@ -4,12 +4,14 @@ import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from tree_sitter_language_pack import downloaded_languages
 
+from synapse.core import lifecycle
 from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import WorkspaceState, workspace_status_payload
 from synapse.core.watch import (
@@ -223,8 +225,6 @@ def test_native_use_coalesces_without_signalling_during_active_requests(
 def test_native_resume_finds_an_edit_without_a_file_hint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
     root = tmp_path / "workspace"
     root.mkdir()
     monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
@@ -251,3 +251,87 @@ def test_native_resume_finds_an_edit_without_a_file_hint(
         finally:
             stop.set()
             future.result(timeout=5)
+
+
+def test_resume_verifies_membership_and_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lifecycle, "monotonic", lambda: 1.0)
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "main.py"
+    source.write_text("answer = 1\n")
+    assert not lifecycle._small_workspace_unchanged(root)
+    index_workspace(root)
+    assert lifecycle._small_workspace_unchanged(root)
+    extra = root / "new.py"
+    extra.touch()
+    assert not lifecycle._small_workspace_unchanged(root)
+    extra.unlink()
+    stamp = source.stat().st_mtime_ns
+    source.write_text("answer = 2\n")
+    os.utime(source, ns=(stamp, stamp))
+    assert not lifecycle._small_workspace_unchanged(root)
+    source.unlink()
+    assert not lifecycle._small_workspace_unchanged(root)
+
+
+@pytest.mark.parametrize("reason", ["bytes", "files", "entries", "deadline"])
+def test_resume_falls_back_when_verification_exceeds_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    if reason == "bytes":
+        (root / "long.py").write_text("#" * ((1 << 20) + 1))
+    elif reason == "files":
+        for i in range(65):
+            (root / f"code{i}.py").touch()
+    elif reason == "entries":
+        for i in range(513):
+            (root / f"other{i}.unknown").touch()
+    index_workspace(root)
+    clock = iter((1.0, 1.1))
+    monkeypatch.setattr(
+        lifecycle, "monotonic", lambda: next(clock) if reason == "deadline" else 1.0
+    )
+    assert not lifecycle._small_workspace_unchanged(root)
+
+
+def test_resume_wait_is_shared_only_within_one_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    root = tmp_path / "workspace"
+    root.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    marker = data_dir_path(root) / "last-used"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    os.utime(marker, (1, 1))
+    entered, release, joined = threading.Event(), threading.Event(), threading.Event()
+
+    def wait(path: Path, resumed: float) -> None:
+        assert path == root
+        assert not entered.is_set()
+        entered.set()
+        assert release.wait(5)
+
+    def follow() -> None:
+        joined.set()
+        lifecycle._record_navigation(root)
+
+    monkeypatch.setattr(lifecycle, "_wait_for_resume", wait)
+    with ThreadPoolExecutor(3) as pool:
+        first = pool.submit(lifecycle._record_navigation, root)
+        try:
+            assert entered.wait(5)
+            second = pool.submit(follow)
+            assert joined.wait(5)
+            pool.submit(lifecycle._record_navigation, other).result(timeout=2)
+            assert not second.done()
+        finally:
+            release.set()
+        first.result(timeout=2)
+        second.result(timeout=2)
