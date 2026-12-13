@@ -238,6 +238,18 @@ def test_get_dependencies_returns_outgoing_relations(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("column", ["kind", "confidence", "resolution"])
+def test_relation_reads_reject_invalid_enums(tmp_path: Path, column: str) -> None:
+    index, symbols = _build_index(tmp_path)
+    example = next(symbol for symbol in symbols if symbol.name == "Example")
+    assert index.get_dependencies(example.id)
+    with closing(sqlite3.connect(index.db_path)) as writer, writer:
+        writer.execute(f"UPDATE relations SET {column} = 'invalid'")
+
+    with pytest.raises(ValueError, match="invalid"):
+        index.get_dependencies(example.id)
+
+
 def test_remove_files_deletes_tracked_file_rows(tmp_path: Path) -> None:
     """Removing a file removes it from the tracked file list."""
     index, _ = _build_index(tmp_path)

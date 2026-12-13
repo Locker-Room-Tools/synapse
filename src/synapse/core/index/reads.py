@@ -4,6 +4,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Literal
 
@@ -110,21 +111,27 @@ def _optional_text_column(row: sqlite3.Row, column: str) -> str | None:
     return str(value) if value is not None else None
 
 
+# Only valid enum strings can be cached, bounding all three caches by the enum sizes.
+_relation_kind = cache(RelationKind)
+_relation_confidence = cache(Confidence)
+_resolution_method = cache(ResolutionMethod)
+
+
 def _map_relation(row: sqlite3.Row) -> Relation:
     resolution = _optional_text_column(row, "resolution")
     return Relation(
         id=str(row["id"]),
-        kind=RelationKind(str(row["kind"])),
+        kind=_relation_kind(str(row["kind"])),
         from_symbol_id=row["from_symbol_id"],
         to_symbol_id=row["to_symbol_id"],
         from_file_path=str(row["from_file_path"]),
         to_file_path=row["to_file_path"],
         to_name=row["to_name"],
         source=str(row["source"]),
-        confidence=Confidence(str(row["confidence"])),
+        confidence=_relation_confidence(str(row["confidence"])),
         start_line=_optional_int_column(row, "start_line"),
         start_byte_col=_optional_int_column(row, "start_byte_col"),
-        resolution=ResolutionMethod(resolution) if resolution is not None else None,
+        resolution=_resolution_method(resolution) if resolution is not None else None,
         usage_kind=_optional_text_column(row, "usage_kind"),
         to_qualified_name=_optional_text_column(row, "to_qualified_name"),
     )
