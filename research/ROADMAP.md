@@ -28,6 +28,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-second cycle · Budget checks and voluntary batching
+
+Based on `7eb6582`. [Engine change](benchmarks/TRIAL72.md#engine-replay)
+`e2bbeb6` skips full JSON renders only when a sibling drop cannot bring
+the response under budget. All 23,695 replies matched byte for byte.
+On 60 eight-symbol requests CPU fell 47.23% and wall p95 fell
+23.012 → 12.993 ms. Ordinary historical requests changed by +0.25% CPU.
+The MCP contract is unchanged from cycle 71.
+
+- [Mixed tasks](benchmarks/TRIAL72.md#mixed-tasks) passed both checks on
+  16/16 attempts per arm. Every solver chose batches. Shared lists saved
+  4.18% of reply tokens with actions fixed, including schema cost.
+  Actual visible exchange rose 2.30% as calls rose 38 → 41. Additional
+  verification on Serilog and NodaTime outweighed savings elsewhere.
+- [Local handle dictionaries](benchmarks/TRIAL72.md#handle-dictionary)
+  saved 2.40% of historical ordinary replies, 5.81% on the new actions
+  and 11.03% on same-file batches. Keep this offline. A successful
+  decoder round trip says nothing about agent choice of a follow-up.
+
+Package tests passed on Python 3.14 with events (2,778 passed,
+20 skipped) and 3.12 without events (2,777 passed, 21 skipped).
+Coverage was 94% on both. All 260 research tests passed, including
+the cycle 71 fixture check run separately. Ruff and strict mypy passed.
+
+### Cycle 73 candidate · Cost of follow-up verification
+
+- Replay the Serilog and NodaTime probes plus fresh multi-hop questions.
+  Compare full and compact follow-up inspections with the same initial
+  evidence. Track omitted proof, extra calls, exact sites and total cost.
+- Measure qualified names competing with constants and file terms in
+  orient. Check whether both overloads survive the first page before
+  changing ranking. Include exact-name and cross-file controls.
+- Profile the remaining full renders for hypotheses and relation groups
+  on large batches. Account for file renumbering and provenance before
+  claiming any upper bound. Require identical replies.
+
 ## Seventy-first cycle · Shared sibling arrays in MCP
 
 Based on `7a691e1`. Reuse earlier identical same-file lists in MCP
@@ -52,7 +88,7 @@ Implementation `d47b6cf`. Package suites passed 2,776 tests on Python
 An additional estimate boundary test passed on both versions. All 253
 research tests, Ruff and strict mypy passed.
 
-### Cycle 72 candidate · Costs on mixed navigation tasks
+### Original cycle 72 plan · Costs on mixed navigation tasks
 
 - Test the integrated format on fresh tasks with voluntary batching and
   agent-chosen terms. Track how often identical lists occur outside

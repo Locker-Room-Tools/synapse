@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 71, the largest confirmed release gain here is **51.24% fewer
+Through cycle 72, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -101,10 +101,19 @@ tasks, the projected visible saving is **3.47%**. In the separate live
 trial, visible cost fell **3.24%** including the single-symbol control.
 The source-sharing experiment remains offline.
 
+[Cycle 72](benchmarks/TRIAL72.md#fixed-actions) tested shared lists
+with free terms and voluntary batches. Replaying all 111 setup and
+evidence replies saved **4.18%** including the schema. Additional agent
+checks offset that saving in the live comparison below.
+An [offline handle dictionary](benchmarks/TRIAL72.md#handle-dictionary)
+saved another **2.40%** of historical ordinary inspections, **5.81%**
+on this trial's inspection actions and **11.03%** on large same-file
+batches, before any new instructions or follow-ups.
+
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–71 also count requests and submitted answers. None
+follow-ups. Cycles 62–72 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -127,6 +136,7 @@ measures full session billing.
 | [69](benchmarks/TRIAL69.md#results) · Fixed vs free first query on RC5 | 74,988 → 77,091 | 2.80% more | Both passed 16/16. Calls rose 39 → 41. The two blocks disagreed. |
 | [70](benchmarks/TRIAL70.md#impact-queries) · Broad vs targeted first terms for impact | 57,323 → 53,225 | 7.15% | Both passed 12/12. Calls fell 34 → 28. Excluding Click left 0.14% savings. |
 | [71](benchmarks/TRIAL71.md#agent-comparison) · Shared sibling arrays vs RC5 | 67,003 → 64,834 | 3.24% | Both passed 16/16. Calls rose 30 → 32 on the single-symbol control. Sharing cases alone saved 6.47% at 26 calls per arm. |
+| [72](benchmarks/TRIAL72.md#mixed-tasks) · Voluntary batching vs RC5 | 68,421 → 69,994 | 2.30% more | Both passed 16/16. Calls rose 38 → 41. Both blocks used additional checks on Serilog. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
