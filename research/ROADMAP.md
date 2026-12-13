@@ -24,6 +24,18 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Thirty-seventh cycle · Review navigation and file events
+
+- **A · Python calls.** Check direct imports, aliases and shadowing against
+  the cycle 36 review. Reject uncertain targets and test incremental parity.
+- **B · Git review.** Replay historical changes across repositories and
+  check declaration mapping and related tests against independent evidence.
+- **C · Context.** Measure cross-call deduplication including request costs,
+  invalidation and recovery when the agent loses previous context.
+- **D · File events.** Integrate native wake hints with periodic recovery.
+  Check a large VS Code checkout, 10–20 active workspaces and Git and
+  generator bursts. Measure idle CPU and edit visibility before rollout.
+
 ## Thirty-sixth cycle · Faster reads and navigation after edits
 
 - [Read performance, native wakeups and Git review](engine/CYCLE36.md).
