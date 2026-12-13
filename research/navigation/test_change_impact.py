@@ -934,3 +934,169 @@ def test_git_budget_rejects_partial_output(root: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(review_git, "MAX_OUTPUT", 4)
     with pytest.raises(ValueError, match="output limit"):
         review_git.Git().run(root, "--version")
+
+
+def test_file_cursor_replays_whole_omissions_and_symbol_offsets(root: Path) -> None:
+    (root / "seed.py").write_text("def seed(): pass\n")
+    _commit(root)
+    for i in range(35):
+        (root / f"mod{i:02}.py").write_text(f"def f{i:02}(): return 1\n")
+    (root / "mod34.py").write_text("".join(f"def tail{j:02}(): pass\n" for j in range(34)))
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+
+    def open_page(page: str | None = None) -> dict[str, Any]:
+        details = change_impact.Details()
+        result = impact(root, "HEAD", index, details, page=page)
+        raw = change_impact.compact(result, details.snapshot)
+        assert estimate_tokens(raw) <= INSPECT_DEFAULT_TOKEN_BUDGET
+        data: dict[str, Any] = json.loads(raw)
+        return data
+
+    first = open_page()
+    assert len(first["files"]) == 32 and first["coverage"]["files_omitted"] == 3
+    cursor = first["next_files"]
+    second = open_page(cursor)
+    assert "next_files" not in second and second["coverage"]["files_skipped"] == 32
+    assert [row[0][1] for row in first["files"] + second["files"]] == [
+        f"mod{i:02}.py" for i in range(35)
+    ]
+    assert len({first["snapshot"], second["snapshot"]}) == 2
+    tail = open_page(second["next_symbols"]["2"])
+    assert "next_symbols" not in tail and "next_files" not in tail
+    assert [s[2] for s in second["symbols"] + tail["symbols"] if s[2].startswith("tail")] == [
+        f"tail{i:02}" for i in range(34)
+    ]
+    with pytest.raises(ValueError, match="invalid file cursor"):
+        open_page(cursor.replace(":32:", ":31:"))
+    (root / "mod33.py").write_text("def f33(): return 2\n")
+    with pytest.raises(ValueError, match="stale"):
+        open_page(cursor)
+
+
+@pytest.mark.parametrize("event", ["untracked", "deleted", "attributes", "omitted", "staged"])
+def test_snapshot_rejects_checkout_changes_beyond_visible_file(
+    root: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    monkeypatch.setattr(change_impact, "MAX_FILES", 1)
+    first, other, removed = (root / name for name in ("a.py", "b.py", "c.py"))
+    for source in (first, other, removed):
+        source.write_text("def f(): return 0\n")
+    _commit(root)
+    first.write_text("def f(): return 1\n")
+    other.write_text("def f(): return 2\n")
+    removed.unlink()
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    changed_lines = change_impact._changed_lines
+
+    def change_file(old: bytes, new: bytes, git: review_git.Git) -> tuple[set[int], set[int]]:
+        if event == "untracked":
+            (root / "new.py").write_text("def fresh(): pass\n")
+        elif event == "deleted":
+            removed.write_text("def f(): return 0\n")
+        elif event == "attributes":
+            (root / ".git/info/attributes").write_text("b.py -diff\n")
+        elif event == "staged":
+            _git(root, "add", "b.py")
+        else:
+            other.write_text("def f(): return 3\n")
+        return changed_lines(old, new, git)
+
+    monkeypatch.setattr(change_impact, "_changed_lines", change_file)
+    with pytest.raises(ValueError, match="checkout changed"):
+        impact(root, "HEAD", index)
+
+
+def test_review_rejects_stale_test_outside_page(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(change_impact, "MAX_FILES", 1)
+    source = root / "unit.py"
+    source.write_text("def target(): return 1\n")
+    test = root / "tests/test_get.py"
+    test.write_text("import unit\ndef test_get(): unit.target()\n")
+    _commit(root)
+    source.write_text("def target(): return 2\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    current: dict[str, Any] = impact(root, "HEAD", index)
+    assert current["groups"][0][0] == "tests/test_get.py"
+    test.write_text("def test_get(): pass\n")
+    with pytest.raises(ValueError, match="stale witness"):
+        impact(root, "HEAD", index)
+
+
+def test_batched_git_blobs_keep_exact_bytes_and_split_by_limit(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"a\nx.py": b"\x00" * 200, "b.py": b"b" * 200, "same.py": b"b" * 200, "zero.py": b""}
+    for path, data in files.items():
+        (root / path).write_bytes(data)
+    (root / "large.py").write_bytes(b"x" * 201)
+    _commit(root)
+    monkeypatch.setattr(review_git, "MAX_OUTPUT", 300)
+    assert review_git.Git().blobs(root, "HEAD", [*files, "large.py"], 200) == files
+
+
+@pytest.mark.parametrize("bad", [b"", b"bad", b"extraneous"])
+def test_batched_git_blobs_reject_invalid_framing(
+    root: Path, monkeypatch: pytest.MonkeyPatch, bad: bytes
+) -> None:
+    header = b"1" * 40 + b" blob 4\n"
+
+    def run(self: review_git.Git, root: Path, *args: str, **kwargs: Any) -> bytes:
+        if "--batch-check" in args:
+            return header
+        if bad == b"extraneous":
+            return header + b"data\n" + bad
+        return header + bad + b"\n"
+
+    monkeypatch.setattr(review_git.Git, "run", run)
+    with pytest.raises(ValueError, match="Git batch"):
+        review_git.Git().blobs(root, "HEAD", ["a.py"], 4)
+
+
+def test_git_review_limits_reject_oversized_manifest_and_non_posix(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(change_impact, "MAX_DELTAS", 1)
+    (root / "a.py").write_text("def a(): pass\n")
+    _commit(root)
+    (root / "b.py").write_text("def b(): pass\n")
+    (root / "c.py").write_text("def c(): pass\n")
+    with pytest.raises(ValueError, match="change limit"):
+        change_impact._checkout(root, "HEAD", review_git.Git())
+    monkeypatch.setattr(review_git, "os", SimpleNamespace(name="nt"))
+    with pytest.raises(ValueError, match="requires POSIX"):
+        review_git.Git().run(root, "--version")
+
+
+def test_file_cursor_resumes_wire_budget_and_skips_one_oversized_path() -> None:
+    paths = ["fold/" * 150 + str(i) for i in range(20)]
+
+    def render(start: int, names: list[str]) -> dict[str, Any]:
+        report = {
+            "files": [dict(before=p, after=p, gap="unsupported") for p in names[start:]],
+            "coverage": {"files_omitted": start},
+            "symbol_state": "state",
+            "file_start": start,
+            "base": "base",
+        }
+        raw = change_impact.compact(report, "snapshot")
+        assert estimate_tokens(raw) <= INSPECT_DEFAULT_TOKEN_BUDGET
+        page: dict[str, Any] = json.loads(raw)
+        return page
+
+    first = render(0, paths)
+    stop = len(first["files"])
+    assert 0 < stop < len(paths)
+    assert first["next_files"] == change_impact._file_cursor("state", stop)
+    second = render(stop, paths)
+    assert [row[0] for row in first["files"] + second["files"]] == paths
+    assert "next_files" not in second
+    oversized = render(0, ["x" * 10000, "ok.py"])
+    assert oversized["file_gap"] == "budget" and not oversized["files"]
+    assert oversized["next_files"] == change_impact._file_cursor("state", 1)

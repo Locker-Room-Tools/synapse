@@ -9,13 +9,13 @@ import re
 import subprocess
 import tempfile
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from research.navigation.review_factories import candidates
-from research.navigation.review_git import MAX_RENAMES, Git, comparison_bytes
+from research.navigation.review_git import MAX_RENAMES, Attributes, Git, comparison_bytes
 from synapse.core.index import ReadProjections, SymbolIndex, is_test_path, symbol_handle
 from synapse.core.indexing import hash_source, index_workspace, parse_source
 from synapse.core.languages import detect_language, is_call_usage
@@ -25,6 +25,8 @@ from synapse.core.navigation.call_path import MAX_ROWS, _inside, _neighbors
 from synapse.core.workspace import db_file_path
 
 MAX_FILES = 32
+MAX_DELTAS = 1024
+MAX_WITNESSES = 128
 MAX_CHANGES = 32
 MAX_BYTES = 512 * 1024
 MAX_DIRECT = 16
@@ -57,8 +59,7 @@ class Delta:
     gap: str | None = None
 
 
-def _paths(root: Path, commit: str, git: Git) -> list[Delta]:
-    git.check_filters(root)
+def _paths(root: Path, commit: str, git: Git, conflicts: set[str]) -> list[Delta]:
     raw = git.run(
         root,
         "diff",
@@ -72,11 +73,8 @@ def _paths(root: Path, commit: str, git: Git) -> list[Delta]:
         commit,
         "--",
     )
-    conflicts = {
-        row.split(b"\t", 1)[1].decode()
-        for row in git.run(root, "ls-files", "--unmerged", "-z").split(b"\0")
-        if row
-    }
+    if raw.count(b"\0") > MAX_DELTAS * 3:
+        raise ValueError("Git change limit exceeded")
     parts = iter(raw.decode().split("\0")[:-1])
     result = []
     for status in parts:
@@ -97,6 +95,8 @@ def _paths(root: Path, commit: str, git: Git) -> list[Delta]:
                     conflicts.discard(delta.after)
         result.extend(Delta(name, name, "unmerged") for name in sorted(conflicts))
     others = git.run(root, "ls-files", "--others", "--exclude-standard", "-z")
+    if len(result) + others.count(b"\0") > MAX_DELTAS:
+        raise ValueError("Git change limit exceeded")
     result.extend(Delta(None, name) for name in others.decode().split("\0") if name)
 
     def priority(delta: Delta) -> tuple[bool, bool]:
@@ -313,7 +313,7 @@ def _read_current(root: Path, path: str, reads: ReadProjections) -> bytes:
 
 def _changes(
     root: Path,
-    commit: str,
+    blobs: dict[str, bytes],
     delta: Delta,
     reads: ReadProjections,
     targets: dict[str, Symbol],
@@ -337,10 +337,9 @@ def _changes(
         new = _read_current(root, after, reads)
         right = reads.list_symbols_for_file(after)
     if before:
-        spec = f"{commit}:{before}"
-        if int(git.run(root, "cat-file", "-s", spec)) > MAX_BYTES:
+        if before not in blobs:
             raise ValueError("old file too large")
-        old = git.run(root, "cat-file", "blob", spec)
+        old = blobs[before]
         left = list(parse_source(root / before, language, old, workspace_root=root).symbols)
     if b"\0" in old:
         raise ValueError("binary Git blob")
@@ -419,13 +418,69 @@ def _cursor(state: str, file: int, offset: int) -> str:
 def _offsets(page: str, state: str) -> dict[int, int]:
     offsets: dict[int, int] = {}
     for part in page.split(","):
-        if not re.fullmatch(r"[0-9]{1,2}:[0-9]{1,6}:[a-f0-9]{24}", part):
+        if not re.fullmatch(r"[0-9]{1,4}:[0-9]{1,6}:[a-f0-9]{24}", part):
             raise ValueError("invalid symbol cursor")
         file, offset = map(int, part.split(":")[:2])
-        if file in offsets or part != _cursor(state, file, offset):
+        if len(offsets) >= MAX_FILES or file in offsets or part != _cursor(state, file, offset):
             raise ValueError("stale or invalid symbol cursor")
         offsets[file] = offset
     return offsets
+
+
+@dataclass(slots=True)
+class Checkout:
+    commit: str
+    staged: str
+    deltas: list[Delta]
+    attributes: Attributes
+    autocrlf: str
+    stamps: dict[str, tuple[int, ...] | None]
+
+
+def _checkout(root: Path, base: str, git: Git) -> Checkout:
+    raw = git.run(
+        root, "rev-parse", "--show-prefix", "--verify", "--end-of-options", base + "^{commit}"
+    )
+    prefix, commit = raw.decode().splitlines()
+    if prefix:
+        raise ValueError("Use the checkout root")
+    conflicts, staged = git.check_filters(root)
+    deltas = _paths(root, commit, git, conflicts)
+    names = sorted({path for d in deltas for path in (d.before, d.after) if path})
+    attributes = git.attributes(
+        root,
+        b"".join(name.encode() + b"\0" for name in names),
+        "filter",
+        "text",
+        "eol",
+        "crlf",
+        "working-tree-encoding",
+        "ident",
+        "diff",
+    )
+    autocrlf = (
+        git.run(root, "config", "--default", "false", "--get", "core.autocrlf").decode().strip()
+    )
+    stamps: dict[str, tuple[int, ...] | None] = {}
+    for path in names:
+        try:
+            stat = (root / path).lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            stamps[path] = None
+        else:
+            stamps[path] = (
+                stat.st_dev,
+                stat.st_ino,
+                stat.st_mode,
+                stat.st_size,
+                stat.st_mtime_ns,
+                stat.st_ctime_ns,
+            )
+    return Checkout(commit, staged, deltas, attributes, autocrlf, stamps)
+
+
+def _file_cursor(state: str, start: int) -> str:
+    return f"files:{start}:{_digest((state, 'files', start))}"
 
 
 def impact(
@@ -438,31 +493,14 @@ def impact(
 ) -> dict[str, object]:
     root = root.resolve()
     git = Git()
-    if git.run(root, "rev-parse", "--show-prefix").strip():
-        raise ValueError("Use the checkout root")
-    commit = (
-        git.run(root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}")
-        .decode()
-        .strip()
-    )
-    if page is not None and details is None:
-        raise ValueError("symbol cursors require review details")
-    deltas = _paths(root, commit, git)
-    names = {path for d in deltas[:MAX_FILES] for path in (d.before, d.after) if path}
-    attributes = git.attributes(
-        root,
-        b"".join(name.encode() + b"\0" for name in sorted(names)),
-        "filter",
-        "text",
-        "eol",
-        "crlf",
-        "working-tree-encoding",
-        "ident",
-        "diff",
-    )
-    autocrlf = (
-        git.run(root, "config", "--default", "false", "--get", "core.autocrlf").decode().strip()
-    )
+    if page is not None:
+        if details is None:
+            raise ValueError("review cursors require review details")
+        if len(page) > MAX_FILES * 37:
+            raise ValueError("review cursor too long")
+    checkout = _checkout(root, base, git)
+    commit, deltas = checkout.commit, checkout.deltas
+    attributes, autocrlf = checkout.attributes, checkout.autocrlf
     results: list[dict[str, object]] = []
     by_file: dict[int, list[dict[str, object]]] = {}
     targets: dict[str, Symbol] = {}
@@ -471,12 +509,33 @@ def impact(
     with index.read_session() as reads:
         state = ""
         if details is not None:
-            paths = [(d.before, d.after, d.gap) for d in deltas[:MAX_FILES]]
-            state = _digest(
-                (commit, paths, len(deltas), attributes, autocrlf, reads.all_content_hashes())
-            )
-        offsets = _offsets(page, state) if page is not None else {}
-        for i, delta in enumerate(deltas[:MAX_FILES]):
+            state = _digest((asdict(checkout), reads.all_content_hashes()))
+        start = 0
+        offsets = {}
+        if page is not None:
+            if match := re.fullmatch(r"files:([0-9]{1,4}):[a-f0-9]{24}", page):
+                start = int(match[1])
+                if not 0 < start < len(deltas) or page != _file_cursor(state, start):
+                    raise ValueError("stale or invalid file cursor")
+            else:
+                offsets = _offsets(page, state)
+                if any(i >= len(deltas) for i in offsets):
+                    raise ValueError("symbol cursor outside available files")
+        selected = (
+            sorted(offsets) if offsets else list(range(start, min(start + MAX_FILES, len(deltas))))
+        )
+        blobs = git.blobs(
+            root,
+            commit,
+            [
+                d.before
+                for i in selected
+                if not (d := deltas[i]).gap and d.before and detect_language(Path(d.before))
+            ],
+            MAX_BYTES,
+        )
+        for i in selected:
+            delta = deltas[i]
             try:
                 if delta.gap:
                     raise ValueError(delta.gap)
@@ -485,7 +544,7 @@ def impact(
                     raise ValueError("Git attributes differ across rename")
                 entry, by_file[i] = _changes(
                     root,
-                    commit,
+                    blobs,
                     delta,
                     reads,
                     targets,
@@ -499,10 +558,8 @@ def impact(
             except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as exc:
                 entry = dict(before=delta.before, after=delta.after, gap=str(exc))
             results.append(entry)
-        if offsets:
-            if any(not by_file.get(i) for i in offsets):
-                raise ValueError("symbol cursor outside available declarations")
-            by_file = {i: entries for i, entries in by_file.items() if i in offsets}
+        if any(not by_file.get(i) for i in offsets):
+            raise ValueError("symbol cursor outside available declarations")
         # Round-robin within each tier so one large patch cannot hide later files.
         slots = sorted(
             (is_test_path(deltas[i].after or deltas[i].before or ""), rank, i)
@@ -510,29 +567,45 @@ def impact(
             for rank in range(len(entries))
         )
         counts = Counter(i for _, _, i in slots[:MAX_CHANGES])
-        for i, entries in by_file.items():
-            visible = entries[: counts[i]]
-            results[i]["symbols"] = visible
-            total = results[i]["omitted"]
+        for i, result in zip(selected, results, strict=True):
+            if i not in by_file:
+                continue
+            visible = by_file[i][: counts[i]]
+            result["symbols"] = visible
+            total = result["omitted"]
             assert isinstance(total, int)
-            results[i]["omitted"] = total - len(visible)
+            result["omitted"] = total - len(visible)
             for item in visible:
                 if isinstance(handle := item.get("h"), str) and (symbol := targets.get(handle)):
                     item["tests"] = related_tests(reads, symbol, edited, groups, details)
-        # Recheck the bounded current files after hunk parsing and graph traversal.
-        for i in by_file:
-            if current := deltas[i].after:
-                try:
-                    _read_current(root, current, reads)
-                except (OSError, ValueError) as exc:
-                    raise ValueError("checkout changed during review") from exc
+        witnesses = {group[0] for group in groups}
         if details is not None:
-            if offsets:
-                results = [results[i] for i in sorted(offsets)]
-            details.snapshot = _digest((state, offsets, results, list(groups)))
+            witnesses.update(
+                group[0]
+                for paths in details.indirect.values()
+                for path in paths
+                for _, _, group in path
+            )
+        if len(witnesses) > MAX_WITNESSES:
+            raise ValueError("Git review witness file limit exceeded")
+        if _checkout(root, base, git) != checkout:
+            raise ValueError("checkout changed during review")
+        try:
+            for path in sorted(
+                witnesses | {current for i in by_file if (current := deltas[i].after)}
+            ):
+                _read_current(root, path, reads)
+        except (OSError, ValueError) as exc:
+            raise ValueError("stale witness or checkout changed during review") from exc
+        if details is not None:
+            details.snapshot = _digest((state, start, offsets, results, list(groups)))
     return dict(
         base=commit,
-        **(dict(symbol_state=state, offsets=offsets) if details is not None else {}),
+        **(
+            dict(symbol_state=state, offsets=offsets, file_start=start)
+            if details is not None
+            else {}
+        ),
         groups=list(groups),
         files=results,
         coverage=dict(
@@ -584,6 +657,10 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
 
     state = report.get("symbol_state") if snapshot else None
     offsets = report.get("offsets", {})
+    file_start = report.get("file_start", 0)
+    total_files = coverage["files_omitted"]
+    if file_start:
+        coverage["files_skipped"] = file_start
     if snapshot:
         data["snapshot"] = snapshot
 
@@ -595,6 +672,12 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
         if offsets:
             coverage["skipped"] = [offsets[i] for i, _ in origins]
         if state:
+            if not offsets:
+                next_file = file_start + len(files) + int("file_gap" in data)
+                if next_file < total_files:
+                    data["next_files"] = _file_cursor(state, next_file)
+                else:
+                    data.pop("next_files", None)
             cursors = {
                 j: _cursor(state, i, total - row[1])
                 for j, (row, (i, total)) in enumerate(zip(files, origins, strict=True))
@@ -608,7 +691,7 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
 
     budget = INSPECT_DEFAULT_TOKEN_BUDGET
     slots = []
-    ids = sorted(offsets) if offsets else range(len(report["files"]))
+    ids = sorted(offsets) if offsets else range(file_start, file_start + len(report["files"]))
     for i, entry in zip(ids, report["files"], strict=True):
         before, after = entry["before"], entry["after"]
         entries = entry.get("symbols", [])
@@ -625,6 +708,10 @@ def compact(report: dict[str, Any], snapshot: str = "") -> str:
             coverage["files_omitted"] += 1
             files.pop()
             origins.pop()
+            if state and not offsets:
+                if not files:
+                    data["file_gap"] = "budget"
+                break
             continue
         for rank, item in enumerate(entries):
             slots.append((is_test_path(after or before), rank, len(files) - 1, item))
@@ -976,7 +1063,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--page",
-        help="Comma-separated next_symbols cursors. Repeat for review or follow on that page",
+        help="One next_files or comma-separated next_symbols cursors. Repeat on follow-up",
     )
     args = parser.parse_args()
     needs_details = args.compact or args.follow or args.review or args.factories is not None
