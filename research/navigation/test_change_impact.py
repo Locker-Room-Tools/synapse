@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
@@ -491,17 +493,78 @@ def test_review_reports_oversized_path_without_repeating_cursor(
     assert not gap["sites"] and not gap["groups"]
 
 
-def test_git_hunks_align_repeated_headers_and_keep_line_endings() -> None:
+def test_batched_hunks_align_repeated_headers_and_keep_line_endings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     old = b"def idle():\n    try:\n        check()\n    except Error:\n        fallback()\n"
     new = (
         b"def last():\n    try:\n        last()\n    except Error:\n        return None\n"
         b"\n\ndef idle():\n    return last()\n"
     )
-    assert change_impact._changed_lines(old, new) == ({1, 3, 5}, {1, 3, 5, 6, 7, 8, 9})
-    assert change_impact._changed_lines(old, old[:-1]) == ({5}, {5})
-    assert change_impact._changed_lines(b"a\r\nb\n", b"a\nb\n") == ({1}, {1})
-    assert change_impact._changed_lines(b"a\rb\n", b"") == ({1}, set())
-    assert change_impact._changed_lines(b"", b"a\nb") == (set(), {1, 2})
+    pairs = {
+        10: (old, new),
+        2: (old, old[:-1]),
+        13: (b"a\r\nb\n", b"a\nb\n"),
+        4: (b"a\rb\n", b""),
+        5: (b"", b"a\nb"),
+        6: (old, old),
+        7: (b"a\n", b"diff --git a/old/2 b/new/2\n@@ -3 +1 @@\n"),
+    }
+    run = review_git.Git.run
+    commands = 0
+
+    def counted(self: review_git.Git, root: Path, *args: str, **kwargs: Any) -> bytes:
+        nonlocal commands
+        commands += 1
+        assert sorted(p.name for p in (root / "old").iterdir()) == ["10", "13", "2", "7"]
+        return run(self, root, *args, **kwargs)
+
+    monkeypatch.setattr(review_git.Git, "run", counted)
+    patches = review_git.Git().hunks(pairs)
+    lines = {}
+    for key, patch in patches.items():
+        assert isinstance(patch, bytes)
+        lines[key] = change_impact._changed_lines(*pairs[key], patch)
+    assert commands == 1
+    assert lines == {
+        10: ({1, 3, 5}, {1, 3, 5, 6, 7, 8, 9}),
+        2: ({5}, {5}),
+        13: ({1}, {1}),
+        4: ({1}, set()),
+        5: (set(), {1, 2}),
+        6: (set(), set()),
+        7: ({1}, {1, 2}),
+    }
+
+
+def test_hunks_isolate_oversized_patch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(review_git, "MAX_OUTPUT", 1024)
+    patches = review_git.Git().hunks({0: (b"a", b"b" * 1024), 1: (b"a", b"b")})
+    assert patches[0] == "Git output limit exceeded"
+    assert isinstance(patches[1], bytes) and b"@@ -1 +1 @@" in patches[1]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [b"", b"a/old/1 b/new/1", b"a/old/2 b/new/1", b"a/old/3 b/new/3", b"malformed"],
+)
+def test_hunks_reject_incomplete_or_misaddressed_batches(
+    monkeypatch: pytest.MonkeyPatch, extra: bytes
+) -> None:
+    def bad_patch(self: review_git.Git, root: Path, *args: str, **kwargs: Any) -> bytes:
+        first = b"diff --git a/old/1 b/new/1\n@@ -1 +1 @@\n-a\n+b\n"
+        return first + (b"diff --git " + extra + b"\n" if extra else b"")
+
+    monkeypatch.setattr(review_git.Git, "run", bad_patch)
+    patches = review_git.Git().hunks({1: (b"a", b"b"), 2: (b"a", b"c")})
+    assert len(patches) == 2
+    assert all(isinstance(patch, str) and "Git patch" in patch for patch in patches.values())
+
+
+@pytest.mark.parametrize("header", [b"", b"@@ malformed", b"@@ -1,9000000 +1 @@", b"@@ -1 +0 @@"])
+def test_hunks_reject_bad_coordinates(header: bytes) -> None:
+    with pytest.raises(ValueError, match="hunk"):
+        change_impact._changed_lines(b"a", b"b", header)
 
 
 def test_hunk_failure_is_a_file_gap(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -912,9 +975,9 @@ def test_review_rejects_mid_read_edit(root: Path, monkeypatch: pytest.MonkeyPatc
     index = SymbolIndex(db_file_path(root), read_only=True)
     changed_lines = change_impact._changed_lines
 
-    def change_file(old: bytes, new: bytes, git: review_git.Git) -> tuple[set[int], set[int]]:
+    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[set[int], set[int]]:
         target.write_text("def f(): return 3\n")
-        return changed_lines(old, new, git)
+        return changed_lines(old, new, patch)
 
     monkeypatch.setattr(change_impact, "_changed_lines", change_file)
     with pytest.raises(ValueError, match="checkout changed"):
@@ -990,7 +1053,7 @@ def test_snapshot_rejects_checkout_changes_beyond_visible_file(
     index = SymbolIndex(db_file_path(root), read_only=True)
     changed_lines = change_impact._changed_lines
 
-    def change_file(old: bytes, new: bytes, git: review_git.Git) -> tuple[set[int], set[int]]:
+    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[set[int], set[int]]:
         if event == "untracked":
             (root / "new.py").write_text("def fresh(): pass\n")
         elif event == "deleted":
@@ -1001,11 +1064,59 @@ def test_snapshot_rejects_checkout_changes_beyond_visible_file(
             _git(root, "add", "b.py")
         else:
             other.write_text("def f(): return 3\n")
-        return changed_lines(old, new, git)
+        return changed_lines(old, new, patch)
 
     monkeypatch.setattr(change_impact, "_changed_lines", change_file)
     with pytest.raises(ValueError, match="checkout changed"):
         impact(root, "HEAD", index)
+
+
+@pytest.mark.parametrize("edited", ["a.py", "c.py"])
+def test_snapshot_rejects_sustained_edits_during_batch(
+    root: Path, monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    monkeypatch.setattr(change_impact, "MAX_FILES", 2)
+    files = [root / name for name in ("a.py", "b.py", "c.py")]
+    for path in files:
+        path.write_text("def f(): return 0\n")
+    _commit(root)
+    for path in files:
+        path.write_text("def f(): return 1\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    start, ready, stop = Event(), Event(), Event()
+
+    def edit() -> int:
+        scratch = root.parent / "replacement"
+        count = 0
+        if start.wait(5):
+            while not stop.is_set():
+                scratch.write_text(f"def f(): return {2 + count % 2}\n")
+                scratch.replace(root / edited)
+                count += 1
+                if count == 3:
+                    ready.set()
+                stop.wait(0.002)
+        return count
+
+    run = review_git.Git.run
+
+    def during_batch(self: review_git.Git, cwd: Path, *args: str, **kwargs: Any) -> bytes:
+        if "--no-index" in args:
+            assert len(list((cwd / "old").iterdir())) == 2
+            start.set()
+            assert ready.wait(5)
+        return run(self, cwd, *args, **kwargs)
+
+    monkeypatch.setattr(review_git.Git, "run", during_batch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writes = pool.submit(edit)
+        try:
+            with pytest.raises(ValueError, match="checkout changed"):
+                impact(root, "HEAD", index)
+        finally:
+            stop.set()
+        assert writes.result() >= 3
 
 
 def test_review_rejects_stale_test_outside_page(

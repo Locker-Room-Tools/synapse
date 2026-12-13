@@ -160,6 +160,80 @@ class Git:
                 raise ValueError("unexpected Git batch output")
         return {path: contents[header] for path, header in by_path.items()}
 
+    def hunks(self, pairs: dict[int, tuple[bytes, bytes]]) -> dict[int, bytes | str]:
+        """Compare verified streams under synthetic names. Keep failures local to a batch."""
+        patches: dict[int, bytes | str] = {}
+        batch: dict[int, tuple[bytes, bytes]] = {}
+
+        def flush() -> None:
+            try:
+                patches.update(self._patches(batch))
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                patches.update(dict.fromkeys(batch, str(exc)))
+            batch.clear()
+
+        size = 0
+        for key, (old, new) in pairs.items():
+            if not old or not new or old == new:
+                patches[key] = b""
+                continue
+            # Reserve a line prefix per side and a header per possible separated hunk.
+            # Git.run enforces the hard limit even on a single pathological patch.
+            a, b = old.count(b"\n") + 1, new.count(b"\n") + 1
+            estimate = 512 + len(old) + len(new) + a + b + 128 * (min(a, b) + 1)
+            if batch and size + estimate > MAX_OUTPUT:
+                flush()
+                size = 0
+            batch[key] = old, new
+            size += estimate
+        if batch:
+            flush()
+        return patches
+
+    def _patches(self, batch: dict[int, tuple[bytes, bytes]]) -> dict[int, bytes]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "old").mkdir()
+            (root / "new").mkdir()
+            for key, (old, new) in batch.items():
+                (root / "old" / str(key)).write_bytes(old)
+                (root / "new" / str(key)).write_bytes(new)
+            patch = self.run(
+                root,
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                f"core.attributesFile={os.devnull}",
+                "diff",
+                "--no-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--text",
+                "--diff-algorithm=myers",
+                "--inter-hunk-context=0",
+                "-U0",
+                "--",
+                "old",
+                "new",
+                expected=1,
+            )
+        # Source lines in a zero-context diff always have a +/- prefix.
+        parts = re.split(rb"^diff --git ", patch, flags=re.M)
+        if parts[0] or len(parts) != len(batch) + 1:
+            raise ValueError("unexpected Git patch count")
+        result = {}
+        for part in parts[1:]:
+            header, _, body = part.partition(b"\n")
+            match = re.fullmatch(rb"a/old/([0-9]{1,4}) b/new/\1", header)
+            if match is None or (key := int(match[1])) not in batch or key in result:
+                raise ValueError("Git patch file mismatch")
+            result[key] = body
+        return result
+
 
 def comparison_bytes(new: bytes, attrs: dict[str, str], autocrlf: str) -> bytes:
     """Preserve raw source and positions. Only fold explicit text CRLF for hunk matching."""
