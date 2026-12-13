@@ -95,16 +95,18 @@ def _map_symbol(row: sqlite3.Row) -> Symbol:
 
 
 def _optional_int_column(row: sqlite3.Row, column: str) -> int | None:
-    if column not in row.keys():  # noqa: SIM118 - sqlite3.Row supports no `in row`
+    try:
+        value = row[column]
+    except IndexError:
         return None
-    value = row[column]
     return int(value) if value is not None else None
 
 
 def _optional_text_column(row: sqlite3.Row, column: str) -> str | None:
-    if column not in row.keys():  # noqa: SIM118 - sqlite3.Row supports no `in row`
+    try:
+        value = row[column]
+    except IndexError:
         return None
-    value = row[column]
     return str(value) if value is not None else None
 
 

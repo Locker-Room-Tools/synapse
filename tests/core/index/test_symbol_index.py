@@ -1549,12 +1549,14 @@ def test_relations_table_migrates_v2_columns(tmp_path: Path) -> None:
         )
         connection.execute("PRAGMA user_version = 2")
 
+    before = SymbolIndex(database_path, read_only=True).get_dependencies("legacy-symbol")
     reopened = SymbolIndex(database_path)
 
     with closing(sqlite3.connect(database_path)) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(relations)")}
     assert {"start_line", "start_byte_col", "resolution"} <= columns
     legacy = reopened.get_references_by_name("Ghost")
+    assert before == legacy
     assert len(legacy) == 1
     assert legacy[0].start_line is None
     assert legacy[0].start_byte_col is None
