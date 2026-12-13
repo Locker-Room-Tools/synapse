@@ -85,3 +85,29 @@ and 4,370 C# calls.
 Next, measure how many relation objects reach the final evidence groups
 and where the others drop out. Check ordering, omitted counts and site
 ranking before considering any change that defers construction.
+
+## Where the sites disappear
+
+A separate instrumented pass on the same 6,849 requests retained the
+digest above. Counts follow the two directions of each call independently.
+They measure rows and site occurrences across requests, including repeats.
+
+| Stage | Incoming | Outgoing | Total |
+| --- | ---: | ---: | ---: |
+| Rows from _relations_for_symbols | 46,971 | 151,588 | 198,559 |
+| Reference sites in _build_groups | 37,505 | 151,275 | 188,780 |
+| Sites in groups kept by _build_selected | 27,834 | 95,386 | 123,220 |
+| Sites in final reply groups | 26,266 | 89,821 | 116,087 |
+
+Count the length of each read result, then sum each group's site count at
+group construction and again on return from selection, before trimming.
+For the final step sum the lengths of field 4 (zero-based) across callers,
+refs_in, callees and refs_out. Count hypotheses separately from these groups.
+The first transition excludes non-reference rows such as containment.
+
+Group selection accounts for 65,560 of the 72,693 omitted reference sites
+(90.19%). Another 7,133 disappear between selection and the final reply.
+A site omitted from the wire can still influence counts, ordering or test
+diversity. A useful next experiment is to delay constructing full Python
+objects until after ranking, retaining the inputs needed to reproduce
+those decisions. A SQL LIMIT alone could silently change the evidence.
