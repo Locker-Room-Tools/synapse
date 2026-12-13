@@ -20,7 +20,8 @@ class RustModule:
     children: set[str] = field(default_factory=set)
     functions: dict[str, str] = field(default_factory=dict)
     exports: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    associated: dict[tuple[str, str], str] = field(default_factory=dict)
+    associated: dict[tuple[str, str], tuple[str, str | None]] = field(default_factory=dict)
+    field_calls: set[int] = field(default_factory=set)
     # Site byte -> (caller byte, inherent method ID or callable path).
     calls: dict[int, tuple[int, str | tuple[str, ...]]] = field(default_factory=dict)
 
@@ -137,7 +138,7 @@ def _methods(
                 module.associated.pop(key, None)
             elif named and name in group and _crate_visible(item):
                 # An inaccessible inherent method can lose to a trait method.
-                module.associated[key] = group[name][0]
+                module.associated[key] = group[name]
             declared.add(key)
     return methods
 
@@ -149,6 +150,56 @@ def _expand(path: tuple[str, ...], suffix: Sequence[str]) -> tuple[str, ...] | N
             return None
         path = path[:-1]
     return (*path, *suffix)
+
+
+def _call_path(
+    first: str, rest: Sequence[str], imports: dict[str, tuple[str, ...]], module: RustModule
+) -> tuple[str, ...] | None:
+    if first in module.exports and not rest:
+        return ("self", first)
+    if first in imports:
+        # A bare import can only resolve through a declared child at the crate root.
+        head = imports[first][0]
+        if head not in {"self", "super", "crate"} and head not in module.children:
+            return None
+        return _expand(imports[first], rest)
+    if first in {"crate", "super", "self"}:
+        return (first, *rest)
+    if first in module.children and rest:
+        return ("self", first, *rest)
+    return None
+
+
+_LIFETIMES = re.compile(r"<'[a-zA-Z_]\w*(?:,\s*'[a-zA-Z_]\w*)*>")
+
+
+def _concrete(item: Node) -> str:
+    typ = item.child_by_field_name("type")
+    if typ and typ.type == "generic_type":
+        if not _LIFETIMES.fullmatch(_text(typ.child_by_field_name("type_arguments"))):
+            return ""
+        typ = typ.child_by_field_name("type")
+    return _text(typ) if typ and typ.type in {"type_identifier", "scoped_type_identifier"} else ""
+
+
+def _fields(item: Node) -> dict[str, str]:
+    body = item.child_by_field_name("body")
+    params = _text(item.child_by_field_name("type_parameters"))
+    if not body or (params and not _LIFETIMES.fullmatch(params)):
+        return {}
+    fields: dict[str, str] = {}
+    for child in body.named_children:
+        # Field attributes are siblings. Conditional fields can change the type.
+        if child.type == "attributes" and any(
+            n.type == "attribute_item" for n in child.named_children
+        ):
+            return {}
+        if child.type == "field_declaration":
+            name = _text(child.child_by_field_name("name")).removeprefix("r#")
+            if name in fields:
+                return {}
+            fields[name] = _concrete(child)
+    return fields
 
 
 def rust_module(
@@ -169,6 +220,7 @@ def rust_module(
     imports: dict[str, tuple[str, ...]] = {}
     # Expected inherent headers for unqualified struct owners.
     types: dict[str, tuple[str, ...] | None] = {}
+    fields: dict[str, dict[str, str]] = {}
     child_exports: set[str] = set()
     for item in tree.root_node.named_children:
         if item.type == "use_declaration":
@@ -207,6 +259,7 @@ def rust_module(
             params = _text(item.child_by_field_name("type_parameters"))
             types[name] = None
             if item.type == "struct_item":
+                fields[name] = _fields(item)
                 if not params:
                     types[name] = (name,)
                 elif re.fullmatch(r"<'[a-zA-Z_]\w*>", params):
@@ -219,6 +272,7 @@ def rust_module(
             imports.pop(name, None)
             module.functions.pop(name, None)
             types.pop(name, None)
+            fields.pop(name, None)
             if count != 2 or name not in module.children or name not in child_exports:
                 module.exports.pop(name, None)
                 module.children.discard(name)
@@ -247,8 +301,12 @@ def rust_module(
             if not parent:
                 continue
             receiver = parent.type == "field_expression"
+            field_name = ""
             if receiver:
                 value = parent.child_by_field_name("value")
+                if value and value.type == "field_expression":
+                    field_name = _text(value.child_by_field_name("field"))
+                    value = value.child_by_field_name("value")
                 if not value or value.type != "self":
                     continue
                 path = _text(node)
@@ -269,24 +327,11 @@ def rust_module(
             inherent = receiver or (len(rest) == 1 and (first == "Self" or first in methods))
             if inherent:
                 parts = ()
-            elif first in module.exports and not rest:
-                parts = ("self", first)
-            elif first in imports:
-                # A bare import can only resolve through a declared child at
-                # the crate root. Reject other prefixes before walking parents.
-                head = imports[first][0]
-                if head not in {"self", "super", "crate"} and head not in module.children:
-                    continue
-                expanded = _expand(imports[first], rest)
+            else:
+                expanded = _call_path(first, rest, imports, module)
                 if not expanded:
                     continue
                 parts = expanded
-            elif first in {"crate", "super", "self"}:
-                parts = (first, *rest)
-            elif first in module.children and rest:
-                parts = ("self", first, *rest)
-            else:
-                continue
             owner = None
             while parent and parent.type != "source_file":
                 if parent.type in {
@@ -309,7 +354,22 @@ def rust_module(
             else:
                 if owner is None:
                     continue
-                if inherent:
+                if field_name:
+                    impl = owner.parent.parent if owner.parent else None
+                    if not impl or impl.type != "impl_item" or _receiver(owner) != "value":
+                        continue
+                    params = _text(impl.child_by_field_name("type_parameters"))
+                    if params and not _LIFETIMES.fullmatch(params):
+                        continue
+                    typ = fields.get(_concrete(impl), {}).get(field_name, "")
+                    if not _PATH.fullmatch(typ):
+                        continue
+                    head, *tail = typ.split("::")
+                    target = _call_path(head, [*tail, path], imports, module)
+                    if target:
+                        module.field_calls.add(node.start_byte)
+                        module.calls[node.start_byte] = (owner.start_byte, target)
+                elif inherent:
                     if receiver or first == "Self":
                         impl = owner.parent.parent if owner.parent else None
                         if not impl:
@@ -377,7 +437,7 @@ def rust_targets(
         return {}
 
     @cache
-    def resolve(parts: tuple[str, ...]) -> str | None:
+    def resolve(parts: tuple[str, ...], field_call: bool) -> str | None:
         context = caller
         # Bound cyclic exports and long chains without recursive traversal.
         for _ in range(_MAX_EXPORTS + 1):
@@ -398,6 +458,8 @@ def rust_targets(
                 return None
             for i, name in enumerate(tail):
                 if i == len(tail) - 1:
+                    if field_call:
+                        return None
                     if symbol := target.functions.get(name):
                         return symbol if destination != path else None
                 elif name in target.children:
@@ -407,7 +469,10 @@ def rust_targets(
                         return None
                     continue
                 elif i == len(tail) - 2 and (method := target.associated.get((name, tail[-1]))):
-                    return method if destination != path else None
+                    # Autoref can select a by-value trait method first.
+                    if field_call and method[1] != "value":
+                        return None
+                    return method[0] if destination != path else None
                 export = target.exports.get(name)
                 if not export or not (expanded := _expand(export, tail[i + 1 :])):
                     return None
@@ -419,6 +484,6 @@ def rust_targets(
     for site, (_, target) in module.calls.items():
         if isinstance(target, str):
             targets[site] = target
-        elif resolved := resolve(target):
+        elif resolved := resolve(target, site in module.field_calls):
             targets[site] = resolved
     return targets

@@ -473,3 +473,59 @@ impl<'a> View<'a> { pub fn new() {} }
 """)
     index_workspace(tmp_path)
     assert _calls(tmp_path) == []
+
+
+def test_watch_value_field_calls_follow_type_and_receiver_edits(tmp_path: Path) -> None:
+    caller = tmp_path / "lib.rs"
+    source = """
+mod api; mod facade;
+use crate::facade::Item as Entry;
+struct Holder { item: Entry }
+impl Holder { fn run(self) { self.item.take(); } }
+"""
+    caller.write_text(source)
+    facade = tmp_path / "facade.rs"
+    export = "pub use crate::api::Value as Item;"
+    facade.write_text(export)
+    api = tmp_path / "api.rs"
+    definition = "pub struct Value; impl Value { pub(crate) fn take(self) {} }"
+    api.write_text(definition)
+    index_workspace(tmp_path)
+    hit = [("Holder::run", "api.rs", "take")]
+    assert _calls(tmp_path) == hit
+    for path, content, expected in [
+        (api, definition.replace("(self)", "(&self)"), []),
+        (api, definition.replace("(self)", "()"), []),
+        (api, definition.replace("pub(crate)", ""), []),
+        (api, definition.replace("(self)", "(mut self)"), hit),
+        (facade, export + " #[cfg(test)] pub use other::Value as Item;", []),
+        (facade, "pub type Item = crate::api::Value;", []),
+        (facade, export, hit),
+        (caller, source.replace("item: Entry", "item: &'static Entry"), []),
+        (caller, source.replace("item: Entry", "item: crate::api::Value"), hit),
+        (caller, source.replace("item: Entry", "#[cfg(test)] item: Entry"), []),
+        (caller, source, hit),
+    ]:
+        path.write_text(content)
+        reconcile_workspace(tmp_path)
+        assert _calls(tmp_path) == expected
+        index_workspace(tmp_path, force=True)
+        assert _calls(tmp_path) == expected
+
+
+def test_field_dispatch_rejects_shadowed_types_and_free_functions(tmp_path: Path) -> None:
+    (tmp_path / "lib.rs").write_text("""
+mod api; mod other;
+use crate::api::Value;
+struct Holder<Value> { item: Value }
+impl<Value> Holder<Value> { fn generic(self) { self.item.take(); } }
+struct Wrapper { item: Value }
+trait Run { fn run(self); }
+impl<Wrapper> Run for Wrapper { fn run(self) { self.item.take(); } }
+struct Other { item: other }
+impl Other { fn local(self) { self.item.take(); } }
+""")
+    (tmp_path / "api.rs").write_text("pub struct Value; impl Value { pub fn take(self) {} }")
+    (tmp_path / "other.rs").write_text("pub fn take() {}")
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == []
