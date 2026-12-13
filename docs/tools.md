@@ -477,7 +477,10 @@ between indexed files of one package directory. For a direct method call
 `r.M()`, Go checks the named receiver, explicitly typed parameters and
 block-local variables of type `T` or `*T` in a non-generic function or
 method body. A single local declared with `var r = T{}` or `r := T{}`
-also qualifies, including address forms such as `r := &T{}`.
+also qualifies, including address forms such as `r := &T{}`. A single
+local bound by a direct type assertion such as `r := value.(*T)` can
+supply the same evidence. Inline assertions, comma-ok forms and
+generic assertion targets remain outside this rule.
 A package variable initialized by a direct call to a unique package
 function can qualify when the function declares a single result of type
 `T` or `*T`. A competing binding blocks its entire lexical scope. Function literals,
@@ -508,6 +511,10 @@ and `Self` can cross inherent blocks in the same file when their type,
 parameters and constraints match. A local non-generic struct can also
 qualify a call by name, such as `Buffer::new()`. Trait dispatch, competing
 methods and mismatched receiver forms remain outside this rule.
+An explicit cross-file path such as `Buffer::new()` can identify
+a public or crate-visible associated function on a struct without
+generics or with one matching lifetime parameter. Dotted calls
+on imported field types still need receiver and trait evidence.
 Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
@@ -534,6 +541,11 @@ A partial class can provide evidence for `text[i].M()` when a local
 variable reads a get-only string property through a private readonly
 field and the index is a simple integer. The initializer must be the
 first mention of that field within the first 1,024 bytes of the method.
+For a direct static caller in a static class, two fixed-signature overloads can be distinguished
+when exactly one accepts the positional argument count. Named arguments,
+defaults, generic methods and qualified calls bypass this rule.
+A constrained extension on an interface can match a known sequence
+and a scalar argument when the element type and namespace are unambiguous.
 A supported generic sequence can supply the element
 type of a `foreach (var ...)` receiver in its loop body. Overloads, other extension methods
 and dynamic receivers can still leave gaps or incorrect targets.

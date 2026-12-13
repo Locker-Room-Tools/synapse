@@ -7,10 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Go type assertions on single locals, Rust associated functions
+  across files, C# static overload pairs and constrained sequence extensions.
+  Preserve source locations when showing attributed static method headers.
+  Writer 42 rebuilds older indexes once.
+- Skip Rust import prefixes that cannot resolve to a local module before
+  checking the call's enclosing syntax.
 - Follow Go calls through a directly declared struct field, Rust calls
   through matching inherent blocks, local struct names and module aliases,
   and C# character extensions on indexed strings in partial classes.
-  Writer 41 rebuilds older indexes once.
 - Follow Rust calls within an inherent implementation and free functions
   through explicit public re-exports. Resolve a second Go method on a
   direct method result and parameterless C# extensions on explicitly

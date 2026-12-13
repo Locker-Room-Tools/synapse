@@ -55,6 +55,18 @@ next test exact by-value receivers on concrete fields before considering
 autoref or dereference. Include the competing trait case above and edits
 to field types, aliases and receiver forms.
 
+## Field opportunity estimate
+
+For each of the 900 cross-file method sites, take the bytes before
+the one-based identifier column on the same line. A literal suffix
+matching `\bself\.\w+\.$` occurs 273 times, including tuple fields.
+Searching the compiler target span before its first opening brace
+for `\(\s*(?:mut )?self\b` leaves 53 possible by-value calls. Of
+these, 39 refer to memchr's `cmpeq` trait method. Only 12 target
+headers begin with `pub`, including three `count` and two
+`into_owned` calls in memchr. These text filters estimate the size of
+a follow-up investigation. They do not prove any receiver binding.
+
 ## Reproduce
 
 Repeat the [cycle 50 procedure](RUST50.md#reproduce) with `--sites` on
