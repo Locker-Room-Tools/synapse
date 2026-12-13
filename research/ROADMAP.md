@@ -24,6 +24,32 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-fifth cycle · Incremental writes and review evidence
+
+- **A · [Git review paths](navigation/DIFF45.md).** Still 19/22 strict
+  test chains. The remaining three have one name hint and two unverified
+  factory leads. The targeted probe added 186 estimated reply tokens and
+  nine selector tokens. One of seven negative controls produced false
+  leads. Keep factories offline. Test branch selection and rebinding,
+  bound Git work and validate filtered or changing checkouts before MCP.
+- **B · [VS Code edits](engine/MAP45.md).** Retain matching declarations
+  in order and skip FTS writes for range or signature updates. With
+  reference updates, median watch wall time fell from 1,150 to 705 ms
+  and CPU from 983 to 626 ms across 24 warm edits per writer. All
+  508,305 symbols and 2,499,731 relations matched after restoration.
+  Schema 8 and writer 34 require a one-time rebuild.
+- **C · [Shifted reference sites](engine/OFFSETS45.md).** The body edit
+  updated 5,079 rows in place. Membership of 11/20 capped incoming
+  samples changed. Compare path recall on known chains with high fan-in
+  and measure the cost of a stable cross-file order.
+- **D · [Four languages](engine/MULTI45.md).** All 128 incremental states
+  across four writers and eight projects matched clean builds. From
+  cycle 44 to the combined writer, symbol deletes and inserts fell from
+  9,292 to eight per side and relation deletes and inserts from 19,331
+  to 4,015. In the paired follow-up the combined writer was faster on
+  119/128 edits, with a median of 115 ms versus 158 ms. Investigate
+  edits that change relation counts in Gin, Cobra and MediatR.
+
 ## Forty-fourth cycle · Incremental SQLite work and review coverage
 
 - **A · [Git review coverage](navigation/DIFF44.md).** The original

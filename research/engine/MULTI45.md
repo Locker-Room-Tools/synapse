@@ -2,7 +2,7 @@
 
 Compare A (`0da1d5f`), B (`a012d22`, [cycle 44](MAP44.md)) and
 C (`b4932e8`, declaration retention). Also check D (`6398e33`, including
-`703c0fe` for shifted reference updates) for parity and write counts.
+`703c0fe` for shifted reference updates) for parity, write counts and a separate paired timing run.
 Eight projects cover 734 indexed files, 24,064 symbols and 98,514 relations before editing.
 
 ## What changed on disk
@@ -55,8 +55,37 @@ The pooled median for C was higher than both earlier builds. The second
 block was also slower for every writer. Median wall times by block rose
 from 127 to 193 ms for A, 115 to 198 ms for B and 133 to 252 ms for C.
 This run demonstrates fewer row writes. It cannot separate a latency
-regression from load variation. Repeat on an idle host, alternating
-writers within each project before drawing a timing conclusion.
+regression from load variation.
+
+## Paired follow-up with the combined writer
+
+Run the same eight projects with B and D in separate persistent processes
+and independent temporary directories. Warm each project once per writer.
+Synchronize the two workers before each timed edit. Alternate the order
+of the workers across four sequences (BD, DB, DB, BD), running the
+second worker only after the first has completed each edit. Keep the
+synchronization outside the timer. The local driver and raw timing log
+are in the cycle 45 worktree under `.ai/paired.py` and `.ai/paired.jsonl`.
+
+| Project or edit | Median wall ms B / D | Median CPU ms B / D | Pairs with lower wall time in D |
+| --- | ---: | ---: | ---: |
+| Click | 184.5 / 153.0 | 178.1 / 141.4 | 15/16 |
+| pytest internals | 251.3 / 209.4 | 233.1 / 206.3 | 14/16 |
+| Gin | 77.6 / 48.0 | 66.9 / 45.0 | 16/16 |
+| Cobra | 64.2 / 44.3 | 62.1 / 42.7 | 16/16 |
+| serde_json | 124.4 / 94.9 | 120.6 / 93.3 | 15/16 |
+| ripgrep | 275.0 / 168.0 | 269.7 / 165.7 | 16/16 |
+| Dapper | 422.2 / 365.2 | 399.1 / 360.1 | 14/16 |
+| MediatR | 112.5 / 106.2 | 110.7 / 104.8 | 13/16 |
+| Body and restoration | 87.7 / 53.3 | 81.6 / 50.9 | 64/64 |
+| Declaration addition and removal | 214.4 / 208.6 | 209.7 / 202.5 | 55/64 |
+| All edits | 158.4 / 114.7 | 152.9 / 112.0 | 119/128 |
+
+Median wall time across these edits fell by 27.6%. Process CPU was lower
+in 118/128 pairs. The largest gains came from changing and restoring a
+function body. Adding and removing a declaration still took a similar
+amount of time. This follow-up compares the combined changes with cycle
+44. It does not isolate the effect of declaration retention alone.
 
 ## Correctness checks
 
