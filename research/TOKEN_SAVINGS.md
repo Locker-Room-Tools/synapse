@@ -1,11 +1,10 @@
 # Where Synapse saves tokens
 
-Through cycle 64, the largest confirmed release gain here is **51.24% fewer
-reply tokens** on Go path questions. [Cycle 64](benchmarks/TRIAL64.md)
-saved **41.88%** on three agent tasks requiring inspection after a miss
-and **24.19%** on four ambiguous lookups. The first trial selected tasks
-with useful hints. The second had one incomplete explanation. Both
-formats remain experimental.
+Through cycle 65, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. [Cycle 65](benchmarks/TRIAL65.md)
+saved **36.05%** on six tasks with optional compact inspection after a
+miss. Qualified names saved **6.86%** against already compact orientation
+on six other tasks. Both experiments remain outside the release.
 The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
 equal answer quality remains open.
 
@@ -72,7 +71,7 @@ initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–64 also count requests and submitted answers. None
+follow-ups. Cycles 62–65 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -84,6 +83,8 @@ measures full session billing.
 | [63](benchmarks/TRIAL63.md) · Numbered inspection alone | 11,616 → 11,991 | 3.23% more | Both arms passed 6/6 with seven calls. |
 | [64](benchmarks/TRIAL64.md#after-a-path-miss) · Compact fallback with a call line vs full | 12,764 → 7,419 | 41.88% | Both passed 3/3. Unmarked compact passed 2/3 and cost 7,573. |
 | [64](benchmarks/TRIAL64.md#choosing-an-implementation) · Qualified vs compact rows | 16,960 → 12,858 | 24.19% | Both locations correct on 4/4 in both arms. Behavioral passes fell from 4/4 to 3/4. |
+| [65](benchmarks/TRIAL65.md#choice-after-a-miss) · Optional compact vs full on demand | 16,501 → 10,553 | 36.05% | Both passed 6/6 in 16 calls. Four routes used compact. Both audits stopped at the miss. |
+| [65](benchmarks/TRIAL65.md#qualified-orientation-on-new-projects) · Qualified vs compact rows | 16,898 → 15,739 | 6.86% | Both passed 6/6 in 13 calls. Both targets in the first inspection rose from 5/6 to 6/6. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid
@@ -99,9 +100,17 @@ on the first inspection in 4/4 qualified and 3/4 compact trials.
 Automatic fallback [breaks even](benchmarks/TRIAL64.md#should-every-miss-return-evidence)
 only if it replaces more than **64.55% of full inspection token volume**
 in the frozen workload before follow-ups. A bare miss costs far less
-when the client stops. Test explicit opt-in and measure actual demand.
-Keep the qualified-name comparison separate. Grade target selection
-and behavioral completeness independently on more projects.
+when the client stops. [Cycle 65](benchmarks/TRIAL65.md#choice-after-a-miss)
+displaced 71.94% on six selected tasks. Compact on demand still cost
+2,357 fewer reply tokens than automatic inclusion, at the cost of four
+requests. Test the opt-in format separately from suggested lines. The
+[strict filter](benchmarks/TRIAL65.md#audit-of-candidate-lines) kept
+110 of 191 useful new lines and needs independent evaluation.
+
+Compare qualified orientation with the shipping format next. The first
+reply grew 7.74% relative to compact rows in cycle 65. Two of six tasks
+accounted for all the savings. Grade target selection and behavioral
+completeness independently.
 Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside
 failure counts. A missing call location and a wrong target have different

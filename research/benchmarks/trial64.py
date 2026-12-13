@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from research.benchmarks.follow60 import initial, prepare
@@ -45,7 +46,9 @@ def excerpt(root: Path, owner: Symbol, digest: str, line: int) -> str | None:
     return f"{line}|{window.text.strip()}"
 
 
-def hint(root: Path, full: Row) -> Row | None:
+def hint(
+    root: Path, full: Row, *, observe: Callable[[Symbol, str, bool], None] | None = None
+) -> Row | None:
     """Match one candidate by name. Never promote it to a resolved graph edge."""
     start, end = full["symbols"]
     names = {g[1].split(".")[-1].split("::")[-1] for g in start.get("callees", []) if g[1]}
@@ -83,6 +86,8 @@ def hint(root: Path, full: Row) -> Row | None:
                 continue
             digest = reads.content_hashes_by_path([owner.file_path]).get(owner.file_path)
             if digest and (text := excerpt(root, owner, digest, line)):
+                if observe is not None:
+                    observe(owner, name, name in names)
                 return dict(
                     basis="name-only", file=owner.file_path, src=text, res=res, conf=conf, use=use
                 )

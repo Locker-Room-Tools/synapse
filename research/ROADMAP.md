@@ -28,6 +28,39 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixty-fifth cycle · When to include evidence
+
+Based on `d1652bd`. Research only. The installed tools are unchanged.
+
+- [Optional inspection](benchmarks/TRIAL65.md#choice-after-a-miss) saved
+  36.05% of visible tokens. Both arms passed 6/6 in 16 calls. Agents
+  chose compact evidence for all four routes and stopped at both search
+  audits. Manual reads rose from three to four. One hint pointed to the
+  wrong Dapper overload. Keep the initial miss small.
+- [Candidate lines](benchmarks/TRIAL65.md#audit-of-candidate-lines) were
+  checked against compiler routes. A stricter rule suppressed all 103
+  outside lines but kept just 110 of 191 useful new lines. It returned
+  only two suggestions on 593 additional misses. Keep it experimental.
+- [Qualified orientation](benchmarks/TRIAL65.md#qualified-orientation-on-new-projects)
+  saved 6.86% against compact rows across six new projects. First inspections
+  included both targets on 5/6 → 6/6 tasks. Both arms passed 6/6. Packing
+  with existing search candidates preserved all 6,180 pages after decoding
+  and added 3.53% median CPU in three paired passes.
+
+All 58 evidence calls replayed exactly. The Python 3.14 research selection
+passed 236 tests. Ruff and strict mypy passed. See [token savings](TOKEN_SAVINGS.md)
+for the measurement scope.
+
+### Cycle 66 candidate · Compact inspection on request
+
+- Try explicit compact endpoint inspection in the existing inspect tool.
+  Preserve ordinary full inspection, small path misses and an easy way
+  to recover detail. Compare calls, manual reads and exact locations.
+- Measure the contribution of the candidate line separately. Freeze the
+  filter before testing new overloads and independent compiler routes.
+- Compare qualified rows directly with default orientation on a broader
+  mix of lookups and flows. Check CPU and total task cost together.
+
 ## Sixty-fourth cycle · After a path miss and before symbol loading
 
 Based on `9a30cf0`. The engine change is local. MCP formats remain unchanged.
@@ -50,7 +83,7 @@ Python 3.14 with events passed 2,767 package tests (20 skipped).
 Python 3.12 without events passed 2,766 (21 skipped). The research
 selection passed 234 tests. Ruff and strict mypy passed.
 
-### Cycle 65 candidate · When to include evidence
+### Original cycle 65 plan · When to include evidence
 
 - Give agents a real choice to stop after a miss, ask for compact
   evidence or recover full detail. Include tasks where a path miss

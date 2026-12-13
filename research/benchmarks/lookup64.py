@@ -83,23 +83,23 @@ def assign(session: str, task: int) -> str:
 TRIAL = Trial("ab", len(TASKS), response, routes_only=True, assign=assign)
 
 
-def main() -> None:
+def main(tasks: tuple[Flow, ...] = TASKS, trial: Trial = TRIAL) -> None:
     folder, command, *params = sys.argv[1:]
     base = Path(folder)
     if command == "prepare":
-        prepare(base, json.loads(Path(params[0]).read_text()), TASKS)
+        prepare(base, json.loads(Path(params[0]).read_text()), tasks)
     elif command == "blind":
-        blind(base, TRIAL)
+        blind(base, trial)
     elif command == "join":
-        for row in join(base, TRIAL):
+        for row in join(base, trial):
             print(wire(row))
     else:
         task, action, *args = params
         if action == "show":
             print(instructions("compact"))
-            if TRIAL.arm(command, int(task)) == "qualified":
+            if trial.arm(command, int(task)) == "qualified":
                 print("Optional q gives the qualified name of a same-file duplicate.")
-        print(record(base, command, int(task), action, args, TRIAL))
+        print(record(base, command, int(task), action, args, trial))
 
 
 if __name__ == "__main__":
