@@ -3,14 +3,16 @@
 import hashlib
 import os
 import re
-import selectors
 import signal
 import subprocess
 import tempfile
 import time
+from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Thread
+from typing import IO
 
 MAX_OUTPUT = 4 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
@@ -18,6 +20,26 @@ MAX_SECONDS = 10
 MAX_RENAMES = 64
 MAX_TRACKED = 50_000
 type Attributes = dict[str, dict[str, str]]
+
+
+def _read_output(stream: IO[bytes], limit: int, timeout: float) -> bytes:
+    """Read up to one overflow byte without relying on selectable subprocess pipes."""
+    result: Future[bytes] = Future()
+
+    def drain() -> None:
+        try:
+            output = bytearray()
+            while len(output) <= limit:
+                chunk = stream.read(min(65536, limit + 1 - len(output)))
+                if not chunk:
+                    break
+                output.extend(chunk)
+            result.set_result(bytes(output))
+        except (OSError, ValueError) as exc:
+            result.set_exception(exc)
+
+    Thread(target=drain, daemon=True, name="review-git-stdout").start()
+    return result.result(timeout=timeout)
 
 
 @dataclass(slots=True)
@@ -46,7 +68,7 @@ class Git:
         }
         if "--no-index" in args:
             env["GIT_ATTR_NOSYSTEM"] = "1"
-        with tempfile.TemporaryFile() as stdin, selectors.DefaultSelector() as selector:
+        with tempfile.TemporaryFile() as stdin:
             stdin.write(data)
             stdin.seek(0)
             with subprocess.Popen(
@@ -55,27 +77,18 @@ class Git:
                 env=env,
                 stdin=stdin,
                 stdout=subprocess.PIPE,
+                bufsize=0,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             ) as process:
                 assert process.stdout is not None
-                output = bytearray()
                 try:
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    while selector.select(self._time_left()):
-                        chunk = os.read(
-                            process.stdout.fileno(), min(65536, limit + 1 - len(output))
-                        )
-                        if not chunk:
-                            break
-                        self.remaining -= len(chunk)
-                        output.extend(chunk)
-                        if len(output) > limit:
-                            raise ValueError("Git output limit exceeded")
-                    else:
-                        raise ValueError("Git review timed out")
+                    output = _read_output(process.stdout, limit, self._time_left())
+                    self.remaining -= len(output)
+                    if len(output) > limit:
+                        raise ValueError("Git output limit exceeded")
                     status = process.wait(timeout=self._time_left())
-                except subprocess.TimeoutExpired as exc:
+                except (TimeoutError, subprocess.TimeoutExpired) as exc:
                     raise ValueError("Git review timed out") from exc
                 finally:
                     if process.returncode is None:
@@ -85,7 +98,7 @@ class Git:
                 if status != expected:
                     operation = "hunk comparison" if "--no-index" in args else args[0]
                     raise ValueError(f"Git {operation} failed (exit {status})")
-                return bytes(output)
+                return output
 
     def attributes(self, root: Path, paths: bytes, *names: str) -> Attributes:
         if not paths:
@@ -169,6 +182,10 @@ class Git:
             try:
                 patches.update(self._patches(batch))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                # No review can pass its final checkout check after a shared limit.
+                self._time_left()
+                if self.remaining <= 0:
+                    raise
                 patches.update(dict.fromkeys(batch, str(exc)))
             batch.clear()
 
@@ -231,7 +248,12 @@ class Git:
             match = re.fullmatch(rb"a/old/([0-9]{1,4}) b/new/\1", header)
             if match is None or (key := int(match[1])) not in batch or key in result:
                 raise ValueError("Git patch file mismatch")
-            result[key] = body
+            # Downstream needs coordinates only. Discard changed text before the next batch.
+            headers = bytearray()
+            for hunk in re.finditer(rb"^@@[^\n]*", body, re.M):
+                headers.extend(hunk[0])
+                headers.append(10)
+            result[key] = bytes(headers)
         return result
 
 

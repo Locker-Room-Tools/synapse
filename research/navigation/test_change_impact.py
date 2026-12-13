@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -524,7 +526,10 @@ def test_batched_hunks_align_repeated_headers_and_keep_line_endings(
     lines = {}
     for key, patch in patches.items():
         assert isinstance(patch, bytes)
-        lines[key] = change_impact._changed_lines(*pairs[key], patch)
+        lines[key] = tuple(
+            {i for i, marker in enumerate(side) if marker}
+            for side in change_impact._changed_lines(*pairs[key], patch)
+        )
     assert commands == 1
     assert lines == {
         10: ({1, 3, 5}, {1, 3, 5, 6, 7, 8, 9}),
@@ -535,6 +540,46 @@ def test_batched_hunks_align_repeated_headers_and_keep_line_endings(
         6: (set(), set()),
         7: ({1}, {1, 2}),
     }
+
+
+def test_dense_source_resumes_at_last_changed_line(root: Path) -> None:
+    target = root / "dense.py"
+    start = b'def dense():\n    return """\n'
+    end = b'"""'
+    count = 65536
+    target.write_bytes(start + b"a\n" * count + end)
+    _commit(root)
+    target.write_bytes(start + b"b\n" * count + end)
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+    sources = details.sources["dense.py", "function", "dense"]
+    for lines, changed in sources.values():
+        assert changed == range(3, count + 3)
+        assert len(lines.starts) == 1
+    raw = change_impact.review(first, details, details.snapshot, [f"0:after:{count + 2}"])
+    page = json.loads(raw)["rows"][0]["source"]["after"]
+    assert page == dict(lines=[[count + 2, "b\n"]], skipped=count - 1, remaining=0, next=None)
+    assert len(sources["before"][0].starts) == 1
+
+
+def test_lazy_lines_only_split_on_lf() -> None:
+    source = change_impact.Lines(b"a\rb\r\n\nlast")
+    assert source[2] == b"last"
+    assert source[0] == b"a\rb\r\n"
+    assert source[1] == b"\n"
+    with pytest.raises(IndexError):
+        source[3]
+
+
+def test_hunks_keep_only_coordinates_and_reject_shared_exhaustion() -> None:
+    pairs = {0: (b"a\n" * 2048, b"b\n" * 2048)}
+    assert review_git.Git().hunks(pairs) == {0: b"@@ -1,2048 +1,2048 @@\n"}
+    with pytest.raises(ValueError, match="output limit"):
+        review_git.Git(remaining=2048).hunks(pairs)
+    with pytest.raises(ValueError, match="timed out"):
+        review_git.Git(deadline=0).hunks(pairs)
 
 
 def test_hunks_isolate_oversized_patch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,7 +983,7 @@ def test_explicit_text_crlf_matches_git_and_keeps_raw_source(root: Path) -> None
     report: dict[str, Any] = impact(root, "HEAD", index, details)
     assert [row["name"] for row in report["files"][0]["symbols"]] == ["changed"]
     source = details.sources["source.py", "function", "changed"]
-    assert source["before"][1] == source["after"][1] == [2]
+    assert list(source["before"][1]) == list(source["after"][1]) == [2]
     assert source["after"][0][1].endswith(b"\r\n")
 
 
@@ -975,7 +1020,7 @@ def test_review_rejects_mid_read_edit(root: Path, monkeypatch: pytest.MonkeyPatc
     index = SymbolIndex(db_file_path(root), read_only=True)
     changed_lines = change_impact._changed_lines
 
-    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[set[int], set[int]]:
+    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[bytearray, bytearray]:
         target.write_text("def f(): return 3\n")
         return changed_lines(old, new, patch)
 
@@ -997,6 +1042,52 @@ def test_git_budget_rejects_partial_output(root: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(review_git, "MAX_OUTPUT", 4)
     with pytest.raises(ValueError, match="output limit"):
         review_git.Git().run(root, "--version")
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("time.sleep(8)", "timed out"),
+        ("os.close(1); time.sleep(8)", "timed out"),
+        ("os.write(1, b'x' * 1000000); time.sleep(8)", "output limit"),
+        (
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'])",
+            "timed out",
+        ),
+    ],
+)
+def test_git_reaps_stalled_processes(
+    root: Path, monkeypatch: pytest.MonkeyPatch, code: str, reason: str
+) -> None:
+    popen = subprocess.Popen
+    children = []
+
+    def launch(args: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        script = "import os, subprocess, sys, time; os.write(1, b'partial'); " + code
+        child = popen([sys.executable, "-c", script], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    start = time.monotonic()
+    git = review_git.Git(deadline=start + 1, remaining=128)
+    with pytest.raises(ValueError, match=reason):
+        git.run(root, "--version")
+    assert time.monotonic() - start < 5
+    assert len(children) == 1 and children[0].returncode is not None
+
+
+def test_bounded_pipe_reader_stops_on_first_overflow_byte() -> None:
+    data = b"x" * (65536 * 3)
+    with subprocess.Popen(
+        [sys.executable, "-c", f"import sys; sys.stdout.buffer.write(b'x' * {len(data)})"],
+        stdout=subprocess.PIPE,
+        bufsize=0,
+    ) as process:
+        assert process.stdout is not None
+        assert review_git._read_output(process.stdout, 65536, 5) == data[:65537]
+        assert review_git._read_output(process.stdout, len(data) - 65537, 5) == data[65537:]
+        assert process.wait(timeout=5) == 0
 
 
 def test_file_cursor_replays_whole_omissions_and_symbol_offsets(root: Path) -> None:
@@ -1053,7 +1144,7 @@ def test_snapshot_rejects_checkout_changes_beyond_visible_file(
     index = SymbolIndex(db_file_path(root), read_only=True)
     changed_lines = change_impact._changed_lines
 
-    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[set[int], set[int]]:
+    def change_file(old: bytes, new: bytes, patch: bytes) -> tuple[bytearray, bytearray]:
         if event == "untracked":
             (root / "new.py").write_text("def fresh(): pass\n")
         elif event == "deleted":
