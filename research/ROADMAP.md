@@ -24,6 +24,40 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-third cycle · Direct fields, compiler paths and concurrent reviews
+
+- **[Go](engine/GO53.md).** One named field step links 24 more sites,
+  reaching 1,184/1,308 and 419/457 across files. The client verified
+  151/189 Chi paths, up from 39. Test local type assertions such as
+  `c := in.(*Command)` on Cobra's 23 missed sites.
+- **[Rust](engine/RUST53.md).** Named struct calls raised compiler
+  matches to 295/2,502. Split inherent blocks and module aliases
+  passed two feature builds. Only 12/2,446 cross-file flow questions
+  succeeded. Prioritize imported constructors and typed field receivers.
+- **[C#](engine/CS53.md).** Twelve more Scriban character extensions
+  matched Roslyn, reaching 2,449/4,646. Test overload elimination with
+  Dapper's `CreateParamInfoGenerator` and private extension visibility
+  across partial declarations.
+- **[Navigation cost](navigation/FLOWS53.md).** The client now runs
+  13,033 compiler questions across three languages. Go gained 112
+  paths while reply tokens fell 10.6%. Rank individual missing edges
+  by potential paths before implementing new rules. The leading
+  Dapper candidate could connect 94 more pairs. Keep lambda owners
+  and construction sites separate when scoring evidence.
+- **[Concurrent Git review](navigation/DIFF53.md).** All six reviews
+  during active edits rejected drift. All six quiet sessions returned
+  identical cached pages. Instrument actual donor reuse and SQLite
+  transaction overlap next. Keep Windows cleanup on the backlog.
+- **[Cold builds](engine/COLD53.md).** Four larger repositories retained
+  file and symbol counts. The largest database increase was 256 KiB.
+  Tokio CPU medians changed direction on repeat (−4.1% to +7.8%).
+  Prioritize isolated runs for Tokio and Clap.
+
+Writer 41 and extractor 27 rebuild older indexes once under schema 8.
+All 36 edit states on eight projects matched clean builds. Python 3.14
+passed 2,719 tests with 20 skips. The Python 3.12 selection passed 1,893
+with one skip. Ruff and strict mypy passed.
+
 ## Fifty-second cycle · Method calls, navigation cost and Git review cancellation
 
 - **[Go](engine/GO52.md).** Calls on a method result recovered 18 Cobra
