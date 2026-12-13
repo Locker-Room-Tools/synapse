@@ -198,3 +198,36 @@ func generic[A Runner](x A) { x.Run() }
     assert check(root, ["."])[0] == files
     variant = list(compare(files, predictions(root, files)))
     assert [r["site"][1] for r in variant if r["status"].startswith("call-")] == [7, 15]
+
+
+def test_package_factory_selectors_against_compiler(root: Path) -> None:
+    (root / "a.go").write_text("package p\ntype A struct{}\nfunc (*A) Run() {}\n")
+    (root / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+    factory = "package p\nfunc New() *A { return nil }\n"
+    variable = "package p\nvar Current = New()\n"
+    (root / "factory.go").write_text(factory)
+    (root / "var.go").write_text(variable)
+    (root / "caller.go").write_text("""package p
+type Runner interface { Run() }
+func run(r Runner) {
+    Current.Run()
+    { Current := B{}; Current.Run() }
+    { Current := r; Current.Run() }
+    if Current := (B{}); true { Current.Run() }
+    go func() { Current.Run() }()
+    defer Current.Run()
+}
+func shadow(Current B) { Current.Run() }
+""")
+    files, _ = check(root, ["."])
+
+    def hits() -> list[int]:
+        rows = list(compare(files, predictions(root, files)))
+        assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
+        return [r["site"][1] for r in rows if r["status"] == "call-hit"]
+
+    assert hits() == [4, 5, 9, 11]
+    for variant in (factory, variable):
+        (root / "variant.go").write_text("//go:build alt\n\n" + variant)
+        assert check(root, ["."])[0] == files
+        assert hits() == [5, 11]

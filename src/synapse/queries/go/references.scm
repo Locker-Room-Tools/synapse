@@ -33,3 +33,14 @@
 (import_spec name: (package_identifier) @shadow)
 (import_spec name: (dot) @barrier)
 (func_literal) @indirect
+
+; A package variable may infer a single local type from a direct factory call.
+(function_declaration !type_parameters
+  name: (identifier) @package.factory
+  result: [
+    (type_identifier) @package.result
+    (pointer_type (type_identifier) @package.result)
+  ])
+(var_spec !type
+  value: (expression_list . (call_expression function: (identifier) @package.initializer) .)
+) @package.variable

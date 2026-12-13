@@ -114,7 +114,7 @@ def _selector_owner(
                 return None
             if parent.type == "method_declaration" and parent.start_byte not in methods:
                 return None
-            return owner
+            return owner or b"@" + name
         child = parent
     return None
 
@@ -122,6 +122,7 @@ def _selector_owner(
 def _receiver_calls(
     captures: Sequence[tuple[int, dict[str, list[Node]]]],
     member: PackageFile,
+    imports: set[bytes] | None,
 ) -> set[int]:
     """Collect direct methods and unshadowed selectors on simple named bindings."""
     methods: set[int] = set()
@@ -156,9 +157,40 @@ def _receiver_calls(
 
     for operand, selected in selectors:
         if owner := _selector_owner(operand, bindings, methods):
-            target = owner + b"." + (selected.text or b"")
-            member.receiver_calls[selected.start_byte] = target.decode("utf8", "replace")
+            target = (owner + b"." + (selected.text or b"")).decode("utf8", "replace")
+            if owner.startswith(b"@"):
+                if imports is None or owner[1:] in imports:
+                    continue
+                # Record only observed selectors, not every variable/method pair.
+                member.declarations[target] = None
+            member.receiver_calls[selected.start_byte] = target
     return methods
+
+
+def _factory_initializers(
+    captures: Sequence[tuple[int, dict[str, list[Node]]]],
+    member: PackageFile,
+    imports: set[bytes] | None,
+) -> dict[int, str]:
+    """Record direct result types and match initializers to package symbols by offset."""
+    if member.conditional or imports is None:
+        return {}
+    initializers: dict[int, str] = {}
+    for _, match in captures:
+        if factory := match.get("package.factory"):
+            result = match["package.result"][0].text
+            if result and result not in imports:
+                name = (factory[0].text or b"").decode("utf8", "replace")
+                member.declarations[f"{name}()"] = result.decode("utf8", "replace")
+        if variable := match.get("package.variable"):
+            callee = match["package.initializer"][0].text
+            if (
+                callee
+                and callee not in imports
+                and len(variable[0].children_by_field_name("name")) == 1
+            ):
+                initializers[variable[0].start_byte] = callee.decode("utf8", "replace")
+    return initializers
 
 
 def package_file(
@@ -189,12 +221,23 @@ def package_file(
         for _, match in captures
         for node in match.get("package.constant", ())
     }
+    imports: set[bytes] | None = set()
     for _, match in captures:
+        if "barrier" in match:
+            imports = None
+        if imports is not None:
+            imports.update(
+                n.text or b"" for n in match.get("shadow", ()) if n.type == "package_identifier"
+            )
         for path_node in match.get("package.import", ()):
             path_text = (path_node.text or b"").decode("utf8", "replace")[1:-1]
-            declarations[path_text.rpartition("/")[2]] = None
+            local = path_text.rpartition("/")[2]
+            declarations[local] = None
+            if imports is not None:
+                imports.add(local.encode())
     member = PackageFile(packages[0].name, conditional, declarations)
-    methods = _receiver_calls(captures, member) if not conditional else set()
+    methods = _receiver_calls(captures, member, imports) if not conditional else set()
+    initializers = _factory_initializers(captures, member, imports)
     owners = {node.start_byte for _, match in captures for node in match.get("package.owner", ())}
     for symbol in symbols:
         if symbol.container_id != packages[0].id or symbol.kind == SymbolKind.IMPORT:
@@ -212,6 +255,14 @@ def package_file(
             key = (symbol.qualified_name or "").partition(".")[2]
             eligible = symbol.start_byte in methods and name != "_" and key not in declarations
             declarations[key] = symbol.id if eligible else None
+            continue
+        # An initializer occupies the same namespace as other declarations.
+        if (
+            symbol.native_kind == "var_spec"
+            and name not in declarations
+            and symbol.start_byte in initializers
+        ):
+            declarations[name] = "=" + initializers[symbol.start_byte]
             continue
         if (
             not conditional
@@ -237,10 +288,23 @@ def package_targets(members: Sequence[PackageFile | None]) -> dict[str, str]:
             targets[name] = None if name in targets else target
     result: dict[str, str] = {}
     for key, target in targets.items():
-        if target is None or key.endswith("."):
+        if target is None or key.endswith((".", "()")) or target.startswith("="):
             continue
         owner, dot, _ = key.partition(".")
         if dot and not targets.get(f"{owner}."):
             continue
         result[key] = target
+    # Resolve @variable.M through variable = Factory() and Factory() -> T.
+    # This key also invalidates callers of M when only the return type changes.
+    for key in targets:
+        if not key.startswith("@"):
+            continue
+        variable, _, method = key[1:].partition(".")
+        initializer = targets.get(variable)
+        if not initializer or not initializer.startswith("="):
+            continue
+        factory = initializer[1:]
+        result_type = targets.get(f"{factory}()")
+        if result_type and factory in result and (target := result.get(f"{result_type}.{method}")):
+            result[key] = target
     return result

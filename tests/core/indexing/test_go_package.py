@@ -438,3 +438,97 @@ def test_unproven_typed_selectors(tmp_path: Path, caller: str) -> None:
     )
     index_workspace(tmp_path)
     _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_factory_selector_reconciliation(tmp_path: Path, watch: bool) -> None:
+    root = tmp_path / "work"
+    clean = tmp_path / "clean"
+    factory = "package p\nfunc New() *A { return nil }\n"
+    variable = "package p\nvar (\nCurrent = New()\n)\n"
+    caller = "package p\nfunc call() { Current.Run() }\n"
+    for folder in (root, clean):
+        folder.mkdir()
+        (folder / "call.go").write_text(caller)
+        (folder / "a.go").write_text("package p\ntype A struct{}\nfunc (*A) Run() {}\n")
+        (folder / "b.go").write_text("package p\ntype B struct{}\nfunc (B) Run() {}\n")
+        (folder / "factory.go").write_text(factory)
+        (folder / "other.go").write_text("package p\nfunc Other() *B { return nil }\n")
+    tagged = "//go:build alt\n\n"
+    _check_edits(
+        root,
+        clean,
+        watch,
+        [
+            ({"var.go": variable}, "a.go"),
+            ({"var.go": variable.replace("New()", "Other()")}, "b.go"),
+            ({"var.go": variable}, "a.go"),
+            ({"factory.go": factory.replace("*A", "*B")}, "b.go"),
+            ({"factory.go": factory.replace("*A { return nil", "B { return B{}")}, "b.go"),
+            ({"factory.go": tagged + factory}, None),
+            ({"factory.go": factory}, "a.go"),
+            ({"alt.go": tagged + factory}, None),
+            ({"alt.go": None}, "a.go"),
+            ({"alt_windows.go": variable}, None),
+            ({"alt_windows.go": None}, "a.go"),
+            ({"var.go": tagged + variable}, None),
+            ({"var.go": variable}, "a.go"),
+            ({"var.go": variable.replace("var (", 'import . "other"\nvar (')}, None),
+            ({"var.go": variable}, "a.go"),
+            ({"call.go": caller.replace("call()", "call(Current B)")}, "b.go"),
+            ({"call.go": caller}, "a.go"),
+            ({"factory.go": None}, None),
+            ({"factory.go": factory}, "a.go"),
+            ({"var.go": None}, None),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("factory", "variable"),
+    [
+        ("func New() *A { return nil }", "var Current Runner = New()"),
+        ("func New() (*A, error) { return nil, nil }", "var Current, _ = New()"),
+        ("func New() *A { return nil }", "var Current, other = New(), New()"),
+        ("func New() Runner { return nil }", "var Current = New()"),
+        ("func New() Alias { return nil }", "var Current = New()"),
+        ("func New() **A { return nil }", "var Current = New()"),
+        ("func New[T any](x T) *A { return nil }", "var Current = New(1)"),
+        ("var New func() *A", "var Current = New()"),
+        ("func New() *A { return nil }", "var Current = pkg.New()"),
+        ("func New() *A { return nil }", "var Current = New()\nvar Current B"),
+        ("func New() *A { return nil }\nfunc New() B { return B{} }", "var Current = New()"),
+    ],
+)
+def test_unproven_package_factories(tmp_path: Path, factory: str, variable: str) -> None:
+    (tmp_path / "main.go").write_text(
+        "package p\ntype A struct{}\ntype B struct{}\ntype Alias = *A\n"
+        "type Runner interface { Run() }\nfunc (*A) Run() {}\n"
+        f"{factory}\n{variable}\nfunc call() {{ Current.Run() }}\n"
+    )
+    index_workspace(tmp_path)
+    _graph(tmp_path, None)
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        'import . "other"\nfunc call() { Current.Run() }',
+        'import Current "other"\nfunc call() { Current.Run() }',
+        'import "example.org/Current"\nfunc call() { Current.Run() }',
+        "func call() (Current B) { Current.Run(); return }",
+        "func call() { Current := unknown(); Current.Run() }",
+        "func call() { go func() { Current.Run() }() }",
+        "func call() { if Current := (B{}); true { Current.Run() } }",
+        "func call() { for _, Current := range values { Current.Run() } }",
+        "func call() { var Current Runner; Current.Run() }",
+    ],
+)
+def test_package_selector_shadowing(tmp_path: Path, caller: str) -> None:
+    (tmp_path / "caller.go").write_text(f"package p\n{caller}\n")
+    (tmp_path / "target.go").write_text(
+        "package p\ntype A struct{}\nfunc (*A) Run() {}\n"
+        "func New() *A { return nil }\nvar Current = New()\n"
+    )
+    index_workspace(tmp_path)
+    _graph(tmp_path, None)
