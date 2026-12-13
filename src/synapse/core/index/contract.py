@@ -51,8 +51,9 @@ Contract 28 invariants:
   - C call evidence requires ordered same-file definitions and syntax guards;
   - C modifier checks and conditional recovery preserve the original source ranges;
   - Dart new expressions use the grammar's type_identifier node;
-  - Python import proofs track registration decorators and literal attribute patches.
+  - Python import proofs track registration decorators and literal attribute patches;
+  - Python from-imports track package submodules and dotted patch targets.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 28
+INDEX_WRITER_CONTRACT_VERSION = 29
