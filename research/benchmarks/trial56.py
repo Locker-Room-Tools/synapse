@@ -144,14 +144,61 @@ def load(path: Path) -> list[Row]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def capture(job: Row) -> tuple[Row, Row]:
+def verified_diff(root: Path, task: str) -> str:
+    frozen = root.parents[1] / "frozen"
+    pending = [Path(".")]
+    diff = ""
+    while pending:
+        path = pending.pop()
+        before, after = frozen / path, root / path
+        if after.is_symlink():
+            raise ValueError("Symlink in trial workspace")
+        if before.is_dir():
+            names = {p.name for p in before.iterdir()}
+            if not after.is_dir() or names != {p.name for p in after.iterdir()}:
+                raise ValueError("Trial workspace contents changed")
+            pending.extend(path / name for name in names)
+            continue
+        state = after.stat()
+        if state.st_mode != before.stat().st_mode or state.st_nlink != 1:
+            raise ValueError("Invalid trial file")
+        original, current = before.read_bytes(), after.read_bytes()
+        if original != current:
+            if task != "py_list" or path.as_posix() != EDIT:
+                raise ValueError("Unexpected change outside requested edit")
+            old = original.decode().splitlines(True)
+            new = current.decode().splitlines(True)
+            diff = "".join(difflib.unified_diff(old, new, EDIT, EDIT))
+    return diff
+
+
+FAILURES = {
+    "error_during_execution",
+    "error_max_turns",
+    "error_max_budget_usd",
+    "error_max_structured_output_retries",
+}
+
+
+def capture(job: Row) -> tuple[Row | None, Row]:
     events = load(Path(job["log"]))
     (init,) = [e for e in events if e.get("subtype") == "init"]
     (result,) = [e for e in events if e["type"] == "result"]
-    if result != events[-1] or result["subtype"] != "success" or result["is_error"]:
+    status = result["subtype"]
+    failed = status in FAILURES
+    if (
+        result != events[-1]
+        or (not failed and status != "success")
+        or result["is_error"] is not failed
+    ):
         raise ValueError("Incomplete session")
     enabled = job["arm"] != "none"
-    if init["model"] != job["model"] or set(result["modelUsage"]) != {job["model"]}:
+    models = result["modelUsage"]
+    if (
+        init["model"] != job["model"]
+        or not isinstance(models, dict)
+        or (set(models) != {job["model"]} and not (failed and not models))
+    ):
         raise ValueError("Unexpected model")
     tools = set(init["tools"])
     expected = {"Read", "Grep", "Glob"}
@@ -161,7 +208,7 @@ def capture(job: Row) -> tuple[Row, Row]:
         raise ValueError("Unexpected tool profile")
     messages = [e["message"] for e in events if e["type"] == "assistant"]
     calls = [b["name"] for m in messages for b in m["content"] if b["type"] == "tool_use"]
-    if not messages or not set(calls) <= tools:
+    if (not messages and not failed) or not set(calls) <= tools:
         raise ValueError("Undeclared tool")
     usage = result["usage"]
     metrics = {
@@ -173,6 +220,10 @@ def capture(job: Row) -> tuple[Row, Row]:
             "output_tokens",
         )
     }
+    if any(type(n) is not int or n < 0 for n in (*metrics.values(), result["duration_ms"])):
+        raise ValueError("Malformed usage")
+    if not models and (messages or sum(metrics.values())):
+        raise ValueError("Missing model attribution")
     metrics.update(
         total_tokens=sum(metrics.values()),
         requests=len({m["id"] for m in messages}),
@@ -181,22 +232,23 @@ def capture(job: Row) -> tuple[Row, Row]:
         manual_reads=calls.count("Read"),
         duration_ms=result["duration_ms"],
     )
-    answer = result["result"]
     task = job["task"]
+    diff = verified_diff(Path(job["cwd"]), task)
+    if task == "py_list":
+        metrics["wrote"] = int(bool(diff))
+    if failed:
+        return None, {**metrics, "status": status}
+    answer = result["result"]
     packet = {"question": QUESTIONS[task], "answer": answer}
     if task == "py_list":
-        root = Path(job["cwd"])
-        old = (root.parents[1] / "frozen" / EDIT).read_text().splitlines(True)
-        new = (root / EDIT).read_text().splitlines(True)
-        packet["diff"] = "".join(difflib.unified_diff(old, new, EDIT, EDIT))
-        metrics["wrote"] = int(bool(packet["diff"]))
+        packet["diff"] = diff
     if not answer.strip() or re.search(
         r"mcp__|synapse_(orient|inspect)|\brc[23]\b|0\.[78]\.0|/(users|home|tmp)/|[a-f0-9]{24}",
         wire(packet),
         re.I,
     ):
         raise ValueError("Missing or potentially identifying answer")
-    return packet, metrics
+    return packet, {**metrics, "status": status}
 
 
 def blind(batch: Path) -> None:
@@ -208,7 +260,8 @@ def blind(batch: Path) -> None:
     for job in jobs:
         packet, metrics = capture(job)
         alias = token_hex(12)
-        packets.append({"id": alias, **packet})
+        if packet is not None:
+            packets.append({"id": alias, **packet})
         records.append({"id": alias, "arm": job["arm"], "task": job["task"], **metrics})
     SystemRandom().shuffle(packets)
     save(batch / "private.jsonl", records)
@@ -219,15 +272,17 @@ def join(batch: Path) -> list[Row]:
     records = load(batch / "private.jsonl")
     scores = load(batch / "scores.jsonl")
     by_id = {row["id"]: row["score"] for row in scores}
+    expected = {r["id"] for r in records if r["status"] == "success"}
     if (
-        len(records) != len(ARMS) * len(QUESTIONS)
+        any(r["status"] not in FAILURES | {"success"} for r in records)
+        or len({r["id"] for r in records}) != len(records)
+        or len(records) != len(ARMS) * len(QUESTIONS)
         or len(by_id) != len(scores)
-        or len(records) != len(scores)
-        or by_id.keys() != {r["id"] for r in records}
+        or by_id.keys() != expected
         or any(type(s) is not int or s not in range(4) for s in by_id.values())
     ):
         raise ValueError("Expected one integer score from 0 to 3 per anonymous answer")
-    return [dict(row, accuracy=by_id[row["id"]]) for row in records]
+    return [dict(row, accuracy=by_id.get(row["id"], 0)) for row in records]
 
 
 def main() -> None:

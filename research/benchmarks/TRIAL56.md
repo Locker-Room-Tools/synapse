@@ -93,6 +93,19 @@ of dropping failed cells, silently substituting models or retrying for a win.
 .venv/bin/python -m research.benchmarks.trial56 join "$batch" > "$batch/results.jsonl"
 ```
 
+Before creating judge packets, the driver checks each completed workspace
+against the frozen tree, including failed jobs. Added or missing files,
+symlinks, hard-linked files and content changes outside the one allowed
+edit file invalidate the block. The judge still checks the scope of the
+edit within that file.
+
+Valid terminal failures for execution, budget, turns or structured-output
+retries receive zero automatically. Their metrics and status stay in the
+private records and all 16 jobs remain in the denominator. The judge
+receives only successful answers. Never submit scores for failed jobs.
+Missing or malformed terminal records, unsupported errors, inconsistent
+usage or mismatched profiles block scoring. Keep raw errors private.
+
 Inspect packets for residual self-identification, including in prose and
 patches. The automated string filter is incomplete. Give a separate
 judge only shuffled `judge.jsonl` and the rubric with keys. Keep the
