@@ -24,6 +24,41 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-fourth cycle · Compiler paths, Rust import pruning and SQLite overlap
+
+- **[C#](engine/CS54.md).** Static overload pairs and constrained
+  extensions reached 2,458/4,646. A direct caller check keeps an
+  unverified MediatR lambda out of a returned path. Test lexical
+  lookup from nested types into an enclosing partial class next.
+- **[Navigation cost](navigation/FLOWS54.md).** Of 13,033 questions,
+  4,222 now have a verified answer (+161). All previous answers
+  survived. The client used 186 fewer calls and 356,272 fewer reply
+  tokens. Temporary graph experiments suggest 196 potential pairs
+  for two Dapper GridReader calls to `GetCacheInfo`, and 49 for two
+  Scriban `LogError` sites. Recheck with the actual bounded client.
+- **[Rust](engine/RUST54.md).** Public associated functions added
+  22 cross-file hits, reaching 317/2,502. Verified paths rose from
+  12 to 19 of 2,446. A typed field can select a trait method before
+  an inherent method. Test concrete by-value receivers first.
+- **[Go](engine/GO54.md).** Simple type assertions promoted 24
+  existing hints, reaching 1,208/1,308 and 420/457 across files.
+  Investigate local range variables over direct slice-returning methods.
+- **[Cold builds](engine/COLD54.md).** Rejecting impossible Rust
+  import prefixes removed 39,690 attribute checks on Tokio and
+  22,240 on Clap. Isolated graphs matched while path dependencies
+  shrank. Compare full builds under stable CPU conditions.
+- **[Git review](navigation/DIFF54.md).** A real watcher commit
+  between stamp and read forced a clean build. During a pinned
+  transaction the old snapshot verified and reconciled. The session
+  rejected checkout drift in both cases. Repeat with full backups
+  and cancellation under contention.
+
+Writer 42 and extractor 28 require one rebuild under schema 8. All
+36 edit states on eight projects matched clean builds. Python 3.14
+passed 2,744 tests with 20 skips. Python 3.12 passed 1,918 selected
+tests with one skip. The research selection passed 210 tests. Ruff
+and strict mypy passed.
+
 ## Fifty-third cycle · Direct fields, compiler paths and concurrent reviews
 
 - **[Go](engine/GO53.md).** One named field step links 24 more sites,
