@@ -28,6 +28,40 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-third cycle · Follow-up verification and overloaded methods
+
+Based on `3b1963d`. [Inspection CPU](benchmarks/TRIAL73.md#engine-replay)
+change `5268827` bounds savings on hypothesis and neutral group drops
+when file indexes cannot change width. CPU fell 25.12% on eight-symbol
+batches, 14.25% on the combined sample and rose 2.48% on triples.
+All 23,695 replies were byte-identical and within budget.
+
+- [Compact verification](benchmarks/TRIAL73.md#verification-pairs)
+  passed 12/12 per arm at 26 calls each. The second inspection saved
+  28.69%, the visible exchange 8.88%. Document this option for known
+  pairs. The trial fixed the pair and mode. Adoption remains untested.
+- [Qualified suffix ranking](benchmarks/TRIAL73.md#qualified-names)
+  placed every overload in the main list on 8 → 243 of 243 competitive
+  C# probes. One previously visible exact match disappeared. Keep the
+  current ranker until that tradeoff is addressed.
+
+Package tests passed on Python 3.14 with events (2,780 passed,
+20 skipped) and 3.12 without events (2,779 passed, 21 skipped).
+Coverage was 94% on both. All 263 research checks passed, including
+the suffix ranking test run separately. Ruff and strict mypy passed.
+
+### Cycle 74 candidate · Preserve exact evidence in orient
+
+- Test adding back displaced exact matches using the actual packed
+  character count. Start with YearMonthDayCalculator.GetYearMonthDay.
+  Measure additional CPU and bytes, and reject misleading omission counts.
+- Compare segment-aware ranking with the baseline on fresh blinded
+  overload and cross-file tasks. Include targets that would be demoted.
+  Track missing later-used handles, new queries and verification costs.
+- Separately test voluntary choice of compact verification on two known
+  symbols. Include tasks where structural context matters. Charge the
+  extra instruction once per setup and count any recovery calls.
+
 ## Seventy-second cycle · Budget checks and voluntary batching
 
 Based on `7eb6582`. [Engine change](benchmarks/TRIAL72.md#engine-replay)
@@ -52,7 +86,7 @@ Package tests passed on Python 3.14 with events (2,778 passed,
 Coverage was 94% on both. All 260 research tests passed, including
 the cycle 71 fixture check run separately. Ruff and strict mypy passed.
 
-### Cycle 73 candidate · Cost of follow-up verification
+### Original cycle 73 plan · Cost of follow-up verification
 
 - Replay the Serilog and NodaTime probes plus fresh multi-hop questions.
   Compare full and compact follow-up inspections with the same initial

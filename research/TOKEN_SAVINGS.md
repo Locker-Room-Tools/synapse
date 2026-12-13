@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 72, the largest confirmed release gain here is **51.24% fewer
+Through cycle 73, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -113,7 +113,7 @@ batches, before any new instructions or follow-ups.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–72 also count requests and submitted answers. None
+follow-ups. Cycles 62–73 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -137,6 +137,7 @@ measures full session billing.
 | [70](benchmarks/TRIAL70.md#impact-queries) · Broad vs targeted first terms for impact | 57,323 → 53,225 | 7.15% | Both passed 12/12. Calls fell 34 → 28. Excluding Click left 0.14% savings. |
 | [71](benchmarks/TRIAL71.md#agent-comparison) · Shared sibling arrays vs RC5 | 67,003 → 64,834 | 3.24% | Both passed 16/16. Calls rose 30 → 32 on the single-symbol control. Sharing cases alone saved 6.47% at 26 calls per arm. |
 | [72](benchmarks/TRIAL72.md#mixed-tasks) · Voluntary batching vs RC5 | 68,421 → 69,994 | 2.30% more | Both passed 16/16. Calls rose 38 → 41. Both blocks used additional checks on Serilog. |
+| [73](benchmarks/TRIAL73.md#verification-pairs) · Compact vs full second inspection | 49,605 → 45,200 | 8.88% | Both passed 12/12 at 26 calls. Verification replies alone saved 28.69%. The second pair and mode were assigned. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid

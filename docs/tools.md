@@ -154,6 +154,9 @@ One batch inspection of the selected symbols under one read snapshot.
   non-default focus. Check `coverage.scope` (`compact-one-hop`), omissions,
   stale source and missing selectors as in ordinary inspection. It does
   not search for a route. Omit `mode` to restore structural context.
+  Compact mode also works for a follow-up on two known symbols when
+  you need to verify their source or relations and already have the
+  surrounding declarations.
 - **Breaking:** In a batch, `siblings` can be a list or `{"from": i}`.
   The latter reuses the list at `symbols[i].siblings` in this response.
   The index is zero-based in the returned array, even when a requested

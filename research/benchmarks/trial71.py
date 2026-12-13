@@ -85,9 +85,13 @@ TASKS = (
 )
 
 
-def prepare(base: Path, roots: dict[str, str]) -> None:
+type Sites = tuple[tuple[str, int], ...]
+type Questions = tuple[tuple[str, Sites, str, Sites], ...]
+
+
+def prepare(base: Path, roots: dict[str, str], tasks: Questions = TASKS) -> None:
     base.mkdir(mode=0o700)
-    for task, (project, anchors, question, sites) in enumerate(TASKS, 1):
+    for task, (project, anchors, question, sites) in enumerate(tasks, 1):
         root = Path(roots[project]).resolve(strict=True)
         db = db_file_path(root)
         handles = []
