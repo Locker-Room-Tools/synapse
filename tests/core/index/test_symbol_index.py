@@ -925,12 +925,41 @@ def test_reference_refresh_skips_only_identical_rows(tmp_path: Path) -> None:
         assert refresh(reference, second) == 2
         assert refresh(reference, second) == 0
         updated = replace(second, usage_kind="invocation")
-        assert refresh(reference, updated) > 0
+        assert refresh(reference, updated) == 2  # Delete and reinsert only the second row.
         assert refresh(reference, updated) == 0
-        assert refresh(reference) > 0
-        assert refresh(reference, updated) > 0
+        assert refresh(reference) == 1
+        assert refresh(reference, updated) == 1
         assert refresh() == 2
         assert refresh() == 0
+
+
+def test_reference_tail_collision_preserves_last_occurrence_order(tmp_path: Path) -> None:
+    index, symbols = _build_index(tmp_path)
+    first = _reference_relation(
+        relation_id="first",
+        from_symbol_id=symbols[0].id,
+        from_file_path="sample.py",
+        to_name="saved",
+    )
+    second = replace(first, id="second")
+    moved = replace(first, start_line=2, start_byte_col=4)
+    index.add_relations_for_file("sample.py", [first, second])
+    with index.transaction() as connection:
+        assert index.add_relations_for_file(
+            "sample.py", [first, second, moved], connection=connection
+        )
+        saved = connection.execute(
+            "SELECT id, start_line, start_byte_col FROM relations "
+            "WHERE kind='references' ORDER BY rowid"
+        )
+        assert list(map(tuple, saved)) == [("second", 1, 1), ("first", 2, 4)]
+        assert not index.add_relations_for_file("sample.py", [second, moved], connection=connection)
+        index.replace_symbols_for_file(
+            "sample.py", symbols, build_relations(symbols), connection=connection
+        )
+        assert (
+            connection.execute("SELECT 1 FROM relations WHERE kind='references'").fetchone() is None
+        )
 
 
 def test_relation_refresh_rolls_back_after_a_later_batch_fails(tmp_path: Path) -> None:
