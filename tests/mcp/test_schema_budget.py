@@ -6,6 +6,7 @@ schema an agent loads on every session (names, descriptions, input schemas).
 """
 
 import json
+from inspect import cleandoc
 
 import anyio
 from mcp.server.fastmcp import FastMCP
@@ -57,6 +58,7 @@ def test_navigation_schema_offers_no_budget_override() -> None:
 
     assert {tool.name for tool in tools} == {"synapse_orient", "synapse_inspect"}
     for tool in tools:
+        assert tool.description and tool.description == cleandoc(tool.description)
         properties = tool.inputSchema.get("properties", {})
         assert "token_budget" not in properties, f"{tool.name} still exposes token_budget"
         assert "token_budget" not in (tool.description or "")

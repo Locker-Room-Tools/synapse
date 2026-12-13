@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Rank complete dotted suffixes higher in `synapse_orient`, keeping
+  previously visible exact matches available within the response budget.
+- Suggest compact inspection for verifying source and relations of two
+  known symbols. Use the default mode for siblings and hierarchy.
 - Speed up large `synapse_inspect` batches by skipping intermediate JSON
   renders when removing another sibling, unresolved hypothesis or neutral
   reference group still cannot meet the budget.

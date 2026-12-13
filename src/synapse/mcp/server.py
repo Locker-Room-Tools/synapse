@@ -2,6 +2,7 @@
 
 import os
 from contextlib import suppress
+from inspect import getdoc
 from pathlib import Path
 from threading import Event, Thread
 from weakref import WeakKeyDictionary
@@ -30,7 +31,10 @@ def register_tools(server: FastMCP, profile: ToolProfile) -> None:
     names = _registered.setdefault(server, set())
     for spec in specs_for_profile(profile):
         if spec.func.__name__ not in names:
-            server.tool(structured_output=spec.structured_output)(spec.func)
+            # Normalize docstring indentation on Python versions before 3.13.
+            server.tool(description=getdoc(spec.func), structured_output=spec.structured_output)(
+                spec.func
+            )
             names.add(spec.func.__name__)
 
 
