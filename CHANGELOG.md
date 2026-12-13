@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Go calls through a directly declared struct field, Rust calls
+  through matching inherent blocks, local struct names and module aliases,
+  and C# character extensions on indexed strings in partial classes.
+  Writer 41 rebuilds older indexes once.
 - Follow Rust calls within an inherent implementation and free functions
   through explicit public re-exports. Resolve a second Go method on a
   direct method result and parameterless C# extensions on explicitly
-  typed scalar receivers. Writer 40 rebuilds older indexes once.
+  typed scalar receivers.
 - Reduce repeated name comparisons when several declarations match an
   imported name.
 - Follow Rust free functions through explicit file modules and attribute

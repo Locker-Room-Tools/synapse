@@ -552,6 +552,13 @@ package's internal decomposition, not separate import targets.
   paths and package checks still run separately. Changing the groups
   requires refreshing persisted reference evidence.
 
+  Writer 41 and extractor 27 rebuild earlier indexes once under schema 8.
+  Go package facts track the declared type of a direct field and the
+  observed selectors that depend on it. Rust resolution follows bounded
+  module aliases and checks local inherent blocks with matching headers.
+  C# records dependencies on partial declarations, field and property
+  signatures when resolving an indexed string receiver.
+
   Writer 40 and extractor 26 track one additional Go receiver hop
   through the declared result type of a method. Rust uses local
   inherent method declarations and follows bounded public re-exports

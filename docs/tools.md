@@ -485,7 +485,9 @@ aliases, generic receivers and promoted methods stay unproven.
 
 For `x.M().N()`, Go can follow the second method when the first is
 proven and declares a single direct result of type `T` or `*T`.
-Longer chains, embedded methods and interface results can leave gaps.
+For `x.field.M()`, a direct named field of type `T` or `*T` on a
+known package struct can identify the receiver. Longer chains, embedded
+fields, promoted methods and interface results can leave gaps.
 
 The Go package rules for cross-file functions and receiver calls exclude
 test files, platform-specific filenames, build directives and cgo at either
@@ -501,9 +503,11 @@ functions across file modules, including supported `use` aliases and
 crate root and a chain of file-backed module declarations. Competing
 files, conditional declarations and unknown imports can leave gaps.
 Explicit public re-exports of free functions can span up to eight
-steps. Within one inherent implementation of a local struct or enum,
-calls through `self` and `Self` can qualify. Trait dispatch, competing
-implementations and mismatched receiver forms remain outside this rule.
+steps, including intermediate module aliases. Calls through `self`
+and `Self` can cross inherent blocks in the same file when their type,
+parameters and constraints match. A local non-generic struct can also
+qualify a call by name, such as `Buffer::new()`. Trait dispatch, competing
+methods and mismatched receiver forms remain outside this rule.
 Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
@@ -526,6 +530,10 @@ signature conflicts can rule out a target. Checks include local function
 scope, generic interface arity and some local or imported extensions on
 enums and structs. Explicit scalar receivers can also match parameterless
 extensions when no built-in member or competing extension blocks them.
+A partial class can provide evidence for `text[i].M()` when a local
+variable reads a get-only string property through a private readonly
+field and the index is a simple integer. The initializer must be the
+first mention of that field within the first 1,024 bytes of the method.
 A supported generic sequence can supply the element
 type of a `foreach (var ...)` receiver in its loop body. Overloads, other extension methods
 and dynamic receivers can still leave gaps or incorrect targets.
