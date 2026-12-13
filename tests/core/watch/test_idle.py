@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tree_sitter_language_pack import downloaded_languages
@@ -145,3 +146,53 @@ def test_installation_change_retires_only_automatic_watch(
     assert calls == (1 if automatic else 2)
     assert not status.running and not watch_lock_path(tmp_path).exists()
     assert read_watch_status(tmp_path).needs_reconcile is automatic
+
+
+@pytest.mark.parametrize(
+    ("backend_name", "override", "automatic", "expected"),
+    [
+        ("events", None, True, [0, 5, 15, 35, 65, 68, 73]),
+        ("polling", None, True, [0, 5, 10, 15, 20, 25, 30]),
+        ("events", 2, True, [0, 2, 4, 6, 8, 10, 12]),
+        ("events", None, False, [0, 5, 10, 15, 20, 25, 30]),
+    ],
+)
+def test_only_idle_automatic_events_extend_safety_sweeps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    backend_name: str,
+    override: int | None,
+    automatic: bool,
+    expected: list[int],
+) -> None:
+    monkeypatch.setenv(supervisor.AUTO_WATCH_ENV, "1" if automatic else "0")
+    stop = threading.Event()
+    now = 0.0
+    scans: list[float] = []
+
+    def poll(sweep: PollingSweep, root: Path) -> bool:
+        scans.append(now)
+        if len(scans) == len(expected):
+            stop.set()
+        return now == 68
+
+    def wait(event: threading.Event, timeout: float) -> bool:
+        nonlocal now
+        if now < 68 <= now + timeout:
+            now = 68
+            return True
+        now += timeout
+        return event.is_set()
+
+    backend = SimpleNamespace(name=backend_name, start=lambda: None, stop=lambda: None, wait=wait)
+    monkeypatch.setattr(supervisor, "watch_backend", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(supervisor, "time", SimpleNamespace(monotonic=lambda: now, time=time.time))
+    monkeypatch.setattr(PollingSweep, "poll", poll)
+    supervisor.run_watch_foreground(tmp_path, poll_interval_s=override, stop_event=stop)
+    assert scans == pytest.approx(expected)
+
+
+def test_backoff_respects_hash_interval_and_recovers_after_event_loss() -> None:
+    assert supervisor._sweep_delay(5, 20, quiet=True, adaptive=True, full_interval=13) == 13
+    assert supervisor._sweep_delay(5, 20, quiet=False, adaptive=True, full_interval=600) == 5
+    assert supervisor._sweep_delay(5, 20, quiet=True, adaptive=False, full_interval=600) == 5

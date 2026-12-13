@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from synapse.core.index import SymbolIndex
+from synapse.core.indexing import hash_source, iter_source_entries
 from synapse.core.indexing.branches import IdleBranch, try_branch_switch
-from synapse.core.indexing.crawler import hash_source, iter_source_files
 from synapse.core.watch.debounce import WatchBatch
 from synapse.core.watch.worker import WatchBatchResult, WatchWorker
 from synapse.core.workspace import db_path, require_workspace_path
@@ -40,27 +40,27 @@ def build_reconcile_batch(
     """Crawl the workspace and return changed/deleted paths plus skipped count."""
     root = require_workspace_path(workspace_path)
     index = SymbolIndex(db_path(root))
-    existing_files = {source_file.path: source_file for source_file in index.list_indexed_files()}
+    with index.read_session() as reads:
+        existing_files = reads.all_content_hashes()
     seen_paths: set[str] = set()
     reindex_paths: list[str] = []
     prepared_sources: dict[str, tuple[bytes, str]] = {}
     skipped_files = 0
 
-    for source_path in iter_source_files(root):
-        relative_path = source_path.relative_to(root).as_posix()
+    for source_path, relative_path, _ in iter_source_entries(root):
         seen_paths.add(relative_path)
-        existing = existing_files.get(relative_path)
+        existing_hash = existing_files.get(relative_path)
         if stamps is not None:
             info = source_path.stat()
             stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-            if existing and stamps.get(relative_path) == (*stamp, existing.content_hash):
+            if existing_hash and stamps.get(relative_path) == (*stamp, existing_hash):
                 skipped_files += 1
                 continue
         source_bytes = source_path.read_bytes()
         content_hash = hash_source(source_bytes)
         if stamps is not None:
             stamps[relative_path] = (*stamp, content_hash)
-        if existing is not None and existing.content_hash == content_hash:
+        if existing_hash == content_hash:
             skipped_files += 1
             continue
         reindex_paths.append(relative_path)
@@ -135,7 +135,8 @@ class PollingSweep:
         # Windows ctime records creation, not edits with a restored mtime.
         self.stamps: FileStamps | None = {} if os.name == "posix" else None
 
-    def poll(self, root: Path) -> None:
+    def poll(self, root: Path) -> bool:
+        """Run one sweep and report whether it required index changes."""
         now = time.monotonic()
         if self.stamps is not None and now >= self.deadline:
             self.stamps.clear()
@@ -143,6 +144,8 @@ class PollingSweep:
         batch, _, prepared = build_reconcile_batch(root, stamps=self.stamps)
         if batch.reindex_paths or batch.remove_paths:
             _apply_batch(root, batch, prepared)
+            return True
+        return False
 
 
 def _apply_batch(

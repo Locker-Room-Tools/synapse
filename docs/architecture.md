@@ -613,6 +613,8 @@ rechecks readiness after repair.
 ### Polling, event hints and upgrades
 
 A polling supervisor owns one in-memory table of POSIX file identities.
+The crawler yields absolute paths, relative POSIX keys and detected languages
+together. Sweeps read only path and content hash from SQLite.
 The key is the relative path. Reuse requires the same device, inode,
 size, nanosecond mtime and ctime, and the same content hash in SQLite.
 The crawl reads ignore rules on each pass and evicts missing entries.
@@ -629,7 +631,10 @@ trusts paths from a notification. A bounded native wait lets the loop
 continue checking shutdown and the periodic deadline. Setup failure
 leaves polling active. An error after startup triggers one immediate
 sweep and polling takes over. The shared host receives the client's
-choice for each new workspace. Single sweeps and workspaces containing
+choice for each new workspace. A quiet automatic event watcher at the default interval doubles its
+safety delay after each unchanged scan, up to 30 seconds. The full hash
+deadline limits backoff. Edits and native failures reset the interval.
+Single sweeps and workspaces containing
 their own index use polling to avoid feedback from status writes.
 
 Between completed sweeps an automatic watcher compares the installed

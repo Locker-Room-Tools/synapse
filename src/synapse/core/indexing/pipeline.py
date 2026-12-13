@@ -21,7 +21,7 @@ from synapse.core.index.schema import (
     temporary_database_path,
 )
 from synapse.core.indexing.branches import BranchSeed
-from synapse.core.indexing.crawler import hash_source, iter_source_files
+from synapse.core.indexing.crawler import hash_source, iter_source_entries
 from synapse.core.indexing.parser import (
     FileScope,
     ParsedSource,
@@ -46,7 +46,6 @@ from synapse.core.indexing.worktrees import (
     seed_shared_store,
     seed_worktree,
 )
-from synapse.core.languages import detect_language
 from synapse.core.models import SourceFile
 from synapse.core.workspace import (
     db_file_path,
@@ -194,11 +193,7 @@ def _index_workspace(
                     for source_file in index.list_indexed_files(connection=connection)
                 }
             )
-            for source_path in iter_source_files(root):
-                language = detect_language(source_path)
-                if language is None:
-                    continue
-                relative_path = source_path.relative_to(root).as_posix()
+            for source_path, relative_path, language in iter_source_entries(root):
                 try:
                     source_bytes = source_path.read_bytes()
                     content_hash = hash_source(source_bytes)

@@ -15,7 +15,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Literal
 
-from synapse.core.config import load_user_config
+from synapse.core.config import WatchConfig, load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.indexing.branches import IdleBranch, branch_ref, idle_hint
 from synapse.core.provenance import installation_changed
@@ -213,6 +213,15 @@ def _work_slot(
     yield False
 
 
+def _sweep_delay(
+    interval: int, previous: int, *, quiet: bool, adaptive: bool, full_interval: int
+) -> int:
+    """Back off only after an unchanged safety scan on a healthy event stream."""
+    if not adaptive or not quiet:
+        return interval
+    return max(interval, min(previous * 2, 30, full_interval))
+
+
 def run_watch_foreground(
     workspace_path: str | Path = ".",
     *,
@@ -233,6 +242,8 @@ def run_watch_foreground(
     backend = watch_backend(root, events=events and not once)
     local_stop = stop_event or threading.Event()
     automatic = not once and os.environ.get(AUTO_WATCH_ENV) == "1"
+    adaptive = automatic and poll_interval_s is None and interval == WatchConfig().poll_interval_s
+    delay = interval
     idle_timeout = watch_idle_timeout_s() if automatic else 0
     started_s = time.time()
     signal_stop = False
@@ -301,12 +312,13 @@ def run_watch_foreground(
                     if not allowed:
                         break
                     current_branch = branch_ref(root)
-                    if previous_branch != current_branch:
+                    changed = previous_branch != current_branch
+                    if changed:
                         sweep = PollingSweep(config.reconcile_interval_s)
                     if previous_branch and current_branch and previous_branch != current_branch:
                         reconcile_branch_change(root, previous_branch, current_branch)
                     else:
-                        sweep.poll(root)
+                        changed = sweep.poll(root) or changed
                 retries = 0
                 if current_branch != branch_ref(root):
                     sweep = PollingSweep(config.reconcile_interval_s)
@@ -315,6 +327,13 @@ def run_watch_foreground(
                     continue
                 previous_branch = current_branch
                 startup_slot = None
+                delay = _sweep_delay(
+                    interval,
+                    delay,
+                    quiet=bool(status.last_full_sweep_ts) and not changed,
+                    adaptive=adaptive and backend.name == "events",
+                    full_interval=config.reconcile_interval_s,
+                )
                 finished = utc_now()
                 status = _replace_status(
                     status,
@@ -338,12 +357,16 @@ def run_watch_foreground(
             write_watch_status(root, status)
             if once:
                 break
-            deadline = time.monotonic() + interval
+            now = time.monotonic()
+            deadline = now + delay
+            if delay > interval and sweep.deadline:
+                deadline = min(deadline, max(now + interval, sweep.deadline))
             while not signal_stop:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or backend.wait(
-                    local_stop, min(remaining, _STOP_POLL_INTERVAL_S)
-                ):
+                if remaining <= 0:
+                    break
+                if backend.wait(local_stop, min(remaining, _STOP_POLL_INTERVAL_S)):
+                    delay = interval
                     break
     finally:
         if signal_stop:

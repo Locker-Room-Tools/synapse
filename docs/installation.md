@@ -181,7 +181,12 @@ setting applies to each new session.
 
 Check `synapse watch status --workspace PATH --json` for `events` or
 `shared-events`. A file notification wakes the normal reconciliation
-sweep early. The polling interval still applies when events are lost.
+sweep early. With the default five-second interval, a quiet automatic
+watcher waits 5, 10, 20 and then up to 30 seconds between safety sweeps.
+A missed event can therefore delay detection by 30 seconds plus scan time.
+A detected edit returns the watcher to the initial interval. Manual polling,
+an explicit interval argument or a non-default `watch.poll_interval_s`
+keeps a fixed interval. The periodic content check remains in force.
 Missing dependencies, failed native watches and a data directory inside
 the workspace fall back to polling. Large checkouts and noisy generated
 directories can make frequent sweeps expensive. Unset the variable and

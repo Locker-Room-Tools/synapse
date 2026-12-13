@@ -1748,6 +1748,10 @@ class ReadProjections:
                     found[str(row["path"])] = str(row["language"])
         return found
 
+    def all_content_hashes(self) -> dict[str, str]:
+        """Read just the two columns required for a full filesystem sweep."""
+        return dict(self.connection.execute("SELECT path, content_hash FROM files"))
+
     def content_hashes_by_path(self, paths: Sequence[str]) -> dict[str, str]:
         """Return the stored content hash of each given file path; unknown paths are omitted.
 

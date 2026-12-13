@@ -13,7 +13,7 @@ from synapse.core.config import (
     write_global_ignored_directories,
     write_project_ignored_directories,
 )
-from synapse.core.indexing.crawler import hash_file, iter_source_files
+from synapse.core.indexing.crawler import hash_file, iter_source_entries, iter_source_files
 from synapse.core.watch.events import EventNormalizer
 
 
@@ -368,3 +368,16 @@ def test_iter_source_files_keeps_a_file_named_like_an_ignored_directory(
     keep_file.write_text("print('ok')\n", encoding="utf-8")
 
     assert list(iter_source_files(tmp_path)) == [keep_file]
+
+
+def test_crawl_carries_relative_paths_and_detected_languages(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    folder = root / "layer" / "nested"
+    folder.mkdir(parents=True)
+    source = folder / "module.py"
+    source.touch()
+    (folder / "plain.txt").touch()
+    (root / "outside.go").touch()
+    assert list(iter_source_entries(root / "layer" / "..", path_scope="layer/nested")) == [
+        (source, "layer/nested/module.py", "python"),
+    ]

@@ -1,6 +1,11 @@
 """Indexing pipeline: crawl, hash, parse, and reconcile references."""
 
-from synapse.core.indexing.crawler import hash_file, hash_source, iter_source_files
+from synapse.core.indexing.crawler import (
+    hash_file,
+    hash_source,
+    iter_source_entries,
+    iter_source_files,
+)
 from synapse.core.indexing.module_calls import competing_module_exists, import_target
 from synapse.core.indexing.parser import (
     FileScope,
@@ -54,6 +59,7 @@ __all__ = [
     "import_target",
     "index_source_file",
     "index_workspace",
+    "iter_source_entries",
     "iter_source_files",
     "parse_file",
     "parse_source",

@@ -97,7 +97,7 @@ def _not_found(target: str) -> dict[str, object]:
 
 def _takes_effect(config: EffectiveConfig) -> str:
     return (
-        f"next watch sweep (<= {config.watch.poll_interval_s}s); "
+        f"next watch sweep (base interval {config.watch.poll_interval_s}s). "
         "synapse_index_workspace applies it immediately"
     )
 

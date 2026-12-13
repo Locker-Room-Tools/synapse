@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Reduce filesystem and index work during reconciliation. With native
+  events, quiet automatic watchers at the default interval can wait up
+  to 30 seconds between safety scans. A missed notification may delay
+  discovery by that interval plus scan time.
 - Resolve more Python calls through explicit imports, including registration
   decorators that preserve the function. Older indexes refresh on first
   use for writer contract 28. Restart older MCP clients after upgrading.

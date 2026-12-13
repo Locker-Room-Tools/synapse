@@ -30,7 +30,16 @@ def _is_linked_worktree(directory: Path) -> bool:
 
 def iter_source_files(root: Path, *, path_scope: str | None = None) -> Iterator[Path]:
     """Yield source files, optionally below an exact workspace-relative file or directory."""
+    for path, _, _ in iter_source_entries(root, path_scope=path_scope):
+        yield path
+
+
+def iter_source_entries(
+    root: Path, *, path_scope: str | None = None
+) -> Iterator[tuple[Path, str, str]]:
+    """Yield the absolute path, workspace-relative POSIX path and detected language."""
     normalized_root = root.resolve()
+    root_depth = len(normalized_root.parts)
     matcher = active_ignore_matcher(normalized_root)
     scope_parts = tuple(path_scope.split("/")) if path_scope else ()
 
@@ -39,7 +48,7 @@ def iter_source_files(root: Path, *, path_scope: str | None = None) -> Iterator[
         if ".git" in file_names and directory != normalized_root and _is_linked_worktree(directory):
             dir_names.clear()
             continue
-        parent_parts = directory.relative_to(normalized_root).parts
+        parent_parts = directory.parts[root_depth:]
         depth = len(parent_parts)
         if depth < len(scope_parts):
             name = scope_parts[depth]
@@ -51,10 +60,10 @@ def iter_source_files(root: Path, *, path_scope: str | None = None) -> Iterator[
         for file_name in sorted(file_names):
             if matcher.ignores_child(parent_parts, file_name, is_dir=False):
                 continue
-            path = Path(current_root) / file_name
-            if detect_language(path) is None:
-                continue
-            yield path
+            path = directory / file_name
+            language = detect_language(path)
+            if language is not None:
+                yield path, "/".join((*parent_parts, file_name)), language
 
 
 def hash_file(path: Path) -> str:

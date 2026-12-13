@@ -856,8 +856,9 @@ an error.
 ### Applying a change
 
 No reindex is required. Ignored files leave the index and restored files re-enter it on the
-next watch sweep (at most `watch_poll_interval_s`). Call `synapse_index_workspace` to apply
-the change immediately.
+next watch sweep. `watch_poll_interval_s` is the base interval. Quiet automatic watchers
+using native events can extend safety sweeps to 30 seconds. Call
+`synapse_index_workspace` to apply the change immediately.
 
 ## Pagination
 
