@@ -48,6 +48,8 @@ Contract 37 invariants:
   - TypeScript module fingerprints can record missing targets verified absent on disk;
   - imported base calls retain their explicit super qualifier for watch invalidation;
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
+  - resolution uses the same language groups for full builds and incremental edits;
+  - C# object creation cannot resolve to a property, field, variable, constant or method;
   - C# method calls check receiver and signature evidence on full and incremental writes;
   - Go and Rust qualify method owners and check bare calls against lexical scope;
   - Go package calls track sibling declarations and persist file bindings on directory changes;
