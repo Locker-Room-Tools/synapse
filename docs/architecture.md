@@ -552,7 +552,13 @@ package's internal decomposition, not separate import targets.
   paths and package checks still run separately. Changing the groups
   requires refreshing persisted reference evidence.
 
-  Writer 42 and extractor 28 rebuild older indexes once under schema 8.
+  Writer 43 and extractor 29 rebuild older indexes once under schema 8.
+  Go tracks the element type of a range over a direct method result.
+  Rust resolves concrete fields through module paths, checking both
+  receivers for by-value dispatch. C# tracks enclosing static members,
+  shadowing in nested partial types and property types for overloads.
+
+  Writer 42 and extractor 28 introduced the following rules.
   Go tracks single local type assertions. Rust rejects bare imports with
   no matching child module before checking ancestor attributes. Explicit
   associated calls share the dependency checks for file modules. C#

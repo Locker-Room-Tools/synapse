@@ -10,7 +10,10 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 42 invariants:
+Contract 43 invariants:
+  - Go range variables track the slice element type of a direct method result;
+  - Rust field calls require concrete types and by-value receiver evidence;
+  - C# tracks enclosing static members and partial-class property overload evidence;
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacement is atomic and preserves matching declarations in file order;
@@ -82,4 +85,4 @@ Contract 42 invariants:
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 42
+INDEX_WRITER_CONTRACT_VERSION = 43

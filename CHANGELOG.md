@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow C# calls from nested classes to enclosing static methods and
+  distinguish some overloads by property type. Resolve Go methods on
+  range variables from slice-returning methods and Rust by-value calls
+  on concrete fields. Writer 43 rebuilds older indexes once.
 - Follow Go type assertions on single locals, Rust associated functions
   across files, C# static overload pairs and constrained sequence extensions.
   Preserve source locations when showing attributed static method headers.
-  Writer 42 rebuilds older indexes once.
 - Skip Rust import prefixes that cannot resolve to a local module before
   checking the call's enclosing syntax.
 - Follow Go calls through a directly declared struct field, Rust calls

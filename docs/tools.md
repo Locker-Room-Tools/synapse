@@ -488,6 +488,8 @@ aliases, generic receivers and promoted methods stay unproven.
 
 For `x.M().N()`, Go can follow the second method when the first is
 proven and declares a single direct result of type `T` or `*T`.
+In `for _, r := range x.M()`, a single direct result of type `[]T`
+or `[]*T` can establish the type of `r` for calls in the loop body.
 For `x.field.M()`, a direct named field of type `T` or `*T` on a
 known package struct can identify the receiver. Longer chains, embedded
 fields, promoted methods and interface results can leave gaps.
@@ -513,8 +515,9 @@ qualify a call by name, such as `Buffer::new()`. Trait dispatch, competing
 methods and mismatched receiver forms remain outside this rule.
 An explicit cross-file path such as `Buffer::new()` can identify
 a public or crate-visible associated function on a struct without
-generics or with one matching lifetime parameter. Dotted calls
-on imported field types still need receiver and trait evidence.
+generics or with one matching lifetime parameter. For `self.field.method()`, a concrete field path can
+identify an inherent method in another file if both caller and
+callee take `self` by value. Borrowed receivers can leave gaps.
 Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
@@ -544,6 +547,10 @@ first mention of that field within the first 1,024 bytes of the method.
 For a direct static caller in a static class, two fixed-signature overloads can be distinguished
 when exactly one accepts the positional argument count. Named arguments,
 defaults, generic methods and qualified calls bypass this rule.
+A nested class can call a unique static method in its immediate
+enclosing static class when no closer binding competes. In a partial
+class, an unshadowed property passed before a string and an optional
+boolean can distinguish private overloads declared alongside it.
 A constrained extension on an interface can match a known sequence
 and a scalar argument when the element type and namespace are unambiguous.
 A supported generic sequence can supply the element
