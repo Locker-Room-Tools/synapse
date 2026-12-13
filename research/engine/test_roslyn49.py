@@ -351,3 +351,54 @@ def test_scalar_extensions_and_competing_bindings(
         ("extension", "ambiguous"),
         ("method", "call-hit"),
     ]
+
+
+def test_indexed_extensions_require_string_and_integer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Library.cs").write_text("""
+        namespace N;
+        class Reader { public string Text { get; } }
+        class Custom { public Custom Text { get; } public Custom this[int i] => this;
+            public void Print() {} }
+        partial class C { private readonly Reader reader; private readonly Custom other; }
+        static class Ext {
+            public static void Print(this char value) {}
+            public static void Clone(this char value) {}
+        }
+        """)
+    (root / "Use.cs").write_text("""
+        namespace N;
+        partial class C {
+            void Run(int i, System.Range range) {
+                var s = reader.Text;
+                s[i++].Print();
+                s[i].Print();
+                s[range].Clone();
+                var t = other.Text;
+                t[i].Print();
+            }
+            void Deconstruct(Custom item) {
+                var (reader, n) = (item, 0);
+                var s = reader.Text;
+                s[0].Print();
+            }
+            void Shadow(Custom @reader) {
+                var s = reader.Text;
+                s[0].Print();
+            }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    joined = [r for r in compare(files, predictions(root, files)) if r["site"][0] == "Use.cs"]
+    assert [(r["compiler"]["kind"], r["status"]) for r in joined] == [
+        ("extension", "call-hit"),
+        ("extension", "call-hit"),
+        ("external", "unresolved"),
+        ("method", "ambiguous"),
+        ("method", "ambiguous"),
+        ("method", "ambiguous"),
+    ]

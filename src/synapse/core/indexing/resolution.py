@@ -565,11 +565,55 @@ def _reduced_extension(
     return target
 
 
+def _string_property(
+    pair: tuple[str, str],
+    enclosing: str,
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> bool:
+    """Require one readonly field on a partial class and a same-namespace string property."""
+    owner = _enclosing_type_qualified_name(enclosing, facts)
+    if not owner or any(
+        facts.kinds.get(key) in _TYPE_KINDS
+        for spelling in ("var", "@var")
+        for key in facts.targets_for(spelling)
+    ):
+        return False
+    namespace, _, name = owner.rpartition(".")
+    for key in facts.exact_targets_for(owner):
+        part = lookup(key)
+        if not part or not re.fullmatch(
+            rf"(?:(?:public|internal)\s+)?partial class {re.escape(name)} \{{", part.signature or ""
+        ):
+            return False
+    field_name, member = pair
+    field_id = _resolve_member_on_type(owner, field_name, facts)
+    field = lookup(field_id) if field_id else None
+    if not field or field.kind != SymbolKind.FIELD:
+        return False
+    header = re.fullmatch(
+        rf"private readonly (\w+) {re.escape(field_name)};", field.signature or ""
+    )
+    if not header:
+        return False
+    target = _resolve_type_name(header[1], facts)
+    if not target or target.rpartition(".")[0] != namespace:
+        return False
+    property_id = _resolve_member_on_type(target, member, facts)
+    prop = lookup(property_id) if property_id else None
+    return bool(
+        prop
+        and prop.kind == SymbolKind.PROPERTY
+        and prop.signature == f"public string {member} {{ get; }}"
+    )
+
+
 def resolve_method_call(
     *,
     name: str,
     call: MethodCall,
     local_function: Symbol | None,
+    indexed_property: tuple[str, str] | None,
     receiver_arity: int,
     imports: Sequence[str],
     collection: tuple[str, str, int] | None,
@@ -648,6 +692,15 @@ def resolve_method_call(
         )
     ):
         return _scoped(method_id) if own or call.base or collection else _exact(method_id)
+    if (
+        indexed_property
+        and enclosing
+        and lookup
+        and "var" not in aliases
+        and "@var" not in aliases
+        and _string_property(indexed_property, enclosing, facts, lookup)
+    ):
+        receiver_type = "char"
     if (
         receiver_type
         and not own
