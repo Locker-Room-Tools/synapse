@@ -183,6 +183,62 @@ def _typescript_bridge(
     return root, worker, paths, source
 
 
+def test_single_file_edit_preserves_map_inputs_across_byte_shifts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    target = root / paths[0]
+    (root / paths[1]).write_text(
+        "export function run(){}\n" + "".join(f"class C{i} {{}}\n" for i in range(200))
+    )
+    worker.apply_batch(reindex_paths=paths[1:], remove_paths=[])
+    edited = source.replace("run();", "trace(); run();")
+    for content in (edited, edited + "export function main(){}\n", source):
+        target.write_text(content)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                "synapse.core.watch.worker.refresh_repo_map",
+                lambda *args, **kwargs: pytest.fail("unexpected full map refresh"),
+            )
+            worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+        _check_rebuild(root, worker, paths)
+        with worker.index.read_session() as reads:
+            stored = load_repo_map(reads)
+            assert stored and stored.bridges[0].examples == ("app/client.ts:2",)
+            assert any(e.name == "main" for e in stored.entrypoints) == ("main" in content)
+
+
+def test_same_line_call_multiplicity_updates_bridges_and_degrees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, source = _typescript_bridge(tmp_path, monkeypatch)
+    (root / paths[0]).write_text(source.replace("run();", "run(); run();"))
+    worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+    with worker.index.read_session() as reads:
+        stored = load_repo_map(reads)
+        assert stored and stored.bridges[0].references == 2
+        assert any(
+            anchor.name == "run" and anchor.trusted_in == 2
+            for area in stored.areas
+            for anchor in area.anchors
+        )
+
+
+def test_reordered_same_line_methods_can_break_a_fallback_pool_tie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, _ = _typescript_bridge(tmp_path, monkeypatch)
+    target = root / paths[0]
+    # With 199 classes only one of the tied methods fits in the declaration pool.
+    (root / paths[1]).write_text("".join(f"class C{i} {{}}\n" for i in range(197)))
+    target.write_text("class A { go() {} } class B { go() {} }")
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    target.write_text("class B { go() {} } class A { go() {} }")
+    worker.apply_batch(reindex_paths=paths[:1], remove_paths=[])
+    _check_rebuild(root, worker, paths)
+
+
 def test_local_declarations_reuse_bridges_but_refresh_anchors_and_entrypoints(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

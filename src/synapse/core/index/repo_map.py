@@ -9,12 +9,13 @@ maps without forcing a workspace reindex.
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 
 from synapse.core.index.reads import TOP_SYMBOL_KINDS, FileGraph, ReadProjections
 from synapse.core.index.writes import set_meta
-from synapse.core.models import Symbol, SymbolKind
+from synapse.core.models import RelationKind, ResolutionMethod, Symbol, SymbolKind
 
 REPO_MAP_KEY = "repo_map"
 REPO_MAP_VERSION_KEY = "repo_map_version"
@@ -713,6 +714,33 @@ def load_repo_map(reads: ReadProjections) -> RepoMap | None:
     return repo_map
 
 
+def _map_relations(graph: FileGraph) -> Counter[tuple[str | int | None, ...]]:
+    """Preserve bridge examples and multiplicity, incoming degrees and containment."""
+    inputs: Counter[tuple[str | int | None, ...]] = Counter()
+    for row in graph[1]:
+        kind = row["kind"]
+        if kind == RelationKind.CONTAINS:
+            inputs[kind, row["from_symbol_id"]] += 1
+        elif kind == RelationKind.IMPORTS:
+            inputs[kind, row["from_file_path"], row["to_name"]] += 1
+        elif kind == RelationKind.REFERENCES and row["resolution"] in (
+            ResolutionMethod.EXACT,
+            ResolutionMethod.SCOPED,
+        ):
+            inputs[
+                kind,
+                row["from_file_path"],
+                row["to_symbol_id"],
+                row["resolution"],
+                row["start_line"],
+            ] += 1
+    return inputs
+
+
+def _anchor_declarations(graph: FileGraph) -> set[tuple[str, str, str, str, int]]:
+    return {(r["id"], r["kind"], r["name"], r["file_path"], r["start_line"]) for r in graph[0]}
+
+
 def refresh_isolated_file_map(
     reads: ReadProjections,
     previous: RepoMap,
@@ -722,13 +750,22 @@ def refresh_isolated_file_map(
     existing_files: Collection[str],
 ) -> bool:
     """Update counts and entrypoints when one edit cannot affect anchors or bridges."""
-    if before[1] or after[1]:
+    if _map_relations(before) != _map_relations(after):
         return False
-    declarations = before[0] + after[0]
-    if reads.trusted_incoming_degrees_for_ids([r["id"] for r in declarations]):
+    current = _anchor_declarations(after)
+    # A same-line tie at the fallback pool boundary can flip after reinsertion.
+    if len({d[1:] for d in current}) != len(current):
+        return False
+    declarations = _anchor_declarations(before) ^ current
+    changed = {d[0] for d in declarations}
+    if changed and any(
+        r["kind"] == RelationKind.CONTAINS and r["from_symbol_id"] in changed for r in after[1]
+    ):
+        return False
+    if reads.trusted_incoming_degrees_for_ids(sorted(changed)):
         return False
     # Even an unreferenced declaration can displace a fallback anchor in another area.
-    rank = min((kind_rank(r["kind"]) for r in declarations), default=_UNRANKED_KIND)
+    rank = min((kind_rank(d[1]) for d in declarations), default=_UNRANKED_KIND)
     if rank < _UNRANKED_KIND and not reads.declaration_pool_filled(
         TOP_SYMBOL_KINDS[:rank], FALLBACK_ANCHOR_POOL_LIMIT
     ):
