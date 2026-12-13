@@ -129,7 +129,7 @@ if __name__ == "__main__":
         return True
 
     if (Path(sys.argv[3]).parent / "legacy").exists():
-        review_worker._wal_donor = Path
+        review_worker._private_donor = lambda directory, store: Path(directory)
 
     with (
         patch.object(sqlite3, "connect", partial(sqlite3.connect, factory=PausedBackup)),

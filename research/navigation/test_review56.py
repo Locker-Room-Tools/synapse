@@ -34,9 +34,9 @@ async def exercise(root: Path, store: Path, action: str) -> None:
     module = root / "lib.py"
     original = module.read_bytes()
     check_index(db, "delete", original)
-    worker = ReviewWorker(root, "HEAD", donor, str(store))
+    worker = ReviewWorker(root, "HEAD", None if action == "guarded" else donor, str(store))
     worker.command[2] = "research.navigation.test_review55"
-    if action != "guarded":
+    if action not in ("guarded", "private"):
         (store / "legacy").touch()
     pending = asyncio.create_task(worker.request(None, None, None))
     try:
@@ -51,7 +51,7 @@ async def exercise(root: Path, store: Path, action: str) -> None:
             start = time.monotonic()
             opening = asyncio.create_task(asyncio.to_thread(WatchWorker, root))
             # A pending exclusive lock blocks even a new reader.
-            while action != "guarded":
+            while action not in ("guarded", "private"):
                 assert not opening.done()
                 await asyncio.sleep(0.01)
                 try:
@@ -79,13 +79,16 @@ async def exercise(root: Path, store: Path, action: str) -> None:
                 assert worker.closed and worker.process is None
                 assert not any(path.is_dir() for path in store.iterdir())
                 assert (store / "pinned").exists() and not (store / "verified").exists()
-            else:
+            elif action != "private":
                 (store / "resume").touch()
             writer = (
                 await asyncio.to_thread(WatchWorker, root) if action == "timeout" else await opening
             )
             print(f"{action=} open_ms={(time.monotonic() - start) * 1000:.0f}")
             writer.apply_batch(reindex_paths=["lib.py"], remove_paths=[])
+            if action == "private":
+                check_index(db, "wal", edited)
+                (store / "resume").touch()
             if action != "kill":
                 assert json.loads(await pending)["rejected"] == "checkout changed, restart review"
                 assert (store / "verified").exists() == (action != "guarded")
@@ -112,8 +115,9 @@ async def exercise(root: Path, store: Path, action: str) -> None:
     assert not any(path.is_dir() for path in store.iterdir())
 
 
-@pytest.mark.parametrize("action", ["guarded", "resume", "timeout", "kill"])
-def test_first_wal_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+def build_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, padding: int = 120
+) -> tuple[Path, Path]:
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "host"))
     monkeypatch.setenv("SYNAPSE_NO_IGNORE_BOOTSTRAP", "1")
     monkeypatch.delenv("SYNAPSE_WORKTREE_REUSE", raising=False)
@@ -124,11 +128,17 @@ def test_first_wal_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actio
     _git(root, "init", "-q")
     (root / "lib.py").write_text("def f(): return 1\n")
     (root / "test_lib.py").write_text("from lib import f\ndef test_f(): f()\n")
-    for n in range(120):
+    for n in range(padding):
         (root / f"demo{n}.py").write_text(
             "".join(f"def f{i}_{'x' * 480}(): return {n}\n" for i in range(100))
         )
     _commit(root)
     index_workspace(root, force=True)
     print(f"donor_mib={db_file_path(root).stat().st_size / 2**20:.1f}")
+    return root, store
+
+
+@pytest.mark.parametrize("action", ["guarded", "private", "resume", "timeout", "kill"])
+def test_first_wal_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    root, store = build_fixture(tmp_path, monkeypatch)
     asyncio.run(exercise(root, store, action))
