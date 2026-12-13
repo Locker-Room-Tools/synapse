@@ -146,7 +146,7 @@ class WatchWorker:
                     scopes_by_file[rel_path] = batch_update.scope
 
             touched = set(removed_paths)
-            current_files = reads.indexed_files_by_path()
+            current_files = reads.batch_files(eager=prior_graphs is None)
             dependents_changed = reconcile_affected_references(
                 self.root,
                 self.index,
@@ -195,7 +195,7 @@ class WatchWorker:
                         connection, indexed_paths=current_files, unchanged_bridges=bridges
                     )
 
-            languages = sorted({source_file.language for source_file in current_files.values()})
+            languages = current_files.languages()
             pending = prepare_seed_stamp(self.root, connection, touched, languages)
         publish_seed_stamp(self.root, pending)
         write_metadata(self.root, last_indexed_at=utc_now(), languages=languages)

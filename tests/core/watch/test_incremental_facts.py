@@ -1,6 +1,7 @@
 """Small watch batches must see every competing declaration in their own snapshot."""
 
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -600,3 +601,74 @@ def test_watch_uses_one_post_write_file_listing_for_mixed_changes(
     metadata = read_metadata(root)
     assert metadata and metadata.languages == ["python"]
     _check_rebuild(root, worker, ["a.py", "d.py"])
+
+
+def test_sparse_file_view_caches_hits_and_misses_only_in_its_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker, paths, _ = _typescript_bridge(tmp_path, monkeypatch)
+    with worker.index.transaction() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        reads = ReadProjections(connection)
+        expected = reads.indexed_files_by_path()
+        traced: list[str] = []
+        connection.set_trace_callback(traced.append)
+        files = reads.batch_files()
+        assert len(files) == 2
+        assert list(files) == paths
+        assert files.languages() == ["typescript"]
+        for _ in range(2):
+            assert files[paths[0]] == expected[paths[0]]
+            assert "missing.py" not in files
+        assert sum("SELECT * FROM files WHERE path" in sql for sql in traced) == 2
+        assert not any("SELECT * FROM files ORDER" in sql for sql in traced)
+        # Once the point lookup budget runs out, use just one bulk read.
+        assert dict(files) == expected
+        assert "missing.py" not in files
+        assert files.languages() == ["typescript"]
+        assert sum("SELECT * FROM files ORDER" in sql for sql in traced) == 1
+        connection.set_trace_callback(None)
+
+    (root / "missing.py").write_text("def added(): pass\n")
+    (root / paths[0]).unlink()
+    WatchWorker(root).apply_batch(reindex_paths=["missing.py"], remove_paths=paths[:1])
+    with worker.index.read_session() as reads:
+        current = reads.batch_files()
+        assert paths[0] not in current
+        assert current["missing.py"].language == "python"
+        assert current.languages() == ["python", "typescript"]
+        assert dict(current) == reads.indexed_files_by_path()
+
+
+@pytest.mark.parametrize("filename", ["lib/f.py", "lib/f.go", "lib/f.ts"])
+def test_warm_edit_avoids_loading_unrelated_file_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    (root / "lib").mkdir(parents=True)
+    target = root / filename
+    source = {
+        ".py": "def f(): return 1\n",
+        ".go": "package lib\nfunc F() int { return 1 }\n",
+        ".ts": "export function f() { return 1; }\n",
+    }[target.suffix]
+    target.write_text(source)
+    (root / "unrelated.go").write_text("package other\nfunc Other() {}\n")
+    paths = [filename, "unrelated.go"]
+    worker = WatchWorker(root)
+    worker.apply_batch(reindex_paths=paths, remove_paths=[])
+    target.write_text(source.replace("1", "2"))
+    traced: list[str] = []
+    original = ReadProjections.batch_files
+
+    def trace(reads: ReadProjections, *, eager: bool = False) -> Mapping[str, SourceFile]:
+        reads.connection.set_trace_callback(traced.append)
+        return original(reads, eager=eager)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ReadProjections, "batch_files", trace)
+        worker.apply_batch(reindex_paths=[filename], remove_paths=[])
+    queries = [sql for sql in traced if sql.startswith("SELECT * FROM files")]
+    assert queries and all("WHERE path =" in sql and "unrelated.go" not in sql for sql in queries)
+    _check_rebuild(root, worker, paths)

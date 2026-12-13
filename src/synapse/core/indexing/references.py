@@ -373,9 +373,9 @@ def _go_packages(
         return {}
     groups: dict[str, list[str]] = {}
     snapshots: dict[str, tuple[Sequence[RawReference], FileScope]] = {}
-    for path, file in files.items():
+    for path in files:
         directory, _, name = path.rpartition("/")
-        if directory in directories and file.language == "go" and package_member(name):
+        if directory in directories and package_member(name) and files[path].language == "go":
             groups.setdefault(directory, []).append(path)
 
     # Scoped Go invocations bind locally or through the package. Keep their

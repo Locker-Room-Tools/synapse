@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -350,6 +350,10 @@ class ReadProjections:
     def indexed_files_by_path(self) -> dict[str, SourceFile]:
         """Capture file membership and hashes after the batch's final file write."""
         return {f.path: f for f in self.list_indexed_files()}
+
+    def batch_files(self, *, eager: bool = False) -> "_BatchFiles":
+        """Read file metadata after the final file write in this transaction."""
+        return _BatchFiles(self, eager=eager)
 
     def list_symbols_for_file(
         self,
@@ -2181,3 +2185,49 @@ class ReadProjections:
             "depends_on": depends_on,
             "related": related_names,
         }
+
+
+class _BatchFiles(Mapping[str, SourceFile]):
+    """Read paths without metadata and bound point lookups to one write batch."""
+
+    def __init__(self, reads: ReadProjections, *, eager: bool) -> None:
+        self._reads = reads
+        self._all = reads.indexed_files_by_path() if eager else None
+        self._cached: dict[str, SourceFile | None] = {}
+        self._size = (
+            len(self._all)
+            if self._all is not None
+            else int(reads.connection.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+        )
+
+    def __len__(self) -> int:
+        return self._size
+
+    def __iter__(self) -> Iterator[str]:
+        if self._all is not None:
+            return iter(self._all)
+        rows = self._reads.connection.execute("SELECT path FROM files ORDER BY path")
+        return (str(row[0]) for row in rows)
+
+    def __getitem__(self, path: str) -> SourceFile:
+        if self._all is not None:
+            return self._all[path]
+        if path not in self._cached:
+            # Count absent paths too. One import can probe several competing files.
+            if len(self._cached) >= min(1024, self._size):
+                self._all = self._reads.indexed_files_by_path()
+                self._cached.clear()
+                return self._all[path]
+            row = self._reads.connection.execute(
+                "SELECT * FROM files WHERE path = ?", (path,)
+            ).fetchone()
+            self._cached[path] = _map_source_file(row) if row is not None else None
+        file = self._cached[path]
+        if file is None:
+            raise KeyError(path)
+        return file
+
+    def languages(self) -> list[str]:
+        if self._all is None:
+            return self._reads.workspace_languages()
+        return sorted({file.language for file in self._all.values()})
