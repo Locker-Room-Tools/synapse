@@ -12,6 +12,7 @@ from synapse.core.navigation.traversal import edge_sort_key, edge_trust
 MAX_HOPS = 5
 MAX_NODES = 64
 MAX_ROWS = 128
+MAX_OUTGOING_SCAN = 1024
 
 type Chain = list[tuple[Symbol, Relation]]
 
@@ -23,15 +24,25 @@ def _resolve(reads: ReadProjections, key: str) -> Symbol | None:
 
 
 def _neighbors(
-    reads: ReadProjections, node: Symbol, reverse: bool, languages: dict[str, str], limits: set[str]
+    reads: ReadProjections,
+    node: Symbol,
+    reverse: bool,
+    other: dict[str, Chain],
+    languages: dict[str, str],
+    limits: set[str],
 ) -> list[Relation]:
-    fetch = reads.incoming_prefix if reverse else reads.outgoing_prefix
-    rows = fetch(node.id, limit=MAX_ROWS + 1)
-    if len(rows) > MAX_ROWS:
+    rows, capped = reads.path_relations(
+        node.id,
+        reverse=reverse,
+        targets=other.keys(),
+        limit=MAX_ROWS,
+        outgoing_scan=MAX_OUTGOING_SCAN,
+    )
+    if capped:
         limits.add("fanin" if reverse else "fanout")
     eligible = [
         row
-        for row in rows[:MAX_ROWS]
+        for row in rows
         if row.kind is RelationKind.REFERENCES
         and edge_trust(row) in ("exact", "scoped")
         and row.start_line is not None
@@ -75,14 +86,14 @@ def _search(
     end_visited = False
     depth = 0
     while depth < max_hops:
-        reverse = "fanin" not in limits and len(backward) < len(forward)
+        reverse = not forward or ("fanin" not in limits and len(backward) < len(forward))
         layer = backward if reverse else forward
         other = left if reverse else right
         end_visited |= reverse
         remaining = max_nodes - len(symbols)
         pending: dict[str, list[tuple[Symbol, Relation]]] = {}
         for node in layer:
-            for edge in _neighbors(reads, node, reverse, languages, limits):
+            for edge in _neighbors(reads, node, reverse, other, languages, limits):
                 key = edge.from_symbol_id if reverse else edge.to_symbol_id
                 if not key or key in excluded or (not reverse and not _inside(edge, node)):
                     continue
@@ -100,7 +111,7 @@ def _search(
             if reverse and ("fanin" in limits or len(pending) > remaining // 2):
                 limits.add("fanin")
                 break
-        if result:
+        if result or not forward:
             break
         if reverse and "fanin" in limits:
             continue
@@ -108,6 +119,11 @@ def _search(
             limits.add("nodes")
         ids = list(pending)[:remaining]
         if not ids:
+            # One final reverse join can recover a call omitted by the
+            # forward cap. Do not load another layer or retry a capped side.
+            if not reverse and "fanout" in limits and "fanin" not in limits:
+                forward.clear()
+                continue
             break
         batch = reads.get_symbols_by_ids(ids)
         layer.clear()
@@ -197,6 +213,7 @@ def inspect_call_path(
         "max_hops": MAX_HOPS,
         "max_nodes": MAX_NODES,
         "rows_per_node": MAX_ROWS,
+        "max_outgoing_scan": MAX_OUTGOING_SCAN,
         "visited": 0,
         "limits_hit": [],
     }
