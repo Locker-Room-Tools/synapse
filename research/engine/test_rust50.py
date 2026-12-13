@@ -122,3 +122,61 @@ fn local() { fn run() {} run(); }
             6: "trusted-hit",
             7: "trusted-hit",
         }
+
+
+def test_inherent_dispatch_and_exports_under_both_builds(tmp_path: Path) -> None:
+    fixture(
+        tmp_path,
+        """#![allow(dead_code)]
+mod api; mod alternate; mod facade;
+use crate::facade::{dispatch as go, select};
+fn caller() {
+    go();
+    select();
+}
+fn shadow(go: fn()) { go(); }
+
+struct S;
+trait First { fn pick(&self); }
+impl First for S { fn pick(&self) {} }
+impl S {
+    fn pick(&mut self) {}
+    fn read(&self) {}
+    fn create() {}
+    fn check(&self) {
+        self.pick();
+        self.read();
+        Self::create();
+    }
+    #[cfg(feature="alt")] fn change(&self) {}
+    #[cfg(not(feature="alt"))] fn change(&self) {}
+    fn conditional(&self) { self.change(); #[cfg(test)] let _ = self.read(); }
+}
+type Alias = S;
+impl Alias { fn local(&self) {} fn by_alias(&self) { self.local(); } }
+""",
+    )
+    (tmp_path / "src/api.rs").write_text("pub fn hit() {}")
+    (tmp_path / "src/alternate.rs").write_text("pub fn hit() {}")
+    (tmp_path / "src/facade.rs").write_text(
+        """pub use super::api::hit as dispatch;
+#[cfg(feature="alt")] pub use crate::alternate::hit as select;
+#[cfg(not(feature="alt"))] pub use crate::api::hit as select;
+"""
+    )
+    for flags, selected, definition in [([], "api", 23), (["alt"], "alternate", 22)]:
+        data = check(tmp_path, flags)
+        rows = list(compare(data, predictions(tmp_path, data)))
+        assert all(row["scope"] != "extra" for row in rows)
+        by_line = {r["site"][1]: r for r in rows}
+        assert by_line[5]["target"]["path"] == "src/api.rs"
+        assert by_line[6]["target"]["path"] == f"src/{selected}.rs"
+        assert by_line[8]["binding"] == "indirect"
+        source = (tmp_path / "src/lib.rs").read_bytes().splitlines(keepends=True)
+        for site, line in [(18, 11), (24, definition), (27, 27)]:
+            offset = by_line[site]["target"]["offset"]
+            start = sum(map(len, source[: line - 1]))
+            assert start <= offset < start + len(source[line - 1])
+        assert {
+            k: v["status"] for k, v in by_line.items() if v["status"].startswith("trusted")
+        } == {5: "trusted-hit", 19: "trusted-hit", 20: "trusted-hit"}
