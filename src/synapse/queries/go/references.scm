@@ -1,5 +1,6 @@
-; Only a same-file package function can disambiguate a bare call from a
-; conversion, builtin or function value. Selectors and literals stay neutral.
+; Package functions can disambiguate bare calls from conversions or function values.
+(import_spec !name path: (_) @package.import)
+(source_file (const_declaration (const_spec (identifier) @package.constant)))
 (call_expression function: (identifier) @reference.invocation @dispatch.local_function)
 (call_expression function: (selector_expression field: (field_identifier) @reference @dispatch.external))
 (composite_literal type: (type_identifier) @reference @dispatch.external)

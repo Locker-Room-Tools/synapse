@@ -460,10 +460,15 @@ target. Today that is `invocation` and `object-creation` for C#, TypeScript, TSX
 JavaScript — `new Repo()` is a constructor invocation — and `invocation` for Python,
 C, Go and Rust.
 
-For Go and Rust, only unshadowed direct calls to a unique function in
-the same file and package or lexical module qualify. Selectors, conversions
-and macros do not supply paths. Go methods include the package and
-receiver in their qualified names. Rust members include their impl type
+Go and Rust can prove unshadowed direct calls to a unique same-file
+function in the package or lexical module. Go also checks bare calls
+between indexed files of one package directory. The cross-file rule
+excludes test files, platform-specific filenames, build directives and
+cgo at either endpoint. Conditional declarations can still block a name.
+Ignored or missing files are outside the indexed package. Synapse does
+not load imported packages or select a Go build configuration. Selectors,
+conversions and macros do not supply paths. Go methods include the package
+and receiver in their qualified names. Rust members include their impl type
 and trait where available. Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.

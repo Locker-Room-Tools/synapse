@@ -93,7 +93,10 @@ def candidates(root: Path) -> dict[Site, Edge]:
 
 def audit(root: Path, dump: Path) -> Counter[str]:
     """Compare every prediction and every compiler cross-file site in both directions."""
-    predicted = candidates(root)
+    return compare(candidates(root), dump)
+
+
+def compare(predicted: dict[Site, Edge], dump: Path) -> Counter[str]:
     expected: dict[Site, Edge] = {}
     counts: Counter[str] = Counter()
     for row in dump.read_text().splitlines():
