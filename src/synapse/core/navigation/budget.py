@@ -48,7 +48,7 @@ class DropStep:
     category: str
     apply: Callable[[], bool]
     # Upper bound on the decrease in serialized characters, before applying this step.
-    max_saved_chars: Callable[[], int] | None = None
+    max_saved_chars: Callable[[dict[str, object]], int | None] | None = None
 
 
 def enforce_budget(
@@ -95,13 +95,14 @@ def enforce_budget(
 
     while True:
         meta = truncation()
-        final = finalize(assemble(meta), meta, fresh=True)
+        payload = assemble(meta)
+        final = finalize(payload, meta, fresh=True)
         if len(final) <= char_budget:
             return final
         # Only compare fresh candidates with the same zero estimate.
         excess = len(final) - char_budget if meta["estimated_tokens"] == 0 else 0
         for step in queue:
-            bound = step.max_saved_chars() if step.max_saved_chars and excess else None
+            bound = step.max_saved_chars(payload) if step.max_saved_chars and excess else None
             if step.apply():
                 dropped[step.category] = dropped.get(step.category, 0) + 1
                 if bound is None or bound >= excess:

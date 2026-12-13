@@ -633,3 +633,57 @@ def test_shared_sibling_estimate_handles_a_shorter_digit_count() -> None:
     packed = inspection._share_siblings(payload, baseline)
     assert len(packed) == 3992
     assert json.loads(packed)["budget"]["estimated_tokens"] == estimate_tokens(packed)
+
+
+@pytest.mark.parametrize("file_count", [10, 11])
+def test_relation_drops_match_full_render_across_file_index_widths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_count: int
+) -> None:
+    from synapse.core.navigation import inspection
+
+    index = build_index(tmp_path)
+    add_file(index, "target.py", [make_symbol("target", "target", "target.py")])
+    for i in range(file_count - 1):
+        path = f'long_"λ_{i}_{"x" * 60}.py'
+        caller = make_symbol(f"id{i}", f"name_{i}", path)
+        add_file(
+            index,
+            path,
+            [caller],
+            [
+                make_reference(
+                    f"ref{i}",
+                    from_symbol_id=caller.id,
+                    from_file_path=path,
+                    to_symbol_id="target",
+                    to_file_path="target.py",
+                    usage_kind="declared-type",
+                ),
+                make_reference(
+                    f"hyp{i}",
+                    from_symbol_id=caller.id,
+                    from_file_path=path,
+                    to_symbol_id=None,
+                    to_name="target",
+                    resolution=ResolutionMethod.UNRESOLVED,
+                    line=4,
+                ),
+            ],
+        )
+
+    def render() -> list[str]:
+        return [
+            inspect_symbols(
+                index,
+                InspectRequest(symbols=("target",), token_budget=budget),
+                workspace_root=tmp_path,
+            )
+            for budget in (500, 550, 600, 650, 700, 800, 2400)
+        ]
+
+    actual = render()
+    assert len(json.loads(actual[-1])["files"]) == file_count
+    dropped = json.loads(actual[0])["budget"]["dropped"]
+    assert dropped["hypothesis"] and dropped["ref-group"]
+    monkeypatch.setattr(inspection, "_relation_savings_bound", lambda *_: None)
+    assert actual == render()

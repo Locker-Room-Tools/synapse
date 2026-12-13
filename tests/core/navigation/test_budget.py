@@ -213,7 +213,7 @@ def test_bounded_drops_skip_only_impossible_candidates() -> None:
             passes += 1
             return {"items": list(items), "budget": meta}
 
-        def bound() -> int:
+        def bound(_payload: dict[str, object]) -> int:
             return len(serialize({"item": items[-1]}))
 
         if bounded:

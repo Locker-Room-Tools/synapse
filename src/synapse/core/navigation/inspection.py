@@ -688,9 +688,24 @@ def _sibling_entry(peer: Symbol) -> dict[str, object]:
     return {"h": symbol_handle(peer.id), "n": peer.name, "l": peer.start_line}
 
 
-def _sibling_savings_bound(item: _Selected) -> int:
+def _sibling_savings_bound(item: _Selected, _payload: dict[str, object]) -> int:
     # Even the last row can remove at most its wrapper. Omission counters only grow.
     return len(serialize({"siblings": [_sibling_entry(item.siblings[-1])]}))
+
+
+def _relation_savings_bound(row: Relation | _Group, payload: dict[str, object]) -> int | None:
+    # Removing a path can renumber every file index. Single-digit indexes keep their width.
+    paths = payload["files"]
+    if not isinstance(paths, list) or len(paths) > 10:
+        return None
+    files = FileTable()
+    if isinstance(row, _Group):
+        # A neutral group always remains. The wrapper covers a digit lost from relations_returned.
+        removed: dict[str, object] = {"refs_out": [_group_entry(row, files)]}
+    else:
+        # The last hypothesis can also remove the shared site legend.
+        removed = {"hypotheses": [_site_entry(row, files)], "site_fields": _SITE_FIELDS}
+    return len(serialize({**removed, "files": files.paths()}))
 
 
 def _inspect_in_session(
@@ -1138,12 +1153,18 @@ def _drop_steps(
     reverse = list(reversed(selected))
     reverse_continuations = list(reversed(continuations))
 
-    def _step(category: str, item: _Selected, apply: Callable[[_Selected], bool]) -> DropStep:
-        return DropStep(category, partial(apply, item))
+    def _step(
+        category: str,
+        item: _Selected,
+        apply: Callable[[_Selected], bool],
+        row: Relation | _Group | None = None,
+    ) -> DropStep:
+        bound = partial(_relation_savings_bound, row) if row is not None else None
+        return DropStep(category, partial(apply, item), bound)
 
     for item in reverse:
-        for _ in item.hypotheses:
-            steps.append(_step("hypothesis", item, _pop_hypothesis))
+        for hypothesis in reversed(item.hypotheses):
+            steps.append(_step("hypothesis", item, _pop_hypothesis, hypothesis))
     # Siblings are parser-proven facts but carry no reference evidence: a pure
     # discoverability affordance recoverable by one follow-up call, so they yield
     # before any stored provenance about the inspected symbol.
@@ -1156,12 +1177,12 @@ def _drop_steps(
                 category = "import"
             steps.append(DropStep(category, pop, bound))
     for item in reverse:
-        for _ in range(max(0, len(item.refs_out) - FLOOR_REF_GROUPS)):
-            steps.append(_step("ref-group", item, _pop_ref_out_group))
+        for group in reversed(item.refs_out[FLOOR_REF_GROUPS:]):
+            steps.append(_step("ref-group", item, _pop_ref_out_group, group))
     for item in reverse:
-        for _ in range(max(0, len(item.refs_in) - FLOOR_REF_GROUPS)):
+        for group in reversed(item.refs_in[FLOOR_REF_GROUPS:]):
             category = "ref-in-group" if focus == "impact" else "ref-group"
-            steps.append(_step(category, item, _pop_ref_in_group))
+            steps.append(_step(category, item, _pop_ref_in_group, group))
     for item in reverse:
         steps.append(_step("children", item, _shrink_children))
     for item in reverse:
