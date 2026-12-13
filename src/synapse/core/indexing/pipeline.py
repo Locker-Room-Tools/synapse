@@ -86,6 +86,7 @@ def index_source_file(
     content_hash: str,
     indexed_at: str,
     python_imports: PythonImportBatch,
+    reconcile_references: bool = False,
 ) -> ParsedSource:
     """Parse one source file and upsert its file row, symbols, and relations."""
     parsed_source = parse_source(
@@ -110,6 +111,7 @@ def index_source_file(
         parsed_source.symbols,
         build_relations(parsed_source.symbols),
         connection=connection,
+        reconcile_references=reconcile_references,
     )
     if language == "python":
         python_imports.record(
@@ -223,6 +225,7 @@ def _index_workspace(
                         content_hash=content_hash,
                         indexed_at=_utc_now(),
                         python_imports=python_imports,
+                        reconcile_references=existing is not None,
                     )
                 except OSError as exc:
                     warnings.warn(

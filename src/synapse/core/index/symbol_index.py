@@ -95,10 +95,13 @@ class SymbolIndex:
         relations: Iterable[Relation] = (),
         *,
         connection: sqlite3.Connection | None = None,
+        reconcile_references: bool = False,
     ) -> None:
-        """Replace all extracted symbols and relations for one indexed file."""
+        """Replace all rows unless references will be reconciled in this transaction."""
         if connection is not None:
-            replace_symbols_for_file(connection, file_id, symbols, relations)
+            replace_symbols_for_file(
+                connection, file_id, symbols, relations, reconcile_references=reconcile_references
+            )
             return
         with self.transaction() as owned_connection:
             replace_symbols_for_file(owned_connection, file_id, symbols, relations)

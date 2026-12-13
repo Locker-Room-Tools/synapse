@@ -103,8 +103,10 @@ def replace_symbols_for_file(
     file_id: str,
     symbols: Iterable[Symbol],
     relations: Iterable[Relation] = (),
+    *,
+    reconcile_references: bool = False,
 ) -> None:
-    """Replace all extracted symbols and relations for one indexed file."""
+    """Replace declarations, optionally deferring references to the same transaction."""
     symbol_rows = [
         (
             symbol.id,
@@ -128,7 +130,21 @@ def replace_symbols_for_file(
         for symbol in symbols
     ]
     relation_rows = _relation_rows(file_id, relations)
-    connection.execute("DELETE FROM relations WHERE file_id = ?", (file_id,))
+    # Structural edges precede uses in rowid-bounded reads. Rebuild both
+    # groups if any structural edge changes, even when uses look identical.
+    same = False
+    if reconcile_references and connection.in_transaction:
+        existing = connection.execute(
+            f"SELECT {_RELATION_COLUMNS} FROM relations "
+            "WHERE file_id = ? AND kind != ? ORDER BY rowid",
+            (file_id, str(RelationKind.REFERENCES)),
+        )
+        same = all(old == new for old, new in zip_longest(map(tuple, existing), relation_rows))
+        existing.close()
+    if same:
+        relation_rows = []
+    else:
+        connection.execute("DELETE FROM relations WHERE file_id = ?", (file_id,))
     connection.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
     if symbol_rows:
         connection.executemany(
@@ -153,18 +169,29 @@ def add_relations_for_file(
     """Refresh references for one file and report whether rows were rewritten."""
     relation_rows = _relation_rows(file_id, relations)
     scope = (file_id, str(RelationKind.REFERENCES))
-    # Resolution can revisit many unchanged dependents. Compare all persisted
-    # fields under the batch's transaction before rewriting their indexes.
+    # Keep only an identical prefix. Replacing the tail in input order
+    # preserves rowid order and last-write-wins for repeated IDs.
     if connection.in_transaction:
         existing = connection.execute(
-            f"SELECT {_RELATION_COLUMNS} FROM relations "
+            f"SELECT rowid, {_RELATION_COLUMNS} FROM relations "
             "WHERE file_id = ? AND kind = ? ORDER BY rowid",
             scope,
         )
-        if all(old == new for old, new in zip_longest(map(tuple, existing), relation_rows)):
+        for offset, (old, new) in enumerate(zip_longest(existing, relation_rows)):
+            if old is not None and old[1:] == new:
+                continue
+            existing.close()
+            if old is not None:
+                connection.execute(
+                    "DELETE FROM relations WHERE file_id = ? AND kind = ? AND rowid >= ?",
+                    (*scope, old[0]),
+                )
+            relation_rows = relation_rows[offset:]
+            break
+        else:
             return False
-        existing.close()
-    connection.execute("DELETE FROM relations WHERE file_id = ? AND kind = ?", scope)
+    else:
+        connection.execute("DELETE FROM relations WHERE file_id = ? AND kind = ?", scope)
     _insert_relation_rows(connection, relation_rows)
     return True
 
