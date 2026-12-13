@@ -431,3 +431,42 @@ def test_tight_budget_degrades_honestly(tmp_path: Path) -> None:
     assert len(result) <= 500 * CHARS_PER_TOKEN
     if "payload_complete" in payload:
         assert payload["payload_complete"] is False or payload["budget"]["complete"] is True
+
+
+def test_group_order_preserves_best_site_and_prioritizes_fully_hidden_groups(
+    tmp_path: Path,
+) -> None:
+    workspace = _workspace(tmp_path)
+    index = build_index(tmp_path)
+    path = "service.py"
+    source = make_symbol("source", "source", path, end_line=90)
+    targets = [
+        make_symbol(name, name, path, line=100 + i * 3)
+        for i, name in enumerate(("mixed", "late", "early", "visible"))
+    ]
+    # The best mixed site is hidden, but another site is visible in the first window.
+    sites = [
+        ("a", "mixed", 2, ResolutionMethod.SCOPED),
+        ("b", "late", 71, ResolutionMethod.EXACT),
+        ("c", "visible", 3, ResolutionMethod.EXACT),
+        ("d", "mixed", 60, ResolutionMethod.EXACT),
+        ("e", "early", 68, ResolutionMethod.EXACT),
+    ]
+    edges = [
+        make_reference(
+            key,
+            from_symbol_id="source",
+            to_symbol_id=target,
+            from_file_path=path,
+            to_file_path=path,
+            line=line,
+            resolution=resolution,
+        )
+        for key, target, line, resolution in sites
+    ]
+    add_file(index, path, [source, *targets], edges)
+    _write_source(workspace, path, 120)
+    data = _inspect(index, workspace, (symbol_handle("source"),))
+    groups = data["symbols"][0]["callees"]
+    assert [g["n"] for g in groups] == ["early", "late", "visible", "mixed"]
+    assert [decode_site(data["site_fields"], s)["l"] for s in groups[-1]["sites"]] == [60, 2]

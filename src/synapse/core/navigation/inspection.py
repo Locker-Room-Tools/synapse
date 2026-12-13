@@ -45,7 +45,7 @@ from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.registrations import inspect_registrations
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
-from synapse.core.navigation.traversal import edge_sort_key, one_hop
+from synapse.core.navigation.traversal import one_hop
 
 InspectMode = Literal["default", "path", "snippet", "di"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
@@ -195,24 +195,6 @@ class _Continuation:
     dropped: bool = False
 
 
-def _group_sort_key(
-    group: _Group,
-    *,
-    visible_last_line: int | None = None,
-) -> tuple[int, tuple[int, int, int, int, str], int, str]:
-    # A group whose every site lies beyond the fixed source-slice boundary is the
-    # only record of that relation the agent can see, so it is retained ahead of
-    # groups already readable in the returned source. The boundary derives from the
-    # initial source cap, never the budget-shortened window, keeping the
-    # ordering a fixed point of the drop loop.
-    best = min(edge_sort_key(site) for site in group.sites)
-    endpoint_id = group.endpoint.id if group.endpoint is not None else f"~{group.endpoint_name}"
-    beyond = visible_last_line is not None and all(
-        (site.start_line or 0) > visible_last_line for site in group.sites
-    )
-    return (0 if beyond else 1), best, 0 if group.is_call else 1, endpoint_id
-
-
 def _build_groups(
     relations: list[Relation],
     *,
@@ -256,9 +238,14 @@ def _build_groups(
         group.sites.append(relation)
         group.total_sites += 1
     groups = list(grouped.values())
-    for group in groups:
-        group.sites.sort(key=edge_sort_key)
-    groups.sort(key=partial(_group_sort_key, visible_last_line=visible_last_line))
+    # one_hop sorts by evidence with a unique relation ID as the last key.
+    # Filtering preserves site order and insertion order ranks each group's best site.
+    if visible_last_line is not None:
+        groups.sort(
+            key=lambda group: any(
+                (site.start_line or 0) <= visible_last_line for site in group.sites
+            )
+        )
     return groups
 
 

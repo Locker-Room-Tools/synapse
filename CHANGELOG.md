@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reduce CPU use during inspection by reading optional relation fields
   directly from SQLite rows and reusing validated relation kinds,
   confidence levels and resolution methods.
+- Reuse the evidence order from graph traversal when grouping inspection
+  results, avoiding repeated sorting without changing the returned sites.
 
 ## [0.8.0rc4] - 2026-12-13
 
