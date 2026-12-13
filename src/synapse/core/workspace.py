@@ -106,6 +106,11 @@ def touch_cache_file(path: Path) -> None:
         os.utime(path)
 
 
+def watch_events_requested() -> bool:
+    """Return whether this client opted into native file events."""
+    return os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+
+
 def record_workspace_use(path: Path) -> float | None:
     """Coalesce use and return the time of a native watch resumption hint."""
     marker = data_dir_path(path) / "last-used"
@@ -117,7 +122,7 @@ def record_workspace_use(path: Path) -> float | None:
             marker.touch(exist_ok=False)
         else:
             timeout = watch_idle_timeout_s()
-            events = os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+            events = watch_events_requested()
             interval = 5 if events else 3600
             if age >= (min(interval, timeout / 24) if timeout else interval) or age < 0:
                 touch_cache_file(marker)

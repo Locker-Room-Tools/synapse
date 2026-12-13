@@ -32,6 +32,7 @@ from synapse.core.workspace import (
     logs_dir,
     require_workspace_path,
     shared_watch_enabled,
+    watch_events_requested,
     watch_idle_timeout_s,
     workspaces_dir,
 )
@@ -174,7 +175,7 @@ def start_shared_watch(root: Path, interval: int | None) -> int:
             "op": "start",
             "settings": _settings(),
             "interval": interval,
-            "events": os.getenv("SYNAPSE_WATCH_EVENTS") == "1",
+            "events": watch_events_requested(),
         },
     )
 

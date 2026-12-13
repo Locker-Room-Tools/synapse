@@ -54,6 +54,7 @@ from synapse.core.workspace import (
     read_metadata,
     record_workspace_use,
     require_workspace_path,
+    watch_events_requested,
 )
 
 
@@ -300,7 +301,7 @@ _resume_locks: WeakValueDictionary[Path, LockType] = WeakValueDictionary()
 
 
 def _record_navigation(root: Path) -> None:
-    if os.getenv("SYNAPSE_WATCH_EVENTS") != "1":
+    if not watch_events_requested():
         record_workspace_use(root)
         return
     # Keep concurrent readers behind the request that consumes the idle marker.

@@ -335,3 +335,24 @@ def test_resume_wait_is_shared_only_within_one_workspace(
             release.set()
         first.result(timeout=2)
         second.result(timeout=2)
+
+
+def test_native_resume_skips_wait_for_verified_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "main.py").write_text("answer = 1\n")
+    index_workspace(root)
+    status = SimpleNamespace(
+        running=True,
+        degraded=False,
+        needs_reconcile=False,
+        backend="events",
+        last_reconcile_started_at=None,
+    )
+    monkeypatch.setattr(lifecycle, "read_watch_status", lambda _: status)
+    monkeypatch.setattr(lifecycle, "watch_writer_reason", lambda _: None)
+    monkeypatch.setattr(lifecycle, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(lifecycle, "sleep", lambda _: pytest.fail("waited for unchanged files"))
+    lifecycle._wait_for_resume(root, time.time())

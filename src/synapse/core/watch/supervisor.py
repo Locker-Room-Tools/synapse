@@ -41,6 +41,7 @@ from synapse.core.workspace import (
     normalize_workspace_path,
     require_workspace_path,
     retry_windows_sharing_violation,
+    watch_events_requested,
     watch_idle_timeout_s,
     workspace_id,
 )
@@ -242,7 +243,7 @@ def run_watch_foreground(
     config = load_user_config().watch
     interval = poll_interval_s or config.poll_interval_s
     if events is None:
-        events = os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+        events = watch_events_requested()
     backend = watch_backend(root, events=events and not once)
     local_stop = stop_event or threading.Event()
     automatic = not once and os.environ.get(AUTO_WATCH_ENV) == "1"
