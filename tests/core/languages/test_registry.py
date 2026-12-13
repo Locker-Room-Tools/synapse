@@ -301,9 +301,10 @@ def test_csharp_reference_syntax_names_only_installed_grammar_nodes() -> None:
     assert "member_access_expression" in syntax.member_access_types
     assert "file_scoped_namespace_declaration" in syntax.namespace_types
     assert "using_directive" in syntax.import_types
-    # `var` and `int` name no indexable declaration, so they bind no receiver type.
     assert "implicit_type" in syntax.opaque_type_types
-    assert "predefined_type" in syntax.opaque_type_types
+    assert syntax.scalar_type == "predefined_type"
+    assert {"char", "int"} <= syntax.scalar_names
+    assert "string" not in syntax.scalar_names
 
     query = load_query("csharp", "references")
     for usage_kind in reference_usage_kinds("csharp"):

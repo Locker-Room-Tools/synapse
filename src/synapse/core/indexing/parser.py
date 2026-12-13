@@ -125,6 +125,7 @@ class FileScope:
     # Receiver spellings denoting the enclosing type (from the language syntax);
     # carried per file so the reconcile path needs no extra wiring.
     self_receivers: tuple[str, ...] = ()
+    identifier_escape: str = ""
 
     module: ModuleBindings | None = None
     package: PackageFile | None = None
@@ -136,7 +137,11 @@ class FileScope:
 
     def __post_init__(self) -> None:
         for binding in self.bindings:
-            self._by_name.setdefault(binding.name, []).append(binding)
+            name = binding.name.removeprefix(self.identifier_escape)
+            group = self._by_name.setdefault(name, [])
+            group.append(binding)
+            if name != binding.name:
+                self._by_name[binding.name] = group
 
     def return_type_of(self, callable_name: str) -> str | None:
         """Return the explicit annotated return type of a same-file callable."""
@@ -766,6 +771,13 @@ def _receiver_parts(
 
 def _base_type_name(source_bytes: bytes, node: Node, syntax: ReferenceSyntax) -> str | None:
     """Reduce a type expression to the simple name of the declaration it names."""
+    if node.type == syntax.scalar_type:
+        if node.parent and node.parent.type in syntax.type_wrapper_types:
+            return None
+        name = _node_text(source_bytes, node)
+        if name in syntax.scalar_names and not _conditional(source_bytes, node, syntax):
+            return name
+        return None
     if node.type in syntax.opaque_type_types:
         return None
     if node.type in syntax.type_wrapper_types:
@@ -1271,6 +1283,7 @@ def _build_file_scope(
             if name not in conflicting_returns
         ),
         self_receivers=syntax.self_receivers,
+        identifier_escape=syntax.identifier_escape,
         module=module,
     )
 

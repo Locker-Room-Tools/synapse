@@ -21,6 +21,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from synapse.core.languages import reference_syntax
 from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
 
 # Declarations that can own members addressable through a receiver.
@@ -472,29 +473,37 @@ def _reduced_extension(
         "GetTypeCode",
     }:
         return None
-    owner = _resolve_type_name(receiver_type, facts)
-    if not owner or facts.exact_targets_for(f"{owner}.{name}"):
-        return None
-    type_id = _unique(facts.exact_targets_for(owner))
-    if not type_id or facts.kinds.get(type_id) not in (SymbolKind.ENUM, SymbolKind.STRUCT):
-        return None
-    declaration = lookup(type_id)
-    if not declaration or declaration.language != call.language:
-        return None
-    if declaration.kind == SymbolKind.STRUCT and not re.fullmatch(
-        rf"(?:(?:public|internal|readonly)\s+)*struct\s+{re.escape(receiver_type)}\s*(?:\{{.*)?",
-        declaration.signature or "",
-    ):
-        return None
-    namespace = owner.rpartition(".")[0]
     caller = _enclosing_type_qualified_name(enclosing, facts)
     if not caller:
         return None
     local = caller.rpartition(".")[0]
     visible = {local, *imports}
-    if namespace not in visible:
-        return None
     candidates = facts.targets_for(name)
+    if not candidates:
+        return None
+    syntax = reference_syntax(call.language)
+    scalar = syntax is not None and receiver_type in syntax.scalar_names
+    if scalar:
+        if call.arguments:
+            return None
+        declaration = None
+    else:
+        owner = _resolve_type_name(receiver_type, facts)
+        if not owner or facts.exact_targets_for(f"{owner}.{name}"):
+            return None
+        type_id = _unique(facts.exact_targets_for(owner))
+        if not type_id or facts.kinds.get(type_id) not in (SymbolKind.ENUM, SymbolKind.STRUCT):
+            return None
+        declaration = lookup(type_id)
+        if not declaration or declaration.language != call.language:
+            return None
+        if declaration.kind == SymbolKind.STRUCT and not re.fullmatch(
+            rf"(?:(?:public|internal|readonly)\s+)*struct\s+{re.escape(receiver_type)}\s*(?:\{{.*)?",
+            declaration.signature or "",
+        ):
+            return None
+        if owner.rpartition(".")[0] not in visible:
+            return None
     # A same-named imported extension may accept a different argument type.
     if call.arguments and (not call.argument_names or len(candidates) != 1):
         return None
@@ -504,18 +513,23 @@ def _reduced_extension(
             continue
         container = facts.qualified_names[candidate].rpartition(".")[0]
         scope = container.rpartition(".")[0]
-        if scope not in visible:
-            if local.startswith(scope + ".") or any(scope.endswith("." + ns) for ns in imports):
-                other = lookup(candidate)
-                if not other or not re.match(
-                    r"(?:public|internal|private|protected)\s+[\w.?]+\s+\w+\s*\(",
-                    other.signature or "",
-                ):
-                    return None
+        if scope not in visible and not (
+            scalar
+            or local.startswith(scope + ".")
+            or any(scope.endswith("." + ns) for ns in imports)
+        ):
             continue
         method = lookup(candidate)
         if not method or method.language != call.language:
             return None
+        if scalar or scope not in visible:
+            if re.match(
+                r"(?:public|internal|private|protected)\s+[\w.?]+\s+\w+\s*\(",
+                method.signature or "",
+            ):
+                continue
+            if scope not in visible:
+                return None
         match = re.match(
             rf"(public|internal|private)\s+static\s+[\w.?]+\s+{re.escape(name)}"
             r"\s*\(\s*this\s+(\w+)\s+@?\w+((?:\s*,\s*[\w.?]+\s+@?\w+)*)\s*\)",
@@ -524,6 +538,9 @@ def _reduced_extension(
         if not match:
             return None
         if match[2] != receiver_type:
+            # Even a different spelling can accept a scalar via an alias or boxing.
+            if scalar:
+                return None
             continue
         if (
             target
@@ -532,8 +549,10 @@ def _reduced_extension(
         ):
             return None
         if call.arguments:
-            if declaration.kind != SymbolKind.ENUM or not re.fullmatch(
-                rf"\s*,\s*{re.escape(receiver_type)}\s+@?\w+", match[3]
+            if (
+                not declaration
+                or declaration.kind != SymbolKind.ENUM
+                or not re.fullmatch(rf"\s*,\s*{re.escape(receiver_type)}\s+@?\w+", match[3])
             ):
                 return None
             root, _, member = call.argument_names[0].partition(".")

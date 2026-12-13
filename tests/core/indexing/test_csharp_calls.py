@@ -294,11 +294,11 @@ def test_signature_edits_revisit_dependent_calls(
     client = root / "Client.cs"
     client.write_text(
         "using N; using System.Collections.Generic; namespace Client {"
-        " class C { void Run(Flag f, IEnumerable<I<int>> items) {"
-        " f.Print(); foreach (var obj in items) obj.Take(); new Box(); } } }"
+        " class C { void Run(char c, Flag f, IEnumerable<I<int>> items) {"
+        " f.Print(); foreach (var obj in items) obj.Take(); new Box(); c.IsHex(); } } }"
         if inferred
-        else "namespace N { class C { void Run(Flag f, I<int> obj) {"
-        " f.Print(); obj.Take(); new Box(); } } }"
+        else "namespace N { class C { void Run(char c, Flag f, I<int> obj) {"
+        " f.Print(); obj.Take(); new Box(); c.IsHex(); } } }"
     )
     library = root / "Library.cs"
     source = """namespace N {
@@ -311,6 +311,7 @@ def test_signature_edits_revisit_dependent_calls(
         class Box {
             public Box() {}
         }
+        static class Characters { public static bool IsHex(this char c) => true; }
     }"""
     library.write_text(source)
     index_workspace(root, force=True)
@@ -329,7 +330,12 @@ def test_signature_edits_revisit_dependent_calls(
                 )
             ]
 
-    baseline = [("Print", "method", 4), ("Take", "method", 6), ("Box", "constructor", 9)]
+    baseline = [
+        ("Print", "method", 4),
+        ("Take", "method", 6),
+        ("Box", "constructor", 9),
+        ("IsHex", "method", 11),
+    ]
     assert targets() == baseline
     changed = (
         source.replace("this Flag", "Flag")
@@ -337,7 +343,9 @@ def test_signature_edits_revisit_dependent_calls(
         .replace("Box()", "Box(int i)")
     )
     for text, expected in (
-        (changed, [("Print", None, None), ("Take", None, None), ("Box", "class", 8)]),
+        (source.replace("this char", "this byte"), [*baseline[:3], ("IsHex", None, None)]),
+        (source, baseline),
+        (changed, [("Print", None, None), ("Take", None, None), ("Box", "class", 8), baseline[3]]),
         (source, baseline),
         (
             source
@@ -345,11 +353,13 @@ def test_signature_edits_revisit_dependent_calls(
             namespace N {
                 static class Other { public static void Print(this Flag value) {} }
                 interface IEnumerable<T> {}
+                static class More { public static bool IsHex(this object c) => true; }
             }""",
             [
                 ("Print", None, None),
                 ("Take", None if inferred else "method", None if inferred else 6),
                 ("Box", "constructor", 9),
+                ("IsHex", None, None),
             ],
         ),
         (source, baseline),
@@ -499,3 +509,89 @@ def test_extension_namespace_can_differ_from_receiver_namespace(tmp_path: Path) 
         }
         """,
     ) == [("Print", "Operations.Extensions.Print", ResolutionMethod.SCOPED)]
+
+
+def test_scalar_extensions_require_a_visible_matching_receiver(tmp_path: Path) -> None:
+    calls = _calls(
+        tmp_path,
+        """
+        namespace Library {
+            static class Extensions {
+                public static bool IsHex(this char value) => true;
+                public static void Check(this short value) {}
+                public static void Test(this bool value) {}
+                private static void Secret(this char value) {}
+            }
+            class Lexer { char c; void Run() { c.IsHex(); } }
+        }
+        namespace Client {
+            using Library;
+            class C {
+                char c;
+                void Run(short n, bool flag) {
+                    c.IsHex(); n.Check(); flag.Test(); c.Secret();
+                    ((char)n).IsHex(); n.IsHex();
+                }
+                void Shadow(int c) { c.IsHex(); }
+                void Escaped(int @c) { c.IsHex(); }
+                void Unknown(char? c) { c.IsHex(); }
+                void Elements(char[] c) { c.IsHex(); c[0].IsHex(); }
+                void Inferred() { var c = 'x'; c.IsHex(); }
+            }
+        }
+        namespace Elsewhere { class C { void Run(char c) { c.IsHex(); } } }
+        """,
+    )
+    hit = ("IsHex", "Library.Extensions.IsHex", ResolutionMethod.SCOPED)
+    miss = ("IsHex", None, ResolutionMethod.UNRESOLVED)
+    assert calls == [
+        hit,
+        hit,
+        ("Check", "Library.Extensions.Check", ResolutionMethod.SCOPED),
+        ("Test", "Library.Extensions.Test", ResolutionMethod.SCOPED),
+        ("Secret", None, ResolutionMethod.UNRESOLVED),
+        hit,
+        *([miss] * 8),
+    ]
+
+
+def test_scalar_extensions_reject_conditional_and_competing_evidence(tmp_path: Path) -> None:
+    assert _calls(
+        tmp_path,
+        """
+        using Main;
+        using Other;
+        namespace Main {
+            static class Extensions {
+                public static void Print(this char value) {}
+                public static void Select(this char value) {}
+                public static void First(this char value) {}
+                public static void Second(this char value) {}
+#if OPTIONAL
+                public static void Hidden(this char value) {}
+#endif
+            }
+        }
+        namespace Other {
+            static class More {
+                public static void Print(this object value) {}
+                public static void Select(this char value, int i = 1) {}
+                public static void First(this System.Char value) {}
+            }
+        }
+        class C {
+#if OPTIONAL
+            char field;
+#endif
+            void Work(char c) {
+                c.Print(); c.Select(); c.First(); field.Second(); c.Hidden();
+            }
+        }
+        """,
+    ) == [
+        ("Print", None, ResolutionMethod.AMBIGUOUS),
+        ("Select", None, ResolutionMethod.AMBIGUOUS),
+        ("First", None, ResolutionMethod.AMBIGUOUS),
+        ("Second", None, ResolutionMethod.UNRESOLVED),
+        ("Hidden", None, ResolutionMethod.UNRESOLVED),
+    ]

@@ -285,3 +285,69 @@ def test_foreach_pattern_can_disagree_with_the_collection_argument(
     (site,) = compare(files, predictions(root, files))
     assert "Actual.Run" in site["compiler"]["binding"]
     assert site["status"] == "ambiguous"
+
+
+def test_scalar_extensions_and_competing_bindings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Library.cs").write_text("""
+        namespace Library {
+            static class Extensions {
+                public static bool IsHex(this char value) => true;
+                public static int Twice(this int value) => value * 2;
+                public static void Choose(this char value) {}
+                public static void Choose(this int value) {}
+                public static void ToString(this char value) {}
+                public static void GetHashCode(this char value) {}
+                public static void GetType(this char value) {}
+                public static void GetTypeCode(this char value) {}
+                public static void Mark(this char value) {}
+                public static void Flag(this char value) {}
+            }
+        }
+        namespace Alternative {
+            static class More {
+                public static void Mark(this object value) {}
+                public static void Flag(this char value, int i = 1) {}
+            }
+        }
+        """)
+    (root / "Use.cs").write_text("""
+        using Library;
+        namespace Client {
+            using Alternative;
+            class C {
+                char c;
+                void Run(int n) {
+                    c.IsHex();
+                    n.Twice();
+                    c.Choose();
+                    c.ToString();
+                    c.GetHashCode();
+                    c.GetType();
+                    c.GetTypeCode();
+                    c.Mark();
+                    c.Flag();
+                }
+                void Shadow(Other @c) { c.IsHex(); }
+            }
+            class Other { public void IsHex() {} }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    joined = [r for r in compare(files, predictions(root, files)) if r["site"][0] == "Use.cs"]
+    assert [(r["compiler"]["kind"], r["status"]) for r in joined] == [
+        ("extension", "call-hit"),
+        ("extension", "call-hit"),
+        ("extension", "ambiguous"),
+        ("external", "unresolved"),
+        ("external", "unresolved"),
+        ("external", "unresolved"),
+        ("external", "unresolved"),
+        ("extension", "ambiguous"),
+        ("extension", "ambiguous"),
+        ("method", "call-hit"),
+    ]

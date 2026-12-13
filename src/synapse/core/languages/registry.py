@@ -77,7 +77,11 @@ class ReferenceSyntax:
     type_wrapper_types: tuple[str, ...] = ()
     # Generic type applications whose first child names the constructed type.
     generic_types: tuple[str, ...] = ()
-    # Type nodes that name no indexable declaration (`var`, `int`, ...).
+    identifier_escape: str = ""
+    # Scalar keywords can establish a receiver without an indexed declaration.
+    scalar_type: str = ""
+    scalar_names: frozenset[str] = frozenset()
+    # Other type nodes that name no indexable declaration.
     opaque_type_types: tuple[str, ...] = ()
     # Ancestors that delimit a binder's scope; the nearest one wins.
     scope_types: tuple[str, ...] = ()
@@ -187,7 +191,26 @@ CSHARP_REFERENCE_SYNTAX = ReferenceSyntax(
     local_function_type="local_function_statement",
     binder_name_child_types=("identifier", "implicit_parameter"),
     generic_types=("generic_name",),
-    opaque_type_types=("implicit_type", "predefined_type"),
+    identifier_escape="@",
+    scalar_type="predefined_type",
+    scalar_names=frozenset(
+        [
+            "bool",
+            "byte",
+            "sbyte",
+            "char",
+            "short",
+            "ushort",
+            "int",
+            "uint",
+            "long",
+            "ulong",
+            "float",
+            "double",
+            "decimal",
+        ]
+    ),
+    opaque_type_types=("implicit_type",),
     scope_types=(
         "block",
         "lambda_expression",
