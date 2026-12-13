@@ -360,6 +360,31 @@ def test_native_resume_skips_wait_for_verified_snapshot(
     lifecycle._wait_for_resume(root, time.time())
 
 
+def test_native_request_rechecks_age_on_the_same_marker_after_locking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    marker = data_dir_path(tmp_path) / "last-used"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    os.utime(marker, (1, 1))
+    resolutions = 0
+
+    def resolve(root: Path) -> Path:
+        nonlocal resolutions
+        resolutions += 1
+        return data_dir_path(root)
+
+    def simulate_other_client(fd: int) -> None:
+        os.utime(marker, None)
+
+    monkeypatch.setattr(workspace, "data_dir_path", resolve)
+    monkeypatch.setattr(workspace, "_lock_resume_marker", simulate_other_client)
+    with workspace.record_navigation_use(tmp_path) as resumed:
+        assert resumed is None
+    assert resolutions == 1
+
+
 def test_navigation_waits_for_another_process_consuming_the_idle_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -371,10 +396,10 @@ def test_navigation_waits_for_another_process_consuming_the_idle_marker(
     script = """
 import sys
 from pathlib import Path
-from synapse.core.workspace import navigation_resume_lock, record_workspace_use
+from synapse.core.workspace import record_navigation_use
 root = Path(sys.argv[1])
-with navigation_resume_lock(root):
-    assert record_workspace_use(root) is not None
+with record_navigation_use(root) as resumed:
+    assert resumed is not None
     print('waiting', flush=True)
     sys.stdin.readline()
 """
@@ -415,9 +440,9 @@ def test_resume_marker_lock_contention_has_a_deadline(
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
     times = iter((1.0, 1.31))
-    clock = SimpleNamespace(monotonic=lambda: next(times))
+    clock = SimpleNamespace(monotonic=lambda: next(times), time=time.time)
     monkeypatch.setattr(workspace, "time", clock)
     with marker.open("rb") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with workspace.navigation_resume_lock(tmp_path):
+        with workspace.record_navigation_use(tmp_path):
             assert next(times, None) is None

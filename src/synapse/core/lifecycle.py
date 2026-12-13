@@ -51,8 +51,8 @@ from synapse.core.watch.supervisor import WatchAlreadyRunning, request_watch_sto
 from synapse.core.workspace import (
     db_file_path,
     db_path,
-    navigation_resume_lock,
     read_metadata,
+    record_navigation_use,
     record_workspace_use,
     require_workspace_path,
     watch_events_requested,
@@ -308,8 +308,7 @@ def _record_navigation(root: Path) -> None:
     # Keep concurrent readers behind the request that consumes the idle marker.
     with _resume_guard:
         lock = _resume_locks.setdefault(root, Lock())
-    with lock, navigation_resume_lock(root):
-        resumed = record_workspace_use(root)
+    with lock, record_navigation_use(root) as resumed:
         if resumed is not None:
             _wait_for_resume(root, resumed)
 

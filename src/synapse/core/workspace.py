@@ -132,8 +132,8 @@ def _lock_resume_marker(fd: int) -> None:
 
 
 @contextmanager
-def navigation_resume_lock(root: Path) -> Iterator[None]:
-    """Serialize consumption of the idle marker across local event clients."""
+def record_navigation_use(root: Path) -> Iterator[float | None]:
+    """Record native use and hold the marker lock through any resumption wait."""
     marker = data_dir_path(root) / "last-used"
     fd = None
     try:
@@ -148,7 +148,8 @@ def navigation_resume_lock(root: Path) -> Iterator[None]:
             pass  # The marker can be missing or inaccessible during cache maintenance.
         if fd is not None:
             _lock_resume_marker(fd)
-        yield
+        # Recheck age after locking. Another client may have resumed while we waited.
+        yield _record_use(marker)
     finally:
         if fd is not None:
             os.close(fd)
@@ -156,7 +157,10 @@ def navigation_resume_lock(root: Path) -> Iterator[None]:
 
 def record_workspace_use(path: Path) -> float | None:
     """Coalesce use and return the time of a native watch resumption hint."""
-    marker = data_dir_path(path) / "last-used"
+    return _record_use(data_dir_path(path) / "last-used")
+
+
+def _record_use(marker: Path) -> float | None:
     try:
         try:
             now = time.time()
