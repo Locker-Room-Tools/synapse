@@ -20,6 +20,7 @@ from synapse.core.indexing.module_calls import module_bindings
 from synapse.core.languages.grammars import get_installed_language
 from synapse.core.watch import WatchWorker, reconcile_workspace
 from synapse.core.workspace import db_path
+from tests.core.indexing.test_worktrees import _rows
 
 
 def _trusted(root: Path) -> list[tuple[str, str]]:
@@ -404,3 +405,76 @@ def test_named_and_super_calls_share_one_module_without_hiding_export_changes(
         target.write_text(new_source)
         worker.apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
         assert _trusted(tmp_path) == expected
+
+
+@pytest.mark.parametrize("writer", ["watch", "index"])
+def test_export_edits_reuse_only_proven_unaffected_calls(tmp_path: Path, writer: str) -> None:
+    target = tmp_path / "lib.ts"
+    original = "export function keep(){}\nexport class Base { step() {} }"
+    addition = "\nexport function extra(){}"
+    target.write_text(original)
+    (tmp_path / "other.ts").write_text("export function other(){}")
+    (tmp_path / "main.ts").write_text(
+        "import {keep, Base} from './lib.js'; import {other} from './other.js';"
+        "class C extends Base { go(){ keep(); other(); super.step() } }"
+    )
+    (tmp_path / "direct.ts").write_text("import {extra} from './lib.js'; function go(){ extra() }")
+    (tmp_path / "alias.ts").write_text(
+        "import {keep, extra as local} from './lib.js'; function go(){ keep(); local() }"
+    )
+    (tmp_path / "barrel.ts").write_text("export {extra} from './lib.js'")
+    (tmp_path / "indirect.ts").write_text(
+        "import {extra} from './barrel.js'; function go(){ extra() }"
+    )
+    index_workspace(tmp_path)
+
+    def update(source: str) -> set[str]:
+        target.write_text(source)
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            if writer == "index":
+                assert index_workspace(tmp_path).indexed_files == 1
+            else:
+                WatchWorker(tmp_path).apply_batch(reindex_paths=["lib.ts"], remove_paths=[])
+        actual = _rows(tmp_path)
+        index_workspace(tmp_path, force=True)
+        assert actual == _rows(tmp_path)
+        return {call.args[0].name for call in parse.call_args_list}
+
+    for source in (original + addition, original):
+        parsed = update(source)
+        assert {"direct.ts", "indirect.ts"} <= parsed
+        assert parsed.isdisjoint({"main.ts", "alias.ts"})
+
+    # A simultaneous change to an existing binding must fail the prior digest.
+    assert "main.ts" in update(original.removeprefix("export ") + addition)
+    assert "main.ts" in update(original)
+    assert "main.ts" in update(original.replace("step()", "private step()") + addition)
+
+
+def test_reused_caller_checks_every_import_before_advancing_fingerprints(tmp_path: Path) -> None:
+    main = tmp_path / "main.ts"
+    main.write_text("import {a} from './a.js'; import {b} from './b.js'; function go(){ a(); b() }")
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.ts").write_text(f"export function {name}(){{}}")
+    index_workspace(tmp_path)
+
+    def update(paths: list[str]) -> bool:
+        with patch.object(references, "parse_source", wraps=parse_source) as parse:
+            WatchWorker(tmp_path).apply_batch(reindex_paths=paths, remove_paths=[])
+        return any(call.args[0] == main for call in parse.call_args_list)
+
+    for name in ("a", "b"):
+        with (tmp_path / f"{name}.ts").open("a") as stream:
+            stream.write(f"\nexport function extra_{name}(){{}}")
+    assert not update(["a.ts", "b.ts"])
+    assert _trusted(tmp_path) == [("a", "a.ts"), ("b", "b.ts")]
+
+    # The second edit has reached disk, but only the first event has arrived.
+    (tmp_path / "a.ts").write_text("export function a(){}")
+    (tmp_path / "b.ts").write_text("function b(){}")
+    assert update(["a.ts"])
+    assert _trusted(tmp_path) == [("a", "a.ts")]
+    assert update(["b.ts"])
+    actual = _rows(tmp_path)
+    index_workspace(tmp_path, force=True)
+    assert actual == _rows(tmp_path)

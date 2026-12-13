@@ -3,6 +3,7 @@
 import hashlib
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
@@ -172,12 +173,28 @@ def _module_signature(target: str, module: ModuleBindings) -> str:
     ).hexdigest()
 
 
-def _module_inputs_unchanged(
+def _prior_signature(
+    target: str, module: ModuleBindings, names: set[str], previous: Sequence[Symbol]
+) -> str:
+    # Only names already invalidated by reference_source_files can differ.
+    # An incorrect guess about which functions were exported fails the digest check.
+    exports = {name: value for name, value in module.exports.items() if name not in names}
+    exports.update(
+        (s.name, s.id)
+        for s in previous
+        if s.name in names and s.kind == SymbolKind.FUNCTION and s.container_id is None
+    )
+    return _module_signature(target, replace(module, exports=exports))
+
+
+def _reuse_module_calls(
     root: Path,
     imports: ImportFacts,
     caller: str,
     changed: set[str],
-    modules: Mapping[str, ModuleBindings | None],
+    fingerprints: Mapping[str, str],
+    prior: Mapping[str, str],
+    touched: set[str] | None,
     files: Mapping[str, SourceFile],
 ) -> bool:
     signatures = imports.values(caller, "ts:module")
@@ -195,16 +212,28 @@ def _module_inputs_unchanged(
         except (OSError, RuntimeError):
             return False
 
+    updated = False
     for target in targets:
         if target not in files or competing_module_exists(root, target):
             return False
         if target in changed:
-            module = modules.get(target)
-            if module is None or _module_signature(target, module) not in signatures:
+            signature = fingerprints.get(target)
+            if signature is None:
                 return False
+            if signature not in signatures:
+                previous = prior.get(target)
+                if previous is None or previous not in signatures:
+                    return False
+                signatures.remove(previous)
+                signatures.add(signature)
+                updated = True
         elif not current(target):
             return False
-    return current(caller)
+    if not current(caller):
+        return False
+    if updated:
+        imports.store(caller, "ts:module", signatures, touched=touched)
+    return True
 
 
 def reconcile_affected_references(
@@ -213,6 +242,7 @@ def reconcile_affected_references(
     connection: sqlite3.Connection,
     *,
     affected_names: Iterable[str],
+    previous_symbols: Mapping[str, Sequence[Symbol]] | None = None,
     raw_references_by_file: Mapping[str, Sequence[RawReference]],
     scopes_by_file: Mapping[str, FileScope] | None = None,
     python_imports: PythonImportBatch,
@@ -235,7 +265,8 @@ def reconcile_affected_references(
                     target = path.removesuffix(suffix) + ".ts"
                     if not target.endswith(".d.ts"):
                         changed_modules.add(target)
-    dependent_paths = index.reference_source_files(affected_names, connection=connection)
+    names = set(affected_names)
+    dependent_paths = index.reference_source_files(names, connection=connection)
     imports = ImportFacts(connection)
     known_scopes = scopes_by_file or {}
     modules: dict[str, ModuleBindings | None] = {
@@ -245,9 +276,18 @@ def reconcile_affected_references(
     dependent_paths.update(raw_references_by_file)
     dependent_paths.update(python_imports.dependent_paths())
     callers = imports.dependent_paths(("path", target) for target in changed_modules)
-    for caller in callers - dependent_paths:
-        if not _module_inputs_unchanged(
-            root, imports, caller, changed_modules, modules, current_files
+    fingerprints: dict[str, str] = {}
+    prior: dict[str, str] = {}
+    callers.difference_update(dependent_paths)
+    if callers:
+        for path, module in modules.items():
+            if module is not None:
+                fingerprints[path] = _module_signature(path, module)
+                if names and previous_symbols and path in previous_symbols:
+                    prior[path] = _prior_signature(path, module, names, previous_symbols[path])
+    for caller in callers:
+        if not _reuse_module_calls(
+            root, imports, caller, changed_modules, fingerprints, prior, touched, current_files
         ):
             dependent_paths.add(caller)
     if not dependent_paths:
@@ -278,7 +318,6 @@ def reconcile_affected_references(
 
     lookup = lru_cache(maxsize=1024)(reads.get_symbol)
     competing: dict[str, bool] = {}
-    fingerprints: dict[str, str] = {}
 
     def imported_target(path: str, call: ImportedCall, name: str) -> str | None:
         key = (path, call.spec)

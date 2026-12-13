@@ -46,7 +46,7 @@ from synapse.core.indexing.worktrees import (
     seed_shared_store,
     seed_worktree,
 )
-from synapse.core.models import SourceFile
+from synapse.core.models import SourceFile, Symbol
 from synapse.core.workspace import (
     db_file_path,
     db_path,
@@ -158,6 +158,7 @@ def _index_workspace(
     raw_references_by_file: dict[str, list[RawReference]] = {}
     scopes_by_file: dict[str, FileScope] = {}
     affected_names: set[str] = set()
+    previous_symbols: dict[str, list[Symbol]] = {}
     indexed_files = 0
     skipped_files = 0
     failed_files = 0
@@ -235,7 +236,12 @@ def _index_workspace(
                 raw_references_by_file[relative_path] = parsed_source.references
                 scopes_by_file[relative_path] = parsed_source.scope
                 if existing_files:
-                    affected_names.update(changed_binding_names(old_symbols, parsed_source.symbols))
+                    names = changed_binding_names(old_symbols, parsed_source.symbols)
+                    affected_names.update(names)
+                    if names and parsed_source.scope.module is not None:
+                        previous_symbols[relative_path] = [
+                            s for s in old_symbols if s.name in names
+                        ]
                 indexed_files += 1
 
             removed_paths = sorted(set(existing_files) - seen_paths)
@@ -263,6 +269,7 @@ def _index_workspace(
                 index,
                 connection,
                 affected_names=affected_names,
+                previous_symbols=previous_symbols,
                 touched=touched,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,

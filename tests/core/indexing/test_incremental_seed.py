@@ -223,10 +223,13 @@ def test_revisited_typescript_caller_only_needs_hash_when_rows_change(
     assert index_workspace(_linked(root)).skipped_files == 2
 
 
-def test_changed_import_fingerprint_advances_seed_with_unchanged_caller_edges(main: Path) -> None:
+@pytest.mark.parametrize("already_declared", [True, False])
+def test_changed_import_fingerprint_advances_seed_with_unchanged_caller_edges(
+    main: Path, already_declared: bool
+) -> None:
     lib = main / "lib.ts"
     source = "export function actual() {return 1}\nfunction unrelated() {}"
-    lib.write_text(source)
+    lib.write_text(source if already_declared else source.splitlines()[0])
     (main / "caller.ts").write_text("import {actual} from './lib.js'; function caller(){actual()}")
     assert index_workspace(main, force=True).indexed_files == 5
 

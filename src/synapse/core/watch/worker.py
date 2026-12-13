@@ -154,6 +154,7 @@ class WatchWorker:
                 connection,
                 # A changed receiver or alias can affect an unchanged declared name.
                 affected_names=affected_names,
+                previous_symbols=old_symbols,
                 touched=touched,
                 raw_references_by_file=raw_references_by_file,
                 scopes_by_file=scopes_by_file,
