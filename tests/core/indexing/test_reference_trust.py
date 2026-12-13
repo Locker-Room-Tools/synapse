@@ -346,6 +346,7 @@ def test_call_proven_usage_kinds_are_a_subset_of_advertised_kinds() -> None:
         ("java", "invocation", False),
         ("go", "invocation", True),
         ("rust", "invocation", True),
+        ("rust", "macro-argument", False),
         ("go", None, False),
         ("rust", None, False),
     ],

@@ -13,6 +13,17 @@
 (macro_invocation macro: (scoped_identifier name: (identifier) @reference @dispatch.external))
 (struct_expression name: (type_identifier) @reference @dispatch.external)
 
+; A macro can discard or rewrite its input. Preserve only a path-shaped
+; argument as neutral evidence. Anchors alone skip anonymous punctuation.
+((macro_invocation
+   macro: (_) @_macro
+   (token_tree
+      . ([(identifier) (crate) (super) (self)] . "::")* .
+      (identifier) @reference.macro_argument @dispatch.external
+      . (token_tree "(") .) @_args)
+ (#not-match? @_macro "(^|::)(cfg|stringify|concat|quote)$")
+ (#match? @_args "^[(][ \t\n]*([a-zA-Z0-9_]+::)*[a-zA-Z0-9_]+[ \t\n]*[(]"))
+
 ; Whole patterns also cover destructuring, raw identifiers and nested names.
 (parameter pattern: (_) @shadow)
 (let_declaration pattern: (_) @shadow)

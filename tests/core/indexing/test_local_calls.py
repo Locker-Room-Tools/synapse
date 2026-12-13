@@ -410,3 +410,53 @@ def test_go_calls_without_a_local_candidate_remain_visible(tmp_path: Path) -> No
     assert [(ref.name, ref.usage_kind, ref.local_target_id) for ref in parsed.references] == [
         ("external", None, None)
     ]
+
+
+def test_rust_macro_arguments_remain_neutral_across_edits(tmp_path: Path) -> None:
+    path = tmp_path / "lib.rs"
+    source = "fn sink() {}\nfn run() { let λ = wrap!(crate::nested::sink(1)); }"
+    path.write_text(source)
+    parsed = parse_source(path, "rust", source.encode(), tmp_path)
+    (arg,) = [r for r in parsed.references if r.name == "sink"]
+    assert arg.usage_kind == "macro-argument" and arg.local_target_id is None
+    assert arg.start_byte_col == source.splitlines()[1].encode().index(b"sink") + 1
+    index_workspace(tmp_path)
+    index = SymbolIndex(db_path(tmp_path))
+    ids = {s.name: s.id for s in parsed.symbols}
+    request = InspectRequest((ids["run"], ids["sink"]), mode="path")
+    assert (
+        json.loads(inspect_symbols(index, request, workspace_root=tmp_path))["status"]
+        == "not-found"
+    )
+    path.write_text("fn sink() {}\nfn run() { sink(); }")
+    reconcile_workspace(tmp_path)
+    assert json.loads(inspect_symbols(index, request, workspace_root=tmp_path))["status"] == "found"
+    path.write_text("fn sink() {}\nfn run() { other::wrap!(sink()); }")
+    reconcile_workspace(tmp_path)
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        assert db.execute(
+            "SELECT usage_kind, resolution FROM relations WHERE to_name='sink'"
+        ).fetchall() == [("macro-argument", "unique-name")]
+    assert (
+        json.loads(inspect_symbols(index, request, workspace_root=tmp_path))["status"]
+        == "not-found"
+    )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "wrap!(x.sink())",
+        "wrap!(x + sink())",
+        "wrap!(fn sink() {})",
+        "wrap!(sink!())",
+        "wrap!(first(), sink())",
+        "wrap! { sink() }",
+        "cfg!(sink(a))",
+        "std::stringify!(sink())",
+    ],
+)
+def test_rust_macro_tokens_without_path_argument(tmp_path: Path, expression: str) -> None:
+    data = f"fn run() {{ {expression}; }}".encode()
+    refs = parse_source(tmp_path / "lib.rs", "rust", data).references
+    assert all(r.usage_kind != "macro-argument" for r in refs)

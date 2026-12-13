@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 30 invariants:
+Contract 31 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -47,6 +47,7 @@ Contract 30 invariants:
   - C# method calls check receiver and signature evidence on full and incremental writes;
   - Go and Rust qualify method owners and limit call evidence to proven local functions;
   - Rust inline hints alone do not block otherwise proven same-file calls;
+  - path-shaped Rust macro arguments carry neutral evidence only;
   - Rust signatures skip outer docs and attributes but source ranges retain them;
   - C call evidence requires ordered same-file definitions and syntax guards;
   - C modifier checks and conditional recovery preserve the original source ranges;
@@ -57,4 +58,4 @@ Contract 30 invariants:
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 30
+INDEX_WRITER_CONTRACT_VERSION = 31
