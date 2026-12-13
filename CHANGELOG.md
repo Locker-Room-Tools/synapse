@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Recheck Go callers affected by changed declarations or build eligibility
+  while reusing verified package siblings.
+- Discard incompatible Rust field hints for untyped external dispatch.
+  Writer 33 refreshes older reference evidence on first use.
+- Share the native watcher resume wait across concurrent navigation
+  requests in one server. Small unchanged workspaces can skip the wait
+  after a complete source check.
 - Follow unshadowed Go function calls across indexed production files
   in one package. Reuse verified sibling declarations for body edits.
   Ignored files and other build configurations can change the runtime target.

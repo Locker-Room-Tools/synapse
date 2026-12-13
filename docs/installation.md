@@ -188,8 +188,10 @@ watcher waits 5, 10, 20 and then up to 30 seconds between safety sweeps.
 A missed event can therefore delay detection by 30 seconds plus scan time.
 On resuming navigation after about 30 seconds without requests, an
 automatic native watcher at the default interval gets an early scan
-hint. Navigation can wait up to 300 ms for this scan. If the scan takes
-longer, the first answer can still reflect the previous index.
+hint. Concurrent navigation requests for that workspace in one server
+share a wait of up to 300 ms. Small workspaces can skip the wait when
+the source file list and all content hashes match. A slow sweep or
+a separate server process can still return the previous index.
 A detected edit returns the watcher to the initial interval. Manual polling,
 an explicit interval argument or a non-default `watch.poll_interval_s`
 keeps a fixed interval. The periodic content check remains in force.

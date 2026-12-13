@@ -268,10 +268,17 @@ package's internal decomposition, not separate import targets.
   can block a call. A `go:package` fact records each eligible file's
   package name, build eligibility and declaration candidates. Unchanged
   bindings permit reusing hash-checked sibling evidence on body edits.
-  Membership and binding changes require directory reconciliation.
+  On Go binding changes, compare cached and current package targets.
+  Changed names trigger caller checks alongside global simple and qualified
+  name invalidation. Membership changes, unreadable facts or hash drift
+  retain directory reconciliation.
   Writer 31 records
   some simple Rust paths inside macro inputs as neutral `macro-argument`
   references. They cannot establish invocation or expansion behavior.
+  Writer 33 drops unique-name field targets for untyped Rust external
+  dispatch. The query captures method syntax but excludes field access
+  and calls through parenthesized fields. Conditional imports still
+  require build-specific evidence.
   C tag uses no longer define symbols. Pointer-returning functions can
   own references.
   For TypeScript, writer 22 and extractor 15 introduced lexical evidence for direct
@@ -676,8 +683,13 @@ deadline limits backoff. Edits and native failures reset the interval.
 For automatic native watchers at the default interval, a gap of at least
 30 seconds between foreground use markers prompts a sweep on resumption.
 Clients requesting events coalesce marker writes over at most five seconds.
-A navigation request that posts this hint waits up to 300 ms for a sweep
-that started after the hint. A timeout leaves the existing readiness checks
+Within one process, navigation requests for that workspace share the
+marker check and wait. The posting request can skip the wait when all
+paths and content hashes match the read-only index snapshot. The check
+admits up to 64 sources, 512 directory entries and 1 MiB of source with
+a 15 ms soft deadline. Otherwise it waits for a sweep started after the
+hint, with a 300 ms budget including verification. The watcher still
+receives the hint. A timeout leaves the existing readiness checks
 in force. This reduces the missed-event window without guaranteeing a
 fresh result on the first request.
 Single sweeps and workspaces containing

@@ -24,6 +24,28 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-second cycle · Shared evidence and selective rechecks
+
+- **A · [Git review paths](navigation/DIFF42.md).** Fourteen offline
+  reviews used 28 calls and 22,464 estimated reply tokens, down from
+  30 calls and 30,387 tokens. All 283 lines and 301 additional paths
+  matched. Next validate on independently labelled changes and include
+  recovery from lost context. No new MCP surface.
+- **B · [Full VS Code edits](engine/MAP42.md).** No missing-module
+  markers on 16,734 source files. Reusing verified prior exports kept
+  export edits at two parses instead of 1,195. The opposite direction
+  still costs 108 parses on an edited module with 107 dependencies.
+  Test verified export reuse for these targets.
+- **C · [Go packages](navigation/GO42.md) and [Rust fields](navigation/RUST42.md).**
+  An unused export needs one parse instead of 108. Measure common-name
+  invalidation next. Writer 33 removes two incorrect Rust hints while
+  retaining all 106 compiler matches. Three conditional mismatches remain.
+  Keep conditional filters offline pending build-specific evidence.
+- **D · [Native watcher resumption](engine/CYCLE42.md).** Four of four
+  concurrent requests found a new symbol after deliberate event loss,
+  up from two. A verified one-file project resumed in 4.3 ms versus 42 ms.
+  Test multiple server processes and large unchanged projects next.
+
 ## Forty-first cycle · Package calls, review batches and resumption
 
 - **A · [Git review batches](navigation/DIFF41.md).** Fourteen offline
