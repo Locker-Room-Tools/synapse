@@ -381,3 +381,97 @@ def test_review_continuation_budget_and_missing_source(root: Path) -> None:
         page = request(f"1:after:{page['next']}")[0]["source"]["after"]
         assert page["lines"] and page["skipped"] == len(lines)
     assert [number for number, text in lines] == list(range(3, 24))
+
+
+def test_review_resumes_shared_paths_across_rows_and_rejects_stale_cursor(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = root / "module.py"
+    module.write_text("def f(): return 1\ndef g(): return 2\ndef helper(): return f() + g()\n")
+    (root / "tests/test_helper.py").write_text(
+        "from module import helper\n"
+        + "".join(f"def test_indirect_{i}_{'x' * 400}(): helper()\n" for i in range(60))
+    )
+    _commit(root)
+    monkeypatch.setattr(change_impact, "MAX_PATHS", 1)
+    module.write_text(module.read_text().replace("1", "3").replace("2", "4"))
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+    projected = json.loads(first)
+
+    def request(*selectors: str) -> dict[str, Any]:
+        raw = change_impact.review(first, details, details.snapshot, list(selectors))
+        assert len(raw) <= 9600
+        return dict(json.loads(raw))
+
+    groups = projected["groups"]
+    sites: list[list[Any]] = []
+    calls: dict[int, list[str]] = {0: [], 1: []}
+    for target, path in projected["indirect"]:
+        calls[target].append(path[0][0])
+        for site in path:
+            if site not in sites:
+                sites.append(site)
+    assert all(len(names) == 1 for names in calls.values())
+    page = request("1", "0")
+    cursor = page["next_paths"]
+    assert request(cursor, "0")["rejected"]
+    assert request(cursor.replace("1,0", "0,1"))["rejected"]
+    assert request(cursor[:-1])["rejected"]
+    assert "stale snapshot" in change_impact.review(first, details, "stale", [cursor])
+    pages = 0
+    while True:
+        assert page["site_start"] == len(sites) and page["group_start"] == len(groups)
+        for group in page["groups"]:
+            assert group not in groups
+            groups.append(group)
+        for site in page["sites"]:
+            assert site not in sites
+            sites.append(site)
+        assert any(row["indirect"] for row in page["rows"])
+        for row in page["rows"]:
+            assert ("source" in row) == (pages == 0)
+            target = row["symbol"]
+            for caller, helper in row["indirect"]:
+                assert sites[helper][:2] == ["helper", 3]
+                assert groups[sites[caller][2]][0] == "tests/test_helper.py"
+                calls[target].append(sites[caller][0])
+            assert len(calls[target]) + row["indirect_omitted"] == 60
+        pages += 1
+        if not page.get("next_paths"):
+            break
+        assert pages < 10
+        page = request(page["next_paths"])
+    assert pages >= 3 and len(sites) == 61
+    assert len(set(calls[0])) == 60 and calls[0] == calls[1]
+    # The compact reply and counts alone cannot detect reordered hidden evidence.
+    for paths in details.indirect.values():
+        paths.reverse()
+    assert request(cursor)["rejected"]
+
+
+def test_review_reports_oversized_path_without_repeating_cursor(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = root / "module.py"
+    module.write_text("def target(): return 1\ndef helper(): return target()\n")
+    (root / "tests/test_helper.py").write_text(
+        f"from module import helper\ndef test_{'x' * 10000}(): helper()\n"
+    )
+    _commit(root)
+    monkeypatch.setattr(change_impact, "MAX_PATHS", 0)
+    module.write_text(module.read_text().replace("1", "2"))
+    index_workspace(root)
+    details = change_impact.Details()
+    report = impact(root, "HEAD", SymbolIndex(db_file_path(root), read_only=True), details)
+    first = change_impact.compact(report, details.snapshot)
+    page = json.loads(change_impact.review(first, details, details.snapshot, ["0"]))
+    assert not page["sites"] and not page["groups"]
+    raw = change_impact.review(first, details, details.snapshot, [page["next_paths"]])
+    assert len(raw) <= 9600
+    gap = json.loads(raw)
+    assert gap["path_gap"] and "next_paths" not in gap
+    assert gap["rows"][0]["indirect_omitted"] == 1
+    assert not gap["sites"] and not gap["groups"]

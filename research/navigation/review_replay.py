@@ -1,4 +1,4 @@
-"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF41.md."""
+"""Replay twelve Python reviews, one holdout and a larger patch. See DIFF42.md."""
 
 import argparse
 import ast
@@ -145,9 +145,9 @@ def bounded(result: str) -> str:
 
 
 def follow_cost(
-    root: Path, base: str, report: dict[str, Any], old_tokens: int, details: Details
+    root: Path, base: str, report: dict[str, Any], old_tokens: int, details: Details, limit: int
 ) -> tuple[int, ...]:
-    """Keep the original single-row metrics and compare up to two production changes."""
+    """Keep the original single-row metrics and compare the selected production changes."""
 
     first = bounded(compact(report, details.snapshot))
     projected = json.loads(first)
@@ -161,7 +161,7 @@ def follow_cost(
             and not is_test_path(_path(projected, row[0]))
         ),
         key=lambda i: -gaps.get(i, 0),
-    )[:2]
+    )[:limit]
     target = targets[0]
     row = projected["symbols"][target]
     path = _path(projected, row[0])
@@ -270,25 +270,58 @@ def batch_cost(
     selectors = list(map(str, targets))
     retries = 0
     remaining_paths = 0
-    while selectors:
+    groups = list(projected["groups"])
+    sites: list[list[Any]] = []
+    for tier in ("direct", "indirect"):
+        for _, witness in projected[tier]:
+            for site in witness:
+                if site not in sites:
+                    sites.append(site)
+    received = dict.fromkeys(targets, 0)
+    cursor = None
+    cursor_tokens = 0
+    while selectors or cursor:
+        path_page = not selectors
+        if path_page:
+            assert cursor and retries <= sum(map(len, wanted.values()))
+            selectors = [cursor]
+            retries += 1
+            cursor_tokens += estimate_tokens(cursor)
         raw = bounded(review(first, details, details.snapshot, selectors))
         calls += 1
         cost += estimate_tokens(raw)
         batch = json.loads(raw)
         assert batch["snapshot"] == projected["snapshot"]
         selectors = []
+        assert not batch.get("path_gap")
+        if "site_start" in batch:
+            assert batch["site_start"] == len(sites) and batch["group_start"] == len(groups)
+            for group in batch["groups"]:
+                assert group not in groups
+                groups.append(group)
+            for site in batch["sites"]:
+                assert site not in sites and 0 <= site[2] < len(groups)
+                sites.append(site)
+        if path_page:
+            assert any(row["indirect"] for row in batch["rows"])
+        if any("indirect" in r for r in batch["rows"]):
+            cursor = batch.get("next_paths")
+            assert bool(cursor) == any(r.get("indirect_omitted") for r in batch["rows"])
         for result in batch["rows"]:
             i = result["symbol"]
             if "indirect" in result:
-                paths = [[batch["sites"][j] for j in ids] for ids in result["indirect"]]
-                assert len(paths) == len({json.dumps(w) for w in paths})
-                assert all(w in wanted[i] for w in paths)
-                assert len(paths) + (result["indirect_omitted"] or 0) == len(wanted[i])
-                if result["indirect_omitted"]:
-                    remaining_paths += result["indirect_omitted"]
-                    cost += estimate_tokens(singles[i])
-                    calls += 1
-                    retries += 1
+                for ids in result["indirect"]:
+                    assert all(0 <= j < len(sites) for j in ids)
+                    path = [[sites[j][0], sites[j][1], *groups[sites[j][2]]] for j in ids]
+                    assert path == wanted[i][received[i]]
+                    received[i] += 1
+                omitted = result["indirect_omitted"] or 0
+                assert received[i] + omitted == len(wanted[i])
+                if not path_page:
+                    remaining_paths += omitted
+            if path_page:
+                assert "source" not in result
+                continue
             filename = projected["files"][projected["symbols"][i][0]][0]
             for side, page in result["source"].items():
                 name = filename if isinstance(filename, str) else filename[int(side == "after")]
@@ -310,6 +343,7 @@ def batch_cost(
                     seen[i, side, number] = content
                 if page["remaining"]:
                     selectors.append(f"{i}:{side}:{page['next']}")
+    assert received == {i: len(paths) for i, paths in wanted.items()}
     assert len(seen) == sum(totals.values())
     # Separately probe the first missing line of each side given known coordinates.
     tail_tokens = tail_lines = 0
@@ -332,6 +366,7 @@ def batch_cost(
         cost,
         retries,
         remaining_paths,
+        cursor_tokens,
         len(seen),
         sum(map(len, wanted.values())),
     )
@@ -342,7 +377,7 @@ def _path(first: dict[str, Any], file: int) -> str:
     return paths if isinstance(paths, str) else str(paths[1] or paths[0])
 
 
-def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
+def replay(root: Path, sha: str, labels: dict[str, str], limit: int = 2) -> None:
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", sha],
         cwd=root,
@@ -368,7 +403,10 @@ def replay(root: Path, sha: str, labels: dict[str, str]) -> None:
     elapsed = perf_counter() - start
     raw = json.dumps(result, separators=(",", ":"))
     report = json.loads(raw)
-    metrics = (*measure(report), *follow_cost(root, base, report, estimate_tokens(raw), details))
+    metrics = (
+        *measure(report),
+        *follow_cost(root, base, report, estimate_tokens(raw), details, limit),
+    )
     if not labels:
         print(
             sha,
@@ -432,6 +470,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ponytail", type=Path)
     parser.add_argument("ohmyzsh", type=Path)
+    parser.add_argument("--wide", action="store_true", help="Only the large patch, up to four rows")
     args = parser.parse_args()
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
     print(
@@ -440,16 +479,19 @@ if __name__ == "__main__":
         "direct_all hints_all indirect_all projection_us "
         "tail_tokens tail_lines "
         "rows baseline_calls baseline batch_calls batch path_retries short_paths "
-        "all_lines all_paths "
+        "cursor_tokens all_lines all_paths "
         "target old_calls old_total old_new_paths first first_indirect follow lines more_lines "
         "new_paths remaining seconds"
     )
-    for repo, cases in (
+    histories = [
         (Path.cwd(), SYNAPSE),
         (args.ponytail, PONYTAIL),
         (args.ohmyzsh, OHMYZSH),
         (Path.cwd(), {**HOLDOUT, "a1e2318": {}}),
-    ):
+    ]
+    if args.wide:
+        histories = [(Path.cwd(), {"a1e2318": {}})]
+    for repo, cases in histories:
         with tempfile.TemporaryDirectory() as tmp:
             checkout = Path(tmp) / "repo"
             subprocess.run(
@@ -457,4 +499,4 @@ if __name__ == "__main__":
                 check=True,
             )
             for commit, changes in cases.items():
-                replay(checkout, commit, changes)
+                replay(checkout, commit, changes, limit=4 if args.wide else 2)
