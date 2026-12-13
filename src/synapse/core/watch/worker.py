@@ -13,6 +13,7 @@ from synapse.core.index import (
     ReadProjections,
     SymbolIndex,
     load_repo_map,
+    refresh_isolated_file_map,
     refresh_repo_map,
 )
 from synapse.core.indexing import (
@@ -102,14 +103,15 @@ class WatchWorker:
                 source_file.path: source_file
                 for source_file in self.index.list_indexed_files(connection=connection)
             }
-            # Bound retained snapshots. A membership change or larger batch
-            # always takes the ordinary full map refresh.
+            # Bound retained snapshots. Only a single addition can reuse the map.
             reads = ReadProjections(connection)
             prior_graphs = (
                 {path: reads.file_graph(path) for path in reindex_paths}
                 if not remove_paths
                 and len(reindex_paths) <= 16
-                and all(path in existing_files for path in reindex_paths)
+                and (
+                    len(reindex_paths) == 1 or all(path in existing_files for path in reindex_paths)
+                )
                 else None
             )
             old_symbols = {
@@ -170,10 +172,16 @@ class WatchWorker:
                 bridges: tuple[MapBridge, ...] | None = previous.bridges
                 for path in raw_references_by_file:
                     before, after = prior_graphs[path], reads.file_graph(path)
-                    if before == after:
+                    if path in existing_files and before == after:
+                        continue
+                    if len(prior_graphs) == 1 and refresh_isolated_file_map(
+                        reads, previous, path, before, after, existing_files
+                    ):
                         continue
                     changed = True
-                    if not reads.bridge_inputs_unchanged(path, before, after, edited=prior_graphs):
+                    if path not in existing_files or not reads.bridge_inputs_unchanged(
+                        path, before, after, edited=prior_graphs
+                    ):
                         bridges = None
                         break
                 if changed:

@@ -9,9 +9,10 @@ maps without forcing a workspace reindex.
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, replace
 
-from synapse.core.index.reads import TOP_SYMBOL_KINDS, ReadProjections
+from synapse.core.index.reads import TOP_SYMBOL_KINDS, FileGraph, ReadProjections
 from synapse.core.index.writes import set_meta
 from synapse.core.models import Symbol, SymbolKind
 
@@ -710,6 +711,56 @@ def load_repo_map(reads: ReadProjections) -> RepoMap | None:
     if repo_map is None or repo_map.version != REPO_MAP_DERIVATION_VERSION:
         return None
     return repo_map
+
+
+def refresh_isolated_file_map(
+    reads: ReadProjections,
+    previous: RepoMap,
+    path: str,
+    before: FileGraph,
+    after: FileGraph,
+    existing_files: Collection[str],
+) -> bool:
+    """Update counts and entrypoints when one edit cannot affect anchors or bridges."""
+    if before[1] or after[1]:
+        return False
+    declarations = before[0] + after[0]
+    if reads.trusted_incoming_degrees_for_ids([r["id"] for r in declarations]):
+        return False
+    # Even an unreferenced declaration can displace a fallback anchor in another area.
+    rank = min((kind_rank(r["kind"]) for r in declarations), default=_UNRANKED_KIND)
+    if rank < _UNRANKED_KIND and not reads.declaration_pool_filled(
+        TOP_SYMBOL_KINDS[:rank], FALLBACK_ANCHOR_POOL_LIMIT
+    ):
+        return False
+
+    areas = {area.path: area for area in previous.areas}
+    added = path not in existing_files
+    paths = sorted([*existing_files, path]) if added else sorted(existing_files)
+    if added:
+        if {area.path for area in _area_partition(paths)} != areas.keys():
+            return False
+        # A new target can complete an existing import without changing its row.
+        segments = path_segments(path)
+        if segments and any(
+            import_matches_file(segments, name) and reads.has_import(name)
+            for name in reads.relation_names_containing(segments[-1])
+        ):
+            return False
+    area_path = area_resolver(list(areas)).resolve(path)
+    if area_path is None:
+        return False
+    area = areas[area_path]
+    areas[area_path] = replace(
+        area, files=area.files + int(added), symbols=area.symbols + len(after[0]) - len(before[0])
+    )
+    updated = replace(
+        previous,
+        areas=tuple(sorted(areas.values(), key=lambda a: (-a.files, a.path))),
+        entrypoints=tuple(_entrypoint_candidates(reads, paths)),
+    )
+    set_meta(reads.connection, REPO_MAP_KEY, serialize_repo_map(updated))
+    return True
 
 
 def refresh_repo_map(

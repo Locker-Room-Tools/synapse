@@ -32,6 +32,7 @@ from synapse.core.index.repo_map import (
     kind_rank,
     load_repo_map,
     path_segments,
+    refresh_isolated_file_map,
     refresh_repo_map,
 )
 from synapse.core.index.schema import SCHEMA, SCHEMA_VERSION, install_relation_index
@@ -82,6 +83,7 @@ __all__ = [
     "kind_rank",
     "load_repo_map",
     "path_segments",
+    "refresh_isolated_file_map",
     "refresh_repo_map",
     "relation_summary",
     "symbol_summary",

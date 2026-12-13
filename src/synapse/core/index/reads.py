@@ -1238,6 +1238,34 @@ class ReadProjections:
         ).fetchall()
         return {str(row["to_name"]): int(row["c"]) for row in rows}
 
+    def declaration_pool_filled(self, higher_kinds: Sequence[SymbolKind], limit: int) -> bool:
+        """Can higher-priority kinds alone fill top_declared_symbols?"""
+        if not higher_kinds:
+            return False
+        placeholders = ", ".join("?" for _ in higher_kinds)
+        row = self.connection.execute(
+            f"SELECT 1 FROM symbols WHERE kind IN ({placeholders}) LIMIT 1 OFFSET ?",
+            [*higher_kinds, limit - 1],
+        ).fetchone()
+        return row is not None
+
+    def relation_names_containing(self, segment: str) -> Iterator[str]:
+        """Scan distinct names in the covering index without fetching relation rows."""
+        for row in self.connection.execute(
+            "SELECT DISTINCT to_name FROM relations "
+            "WHERE to_name IS NOT NULL AND instr(to_name, ?)",
+            (segment,),
+        ):
+            yield str(row[0])
+
+    def has_import(self, name: str) -> bool:
+        """Check the relation kind only for names that matched a candidate file."""
+        row = self.connection.execute(
+            "SELECT 1 FROM relations WHERE to_name = ? AND likely(kind = ?) LIMIT 1",
+            (name, str(RelationKind.IMPORTS)),
+        ).fetchone()
+        return row is not None
+
     def top_declared_symbols(self, limit: int) -> list[Symbol]:
         """Return prominent declarations by kind relevance, name, and location."""
         normalized_limit = min(MAX_PAGE_LIMIT, max(1, limit))
