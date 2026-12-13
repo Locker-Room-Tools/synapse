@@ -93,7 +93,7 @@ and still saved **14.44%** on the same probes. Agent impact remains open.
 
 Keep compact orientation experimental until agents disambiguate overloads
 without spending the saving on extra calls. For the larger inspection
-savings, test a narrower option after path misses. Keep both source windows
+savings, test the [targeted call-line proposal](ROADMAP.md#compact-inspection-after-a-path-miss). Keep both source windows
 and one-hop sites, then check whether agents can recover omitted structure
 on demand. Compare exact locations, behavior, incorrect confident answers,
 manual reads and total input. Report costs per correct answer alongside

@@ -55,9 +55,35 @@ Ruff and strict mypy passed.
 Compare compact rows with and without qualified names on ambiguous
 cross-file flows. Score first-choice handle accuracy, retries, full
 exchange cost and joint answers. Measure the cost of obtaining qualifiers
-during search. Separately test a compact post-miss inspection with both
-source windows, including how often agents need to recover omitted
-context. Profile endpoint symbol loading before grouping.
+during search. Profile endpoint symbol loading before grouping.
+
+#### Compact inspection after a path miss
+
+Revisit [FastMember in cycle 61](benchmarks/TRIAL61.md#interactive-diagnostic)
+and at least two fresh cross-file cases. In FastMember both solvers read
+TypeAccessor.cs manually. Neither initial endpoint window (ObjectAccessor.cs
+52–58 and TypeAccessor.cs 85–88) showed line 64. The compact arm cited
+blank line 63 for CreateNew. Its behavior answer passed. The [cycle 62
+recheck](benchmarks/TRIAL62.md#line-labels) also saw a miscount on a manual
+read. Inspecting the intermediate TypeAccessor.Create showed lines 51–69
+and the invocation at 64. The stored binding was ambiguous, low confidence.
+
+- Compare full and compact fallbacks with both endpoint windows and
+  one-hop sites. Then isolate a single change to compact output. Put the
+  absolute line number beside a verified call expression, including a
+  bounded intermediate excerpt when the site lies outside the windows.
+  Use only runtime evidence, validate source freshness, preserve resolution
+  and confidence, and leave the path miss explicit. A verified line
+  does not establish a unique target. Omit the hint on stale source.
+- Include both visible and out-of-window calls, ambiguous targets and a
+  stale-source control. Keep manual reads identical. Score location slips,
+  wrong targets, unsupported paths and behavioral errors separately.
+  Count retries, full-response requests and total visible tokens. Keep
+  orient fixed across these arms.
+- If the citation error does not recur, quality holds and the savings
+  survive recovery requests, make compact evidence the default only in
+  the path-miss response. Keep ordinary inspection available for the full
+  view. Avoid implicit session state or changes to successful paths.
 
 ## Sixty-second cycle · Compact orientation and exact line citations
 
