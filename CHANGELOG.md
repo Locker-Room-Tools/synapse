@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow Rust calls within an inherent implementation and free functions
+  through explicit public re-exports. Resolve a second Go method on a
+  direct method result and parameterless C# extensions on explicitly
+  typed scalar receivers. Writer 40 rebuilds older indexes once.
+- Reduce repeated name comparisons when several declarations match an
+  imported name.
 - Follow Rust free functions through explicit file modules and attribute
   nested calls to their local functions. Resolve Go package receivers
   initialized by simple factories, imported C# value-type extensions and

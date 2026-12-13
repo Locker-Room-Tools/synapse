@@ -483,6 +483,10 @@ function can qualify when the function declares a single result of type
 `T` or `*T`. A competing binding blocks its entire lexical scope. Function literals,
 aliases, generic receivers and promoted methods stay unproven.
 
+For `x.M().N()`, Go can follow the second method when the first is
+proven and declares a single direct result of type `T` or `*T`.
+Longer chains, embedded methods and interface results can leave gaps.
+
 The Go package rules for cross-file functions and receiver calls exclude
 test files, platform-specific filenames, build directives and cgo at either
 endpoint. Receiver calls also require a unique unconditional owner type.
@@ -496,6 +500,10 @@ functions across file modules, including supported `use` aliases and
 `crate`, `self` and `super` paths. This requires a unique conventional
 crate root and a chain of file-backed module declarations. Competing
 files, conditional declarations and unknown imports can leave gaps.
+Explicit public re-exports of free functions can span up to eight
+steps. Within one inherent implementation of a local struct or enum,
+calls through `self` and `Self` can qualify. Trait dispatch, competing
+implementations and mismatched receiver forms remain outside this rule.
 Rust signatures skip outer docs and attributes
 while source windows retain them. Plain inline hints alone do not prevent
 a direct call match. Other function attributes can still prevent it.
@@ -516,7 +524,9 @@ C# checks method receivers, including generic and conditional calls. A
 matching name on a different type cannot by itself prove a call. Simple
 signature conflicts can rule out a target. Checks include local function
 scope, generic interface arity and some local or imported extensions on
-enums and structs. A supported generic sequence can supply the element
+enums and structs. Explicit scalar receivers can also match parameterless
+extensions when no built-in member or competing extension blocks them.
+A supported generic sequence can supply the element
 type of a `foreach (var ...)` receiver in its loop body. Overloads, other extension methods
 and dynamic receivers can still leave gaps or incorrect targets.
 

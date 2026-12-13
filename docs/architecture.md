@@ -552,6 +552,15 @@ package's internal decomposition, not separate import targets.
   paths and package checks still run separately. Changing the groups
   requires refreshing persisted reference evidence.
 
+  Writer 40 and extractor 26 track one additional Go receiver hop
+  through the declared result type of a method. Rust uses local
+  inherent method declarations and follows bounded public re-exports
+  through file modules, recording dependencies at each step. C#
+  extension lookup recognizes explicit scalar types and rejects
+  competing members, including built-ins. When resolving a name with
+  multiple candidates, the resolver constructs the visible qualified
+  spellings once and preserves every distinct matching declaration.
+
   Writer 39 and extractor 25 include Rust nested function ownership
   and explicit cross-file calls through conventional crate roots.
   Module resolution records both candidate files for a module so a
