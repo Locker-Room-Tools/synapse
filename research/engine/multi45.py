@@ -25,6 +25,11 @@ EDITS = {
     "Dapper": ("Dapper/SqlMapper.cs", "return true;", "return false;"),
     "MediatR": ("src/MediatR/Mediator.cs", "new ArgumentNullException(", "new ArgumentException("),
 }
+# Declarations with existing cross-file references in the pinned projects.
+RENAMES = {
+    "Dapper": (b"void PurgeQueryCache()", b"void DropQueryCache48()"),
+    "_pytest": (b"def parametrize(", b"def parametrized48("),
+}
 APPEND = {
     ".py": "def Cycle45Probe() -> None: pass",
     ".go": "func Cycle45Probe() {}",
@@ -101,7 +106,7 @@ def meter(db: sqlite3.Connection) -> None:
                            BEGIN INSERT INTO edits VALUES ('{table}_{op}'); END""")
 
 
-def replay(project: str, root: Path, repeat: int) -> None:
+def replay(project: str, root: Path, repeat: int, *, renames: bool = False) -> None:
     path, old, new = EDITS[project]
     target = root / path
     original = target.read_bytes()
@@ -109,6 +114,12 @@ def replay(project: str, root: Path, repeat: int) -> None:
     assert original != body
     extra = body + f"\n{APPEND[target.suffix]}\n".encode()
     states = {"body": body, "add": extra, "remove": body, "restore": original}
+    if renames and project in RENAMES:
+        before, after = RENAMES[project]
+        if original.count(before) != 1 or after in original:
+            raise ValueError(f"Unexpected declaration in {path}")
+        states["rename"] = original.replace(before, after, 1)
+        states["back"] = original
     stats = index_workspace(root, force=True)
     assert not stats.failed_files
     worker = WatchWorker(root)
@@ -161,6 +172,9 @@ def main() -> None:
     parser.add_argument(
         "--repeat", type=int, default=0, help="Time warm edits instead of checking parity."
     )
+    parser.add_argument(
+        "--renames", action="store_true", help="Rename and restore methods in Dapper and pytest."
+    )
     args = parser.parse_args()
     if args.repeat < 0:
         parser.error("--repeat must be nonnegative")
@@ -169,7 +183,7 @@ def main() -> None:
             root = Path(temp).resolve() / "workspace"
             prepare(args.archives, project, root)
             with patch.dict("os.environ", SYNAPSE_DATA_DIR=str(root.parent / "data")):
-                replay(project, root, args.repeat)
+                replay(project, root, args.repeat, renames=args.renames)
 
 
 if __name__ == "__main__":
