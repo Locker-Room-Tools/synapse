@@ -1,5 +1,6 @@
 """Bidirectional breadth-first search over a bounded sample of directed calls."""
 
+from collections.abc import Collection
 from pathlib import Path
 
 from synapse.core.index import ReadProjections, is_symbol_handle, symbol_handle
@@ -27,14 +28,15 @@ def _neighbors(
     reads: ReadProjections,
     node: Symbol,
     reverse: bool,
-    other: dict[str, Chain],
     languages: dict[str, str],
     limits: set[str],
+    *,
+    targets: Collection[str] = (),
 ) -> list[Relation]:
     rows, capped = reads.path_relations(
         node.id,
         reverse=reverse,
-        targets=other.keys(),
+        targets=targets,
         limit=MAX_ROWS,
         outgoing_scan=MAX_OUTGOING_SCAN,
     )
@@ -93,7 +95,7 @@ def _search(
         remaining = max_nodes - len(symbols)
         pending: dict[str, list[tuple[Symbol, Relation]]] = {}
         for node in layer:
-            for edge in _neighbors(reads, node, reverse, other, languages, limits):
+            for edge in _neighbors(reads, node, reverse, languages, limits, targets=other.keys()):
                 key = edge.from_symbol_id if reverse else edge.to_symbol_id
                 if not key or key in excluded or (not reverse and not _inside(edge, node)):
                     continue
