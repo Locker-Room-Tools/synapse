@@ -24,6 +24,52 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Fifty-eighth cycle · Orientation retries, grouped counts and typed calls
+
+Based on `353c166`. Production changes cover SQLite reads and orientation.
+The MCP wire format, instructions, schema and writer contract are unchanged.
+
+- **[Engine](engine/PROFILE58.md).** Combine 239 count queries into 44
+  scoped scans. Across 162 warm requests, paired orientation elapsed time
+  fell 19.95%, total handler time 12.04% and CPU 13.24%. Replies matched
+  byte for byte. Continue profiling readiness and projection costs.
+- **[Orientation](navigation/ORIENT58.md).** On 13,033 compiler tasks,
+  dropping retries lost 141 verified paths. An offline exact-name page
+  with file-specific retries cut retries from 3,469 to 1,870 and total
+  reply tokens by 9.44%. Supplying both file paths initially saved
+  23.99%. Both recovered 39 extra verified paths. Test realistic file
+  discovery, overload selection and follow-up costs blind before shipping.
+- **[C#](navigation/CS58.md).** Roslyn confirmed 130 proposed sites.
+  Reproduced 99 Dapper gains with stricter partial-class checks and
+  recovered another 585 Scriban paths. Require independent projects,
+  assembly identity and ambiguity controls before generalizing.
+- **[Rust and Go](navigation/RECEIVERS58.md).** Recovered 260 Rust
+  and 18 Go paths offline. A compiled Rust trait counterexample and
+  50 missing labels block promotion. Validate Go on additional projects.
+- **[Git review](navigation/DIFF58.md).** Cap ordinary donor copies
+  and stop when the source changes. During WAL churn cumulative logical
+  staging fell 59%. Ordinary copies still verified 0/24, so prefer a
+  fresh build under contention. Verify on a non-cloning filesystem.
+
+Each graph experiment uses the original client. Do not combine these
+numbers with orientation savings. The package suites passed on Python
+3.14 with events (2,760 passed, 20 skipped) and 3.12 without events
+(2,759 passed, 21 skipped). After switching the aggregate syntax,
+604 index, navigation and MCP tests passed again on each interpreter.
+The research suite passed 203 tests plus two separate C# tests.
+Ruff and strict mypy passed.
+
+### Cycle 59 candidate · Inspect after a failed path
+
+Start with the 6,849 failed path calls from [cycle 56](navigation/MISSES56.md).
+Their unconditional ordinary inspection cost 14,108,864 reply tokens.
+Compare the original policy, no fallback as a loss control, and
+[verified source at a weak site](navigation/CONTEXT57.md) without a
+destination claim. Preserve non-exhaustive coverage. Score answer
+accuracy, unsupported claims, follow-up reads, calls and full reply
+cost. Hold orientation fixed first, then test interaction with exact
+lookup. Profile projection and budget enforcement on the same fixtures.
+
 ## Fifty-seventh cycle · Faster search and missing call evidence
 
 Local branch `feat/cycle57` from `4a0747a`. Only search and orientation
