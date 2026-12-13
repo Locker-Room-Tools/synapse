@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0rc5] - 2026-12-14
+
 ### Added
 - Request `synapse_inspect(mode="compact", symbols=[start, end])` for the
   two endpoints' source and one-hop evidence without structural neighbors.
