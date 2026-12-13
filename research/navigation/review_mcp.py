@@ -4,12 +4,16 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
 from typing import Any
 
+import anyio
+from anyio.abc import Process
+from anyio.streams.buffered import BufferedByteReceiveStream
 from mcp.server.fastmcp import FastMCP
 
 from research.navigation.change_impact import (
@@ -30,6 +34,7 @@ from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_token
 from synapse.core.workspace import data_dir_path, db_path
 
 # Leave space for the transport envelope on both initial and follow-up pages.
+MAX_REQUEST_SECONDS = 90
 _PAGE_BUDGET = INSPECT_DEFAULT_TOKEN_BUDGET - 64
 
 
@@ -92,13 +97,8 @@ class ReviewSession:
         return first, details
 
 
-def _reply(
-    session: ReviewSession,
-    page: str | None,
-    snapshot: str | None,
-    selectors: list[str] | None,
-) -> str:
-    if (
+def _valid(page: str | None, snapshot: str | None, selectors: list[str] | None) -> bool:
+    return not (
         (selectors is None) != (snapshot is None)
         or (snapshot is not None and len(snapshot) != 24)
         or (
@@ -106,7 +106,16 @@ def _reply(
             and (not 1 <= len(selectors) <= 8 or any(len(s) > 80 for s in selectors))
         )
         or (page is not None and not 1 <= len(page) <= MAX_FILES * 37)
-    ):
+    )
+
+
+def _reply(
+    session: ReviewSession,
+    page: str | None,
+    snapshot: str | None,
+    selectors: list[str] | None,
+) -> str:
+    if not _valid(page, snapshot, selectors):
         return _wire({"rejected": "invalid review request"})
     try:
         first, details = session.project(page)
@@ -123,12 +132,84 @@ def _reply(
     return _wire(json.loads(first))
 
 
-def create_server(session: ReviewSession) -> FastMCP:
+class ReviewWorker:
+    """Serialize requests to a disposable process that owns the private index."""
+
+    def __init__(self, root: Path, base: str, donor: Path | None, store: str) -> None:
+        self.command = [
+            sys.executable,
+            "-m",
+            "research.navigation.review_worker",
+            str(root),
+            base,
+            store,
+            str(donor) if donor else "",
+        ]
+        self.lock = anyio.Lock()
+        self.process: Process | None = None
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+        process, self.process = self.process, None
+        if process is None:
+            return
+        with anyio.CancelScope(shield=True):
+            if process.returncode is None:
+                try:
+                    process.terminate()
+                    with anyio.move_on_after(1):
+                        await process.wait()
+                    if process.returncode is None:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.aclose()
+
+    async def request(
+        self, page: str | None, snapshot: str | None, selectors: list[str] | None
+    ) -> str:
+        if not _valid(page, snapshot, selectors):
+            return _wire({"rejected": "invalid review request"})
+        async with self.lock:
+            if self.closed:
+                return _wire({"rejected": "worker stopped, restart review"})
+            try:
+                with anyio.fail_after(MAX_REQUEST_SECONDS):
+                    if self.process is None:
+                        with anyio.CancelScope(shield=True):
+                            self.process = await anyio.open_process(
+                                self.command,
+                                stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                stderr=None,
+                            )
+                    assert self.process and self.process.stdin and self.process.stdout
+                    await self.process.stdin.send(
+                        json.dumps([page, snapshot, selectors]).encode() + b"\n"
+                    )
+                    reader = BufferedByteReceiveStream(self.process.stdout)
+                    return (
+                        await reader.receive_until(b"\n", 4 * INSPECT_DEFAULT_TOKEN_BUDGET + 1)
+                    ).decode()
+            except anyio.get_cancelled_exc_class():
+                await self.close()
+                raise
+            except (
+                OSError,
+                anyio.BrokenResourceError,
+                anyio.IncompleteRead,
+                anyio.DelimiterNotFound,
+            ):
+                await self.close()
+                return _wire({"rejected": "worker stopped or timed out, restart review"})
+
+
+def create_server(worker: ReviewWorker) -> FastMCP:
     server = FastMCP("synapse-review-experiment")
-    lock = Lock()
 
     @server.tool(structured_output=False)
-    def synapse_review(
+    async def synapse_review(
         page: str | None = None,
         snapshot: str | None = None,
         selectors: list[str] | None = None,
@@ -140,10 +221,18 @@ def create_server(session: ReviewSession) -> FastMCP:
         Each reply owns its groups and sites. Direct and indirect are exact/scoped call paths.
         Unverified hints are never traversed. Gaps and limits mean coverage is partial.
         """
-        with lock:
-            return _reply(session, page, snapshot, selectors)
+        return await worker.request(page, snapshot, selectors)
 
     return server
+
+
+async def _serve(root: Path, base: str, donor: Path | None) -> None:
+    with TemporaryDirectory() as store:
+        worker = ReviewWorker(root, base, donor, store)
+        try:
+            await create_server(worker).run_stdio_async()
+        finally:
+            await worker.close()
 
 
 def main() -> None:
@@ -154,10 +243,9 @@ def main() -> None:
     args = cli.parse_args()
     root = args.root.resolve(strict=True)
     donor = None if args.fresh else data_dir_path(root)
-    with TemporaryDirectory() as store:
-        os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
-        session = ReviewSession(root, args.base, donor)
-        create_server(session).run(transport="stdio")
+    if os.name != "posix":
+        cli.error("Bounded Git review requires POSIX")
+    anyio.run(_serve, root, args.base, donor)
 
 
 if __name__ == "__main__":
