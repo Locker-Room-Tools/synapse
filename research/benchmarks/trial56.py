@@ -1,0 +1,253 @@
+"""Prepare historical Claude Code sessions offline and score a sealed batch."""
+
+import argparse
+import difflib
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from secrets import SystemRandom, token_hex
+from typing import Any
+
+from tree_sitter_language_pack import cache_dir, downloaded_languages
+
+from research.benchmarks.trial import TASKS, wire
+
+CORPUS = "b6ee279f67000b1fe3f0877a62b11262b06eb223"
+ARMS = {
+    "none": None,
+    "0.7.0": "36e710a461457b417eba89f9caed161dd9cc078f",
+    "rc2": "c0590cf97d0cd6e011dad0a437bbc15afb47332e",
+    "rc3": "7f230a3f5372bf9a259c657580b1d9ff0b2544f4",
+}
+QUESTIONS = {
+    "py_legacy": TASKS["py_legacy"],
+    "py_owner": TASKS["py_owner"],
+    "py_marker": TASKS["py_marker"],
+    "py_list": TASKS["py_list"] + " Edit only _ensure_list so an invalid list reports "
+    "the full dotted key path rather than just its final component. Preserve other behavior.",
+}
+EDIT = "src/synapse/cli/config_codecs.py"
+GUIDE = (
+    "Use only this workspace. Cite both invocation sites by relative file and line. "
+    "Explain behavior from source. Make no changes unless explicitly asked. "
+    "Omit tool names, environment and session details from your answer.\n"
+)
+MCP = {"mcp__synapse__synapse_orient", "mcp__synapse__synapse_inspect"}
+Row = dict[str, Any]
+
+
+def export(revision: str, dest: Path, pattern: str) -> None:
+    data = subprocess.check_output(["git", "archive", revision, pattern])
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(dest, filter="data")
+
+
+def configuration(case: Path, runtime: Path | None) -> Row:
+    if runtime is None:
+        return {"mcpServers": {}}
+    home = case / "home"
+    cache = Path(cache_dir())
+    private = home / cache.relative_to(Path.home())
+    private.mkdir(parents=True)
+    shutil.copy(cache.parent / "manifest.json", private.parent)
+    for binary in cache.glob("libtree_sitter_python*"):
+        shutil.copy(binary, private)
+    server = {
+        "command": sys.executable,
+        "args": ["-P", str(Path(__file__).with_name("trial56_mcp.py").resolve())],
+        "env": {
+            "HOME": str(home),
+            "PYTHONPATH": str(runtime / "src"),
+            "SYNAPSE_DATA_DIR": str(case / "data"),
+            "SYNAPSE_NO_IGNORE_BOOTSTRAP": "1",
+            "SYNAPSE_SHARED_WATCH": "0",
+        },
+    }
+    return {"mcpServers": {"synapse": server}}
+
+
+def prepare(batch: Path, model: str, usd: float) -> None:
+    if "python" not in downloaded_languages():
+        raise ValueError("Install the local Python grammar before preparing the trial")
+    batch.mkdir(mode=0o700, parents=True)
+    export(CORPUS, batch / "frozen", "src/**/*.py")
+    for arm, revision in ARMS.items():
+        if revision:
+            export(revision, batch / arm, "src")
+    jobs = []
+    for task, question in QUESTIONS.items():
+        for arm, revision in ARMS.items():
+            case = batch / token_hex(12)
+            root = case / "workspace"
+            shutil.copytree(batch / "frozen", root)
+            (case / "home").mkdir()
+            config = configuration(case, batch / arm if revision else None)
+            files = ["Read", "Glob", "Grep"]
+            if task == "py_list":
+                files.append("Edit")
+            allowed = files + (sorted(MCP) if revision else [])
+            argv = [
+                "claude",
+                "--bare",
+                "--restricted",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--no-session-persistence",
+                "--mcp-config",
+                wire(config),
+                "--tools",
+                ",".join(files),
+                "--allowedTools",
+                ",".join(allowed),
+                "--permission-mode",
+                "dontAsk",
+                "--model",
+                model,
+                "--max-budget-usd",
+                str(usd),
+                "--verbose",
+                "--output-format",
+                "stream-json",
+                "--print",
+                GUIDE + question,
+            ]
+            jobs.append(
+                {
+                    "arm": arm,
+                    "task": task,
+                    "model": model,
+                    "argv": argv,
+                    "cwd": str(root),
+                    "env": {
+                        "HOME": str(case / "home"),
+                        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    },
+                    "log": str(case / "events.jsonl"),
+                }
+            )
+    SystemRandom().shuffle(jobs)
+    save(batch / "plan.jsonl", jobs)
+
+
+def save(path: Path, rows: list[Row]) -> None:
+    with path.open("x", encoding="utf-8") as stream:
+        for row in rows:
+            print(wire(row), file=stream)
+
+
+def load(path: Path) -> list[Row]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def capture(job: Row) -> tuple[Row, Row]:
+    events = load(Path(job["log"]))
+    (init,) = [e for e in events if e.get("subtype") == "init"]
+    (result,) = [e for e in events if e["type"] == "result"]
+    if result != events[-1] or result["subtype"] != "success" or result["is_error"]:
+        raise ValueError("Incomplete session")
+    enabled = job["arm"] != "none"
+    if init["model"] != job["model"] or set(result["modelUsage"]) != {job["model"]}:
+        raise ValueError("Unexpected model")
+    tools = set(init["tools"])
+    expected = {"Read", "Grep", "Glob"}
+    if job["task"] == "py_list":
+        expected.add("Edit")
+    if tools != (expected | MCP if enabled else expected):
+        raise ValueError("Unexpected tool profile")
+    messages = [e["message"] for e in events if e["type"] == "assistant"]
+    calls = [b["name"] for m in messages for b in m["content"] if b["type"] == "tool_use"]
+    if not messages or not set(calls) <= tools:
+        raise ValueError("Undeclared tool")
+    usage = result["usage"]
+    metrics = {
+        k: usage[k]
+        for k in (
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "output_tokens",
+        )
+    }
+    metrics.update(
+        total_tokens=sum(metrics.values()),
+        requests=len({m["id"] for m in messages}),
+        calls=len(calls),
+        navigation=sum(c in MCP for c in calls),
+        manual_reads=calls.count("Read"),
+        duration_ms=result["duration_ms"],
+    )
+    answer = result["result"]
+    task = job["task"]
+    packet = {"question": QUESTIONS[task], "answer": answer}
+    if task == "py_list":
+        root = Path(job["cwd"])
+        old = (root.parents[1] / "frozen" / EDIT).read_text().splitlines(True)
+        new = (root / EDIT).read_text().splitlines(True)
+        packet["diff"] = "".join(difflib.unified_diff(old, new, EDIT, EDIT))
+        metrics["wrote"] = int(bool(packet["diff"]))
+    if not answer.strip() or re.search(
+        r"mcp__|synapse_(orient|inspect)|\brc[23]\b|0\.[78]\.0|/(users|home|tmp)/|[a-f0-9]{24}",
+        wire(packet),
+        re.I,
+    ):
+        raise ValueError("Missing or potentially identifying answer")
+    return packet, metrics
+
+
+def blind(batch: Path) -> None:
+    packets, records = [], []
+    jobs = load(batch / "plan.jsonl")
+    pairs = {(arm, task) for arm in ARMS for task in QUESTIONS}
+    if len(jobs) != len(pairs) or {(j["arm"], j["task"]) for j in jobs} != pairs:
+        raise ValueError("Expected one session per arm and task")
+    for job in jobs:
+        packet, metrics = capture(job)
+        alias = token_hex(12)
+        packets.append({"id": alias, **packet})
+        records.append({"id": alias, "arm": job["arm"], "task": job["task"], **metrics})
+    SystemRandom().shuffle(packets)
+    save(batch / "private.jsonl", records)
+    save(batch / "judge.jsonl", packets)
+
+
+def join(batch: Path) -> list[Row]:
+    records = load(batch / "private.jsonl")
+    scores = load(batch / "scores.jsonl")
+    by_id = {row["id"]: row["score"] for row in scores}
+    if (
+        len(records) != len(ARMS) * len(QUESTIONS)
+        or len(by_id) != len(scores)
+        or len(records) != len(scores)
+        or by_id.keys() != {r["id"] for r in records}
+        or any(type(s) is not int or s not in range(4) for s in by_id.values())
+    ):
+        raise ValueError("Expected one integer score from 0 to 3 per anonymous answer")
+    return [dict(row, accuracy=by_id[row["id"]]) for row in records]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("step", choices=("prepare", "blind", "join"))
+    parser.add_argument("batch", type=Path)
+    parser.add_argument("--model")
+    parser.add_argument("--usd", type=float)
+    args = parser.parse_args()
+    batch = args.batch.resolve()
+    if args.step == "prepare":
+        if not args.model or not args.usd or not 0 < args.usd < float("inf"):
+            parser.error("Provide an exact Sonnet 5 model ID and positive per-session USD cap")
+        prepare(batch, args.model, args.usd)
+    elif args.step == "blind":
+        blind(batch)
+    else:
+        for row in join(batch):
+            print(wire(row))
+
+
+if __name__ == "__main__":
+    main()
