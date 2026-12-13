@@ -52,7 +52,7 @@ from synapse.core.models import (
 # Bump whenever shared reference-extraction or resolution semantics change for any
 # language (query capture labels, usage-kind mapping, or call classification); feeds
 # the index-content fingerprint that invalidates stale relation rows.
-REFERENCE_EXTRACTOR_VERSION = 21
+REFERENCE_EXTRACTOR_VERSION = 22
 
 
 @dataclass(slots=True)

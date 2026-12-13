@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 31 invariants:
+Contract 32 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacing the symbols of a file is delete-then-insert inside one transaction;
@@ -42,10 +42,12 @@ Contract 31 invariants:
   - TypeScript super calls can follow two local or imported bases and track consulted paths;
   - TypeScript named and super calls persist consulted paths and, when complete,
     a fingerprint of exported function and class bindings for every target;
+  - TypeScript module fingerprints can record missing targets verified absent on disk;
   - imported base calls retain their explicit super qualifier for watch invalidation;
   - C tags exclude type uses and supported pointer-returning definitions are indexed;
   - C# method calls check receiver and signature evidence on full and incremental writes;
-  - Go and Rust qualify method owners and limit call evidence to proven local functions;
+  - Go and Rust qualify method owners and check bare calls against lexical scope;
+  - Go package calls track indexed sibling declarations on directory changes;
   - Rust inline hints alone do not block otherwise proven same-file calls;
   - path-shaped Rust macro arguments carry neutral evidence only;
   - Rust signatures skip outer docs and attributes but source ranges retain them;
@@ -58,4 +60,4 @@ Contract 31 invariants:
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 31
+INDEX_WRITER_CONTRACT_VERSION = 32
