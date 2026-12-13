@@ -50,8 +50,9 @@ Contract 27 invariants:
   - Rust signatures skip outer docs and attributes but source ranges retain them;
   - C call evidence requires ordered same-file definitions and syntax guards;
   - C modifier checks and conditional recovery preserve the original source ranges;
-  - Dart new expressions use the grammar's type_identifier node.
+  - Dart new expressions use the grammar's type_identifier node;
+  - Python import proofs track registration decorators and literal attribute patches.
 """
 
 SCHEMA_VERSION = 7
-INDEX_WRITER_CONTRACT_VERSION = 27
+INDEX_WRITER_CONTRACT_VERSION = 28

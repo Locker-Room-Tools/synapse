@@ -332,3 +332,134 @@ def test_module_mutations_through_aliases_invalidate_unchanged_callers(
         assert refresh() == heuristic, patch
         (tmp_path / "patch.py").unlink()
         assert refresh() == scoped, patch
+
+
+_REGISTRY = """
+    def register():
+        def attach(fn):
+            registry.append(fn)
+            return fn
+        return attach
+"""
+_ENDPOINT = "from registry import register as route\n@route()\ndef start(): ..."
+
+
+@pytest.mark.parametrize("writer", ["index", "watch"])
+def test_imported_registration_follows_factory_edits(tmp_path: Path, writer: str) -> None:
+    _write(
+        tmp_path,
+        {
+            "registry.py": _REGISTRY,
+            "impl.py": _ENDPOINT,
+            "other.py": "def start(): ...",
+            "consumer.py": """
+                from impl import start as run
+                def use(patch, other):
+                    patch.setattr(other, "status", 1)
+                    run()
+                def shadowed(run): run()
+            """,
+        },
+    )
+    index_workspace(tmp_path)
+
+    def bindings() -> list[tuple[str, str | None]]:
+        return [
+            (resolution, target) for call, resolution, target in _calls(tmp_path) if call == "run"
+        ]
+
+    scoped = [("scoped", "impl.py:start"), ("unresolved", None)]
+    unresolved = [("unresolved", None)] * 2
+    assert bindings() == scoped
+    refresh = reconcile_workspace if writer == "watch" else index_workspace
+    for invalid in (
+        _REGISTRY.replace("return fn", "return wrapped(fn)"),
+        _REGISTRY.replace("registry.append(fn)", "registry.append(fn := other)"),
+        _REGISTRY.replace("registry.append(fn)", "registry.append((yield fn))"),
+        _REGISTRY.replace("def attach", "@wrap\n        def attach"),
+        _REGISTRY.replace("return attach", "return other"),
+    ):
+        _write(tmp_path, {"registry.py": invalid})
+        refresh(tmp_path)
+        assert bindings() == unresolved
+        _write(tmp_path, {"registry.py": _REGISTRY})
+        refresh(tmp_path)
+        assert bindings() == scoped
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        'patch.setattr(impl, "start", replacement)',
+        'patch.setattr(other, "impl", replacement)',
+        'patch.delattr(impl, "start")',
+        'patch.setattr(other, "run", replacement)',
+        'patch.setattr(registry, "register", replacement)',
+        "patch.setattr(other, name, replacement)",
+        'patch.setattr("impl.start", replacement)',
+        'patch.setattr(lookup(), "other", replacement)',
+        'patch.setattr(impl, "__dict__", replacement)',
+        'patch.setattr(other, "status", 1)\nrun = replacement',
+        'patch.setattr(other, "status", 1)\nexec(code)',
+    ],
+)
+def test_attribute_patch_cannot_prove_a_shadowed_import(tmp_path: Path, patch: str) -> None:
+    _write(
+        tmp_path,
+        {
+            "registry.py": _REGISTRY,
+            "impl.py": _ENDPOINT,
+            "consumer.py": f"import impl, registry\n{patch}\nfrom impl import start as run\nrun()",
+        },
+    )
+    index_workspace(tmp_path)
+    name, resolution, target = _calls(tmp_path)[-1]
+    assert name == "run" and resolution not in {"scoped", "exact"} and target != "impl.py:start"
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        _ENDPOINT.replace("@route()", "route = other\n@route()"),
+        _ENDPOINT.replace("@route()", "@wrap\n@route()"),
+        _ENDPOINT.replace("@route()", "@route"),
+        _ENDPOINT + "\nstart = other",
+    ],
+)
+def test_decorated_import_requires_an_unshadowed_factory_and_target(
+    tmp_path: Path, endpoint: str
+) -> None:
+    _write(
+        tmp_path,
+        {
+            "registry.py": _REGISTRY,
+            "impl.py": endpoint,
+            "consumer.py": "from impl import start as run\nrun()",
+        },
+    )
+    index_workspace(tmp_path)
+    assert _calls(tmp_path) == [("run", "unresolved", None)]
+
+
+def test_literal_patch_only_relaxes_bare_direct_imports(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "impl.py": "def start(): ...",
+            "facade.py": "from impl import start",
+            "consumer.py": """
+            import impl
+            from impl import start as run
+            from facade import start as forwarded
+            patch.setattr(other, "status", 1)
+            run()
+            impl.start()
+            forwarded()
+        """,
+        },
+    )
+    index_workspace(tmp_path)
+    _, direct, qualified, indirect = _calls(tmp_path)
+    assert direct == ("run", "scoped", "impl.py:start")
+    assert qualified[1] not in {"scoped", "exact"}
+    assert indirect[1] not in {"scoped", "exact"}
