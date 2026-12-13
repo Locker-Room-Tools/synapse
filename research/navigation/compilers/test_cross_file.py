@@ -22,7 +22,7 @@ def test_cross_file_compiler_sites(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "start.go\t2\t16\tSink\tlocal-function\tend.go\t2\n"
         "start.go\t2\t16\tSink\tlocal-function\tstart.go\t2\n"
     )
-    assert audit(root, tsv) == {"unique-name_hit": 1}
+    assert audit(root, tsv) == {"scoped_hit_call": 1}
 
     hir = tmp_path / "sites.hir"
     hir.write_text(
@@ -35,3 +35,15 @@ def test_cross_file_compiler_sites(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert audit(root, hir) == {"unique-name_hit": 1}
     hir.write_text(hir.read_text().replace("lib.rs:1:", "lib.rs:2:"))
     assert audit(root, hir) == {"unique-name_miss": 1}
+
+
+def test_rust_wrapper_names_are_only_possible_competitors(tmp_path: Path) -> None:
+    from research.navigation.compilers.rust_wrappers import hidden_names
+
+    path = tmp_path / "lib.rs"
+    path.write_text(
+        "fn visible() {}\n"
+        "gated! { pub fn hidden<T>(x: T) {} fn another() { fn nested() {} } }\n"
+        'quote! { "fn ignored()" }\n'
+    )
+    assert hidden_names([path]) == {"hidden", "another"}
