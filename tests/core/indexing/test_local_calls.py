@@ -415,7 +415,7 @@ def test_go_calls_without_a_local_candidate_remain_visible(tmp_path: Path) -> No
 def test_rust_macro_arguments_remain_neutral_across_edits(tmp_path: Path) -> None:
     path = tmp_path / "lib.rs"
     source = "fn sink() {}\nfn run() { let λ = wrap!(crate::nested::sink(1)); }"
-    path.write_text(source)
+    path.write_bytes(source.encode())
     parsed = parse_source(path, "rust", source.encode(), tmp_path)
     (arg,) = [r for r in parsed.references if r.name == "sink"]
     assert arg.usage_kind == "macro-argument" and arg.local_target_id is None
