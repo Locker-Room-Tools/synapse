@@ -17,6 +17,9 @@ from synapse.core.workspace import db_file_path
 ARMS = ("full", "both", "start")
 
 
+type PathTasks = tuple[tuple[str, str, str, str], ...]
+type Lookups = tuple[tuple[str, str], ...]
+
 TASKS = (
     (
         "Dapper-HEAD",
@@ -95,8 +98,8 @@ LOOKUPS = (
 )
 
 
-def lookup(index: SymbolIndex, root: Path, arm: str, task: int) -> str:
-    name, question = LOOKUPS[task - 1]
+def lookup(index: SymbolIndex, root: Path, arm: str, task: int, lookups: Lookups = LOOKUPS) -> str:
+    name, question = lookups[task - 1]
     if arm == "normal":
         raw = orient_workspace(index, OrientRequest((name,)), workspace_root=root)
     else:
@@ -156,10 +159,10 @@ def request(case: dict[str, Any], arm: str, action: str, args: list[str]) -> str
     raise ValueError("unknown request")
 
 
-def prepare(base: Path, roots: Path, fixtures: list[str]) -> None:
+def prepare(base: Path, roots: Path, fixtures: list[str], tasks: PathTasks = TASKS) -> None:
     """Bind the frozen questions to private indexes, rejecting changed replies."""
     by_project = json.loads(roots.read_text())
-    selected = {(project, start, end): i for i, (project, start, end, _) in enumerate(TASKS, 1)}
+    selected = {(project, start, end): i for i, (project, start, end, _) in enumerate(tasks, 1)}
     cases = {}
     for fixture in fixtures:
         with Path(fixture).open() as stream:
@@ -176,10 +179,10 @@ def prepare(base: Path, roots: Path, fixtures: list[str]) -> None:
                 cases[task] = dict(
                     root=str(root),
                     full=json.loads(row["full"]),
-                    question=TASKS[task - 1][-1],
+                    question=tasks[task - 1][-1],
                     paths=row["routes"],
                 )
-    if len(cases) != len(TASKS):
+    if len(cases) != len(tasks):
         raise ValueError("Missing fixture")
     base.mkdir()
     for task, case in cases.items():
@@ -189,16 +192,20 @@ def prepare(base: Path, roots: Path, fixtures: list[str]) -> None:
 
 
 def assignment(session: str, task: int) -> str:
+    if session in ("a", "b"):
+        return ("full", "both")[(task - 1 + int(session == "b")) % 2]
     if session in ("p", "q"):
         return ("normal", "exact")[(task - 1 + int(session == "q")) % 2]
     return ARMS[(task - 1 + ("x", "y", "z").index(session)) % 3]
 
 
-def summarize(base: Path) -> dict[str, Counter[str]]:
+def summarize(
+    base: Path, count: int = len(TASKS), sessions: str = "xyzpq"
+) -> dict[str, Counter[str]]:
     tokenize = import_module("tiktoken").get_encoding("o200k_base").encode_ordinary
     totals: dict[str, Counter[str]] = {}
-    for task in range(1, len(TASKS) + 1):
-        for session in "xyzpq":
+    for task in range(1, count + 1):
+        for session in sessions:
             arm = assignment(session, task)
             counter = totals.setdefault(arm, Counter())
             log = (base / str(task) / session).read_text().splitlines()
@@ -215,16 +222,18 @@ def summarize(base: Path) -> dict[str, Counter[str]]:
     return totals
 
 
-def main() -> None:
+def main(tasks: PathTasks = TASKS, lookups: Lookups = LOOKUPS, sessions: str = "xyzpq") -> None:
+    if len(tasks) != len(lookups):
+        raise ValueError("Each project needs one path and one lookup task")
     base, session, *params = sys.argv[1:]
     if session == "prepare":
-        prepare(Path(base), Path(params[0]), params[1:])
+        prepare(Path(base), Path(params[0]), params[1:], tasks)
         return
     if session == "summarize":
-        print(encode(summarize(Path(base))))
+        print(encode(summarize(Path(base), len(tasks), sessions)))
         return
     task, action, *args = params
-    if session not in ("x", "y", "z", "p", "q") or task not in ("1", "2", "3", "4", "5", "6"):
+    if session not in tuple(sessions) or task not in {str(n) for n in range(1, len(tasks) + 1)}:
         raise ValueError("unknown task or session")
     directory = Path(base) / task
     case = json.loads((directory / "case").read_text())
@@ -232,7 +241,9 @@ def main() -> None:
     try:
         if action == "show" and arm in ("normal", "exact"):
             root = Path(case["root"])
-            result = lookup(SymbolIndex(db_file_path(root), read_only=True), root, arm, int(task))
+            result = lookup(
+                SymbolIndex(db_file_path(root), read_only=True), root, arm, int(task), lookups
+            )
         else:
             result = request(case, arm, action, args)
     except (ValueError, OSError) as exc:
