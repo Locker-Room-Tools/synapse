@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0rc3] - 2026-12-13
+
 ### Changed
 - Restart your MCP clients after upgrading. On first use, Synapse
   rebuilds each older workspace index once for schema 8 and writer
