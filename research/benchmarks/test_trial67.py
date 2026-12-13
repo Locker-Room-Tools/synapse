@@ -19,5 +19,5 @@ def test_guidance_changes_only_description() -> None:
     plain = json.loads(schema("choice"))
     guided = json.loads(schema("guided"))
     assert "exactly two endpoints" in guided.pop("description")
-    plain.pop("description")
+    assert "After a miss, mode=compact on [start,end]" in plain.pop("description")
     assert plain == guided

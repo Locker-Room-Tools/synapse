@@ -33,9 +33,38 @@ PEERS = {
 }
 
 
+# Freeze the wording tested in ffe1509 so newer MCP hints cannot leak into either arm.
+GUIDED_DESCRIPTION = """Inspect 1-8 orient handles, relation handles or stable IDs.
+
+Source and one-hop evidence for normally 2-3 anchors.
+focus=impact favors callers and refs_in. Omit focus with line or src.next.
+mode=path finds exact/scoped calls [start,end] or [start,via,end].
+Check limits_hit. Misses are inconclusive.
+Add focus=source for POSIX caller excerpts via src[hop.src].
+Check source_rejected and coverage.source_omitted.
+After path misses prefer mode=compact for exactly two endpoints. Use default for hierarchy.
+mode=di takes one TS service token for registerSingleton candidates (POSIX).
+callers/callees/refs_in/refs_out use group_fields
+[handle, name, file index, declaration line, sites, omitted count if nonzero].
+Sites and hypotheses use site_fields
+[file index, use line, resolution, confidence, usage kind]. null means unknown.
+Resolution is exact|scoped|unique-name|ambiguous|unresolved.
+
+Pass a src.next continuation token alone for more source.
+Check continuation_rejected, missing and coverage.
+Results bounded server-side, not proof of completeness.
+Treat source as read.
+
+Pass line (1-based) with one containing symbol. Check omissions or
+window_rejected. mode=snippet adds Python call and optional header on POSIX.
+Choose column from columns (1-based UTF-8 bytes) if ambiguous.
+On snippet_rejected retry line alone.
+"""
+
+
 def schema(arm: str) -> str:
     tool = next(t for t in _default_tools() if t.name == "synapse_inspect")
-    description = tool.description or ""
+    description = GUIDED_DESCRIPTION
     if arm == "standard":
         tool.inputSchema["properties"]["mode"]["enum"].remove("compact")
         description = "\n".join(s for s in description.splitlines() if "mode=compact" not in s)

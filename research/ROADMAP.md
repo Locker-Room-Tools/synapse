@@ -28,6 +28,46 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-fourth cycle · Qualified suffixes and optional compact verification
+
+Based on `fce0821`. Implemented both changes after separate blinded
+trials. No new tools or budget changes.
+
+- [Packed ranking](benchmarks/TRIAL74.md#preserving-exact-evidence)
+  promotes complete, case-sensitive dotted suffixes. Restore exact hits
+  in weak rows only if the resulting packed reply fits. Otherwise keep
+  the original reply. Across 830 probes no visible exact match was lost.
+  Main-list overload recall was 8 → 239 of 243 groups. All 486 full
+  and bare-name controls were byte-identical. Median paired CPU rose
+  3.11% on the suffix sample and 0.59% on the mixed sample.
+- [Overload trial](benchmarks/TRIAL74.md#overload-navigation) passed
+  12/12 per arm. Calls fell 42 → 35 and visible tokens fell 8.72%.
+  Two NodaTime tasks accounted for the reduction in queries.
+- [Voluntary compact mode](benchmarks/TRIAL74.md#voluntary-compact-inspection)
+  appeared in 0 → 8 of 16 attempts. Both arms passed 16/16 in 40 calls.
+  Visible exchange fell 3.07% including schema cost. Tool descriptions
+  are now dedented consistently on Python 3.12 and 3.14.
+
+Implementation commits `a70ad89` and `17265fc`. Python 3.14 with events
+passed 2,783 tests (20 skipped), Python 3.12 without events passed
+2,782 (21 skipped). Coverage was 94% on both. An additional row-cap
+case passed separately on both versions. All 266 research checks
+passed across runs after freezing cycle 67's original description.
+Ruff and strict mypy passed.
+
+### Cycle 75 candidate · Verify broader use and ranking cost
+
+- Compare free first queries across several existing Python, Go, Rust
+  and C# fixtures. Measure whether agents supply qualified names,
+  access demoted rows correctly and avoid repeated orientations.
+- Profile the second sort and render in suffix promotion. Try reusing
+  rank keys and packing only when the visible order changes. Require
+  byte-identical replies and preserve the fallback at hard limits.
+- Four promoted pages exceed the cap by 11–37 characters. Each repeats
+  three distinct qualified names across seven to nine rows. Test sharing
+  redundant qualifiers while retaining disambiguation. Compare against
+  file-scoped retries and charge any schema or follow-up overhead.
+
 ## Seventy-third cycle · Follow-up verification and overloaded methods
 
 Based on `3b1963d`. [Inspection CPU](benchmarks/TRIAL73.md#engine-replay)
@@ -50,7 +90,7 @@ Package tests passed on Python 3.14 with events (2,780 passed,
 Coverage was 94% on both. All 263 research checks passed, including
 the suffix ranking test run separately. Ruff and strict mypy passed.
 
-### Cycle 74 candidate · Preserve exact evidence in orient
+### Original cycle 74 plan · Preserve exact evidence in orient
 
 - Test adding back displaced exact matches using the actual packed
   character count. Start with YearMonthDayCalculator.GetYearMonthDay.
