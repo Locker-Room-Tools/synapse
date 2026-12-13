@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 34 invariants:
+Contract 35 invariants:
   - every persisted symbol row carries `symbol_handle(symbol.id)`, written in the same
     statement as the symbol itself;
   - replacement is atomic and preserves matching declarations in file order;
@@ -34,6 +34,8 @@ Contract 34 invariants:
     recursive edge from their enclosing method name;
   - bare Python calls in methods cannot use the enclosing class for scope narrowing
     or acquire a recursive edge solely from the enclosing method name;
+  - Python class changes recheck calls on annotated receivers when a competing
+    declaration appears or disappears in a separate Python module;
   - Python import proofs track consulted modules, including absent paths, in the same
     transaction as symbol and reference updates;
   - Python call facts include bare calls to unshadowed module functions and track
@@ -62,4 +64,4 @@ Contract 34 invariants:
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 34
+INDEX_WRITER_CONTRACT_VERSION = 35

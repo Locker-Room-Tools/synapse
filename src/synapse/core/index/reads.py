@@ -976,6 +976,26 @@ class ReadProjections:
             paths.update(row[0] for row in rows if row[0] in candidates)
         return paths
 
+    def python_member_names(self, names: Collection[str]) -> set[str]:
+        """Include members of surviving classes whose receiver name may be ambiguous."""
+        members: set[str] = set()
+        for batch in _sorted_batches(names):
+            placeholders = ", ".join("?" for _ in batch)
+            rows = self.connection.execute(
+                f"""
+                SELECT DISTINCT edge.to_name
+                FROM symbols AS owner INDEXED BY idx_symbols_name
+                JOIN relations AS edge INDEXED BY idx_relations_from_symbol_id
+                  ON edge.from_symbol_id = owner.id
+                WHERE owner.name IN ({placeholders})
+                  AND owner.language = 'python' AND owner.kind = 'class'
+                  AND edge.kind = 'contains' AND edge.to_name IS NOT NULL
+                """,
+                batch,
+            )
+            members.update(str(row[0]) for row in rows)
+        return members
+
     def reference_source_files(
         self, names: Iterable[str], *, exclude_scoped_calls: bool = False
     ) -> set[str]:

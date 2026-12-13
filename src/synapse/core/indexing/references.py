@@ -476,6 +476,10 @@ def reconcile_affected_references(
                     if not target.endswith(".d.ts"):
                         changed_modules.add(target)
     names = set(affected_names)
+    # Python annotations are not reference sites. A caller of s.save() may
+    # depend on the uniqueness of Sink without a stored edge named Sink.
+    if names and any(path.endswith(".py") for path in (*raw_references_by_file, *removed_paths)):
+        names.update(reads.python_member_names(names))
     dependent_paths = index.reference_source_files(names, connection=connection)
     imports = ImportFacts(connection)
     known_scopes = scopes_by_file or {}

@@ -672,3 +672,42 @@ def test_warm_edit_avoids_loading_unrelated_file_metadata(
     queries = [sql for sql in traced if sql.startswith("SELECT * FROM files")]
     assert queries and all("WHERE path =" in sql and "unrelated.go" not in sql for sql in queries)
     _check_rebuild(root, worker, paths)
+
+
+@pytest.mark.parametrize("watch", [False, True])
+def test_competing_python_class_invalidates_annotated_calls_in_other_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "source.py").write_text("class Sink:\n    def save(self): pass\n")
+    (root / "client.py").write_text("def run(s: Sink):\n    s.save()\n")
+    other = root / "other.py"
+    index_workspace(root, force=True)
+    worker = WatchWorker(root)
+
+    def verify(expected: str) -> None:
+        with worker.index.read_session() as reads:
+            calls = [
+                row["resolution"]
+                for row in reads.file_graph("client.py")[1]
+                if row["to_name"] == "save"
+            ]
+            assert calls == [expected]
+
+    verify("exact")
+    for added in (True, False):
+        if added:
+            other.write_text("class Sink: pass\n")
+        else:
+            other.unlink()
+        if watch:
+            worker.apply_batch(
+                reindex_paths=[other.name] if added else [],
+                remove_paths=[] if added else [other.name],
+            )
+        else:
+            index_workspace(root)
+        verify("unique-name" if added else "exact")
+        _check_rebuild(root, worker, ["source.py", "client.py", "other.py"])
