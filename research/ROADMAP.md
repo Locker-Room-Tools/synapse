@@ -4,6 +4,10 @@ Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
+See [token savings by release and experiment](TOKEN_SAVINGS.md). Update that
+summary when a trial changes the evidence or a candidate ships. Record the
+baseline, workload, token scope, quality checks and decision.
+
 ## Active backlog · Agent navigation and engine performance
 
 Keep these eight directions visible across cycles. Cycle 36 starts A, B and C

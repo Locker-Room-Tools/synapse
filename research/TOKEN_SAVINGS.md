@@ -1,0 +1,97 @@
+# Where Synapse saves tokens
+
+Through cycle 62, the largest confirmed release gain here is **51.24% fewer
+reply tokens** on Go path questions. The latest blind agent comparison saved
+**8.69% of the visible exchange** on declaration lookups with an experimental
+format. The [25–35% goal](ROADMAP.md#c-context-efficiency) for total task input at
+equal answer quality remains open.
+
+Read each comparison against its own baseline. Counts use `o200k_base` unless
+marked estimated. The workloads overlap and the percentages cannot be added.
+
+## Shipped behavior
+
+### Go paths from RC2 to RC4
+
+Replayed the **same 1,164 ordered pairs** from three Go projects against
+the source tags `v0.8.0rc2` and `v0.8.0rc4`. Each question needs two or
+three calls across files in the compiler graph.
+
+| Release or checkpoint | Verified paths | Tool calls | Reply tokens | Saving vs RC2 |
+| --- | ---: | ---: | ---: | ---: |
+| RC2 | 0 | 3,494 | 2,142,890 | — |
+| [Cycle 52](navigation/FLOWS52.md) | 979 | 2,515 | 1,189,618 | 44.49% |
+| [Cycle 55](navigation/FLOWS55.md) · RC3 source | 1,105 | 2,389 | 1,044,913 | 51.24% |
+| RC4 | 1,105 | 2,389 | 1,044,913 | 51.24% |
+
+The client knew the endpoints and used compiler identities to select visible
+handles. Each failed path triggered one extra inspection of both endpoints.
+Better Go resolution avoided 1,105 such inspections. All 59 remaining misses
+still count. RC4 verified 152/189 in Chi, 290/312 in Cobra and 663/663 in
+pflag. That last project supplies over half the sample.
+
+To reproduce, use the [cycle 52 protocol](navigation/FLOWS52.md#protocol)
+and the [RC4 runner](navigation/flows52.py) with `--all`. Export each tag's
+`src` separately, use the same roots and compiler manifests, then join rows
+by project and ordered pair. Count only `found` as verified. Sum calls and
+tokens across all rows. The [mixed Go, C# and Rust replay](navigation/FLOWS55.md)
+measured a different interval, cycle 54 to 55. It saved **3.88%** across
+13,033 pairs and added 551 verified paths.
+
+### Smaller inspection replies in 0.7.0
+
+[Packing relation sites and groups](../docs/research/inspection.md) reduced
+reply tokens from 332,880 to 291,133 (**12.54%**) on 232 singles and from
+248,429 to 231,846 (**6.68%**) on 77 triples. The triples also gained 183
+visible relation sites and 793 source lines.
+
+## Experiments outside the released tools
+
+### Why the path experiment approached 48%
+
+[Cycle 59](navigation/FALLBACK59.md#interaction-with-orientation) replayed
+13,033 pairs against the same 28,003,835 reply tokens. The client knew
+which handles to select. It made no discretionary follow-up reads.
+
+| Lookup and inspection after a path miss | All reply tokens | Saving |
+| --- | ---: | ---: |
+| Original lookup, both source windows and one-hop sites, surrounding declarations removed | 22,929,580 | 18.12% |
+| Exact names, file retry if needed, both windows | 19,818,328 | 29.23% |
+| Both files known up front, both windows | 15,767,959 | 43.69% |
+| Both files known up front, start window only | 14,576,341 | 47.95% |
+
+The original 6,849 fallback inspections consumed [50.38% of all replies by
+token count](navigation/MISSES56.md). Compacting those inspections saved
+35.97% within that subset, yielding the first row above. On six [agent
+tasks](benchmarks/TRIAL60.md), dropping the destination saved 1,219 tokens
+initially. Follow-ups cost 1,205 more, leaving **14 tokens** saved.
+
+### What survived agent follow-ups
+
+These are separate small trials. Cycles 60 and 61 count replies including
+follow-ups. Cycle 62 also counts requests and submitted answers. None
+measures full session billing.
+
+| Trial | Tokens before → after | Saving | Quality and decision |
+| --- | ---: | ---: | --- |
+| [60](benchmarks/TRIAL60.md) · Known names | 8,784 → 5,695 | 35.17% | Both checks passed on 5/6 → 6/6. In [61](benchmarks/TRIAL61.md), inexact names saved only 1.21%. |
+| [61](benchmarks/TRIAL61.md) · Compact inspection after a miss, both windows | 26,576 → 18,802 | 29.25% | Correct routes fell from 8/8 to 7/8. Manual reads rose from 7 to 11. Keep full inspection. |
+| [62](benchmarks/TRIAL62.md) · Shared fields in orientation | 33,621 → 30,700 | 8.69% | Both arms passed 14/16. Calls fell from 43 to 41. Two blocks used the same eight projects. |
+
+[Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
+saved **45.71%** on 2,045 whole names under the Complete policy. It hid
+10 previously visible targets on prefixes and six on case changes.
+[Cycle 62's shared fields](navigation/ORIENT62.md) saved **16.93%** on
+6,135 first replies. All reconstructed exactly. Next, test shared fields
+under the actual MCP budget on mixed tasks with unseen projects. Count
+manual reads, retries, total input and correct answers together.
+
+### Other proposals
+
+- [Nearest siblings](ROADMAP.md#sibling-pilot) saved 11.8–20.3% on inspection
+  replies. The [import check](context/STATUS.md#cycle-1) lost all four targets.
+- [Integer handles](context/STATUS.md#cycle-5) saved 22.0% on arguments and
+  replies. Mixing sessions could select another symbol. Embedding the session
+  in each selector reduced the saving to 3.4%.
+- [Git review](navigation/DIFF42.md) saved 26.1% across 14 simulations and
+  46.0% on one large review. These estimates use characters divided by four.

@@ -8,6 +8,7 @@ The default profile still has two tools and the same response budgets.
 
 | Question | Results and limitations |
 | --- | --- |
+| Which token savings shipped, and how much survived agent follow-ups? | [Token savings by release and experiment](TOKEN_SAVINGS.md) |
 | Can two calls recover both caller categories, and how much does the JSON cost? | [Caller and token replay](../docs/research/inspection.md) |
 | Can explicit imports and re-exports resolve more Python calls? | [Python import evidence](../docs/research/python-imports.md) |
 | Can a file show a registration outside the selected declaration? | [Same-file registrations](../docs/research/registrations.md) |
