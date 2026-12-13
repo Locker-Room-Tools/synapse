@@ -20,7 +20,8 @@ class RustModule:
     children: set[str] = field(default_factory=set)
     functions: dict[str, str] = field(default_factory=dict)
     exports: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # Site byte -> (caller byte, inherent method ID or free function path).
+    associated: dict[tuple[str, str], str] = field(default_factory=dict)
+    # Site byte -> (caller byte, inherent method ID or callable path).
     calls: dict[int, tuple[int, str | tuple[str, ...]]] = field(default_factory=dict)
 
 
@@ -38,6 +39,13 @@ def _safe(item: Node) -> bool:
         or re.fullmatch(r"#\[cfg_attr\([^(),\[\]]+,\s*inline\)\]", _text(attr)) is not None
         for attr in attributes.named_children
         if attr.type == "attribute_item"
+    )
+
+
+def _crate_visible(item: Node) -> bool:
+    return any(
+        n.type == "visibility_modifier" and _text(n) in {"pub", "pub(crate)"}
+        for n in item.named_children
     )
 
 
@@ -77,10 +85,14 @@ type _Methods = dict[str, tuple[str, str | None]]
 
 
 def _methods(
-    root: Node, symbols: Sequence[Symbol], types: dict[str, bool]
+    root: Node,
+    symbols: Sequence[Symbol],
+    types: dict[str, tuple[str, ...] | None],
+    module: RustModule,
 ) -> dict[int | str, _Methods]:
     ids = {s.start_byte: s.id for s in symbols if s.kind == SymbolKind.METHOD}
     methods: dict[int | str, _Methods] = {}
+    declared: set[tuple[str, str]] = set()
     groups: dict[tuple[str, ...], tuple[_Methods, set[str]]] = {}
     for impl in root.named_children:
         if impl.type != "impl_item" or impl.child_by_field_name("trait"):
@@ -89,7 +101,10 @@ def _methods(
         if owner and owner.type == "generic_type":
             owner = owner.child_by_field_name("type")
         body = impl.child_by_field_name("body")
-        if not body or not owner or owner.type != "type_identifier" or _text(owner) not in types:
+        if not body or not owner or owner.type != "type_identifier":
+            continue
+        struct = _text(owner)
+        if struct not in types:
             continue
         # Share only identical type arguments, generic bounds and where clauses.
         header = tuple(
@@ -100,11 +115,13 @@ def _methods(
         if any("!" in part or "#" in part for part in header):
             continue
         group, seen = groups.setdefault(header, ({}, set()))
+        expected = types[struct]
+        named = header == expected
         safe = _safe(impl)
         if safe:
             methods[impl.id] = group
-            if len(header) == 1 and types.get(header[0]):
-                methods[header[0]] = group
+            if named and len(header) == 1:
+                methods[struct] = group
         for item in body.named_children:
             name = _text(item.child_by_field_name("name")).removeprefix("r#")
             if name in seen:
@@ -112,6 +129,16 @@ def _methods(
             elif safe and item.start_byte in ids and _safe(item):
                 group[name] = (ids[item.start_byte], _receiver(item))
             seen.add(name)
+            if expected is None:
+                continue
+            # A different impl header can compete for the same imported name.
+            key = struct, name
+            if key in declared:
+                module.associated.pop(key, None)
+            elif named and name in group and _crate_visible(item):
+                # An inaccessible inherent method can lose to a trait method.
+                module.associated[key] = group[name][0]
+            declared.add(key)
     return methods
 
 
@@ -140,18 +167,15 @@ def rust_module(
     declarations = {s.start_byte: s for s in symbols if s.kind == SymbolKind.FUNCTION}
     names: Counter[str] = Counter()
     imports: dict[str, tuple[str, ...]] = {}
-    # Only non-generic structs support named calls without substitutions or variants.
-    types: dict[str, bool] = {}
+    # Expected inherent headers for unqualified struct owners.
+    types: dict[str, tuple[str, ...] | None] = {}
     child_exports: set[str] = set()
     for item in tree.root_node.named_children:
         if item.type == "use_declaration":
             argument = item.child_by_field_name("argument")
             if not argument or _text(argument).count("{") > 32:
                 return None
-            visible = any(
-                n.type == "visibility_modifier" and _text(n) in {"pub", "pub(crate)"}
-                for n in item.named_children
-            )
+            visible = _crate_visible(item)
             safe = _safe(item)
             for alias, path in _imports(argument):
                 if not _PATH.fullmatch(path) or not alias.isidentifier():
@@ -180,9 +204,13 @@ def rust_module(
             if _safe(item) and not item.child_by_field_name("body"):
                 module.children.add(name)
         elif item.type in {"struct_item", "enum_item"} and _safe(item):
-            types[name] = item.type == "struct_item" and not item.child_by_field_name(
-                "type_parameters"
-            )
+            params = _text(item.child_by_field_name("type_parameters"))
+            types[name] = None
+            if item.type == "struct_item":
+                if not params:
+                    types[name] = (name,)
+                elif re.fullmatch(r"<'[a-zA-Z_]\w*>", params):
+                    types[name] = (params, name + params)
         elif item.type == "function_item" and _safe(item) and item.start_byte in declarations:
             module.functions[name] = declarations[item.start_byte].id
 
@@ -195,7 +223,7 @@ def rust_module(
                 module.exports.pop(name, None)
                 module.children.discard(name)
 
-    methods = _methods(tree.root_node, symbols, types)
+    methods = _methods(tree.root_node, symbols, types, module)
 
     shadows: dict[int, set[str]] = {}
     barriers: set[int] = set()
@@ -378,6 +406,8 @@ def rust_targets(
                     if not destination or not (target := load(destination)):
                         return None
                     continue
+                elif i == len(tail) - 2 and (method := target.associated.get((name, tail[-1]))):
+                    return method if destination != path else None
                 export = target.exports.get(name)
                 if not export or not (expanded := _expand(export, tail[i + 1 :])):
                     return None
