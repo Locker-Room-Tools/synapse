@@ -605,7 +605,7 @@ public status and setup commands still build runtime diagnostics and
 index summaries where requested. Navigation skips those projections and
 rechecks readiness after repair.
 
-### Polling and upgrades
+### Polling, event hints and upgrades
 
 A polling supervisor owns one in-memory table of POSIX file identities.
 The key is the relative path. Reuse requires the same device, inode,
@@ -616,6 +616,16 @@ during a scan. Startup, wake, branch reconciliation and periodic checks
 read source bytes. On Windows ctime can indicate creation time, so the
 supervisor always reads content. The explicit reconciliation API still
 computes its full result. The daemon skips summary queries.
+
+With the optional events extra and `SYNAPSE_WATCH_EVENTS=1`, the supervisor
+arms a native watchfiles stream before the first sweep. Each nonempty
+batch wakes the existing reconciliation loop. The supervisor never
+trusts paths from a notification. A bounded native wait lets the loop
+continue checking shutdown and the periodic deadline. Setup failure
+leaves polling active. An error after startup triggers one immediate
+sweep and polling takes over. The shared host receives the client's
+choice for each new workspace. Single sweeps and workspaces containing
+their own index use polling to avoid feedback from status writes.
 
 Between completed sweeps an automatic watcher compares the installed
 distribution version with its loaded version. On a confirmed change it
@@ -736,11 +746,6 @@ Merkle tree summaries for directories and richer dependency invalidation.
 
 - **Phase 1**: Python MVP, tree-sitter parsing, SQLite index, MCP tools, CLI, and adapters.
 - **Phase 2**: Go `synapse-indexer` subprocess for faster parsing and indexing.
-
-Planned but **not yet implemented** layers:
-
-- Native OS file-event watching behind the `WatchBackend` protocol
-  (`core/watch/backend.py`); the daemon is polling-only today.
 
 ## Open questions and risks
 

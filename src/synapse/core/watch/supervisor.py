@@ -19,7 +19,7 @@ from synapse.core.config import load_user_config
 from synapse.core.index import index_maintenance_reason, install_relation_index
 from synapse.core.indexing.branches import IdleBranch, branch_ref, idle_hint
 from synapse.core.provenance import installation_changed
-from synapse.core.watch.backend import PollingWatchBackend
+from synapse.core.watch.backend import watch_backend
 from synapse.core.watch.reconcile import PollingSweep, reconcile_branch_change, reconcile_workspace
 from synapse.core.watch.state import (
     ERROR_ACCESS_DENIED,
@@ -222,12 +222,15 @@ def run_watch_foreground(
     work_slots: threading.Semaphore | None = None,
     shared_session: str | None = None,
     startup_slot: threading.Semaphore | None = None,
+    events: bool | None = None,
 ) -> WatchStatus:
     """Run the watch supervisor in the current process using polling reconcile mode."""
     root = require_workspace_path(workspace_path)
     config = load_user_config().watch
     interval = poll_interval_s or config.poll_interval_s
-    backend = PollingWatchBackend(root)
+    if events is None:
+        events = os.getenv("SYNAPSE_WATCH_EVENTS") == "1"
+    backend = watch_backend(root, events=events and not once)
     local_stop = stop_event or threading.Event()
     automatic = not once and os.environ.get(AUTO_WATCH_ENV) == "1"
     idle_timeout = watch_idle_timeout_s() if automatic else 0
@@ -264,9 +267,10 @@ def run_watch_foreground(
                 database = db_file_path(root)
                 if index_maintenance_reason(database) == "missing-relation-index":
                     install_relation_index(database)
-                backend.start()
-                backend_started = True
                 _replay_startup_journal(root)
+        if allowed:
+            backend.start()
+            backend_started = True
         sweep = PollingSweep(config.reconcile_interval_s)
         retries = 0
         while not signal_stop and not local_stop.is_set():
@@ -286,7 +290,11 @@ def run_watch_foreground(
                 status = _replace_status(status, needs_reconcile=True, idle_branch=hint)
                 break
             started = utc_now()
-            status = _replace_status(status, last_reconcile_started_at=started)
+            status = _replace_status(
+                status,
+                backend=f"shared-{backend.name}" if shared_session else backend.name,
+                last_reconcile_started_at=started,
+            )
             write_watch_status(root, status)
             try:
                 with _work_slot(work_slots, local_stop, startup_slot) as allowed:
@@ -333,7 +341,9 @@ def run_watch_foreground(
             deadline = time.monotonic() + interval
             while not signal_stop:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or local_stop.wait(min(remaining, _STOP_POLL_INTERVAL_S)):
+                if remaining <= 0 or backend.wait(
+                    local_stop, min(remaining, _STOP_POLL_INTERVAL_S)
+                ):
                     break
     finally:
         if signal_stop:

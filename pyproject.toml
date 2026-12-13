@@ -39,6 +39,9 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.6",
 ]
+events = [
+    "watchfiles>=1.3,<2",
+]
 
 [project.urls]
 Homepage = "https://github.com/Locker-Room-Tools/synapse"

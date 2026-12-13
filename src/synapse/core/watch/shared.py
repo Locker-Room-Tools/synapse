@@ -168,7 +168,15 @@ def _request(root: Path, command: dict[str, object]) -> int:
 def start_shared_watch(root: Path, interval: int | None) -> int:
     if installation_changed():
         raise WatchDaemonError("Restart Synapse after upgrading")
-    return _request(root, {"op": "start", "settings": _settings(), "interval": interval})
+    return _request(
+        root,
+        {
+            "op": "start",
+            "settings": _settings(),
+            "interval": interval,
+            "events": os.getenv("SYNAPSE_WATCH_EVENTS") == "1",
+        },
+    )
 
 
 def stop_shared_watch(root: Path, status: WatchStatus) -> None:
@@ -236,6 +244,7 @@ def _dispatch(
                         work_slots=slots,
                         startup_slot=startup_slot,
                         shared_session=token,
+                        events=request.get("events") is True,
                     )
                 except Exception:
                     with (logs_dir(root) / "watch.log").open("a", encoding="utf-8") as log:

@@ -170,6 +170,23 @@ scan time). Set `watch.reconcile_interval_s` to 1 in the global JSON
 configuration and restart the watcher to hash on every poll. Windows
 continues to hash on every poll.
 
+### Native file events (experimental)
+
+Install the `events` extra in the environment running Synapse, for example
+`uv sync --extra dev --extra events` in a development checkout. Set
+`SYNAPSE_WATCH_EVENTS=1` in the MCP server environment or in the shell
+running a manual watcher. Stop an existing workspace watcher once and
+restart the client for the change to take effect. For a shared host the
+setting applies to each new session.
+
+Check `synapse watch status --workspace PATH --json` for `events` or
+`shared-events`. A file notification wakes the normal reconciliation
+sweep early. The polling interval still applies when events are lost.
+Missing dependencies, failed native watches and a data directory inside
+the workspace fall back to polling. Large checkouts and noisy generated
+directories can make frequent sweeps expensive. Unset the variable and
+restart the watcher to return to regular polling.
+
 ### Shared automatic watcher (experimental)
 
 On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` in the environment of

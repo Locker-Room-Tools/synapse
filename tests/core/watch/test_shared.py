@@ -182,3 +182,26 @@ def test_independent_mcp_clients_share_automatic_host(roots: tuple[Path, Path]) 
     request_watch_stop(roots[0])
     assert wait_for_watch_to_stop(roots[0])
     assert watch_is_running(roots[1])
+
+
+@pytest.mark.slow
+def test_event_choice_is_per_shared_workspace(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("watchfiles")
+    left, right = roots
+    first = ensure_watch_daemon(left, poll_interval_s=60)
+    monkeypatch.setenv("SYNAPSE_WATCH_EVENTS", "1")
+    second = ensure_watch_daemon(right, poll_interval_s=60)
+    assert first.pid == second.pid
+    assert first.backend == "shared-polling" and second.backend == "shared-events"
+    index = SymbolIndex(db_file_path(right), read_only=True)
+    (right / "worker.py").write_text("def after_event(): pass\n")
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and not index.search_symbols("after_event"):
+        time.sleep(0.02)
+    assert index.search_symbols("after_event")
+    assert not index.search_symbols("before")
+    request_watch_stop(right)
+    assert wait_for_watch_to_stop(right)
+    assert watch_is_running(left)

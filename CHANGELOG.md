@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Install the optional `events` extra and set `SYNAPSE_WATCH_EVENTS=1` to
+  wake dedicated or shared watchers after file changes. The regular
+  polling sweep still recovers missed notifications.
 - Warm `synapse_orient` and `synapse_inspect` requests share one SQLite
   snapshot for readiness checks and skip repeated schema setup.
 - On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` to share one automatic

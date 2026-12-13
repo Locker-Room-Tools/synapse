@@ -1,13 +1,15 @@
-"""Watch backend interface and stdlib polling backend marker.
+"""Periodic polling with optional native wakeups for the same reconciliation sweep."""
 
-Native OS event watching is intentionally deferred; the production supervisor currently uses
-the dependency-free polling backend and full reconciliation sweeps.
-"""
-
+import threading
+from collections.abc import Generator
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
+from importlib import import_module
 from pathlib import Path
 from typing import Protocol
+
+from synapse.core.workspace import data_dir_path
 
 
 class RawEventKind(StrEnum):
@@ -42,6 +44,9 @@ class WatchBackend(Protocol):
     def stop(self) -> None:
         """Stop capturing filesystem changes."""
 
+    def wait(self, stop: threading.Event, timeout: float) -> bool:
+        """Return true to leave the wait loop for a sweep or shutdown."""
+
 
 @dataclass(slots=True)
 class PollingWatchBackend:
@@ -56,3 +61,57 @@ class PollingWatchBackend:
 
     def stop(self) -> None:
         """Polling mode has no native watcher to stop."""
+
+    def wait(self, stop: threading.Event, timeout: float) -> bool:
+        return stop.wait(timeout)
+
+
+class EventWatchBackend(PollingWatchBackend):
+    """Native events are only hints. A lost hint cannot suppress the timer."""
+
+    _changes: Generator[object, None, None] | None = None
+
+    def start(self) -> None:
+        try:
+            watch = import_module("watchfiles").watch
+            self._changes = watch(
+                self.root,
+                debounce=100,
+                step=25,
+                rust_timeout=150,
+                yield_on_timeout=True,
+                watch_filter=None,
+                force_polling=False,
+            )
+            # Arm the lazy generator before the first sweep closes the startup gap.
+            next(self._changes)
+            self.name = "events"
+        except Exception:
+            self.stop()
+
+    def wait(self, stop: threading.Event, timeout: float) -> bool:
+        if self._changes is None or timeout < 0.15:
+            return stop.wait(timeout)
+        if stop.is_set():
+            return True
+        try:
+            return bool(next(self._changes))
+        except Exception:
+            # Reconcile once immediately on loss of the native stream.
+            self.stop()
+            return True
+
+    def stop(self) -> None:
+        changes, self._changes = self._changes, None
+        self.name = "polling"
+        if changes is not None:
+            # A native teardown failure must not block release of the workspace lock.
+            with suppress(Exception):
+                changes.close()
+
+
+def watch_backend(root: Path, *, events: bool) -> WatchBackend:
+    # Status and SQLite writes under a watched root would trigger our own sweeps.
+    if events and not data_dir_path(root).resolve().is_relative_to(root):
+        return EventWatchBackend(root)
+    return PollingWatchBackend(root)
