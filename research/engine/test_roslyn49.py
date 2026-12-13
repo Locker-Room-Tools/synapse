@@ -402,3 +402,62 @@ def test_indexed_extensions_require_string_and_integer(
         ("method", "ambiguous"),
         ("method", "ambiguous"),
     ]
+
+
+def test_static_overload_and_constrained_extension_controls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "Library.cs").write_text("""
+        using System.Collections.Generic;
+        static partial class Hub {
+            static void Pick(int a, int b, int c) {}
+            [System.Obsolete]
+            static void Pick(int a, int b, int c, IList<Model.Item> values) {}
+            static void Optional(int n, int m = 0) {}
+            static void Optional(string n) {}
+            static void Many(params int[] values) {}
+            static void Many(string text) {}
+            static void Generic<T>(T value) {}
+            static void Generic(int n, int m) {}
+        }
+        namespace Model {
+            interface INode {}
+            struct Item {}
+            static class Extensions {
+                public static void Attach<T>(this INode n, T xs, bool b) where T : IEnumerable<Item>
+                {}
+            }
+        }
+        """)
+    (root / "Use.cs").write_text("""
+        using System.Collections.Generic;
+        using Model;
+        static partial class Hub {
+            static void Run(INode node, List<Item> xs, bool flag) {
+                Pick(1, 2, 3, xs);
+                Pick(1, 2, 3);
+                Pick(1, 2, 3, values: xs);
+                Optional(1);
+                Many(1, 2);
+                Generic(1);
+                node.Attach(xs, flag);
+                node.Attach(xs, b: flag);
+            }
+        }
+        """)
+    files, _ = check(root, Path("."), [], [], None)
+    rows = list(compare(files, predictions(root, files)))
+    assert [row["status"] for row in rows] == [
+        "call-hit",
+        "call-hit",
+        "ambiguous",
+        "ambiguous",
+        "ambiguous",
+        "ambiguous",
+        "call-hit",
+        "unresolved",
+    ]
+    assert rows[0]["index"]["target"]["offset"] != rows[1]["index"]["target"]["offset"]

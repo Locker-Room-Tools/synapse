@@ -26,7 +26,8 @@
   name: (identifier) @name) @definition.constructor
 
 (method_declaration
-  name: (identifier) @name) @definition.method
+  name: (identifier) @name
+  parameters: (parameter_list)? @signature.parameters) @definition.method
 
 (local_function_statement
   name: (identifier) @name) @definition.function

@@ -373,6 +373,7 @@ class MethodCall:
     base: bool = False
     owner_base: str | None = None
     argument_names: tuple[str, ...] = ()
+    positional: bool = False
 
     def compatible(
         self, method: Symbol, facts: ResolutionFacts, argument_type: Callable[[str], str | None]
@@ -380,7 +381,7 @@ class MethodCall:
         """Reject conflicts visible in a simple indexed first-line signature.
 
         Complex parameters, defaults and incomplete signatures do not establish
-        arity. Never use a matching count to select among overloads.
+        arity. Overload elimination requires stronger evidence separately.
         """
         if method.language != self.language:
             return False
@@ -415,6 +416,65 @@ class MethodCall:
         return self.arguments == parameters.count(",") + 1
 
 
+def _static_overload(
+    owner: str,
+    name: str,
+    candidates: Sequence[str],
+    call: MethodCall,
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Eliminate incompatible fixed arities for an unqualified call in a static class."""
+    if (
+        not call.positional
+        or call.type_arguments
+        or not name.isidentifier()
+        or facts.exact_targets_for(f"{owner}.@{name}")
+    ):
+        return None
+    parts = facts.exact_targets_for(owner)
+    for key in parts:
+        part = lookup(key)
+        if (
+            not part
+            or part.kind != SymbolKind.CLASS
+            or part.language != call.language
+            or not re.fullmatch(
+                rf"(?:(?:public|internal) )?static (?:partial )?class {re.escape(part.name)} \{{",
+                part.signature or "",
+            )
+            or (len(parts) > 1 and "partial" not in (part.signature or "").split())
+        ):
+            return None
+    # A single simple type argument is safe inside a parameter. Reject nested
+    # commas, defaults, parameter modifiers, attributes and generic methods.
+    target = None
+    for key in candidates:
+        method = lookup(key)
+        if (
+            not method
+            or method.kind != SymbolKind.METHOD
+            or method.language != call.language
+            or method.container_id not in parts
+        ):
+            return None
+        header = re.match(
+            r"(?:(?:public|internal|private) )?static [\w.?,<> ]+ "
+            rf"{re.escape(name)} ?\(([^()]*)\)",
+            " ".join((method.signature or "").split()),
+        )
+        if not header:
+            return None
+        parameters = header[1].split(",") if header[1].strip() else []
+        if not all(re.fullmatch(r" *[\w.]+(?:<[\w.?]+>)?\?? +\w+ *", p) for p in parameters):
+            return None
+        if len(parameters) == call.arguments:
+            if target:
+                return None
+            target = key
+    return target
+
+
 def _interface_member(
     owners: Sequence[str],
     methods: Sequence[str],
@@ -445,6 +505,77 @@ def _interface_member(
     return _unique(
         [key for key in methods if (symbol := lookup(key)) and symbol.container_id == selected]
     )
+
+
+def _sequence_extension(
+    name: str,
+    receiver: str,
+    sequence: tuple[str, str],
+    scalar: str | None,
+    language: str,
+    imports: Sequence[str],
+    aliases: Mapping[str, str],
+    facts: ResolutionFacts,
+    lookup: Callable[[str], Symbol | None],
+) -> str | None:
+    """Check a unique interface extension constrained to a known enumerable element."""
+    collection, element = sequence
+    syntax = reference_syntax(language)
+    if (
+        not syntax
+        or scalar not in syntax.scalar_names
+        or facts.targets_for(f"@{name}")
+        or "System.Collections.Generic" not in imports
+        or any(key in aliases for key in (receiver, collection, element, "IEnumerable"))
+        or any(
+            facts.kinds.get(key) in _TYPE_KINDS
+            for spelling in (collection, "IEnumerable")
+            for key in facts.targets_for(spelling)
+        )
+    ):
+        return None
+    target = _unique(facts.targets_for(name))
+    owner = _resolve_type_name(receiver, facts)
+    if not owner or not target or not receiver.isidentifier():
+        return None
+    namespace = owner.rpartition(".")[0]
+    if namespace not in imports or _resolve_type_name(element, facts) != f"{namespace}.{element}":
+        return None
+    key = _unique(facts.exact_targets_for(owner))
+    interface = lookup(key) if key else None
+    method = lookup(target)
+    if (
+        not interface
+        or interface.kind != SymbolKind.INTERFACE
+        or interface.language != language
+        or not re.fullmatch(
+            rf"(?:(?:public|internal) )?interface {re.escape(receiver)} \{{",
+            interface.signature or "",
+        )
+        or not method
+        or method.kind != SymbolKind.METHOD
+        or not method.container_id
+        or method.language != language
+        or not re.match(
+            rf"(?:public|internal) static \w+ {re.escape(name)}<(\w+)>"
+            rf"\(this {re.escape(receiver)} \w+, "
+            rf"\1 \w+, {scalar} \w+\) where \1 : IEnumerable<{re.escape(element)}>(?:$| \{{| =>)",
+            method.signature or "",
+        )
+    ):
+        return None
+    container = lookup(method.container_id)
+    if (
+        not container
+        or container.kind != SymbolKind.CLASS
+        or container.qualified_name != f"{namespace}.{container.name}"
+        or not re.fullmatch(
+            rf"(?:(?:public|internal) )?static class {re.escape(container.name)} \{{",
+            container.signature or "",
+        )
+    ):
+        return None
+    return target
 
 
 def _reduced_extension(
@@ -618,6 +749,7 @@ def resolve_method_call(
     imports: Sequence[str],
     collection: tuple[str, str, int] | None,
     argument_root_bound: bool,
+    argument_sequence: tuple[str, str] | None,
     argument_type: Callable[[str], str | None],
     lookup: Callable[[str], Symbol | None] | None,
     receiver: str | None,
@@ -662,7 +794,10 @@ def resolve_method_call(
         if receiver_is_self or not bound:
             owner = _enclosing_type_qualified_name(enclosing, facts)
             if owner is not None:
-                method_id = _resolve_member_on_type(owner, name, facts)
+                candidates = facts.exact_targets_for(f"{owner}{facts.separator}{name}")
+                method_id = _unique(candidates)
+                if receiver is None and lookup and len(candidates) == 2:
+                    method_id = _static_overload(owner, name, candidates, call, facts, lookup)
     elif receiver is not None and (receiver_type or (not bound and not call.base)):
         root, sep, rest = (receiver_type or receiver).partition(facts.separator)
         type_name = aliases.get(root, root) + sep + rest
@@ -692,6 +827,29 @@ def resolve_method_call(
         )
     ):
         return _scoped(method_id) if own or call.base or collection else _exact(method_id)
+    if (
+        argument_sequence
+        and receiver_type
+        and not receiver_arity
+        and lookup
+        and not own
+        and not call.base
+        and not call.type_arguments
+        and (
+            extension := _sequence_extension(
+                name,
+                receiver_type,
+                argument_sequence,
+                argument_type(call.argument_names[1]),
+                call.language,
+                imports,
+                aliases,
+                facts,
+                lookup,
+            )
+        )
+    ):
+        return _scoped(extension)
     if (
         indexed_property
         and enclosing
