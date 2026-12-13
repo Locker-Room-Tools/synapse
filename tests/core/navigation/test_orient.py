@@ -374,3 +374,46 @@ def test_small_and_hard_cap_replies_stay_unchanged(tmp_path: Path) -> None:
     for terms in (("absent",), ("only",), ("many",)):
         normal = _orient(index, tmp_path, terms, token_budget=400)
         assert _orient(index, tmp_path, terms, token_budget=400, packed=True) == normal
+
+
+@pytest.mark.parametrize(("budget", "competitors"), [(400, 12), (480, 12), (800, 12), (800, 20)])
+def test_packed_suffix_preserves_visible_exact_rows_and_counts(
+    tmp_path: Path, budget: int, competitors: int
+) -> None:
+    index = build_index(tmp_path)
+    for i in range(competitors):
+        path = f"module_number_{i}.py"
+        add_file(index, path, [make_symbol(str(i), "Another", path)])
+    add_file(
+        index,
+        "run.py",
+        [
+            make_symbol(f"run{i}", "Run", "run.py", line=i + 1, qualified_name="App.Task.Run")
+            for i in range(2)
+        ],
+    )
+    terms = ("Another", "Task.Run")
+    plain = json.loads(
+        orient_workspace(index, OrientRequest(terms, token_budget=budget), workspace_root=tmp_path)
+    )
+    raw = orient_workspace(
+        index, OrientRequest(terms, token_budget=budget, packed=True), workspace_root=tmp_path
+    )
+    assert len(raw) <= budget * CHARS_PER_TOKEN
+    packed = json.loads(raw)
+    rows = [
+        dict(zip(packed["match_fields"], row, strict=False))
+        for row in packed["matches"] + packed.get("weak", [])
+    ]
+    assert {r["h"] for r in plain["matches"]} <= {r["h"] for r in rows}
+    assert packed["coverage"]["returned"] == len(rows)
+    assert packed["coverage"]["omitted"] == competitors + 2 - len(rows)
+    if budget == 400 or competitors == 20:
+        assert all(r["n"] == "Another" for r in rows)
+        assert packed["budget"].get("dropped") == plain["budget"].get("dropped")
+    else:
+        if budget == 480:
+            assert plain["budget"]["dropped"] == {"weak": 2}
+        assert [(r["n"], r["m"]) for r in rows[:2]] == [("Run", "substring")] * 2
+        assert len(rows) == 14 and packed["payload_complete"]
+        assert "dropped" not in packed["budget"]

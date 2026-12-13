@@ -87,6 +87,12 @@ The first call for any code question: ranked, production-first orientation.
   (`caps.crowded_names`, 200 rows); anything beyond it is counted in
   `name_omitted`. There is no intent, ontology, cluster, facet, or paraphrase
   inference.
+- In packed orientation, a case-sensitive suffix of whole dotted name
+  segments such as `Duration.FromTicks` in `NodaTime.Duration.FromTicks`
+  can rank alongside exact matches. The match label still describes the
+  original lookup. Previously visible exact matches may move to `weak`.
+  If they cannot all fit within the row and character limits, Synapse
+  keeps the original ordering.
 - Name and path are **separate retrieval channels**. The name channel matches
   declaration names and qualified names only; it never matches file paths, so a
   large file whose path contains the term cannot fill the bounded page and hide
