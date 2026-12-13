@@ -104,3 +104,62 @@ CASES = {
         base="d5abebe",
     ),
 }
+
+
+# Isolated historical file pairs. Coordinates are inclusive, from Git -U0 or
+# the whole declaration for an untracked file. Unedited moves have no hunks.
+@dataclass(frozen=True, slots=True)
+class FileCase:
+    commit: str
+    before: str | None
+    after: str | None
+    functions: dict[str, tuple[str, tuple[int, ...], tuple[int, ...]]]
+    untracked: bool = False
+
+
+FILE_CASES = (
+    FileCase(
+        "a848f5f",
+        "src/synapse/core/indexing_pkg/crawler.py",
+        "src/synapse/core/indexing/crawler.py",
+        {name: ("moved", (), ()) for name in ("iter_source_files", "hash_file", "hash_source")},
+    ),
+    FileCase(
+        "7419b35",
+        "src/synapse/core/context/budget.py",
+        "src/synapse/core/navigation/budget.py",
+        {
+            "clamp_token_budget": ("deleted", (19, 20, 21), ()),
+            "clamp": ("added", (), (25, 26, 27)),
+            "estimate_tokens": ("moved", (), ()),
+            "serialize": ("moved", (), ()),
+            "enforce_budget": (
+                "signature",
+                (55, 56, 57, 96, 97, 98),
+                (54, 62, 63, 64, 103, 104, 105),
+            ),
+        },
+    ),
+    FileCase(
+        "7419b35",
+        "src/synapse/core/context/keywords.py",
+        None,
+        {
+            "_is_identifier_like": ("deleted", tuple(range(46, 52)), ()),
+            "_subtokens": ("deleted", (54, 55), ()),
+            "_keep_term": ("deleted", tuple(range(58, 65)), ()),
+            "_add_unique": ("deleted", (67, 68, 69), ()),
+            "extract_keywords": ("deleted", tuple(range(72, 99)), ()),
+        },
+    ),
+    FileCase(
+        "a848f5f",
+        None,
+        "src/synapse/core/languages/grammar_install.py",
+        {
+            "missing_grammars": ("added", (), tuple(range(10, 14))),
+            "install_grammars": ("added", (), tuple(range(16, 22))),
+        },
+        untracked=True,
+    ),
+)
