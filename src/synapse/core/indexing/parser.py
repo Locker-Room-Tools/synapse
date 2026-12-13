@@ -1414,6 +1414,15 @@ def _extract_references(
             get_file_scoped_container_types(language),
             package.calls if package and not package.conditional else None,
         )
+    partial_classes = (
+        {
+            symbol.id
+            for symbol in symbols
+            if symbol.kind is SymbolKind.CLASS and "partial class " in (symbol.signature or "")
+        }
+        if method_calls
+        else set()
+    )
     raw_refs: list[RawReference] = []
     spans = sorted(anchors)
     for span, from_symbol in zip(spans, _enclosing_symbols(symbols, spans), strict=True):
@@ -1464,6 +1473,7 @@ def _extract_references(
                 receiver is None
                 and from_symbol is not None
                 and from_symbol.kind == SymbolKind.METHOD
+                and from_symbol.container_id in partial_classes
                 and bool(from_symbol.signature)
                 and not static
             )
