@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follow unshadowed Go function calls across indexed production files
+  in one package. Reuse verified sibling declarations for body edits.
+  Ignored files and other build configurations can change the runtime target.
+- Avoid reparsing TypeScript callers when missing imports stay absent.
+- Prompt automatic native watchers to scan when navigation resumes after
+  inactivity. The first request can wait up to 300 ms for the scan.
 - Skip reparsing unaffected TypeScript callers after adding or removing
   a function export when the previous binding fingerprint can be verified.
 - Show simple paths inside Rust macro arguments as neutral references.
@@ -17,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follow more Python calls through explicit submodule imports and aliases.
   Unrelated literal replacements in `sys.modules` via `monkeypatch.setitem`
   no longer block direct imports across the entire file.
-  Older indexes refresh on first use for writer contract 31. Restart older
+  Older indexes refresh on first use for writer contract 32. Restart older
   MCP clients after upgrading.
 - Reduce filesystem and index work during reconciliation. With native
   events, quiet automatic watchers at the default interval can wait up

@@ -24,6 +24,25 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Forty-first cycle · Package calls, review batches and resumption
+
+- **A · [Git review batches](navigation/DIFF41.md).** Fourteen offline
+  reviews used 30 simulated calls instead of 53 and 30,387 estimated
+  reply tokens instead of 33,586. All 283 selected lines matched. Next
+  resume indirect paths without repeating sites or changed source.
+- **B · [TypeScript import evidence](engine/MAP41.md).** Recording
+  verified missing imports reduced the VS Code subset from 76 parses
+  to two. Check the full repository and modules with many own imports.
+- **C · [Go packages](navigation/GO41.md) and [Rust wrappers](navigation/RUST41.md).**
+  Writer 32 resolves 521 compiler-checked calls across indexed production
+  Go files. Hash checks and stored bindings limit body edits to one parse
+  on net/http. Measure package-wide changes next. Keep Rust macro name
+  vetoes offline. They remove correct hints as well as all five mismatches.
+- **D · [Native watcher resumption](engine/CYCLE41.md).** Under deliberate
+  event loss, the first navigation request found the new symbol in
+  318 ms. On unchanged files the first request after a pause became
+  slower. Investigate verified stale reads and simultaneous requests.
+
 ## Fortieth cycle · Review follow-ups and graph evidence
 
 - **A · [Git review follow-ups](navigation/DIFF40.md).** A snapshot and

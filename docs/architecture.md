@@ -262,7 +262,14 @@ package's internal decomposition, not separate import targets.
   An overloaded direct base can prevent an override from winning on name
   alone. Watch rechecks callers after method signature changes. Go and Rust
   capture qualified owners and use `core.indexing.local_calls` to validate
-  bare calls against unshadowed same-file functions. Writer 31 records
+  bare calls against unshadowed same-file functions. Writer 32 also
+  checks indexed production Go files in the same directory and package.
+  Build conditions, shadowing, duplicates and incomplete indexed inputs
+  can block a call. A `go:package` fact records each eligible file's
+  package name, build eligibility and declaration candidates. Unchanged
+  bindings permit reusing hash-checked sibling evidence on body edits.
+  Membership and binding changes require directory reconciliation.
+  Writer 31 records
   some simple Rust paths inside macro inputs as neutral `macro-argument`
   references. They cannot establish invocation or expansion behavior.
   C tag uses no longer define symbols. Pointer-returning functions can
@@ -304,7 +311,10 @@ package's internal decomposition, not separate import targets.
   a candidate previous fingerprint from the old declaration IDs and
   current unaffected bindings. Only a match against the stored digest
   permits updating the fingerprint without parsing the caller again.
-  Missing proofs require reconciliation. The reference fingerprint forces
+  Writer 32 can complete a partial TypeScript fingerprint set with a
+  `missing:` entry for an absent import. Reuse verifies the index, disk
+  and competing extensions again. Missing proofs require reconciliation.
+  The reference fingerprint forces
   a one-time rebuild of indexes from earlier writers. Schema 7 is unchanged.
   The optional DI inspection reads indexed invocation and import candidates,
   verifies source hashes and checks top-level TypeScript bindings on demand.
@@ -663,6 +673,13 @@ sweep and polling takes over. The shared host receives the client's
 choice for each new workspace. A quiet automatic event watcher at the default interval doubles its
 safety delay after each unchanged scan, up to 30 seconds. The full hash
 deadline limits backoff. Edits and native failures reset the interval.
+For automatic native watchers at the default interval, a gap of at least
+30 seconds between foreground use markers prompts a sweep on resumption.
+Clients requesting events coalesce marker writes over at most five seconds.
+A navigation request that posts this hint waits up to 300 ms for a sweep
+that started after the hint. A timeout leaves the existing readiness checks
+in force. This reduces the missed-event window without guaranteeing a
+fresh result on the first request.
 Single sweeps and workspaces containing
 their own index use polling to avoid feedback from status writes.
 
