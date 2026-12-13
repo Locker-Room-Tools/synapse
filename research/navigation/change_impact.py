@@ -14,6 +14,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from research.navigation.review_factories import candidates
 from synapse.core.index import ReadProjections, SymbolIndex, is_test_path, symbol_handle
 from synapse.core.indexing import hash_source, index_workspace, parse_source
 from synapse.core.languages import detect_language, is_call_usage
@@ -45,6 +46,7 @@ class Details:
     snapshot: str = ""
     sources: dict[tuple[str, str, str], dict[str, Changed]] = field(default_factory=dict)
     indirect: dict[str, list[list[Site]]] = field(default_factory=dict)
+    python_sources: dict[str, bytes] | None = None
 
 
 @dataclass(frozen=True)
@@ -357,6 +359,8 @@ def _changes(
         keys.update(prior)
     py = language == "python"
     oh, nh = (_headers(old), _headers(new)) if py else ({}, {})
+    if details is not None and details.python_sources is not None and py and after:
+        details.python_sources[after] = new
     entries: list[dict[str, object]] = []
     edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
@@ -753,6 +757,15 @@ def _path_page(
     return json.dumps(data, separators=(",", ":"))
 
 
+def factory_hints(first: str, details: Details, snapshot: str) -> str:
+    page = json.loads(first)
+    if not snapshot or snapshot != details.snapshot or snapshot != page.get("snapshot"):
+        return '{"rejected":"stale snapshot"}'
+    if details.python_sources is None:
+        return '{"rejected":"factory sources unavailable"}'
+    return candidates(page, details.python_sources, snapshot)
+
+
 def follow_up(first: str, details: Details, snapshot: str, target: int) -> str:
     """Recover changed lines and unseen exact/scoped witnesses for one displayed row."""
     projected = json.loads(first)
@@ -904,6 +917,7 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--base", default="HEAD")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--factories", metavar="SNAPSHOT", help="Unverified Python factory leads")
     mode.add_argument("--compact", action="store_true", help="Fit one inspect-sized review")
     mode.add_argument(
         "--follow", nargs=2, metavar=("SNAPSHOT", "SYMBOL"), help="Open a compact row"
@@ -924,8 +938,9 @@ if __name__ == "__main__":
         help="Comma-separated next_symbols cursors. Repeat for review or follow on that page",
     )
     args = parser.parse_args()
-    if args.page is not None and not (args.compact or args.follow or args.review):
-        parser.error("--page requires --compact, --review or --follow")
+    needs_details = args.compact or args.follow or args.review or args.factories is not None
+    if args.page is not None and not needs_details:
+        parser.error("--page requires --compact, --review, --follow or --factories")
     if args.local_tables and not args.review:
         parser.error("--local-tables requires --review")
     if args.follow:
@@ -936,7 +951,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as store:
         os.environ.update(SYNAPSE_DATA_DIR=store, SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
         index_workspace(args.root)
-        details = Details() if args.compact or args.follow or args.review else None
+        details = Details() if needs_details else None
+        if details is not None and args.factories is not None:
+            details.python_sources = {}
         index = SymbolIndex(db_file_path(args.root), read_only=True)
         try:
             report = impact(args.root, args.base, index, details, page=args.page)
@@ -946,7 +963,9 @@ if __name__ == "__main__":
             print(json.dumps(report, separators=(",", ":")))
         else:
             first = compact(report, details.snapshot)
-            if args.review:
+            if args.factories is not None:
+                print(factory_hints(first, details, args.factories))
+            elif args.review:
                 print(
                     review(
                         first,

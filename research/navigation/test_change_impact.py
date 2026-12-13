@@ -11,6 +11,7 @@ from research.navigation import change_impact
 from research.navigation.change_impact import impact
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
+from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
 from synapse.core.workspace import db_file_path
 
 
@@ -609,6 +610,7 @@ def test_factory_hints_keep_ambiguous_dispatch_out_of_calls(root: Path) -> None:
     service.write_text(
         "class Cache:\n"
         "    def get(self): return None\n"
+        "@dataclass\n"
         "class Store:\n"
         "    def get(self): return None\n"
         "def make(flag):\n"
@@ -617,8 +619,7 @@ def test_factory_hints_keep_ambiguous_dispatch_out_of_calls(root: Path) -> None:
     )
     _commit(root)
     service.write_text(
-        service.read_text().replace("return None", "return load()", 1)
-        + "def load(): return 1\n"
+        service.read_text().replace("return None", "return load()", 1) + "def load(): return 1\n"
     )
     tests = root / "tests" / "test_get.py"
     tests.write_text(
@@ -653,25 +654,73 @@ def test_factory_hints_keep_ambiguous_dispatch_out_of_calls(root: Path) -> None:
     )
     index_workspace(root)
     index = SymbolIndex(db_file_path(root), read_only=True)
-    details = change_impact.Details()
+    details = change_impact.Details(python_sources={})
     first = change_impact.compact(impact(root, "HEAD", index, details), details.snapshot)
     compact = json.loads(first)
     assert not compact["direct"] and not compact["indirect"]
+    unavailable = change_impact.Details(snapshot=details.snapshot)
+    assert json.loads(change_impact.factory_hints(first, unavailable, details.snapshot)) == {
+        "rejected": "factory sources unavailable"
+    }
     stale = change_impact.factory_hints(first, details, "stale")
     assert json.loads(stale) == {"rejected": "stale snapshot"}
     raw = change_impact.factory_hints(first, details, details.snapshot)
-    assert change_impact.estimate_tokens(raw) <= change_impact.INSPECT_DEFAULT_TOKEN_BUDGET
+    assert estimate_tokens(raw) <= INSPECT_DEFAULT_TOKEN_BUDGET
     candidates = json.loads(raw)
     assert not candidates["coverage"]["exhaustive"]
     assert candidates["coverage"]["limits"] == []
     # The literal False is a known false positive. Never promote these leads to calls.
     assert [(row["test"], row["line"]) for row in candidates["unverified"]] == [
-        ("test_read", 4), ("test_store_only", 8)
+        ("test_read", 4),
+        ("test_store_only", 8),
     ]
     for row in candidates["unverified"]:
-        assert row["returns"] == [["Cache", 6], ["Store", 7]]
+        assert row["returns"] == [["Cache", 7], ["Store", 8]]
         assert row["factory"] == "make"
         assert row["method"] == "get"
-        assert [(compact["symbols"][i][2], via) for i, via in row["targets"]] == [
-            ("Cache.get", None), ("load", 2)
+        assert [(cls, compact["symbols"][i][2], via) for cls, i, via in row["targets"]] == [
+            ("Cache", "Cache.get", None),
+            ("Cache", "load", 2),
         ]
+
+
+def test_factory_hints_cap_and_omit_whole_rows(root: Path) -> None:
+    service = root / "pkg" / "data.py"
+    service.parent.mkdir()
+    service.write_text(
+        "class Item:\n"
+        "    def save(self): return None\n"
+        "def make(): return Item()\n"
+        "def unknown(flag):\n"
+        "    if flag: return Item()\n"
+        "    return other()\n"
+        "def many(n):\n" + "".join(f"    if n == {i}: return Item()\n" for i in range(5))
+    )
+    _commit(root)
+    service.write_text(service.read_text().replace("None", "True"))
+    tests = root / "tests" / "test_save.py"
+    tests.write_text(
+        "from pkg import data\n"
+        "def test_unknown():\n"
+        "    item = data.unknown(True)\n"
+        "    item.save()\n"
+        "def test_many():\n"
+        "    item = data.many(1)\n"
+        "    item.save()\n"
+        + "".join(
+            f"def test_save_{i}():\n    item = data.make()\n    item.save()\n" for i in range(70)
+        )
+    )
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    details = change_impact.Details(python_sources={})
+    first = change_impact.compact(impact(root, "HEAD", index, details), details.snapshot)
+    raw = change_impact.factory_hints(first, details, details.snapshot)
+    assert raw == change_impact.factory_hints(first, details, details.snapshot)
+    assert estimate_tokens(raw) <= INSPECT_DEFAULT_TOKEN_BUDGET
+    page = json.loads(raw)
+    assert page["coverage"]["limits"] == ["budget", "returns", "sites"]
+    assert 0 < len(page["unverified"]) < page["coverage"]["max_sites"]
+    for i, row in enumerate(page["unverified"]):
+        assert row["test"] == f"test_save_{i}"
+        assert row["targets"] == [["Item", 0, None]]
