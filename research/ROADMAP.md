@@ -24,6 +24,72 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Sixtieth cycle · Inspection speed and follow-up costs
+
+Local work based on `b28e384`. Only the verified source reader changed
+in the package. No new SQLite index, writer contract or wire format.
+
+- **[Engine](engine/SELECT60.md).** Read and hash the full file as before.
+  Decode and normalize only the requested lines. All 6,849 two-endpoint
+  inspections matched cycle 59 byte for byte. Across four paired passes
+  elapsed time fell 15.21%, CPU 15.30% and p95 17.91%. The selection
+  profile still showed 9,394 SQL calls for 685 inspections.
+- **[Agent follow-ups](benchmarks/TRIAL60.md).** On six path questions,
+  removing surrounding declarations while retaining both sources and
+  one-hop sites saved 20.96% of reply tokens including follow-ups. Both
+  this arm and the current tool passed both checks on four questions.
+  Omitting destination source saved just 14 more tokens overall and
+  passed six. Exact-name orientation saved 35.17% on six separate tasks.
+  Keep all projections offline pending larger trials.
+- **[Go graph](navigation/RECEIVERS58.md).** A new compiler control
+  showed a wrong target when an optional method hides a promoted one.
+  Excluding conditional declarations preserved all 18 extra verified
+  paths in chi across 1,164 tasks in three projects. Still offline.
+
+### Cumulative check against v0.8.0rc3
+
+Use the [paired procedure](engine/PROFILE58.md#reproduce) with
+`git archive v0.8.0rc3 src` for the baseline and `0e3547f` for the
+candidate. Replay 44 orientations and 118 inspections per process on
+174 Synapse files and 520 VS Code files on a shared Apple M4 with
+Python 3.14.4. Six warm pairs in AB, BA, BA, AB, AB, BA order produced
+the same ordered reply digest in all twelve processes,
+`398d7b1e0414f163357cb776d8c07f72636cc9e83fa7e6a94fafd2df4a485084`.
+
+| Per replay | RC3 median | Candidate median | Median paired change |
+| --- | ---: | ---: | ---: |
+| Handler elapsed | 1,360.9 ms | 711.9 ms | −50.77% |
+| Process CPU | 1,321.4 ms | 682.3 ms | −50.90% |
+| Orientation elapsed | 1,069.6 ms | 425.8 ms | −62.58% |
+
+Elapsed savings ranged from 34.44% to 59.64% across pairs. This measures
+warm handlers across cycles, excluding indexing, transport and model time.
+The 6,849-call core replay uses different inputs and a different baseline.
+
+### Release recommendation and next step
+
+Limit a proposed 0.8.0rc4 to batched scoped counts, redundant search
+elimination, consistent pages and totals during concurrent writes,
+incremental class peer sizing and verified source windows. Keep the
+existing two-tool contract. The local wheel still carries RC3 metadata.
+A clean installation passed CLI and adapter dry runs, verified 68 grammars
+and indexed 101 files with 2,885 symbols. No release or host update.
+
+Python 3.14 with events passed 2,762 package tests (20 skipped).
+Python 3.12 without events passed 2,761 (21 skipped). The research
+selection passed 216 tests. Ruff and strict mypy passed. These checks
+ran on macOS only.
+
+### Cycle 61 candidate · Relation reads and independent navigation tasks
+
+Break down SQLite execution, row fetching and object conversion in
+`_relations_for_symbols`, now roughly a third of sampled selection time.
+Require unchanged relation order, confidence, usage and full reply bytes
+on the same traces. Expand the agent trial with unfamiliar tasks,
+including ambiguous names and missing matches. Measure exact-name lookup
+separately from path recovery and run the project's Sonnet 5 evaluation
+before adopting a new format.
+
 ## Fifty-ninth cycle · Inspection after unsuccessful path queries
 
 Local work based on `38ab594`. Production changes only affect the cost
@@ -54,14 +120,6 @@ of adding class methods. No change to tool behavior or persistence.
 Python 3.14 with events passed 2,761 package tests (20 skipped).
 Python 3.12 without events passed 2,760 (21 skipped). The research
 selection passed 210 tests. Ruff and strict mypy passed.
-
-### Cycle 60 candidate · Follow-up cost and evidence selection
-
-Compare the existing path-miss fallback with both no-hint projections on
-held-out agent tasks. Record actual extra inspections, file reads, total
-tokens and supported conclusions. Isolate orientation in a separate arm.
-Profile evidence selection by query family on this same workload before
-adding an index. Keep graph work on independent compiler fixtures.
 
 ## Fifty-eighth cycle · Orientation retries, grouped counts and typed calls
 

@@ -81,3 +81,22 @@ without labels. It repeats the same tasks after the update when any
 proposal exists. Replay verification checks physical endpoints and line
 on every hop. This experiment measures neither live indexing costs nor
 the effect of edits on incremental invalidation.
+
+## Cycle 60 · Conditional Go methods
+
+On Go 1.26.2 darwin/arm64, a factory returned A embedding Base. Base.Run
+returned 1. A direct A.Run in a file gated by `//go:build extra` returned
+2. With GO111MODULE=off, GOPROXY=off and GOTOOLCHAIN=local, `go run .`
+printed 1 and `go run -tags=extra .` printed 2 for the same Make().Run()
+expression. The original offline rule always selected the override.
+
+The probe now excludes callers, factories and target methods in test
+files and files with recognized build directives or platform suffixes.
+The three regression cases cover the extra tag, a Linux suffix and a
+test-only override. This conservative filter still lacks a complete
+build configuration, including cgo.
+
+Repeating the Go replay above preserved all three compiler matches
+and the 18 additional verified paths in chi (189 tasks). Cobra (312)
+and pflag (663) showed no change. Total savings remained 13,336 reply
+tokens. The installed resolver never used this proposal.
