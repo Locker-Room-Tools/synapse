@@ -487,3 +487,37 @@ def test_review_reports_oversized_path_without_repeating_cursor(
     assert gap["path_gap"] and "next_paths" not in gap
     assert gap["rows"][0]["indirect_omitted"] == 1
     assert not gap["sites"] and not gap["groups"]
+
+
+def test_git_hunks_align_repeated_headers_and_keep_line_endings() -> None:
+    old = b"def idle():\n    try:\n        check()\n    except Error:\n        fallback()\n"
+    new = (
+        b"def last():\n    try:\n        last()\n    except Error:\n        return None\n"
+        b"\n\ndef idle():\n    return last()\n"
+    )
+    assert change_impact._changed_lines(old, new) == ({1, 3, 5}, {1, 3, 5, 6, 7, 8, 9})
+    assert change_impact._changed_lines(old, old[:-1]) == ({5}, {5})
+    assert change_impact._changed_lines(b"a\r\nb\n", b"a\nb\n") == ({1}, {1})
+    assert change_impact._changed_lines(b"a\rb\n", b"") == ({1}, set())
+    assert change_impact._changed_lines(b"", b"a\nb") == (set(), {1, 2})
+
+
+def test_hunk_failure_is_a_file_gap(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = root / "main.py"
+    source.write_text("def f(): pass\n")
+    _commit(root)
+    source.write_text("def f(): return None\n")
+    index_workspace(root)
+    index = SymbolIndex(db_file_path(root), read_only=True)
+    run = subprocess.run
+
+    def fail_diff(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if "--no-index" in args:
+            return subprocess.CompletedProcess(args, 2)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fail_diff)
+    report: dict[str, Any] = impact(root, "HEAD", index)
+    assert report["files"] == [
+        dict(before="main.py", after="main.py", gap="Git hunk comparison failed (exit 2)")
+    ]

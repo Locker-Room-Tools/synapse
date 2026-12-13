@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -253,6 +253,57 @@ def related_tests(
     )
 
 
+def _changed_lines(old: bytes, new: bytes) -> tuple[set[int], set[int]]:
+    """Run Git on the two verified byte streams, independent of pathspecs and filters."""
+    before: set[int] = set()
+    after: set[int] = set()
+    if old == new:
+        return before, after
+    if not old or not new:
+        return set(range(1, len(BytesIO(old).readlines()) + 1)), set(
+            range(1, len(BytesIO(new).readlines()) + 1)
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "old").write_bytes(old)
+        (Path(tmp) / "new").write_bytes(new)
+        diff = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                f"core.attributesFile={os.devnull}",
+                "diff",
+                "--no-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--text",
+                "--diff-algorithm=myers",
+                "--inter-hunk-context=0",
+                "-U0",
+                "--",
+                "old",
+                "new",
+            ],
+            cwd=tmp,
+            env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"},
+            stdout=subprocess.PIPE,
+            timeout=30,
+            check=False,
+        )
+    if diff.returncode != 1:
+        raise ValueError(f"Git hunk comparison failed (exit {diff.returncode})")
+    for a, count, b, size in re.findall(
+        rb"^@@ -([0-9]+)(?:,([0-9]+))? [+]([0-9]+)(?:,([0-9]+))? @@", diff.stdout, re.M
+    ):
+        before.update(range(int(a), int(a) + int(count or 1)))
+        after.update(range(int(b), int(b) + int(size or 1)))
+    if not before and not after:
+        raise ValueError("Git returned no hunk coordinates")
+    return before, after
+
+
 def _changes(
     root: Path,
     commit: str,
@@ -289,13 +340,7 @@ def _changes(
             raise ValueError("old file too large")
         old = _git(root, "cat-file", "blob", spec)
         left = list(parse_source(root / before, language, old, workspace_root=root).symbols)
-    old_lines: set[int] = set()
-    new_lines: set[int] = set()
-    old_text, new_text = old.splitlines(), new.splitlines()
-    for tag, a, b, c, d in SequenceMatcher(None, old_text, new_text).get_opcodes():
-        if tag != "equal":
-            old_lines.update(range(a + 1, b + 1))
-            new_lines.update(range(c + 1, d + 1))
+    old_lines, new_lines = _changed_lines(old, new)
     touched, unmapped_old = _touched(left, old_lines)
     changed, unmapped_new = _touched(right, new_lines)
     prior: dict[Key, list[Symbol]] = defaultdict(list)
@@ -315,7 +360,7 @@ def _changes(
     edited.update(s.id for key in modified for s in now[key] if len(now[key]) == 1 and _test(s))
     ordered = sorted(keys, key=lambda k: (k not in modified, k[0] not in CALLABLES, k))
     if details is not None:
-        old_text, new_text = old.splitlines(keepends=True), new.splitlines(keepends=True)
+        old_text, new_text = BytesIO(old).readlines(), BytesIO(new).readlines()
     for key in ordered[:MAX_CHANGES]:
         item: dict[str, object] = dict(kind=key[0], name=key[1])
         entries.append(item)
