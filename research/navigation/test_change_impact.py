@@ -383,8 +383,9 @@ def test_review_continuation_budget_and_missing_source(root: Path) -> None:
     assert [number for number, text in lines] == list(range(3, 24))
 
 
+@pytest.mark.parametrize("lose_at", [None, 0, 1])
 def test_review_resumes_shared_paths_across_rows_and_rejects_stale_cursor(
-    root: Path, monkeypatch: pytest.MonkeyPatch
+    root: Path, monkeypatch: pytest.MonkeyPatch, lose_at: int | None
 ) -> None:
     module = root / "module.py"
     module.write_text("def f(): return 1\ndef g(): return 2\ndef helper(): return f() + g()\n")
@@ -401,8 +402,10 @@ def test_review_resumes_shared_paths_across_rows_and_rejects_stale_cursor(
     first = change_impact.compact(report, details.snapshot)
     projected = json.loads(first)
 
-    def request(*selectors: str) -> dict[str, Any]:
-        raw = change_impact.review(first, details, details.snapshot, list(selectors))
+    def request(*selectors: str, recover: bool = False) -> dict[str, Any]:
+        raw = change_impact.review(
+            first, details, details.snapshot, list(selectors), local_tables=recover
+        )
         assert len(raw) <= 9600
         return dict(json.loads(raw))
 
@@ -415,14 +418,21 @@ def test_review_resumes_shared_paths_across_rows_and_rejects_stale_cursor(
             if site not in sites:
                 sites.append(site)
     assert all(len(names) == 1 for names in calls.values())
-    page = request("1", "0")
+    page = request("1", "0", recover=lose_at == 0)
     cursor = page["next_paths"]
+    mode, suffix = cursor.split(":", 1)
+    assert request(("paths:" if mode == "local" else "local:") + suffix)["rejected"]
     assert request(cursor, "0")["rejected"]
     assert request(cursor.replace("1,0", "0,1"))["rejected"]
     assert request(cursor[:-1])["rejected"]
     assert "stale snapshot" in change_impact.review(first, details, "stale", [cursor])
     pages = 0
     while True:
+        local = lose_at is not None and pages >= lose_at
+        assert page.get("local_tables", False) is local
+        if local:
+            sites = []
+            groups = []
         assert page["site_start"] == len(sites) and page["group_start"] == len(groups)
         for group in page["groups"]:
             assert group not in groups
@@ -443,8 +453,10 @@ def test_review_resumes_shared_paths_across_rows_and_rejects_stale_cursor(
         if not page.get("next_paths"):
             break
         assert pages < 10
-        page = request(page["next_paths"])
-    assert pages >= 3 and len(sites) == 61
+        page = request(page["next_paths"], recover=lose_at == pages)
+    assert pages >= 3
+    if lose_at is None:
+        assert len(sites) == 61
     assert len(set(calls[0])) == 60 and calls[0] == calls[1]
     # The compact reply and counts alone cannot detect reordered hidden evidence.
     for paths in details.indirect.values():

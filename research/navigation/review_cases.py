@@ -1,0 +1,104 @@
+"""Manual labels from Git hunks and call sites, independent of the impact report."""
+
+from dataclasses import dataclass
+
+# Site locations run from the test towards the changed declaration.
+type Chain = tuple[str, tuple[tuple[str, int], ...]]
+IDLE = "tests/core/watch/test_idle.py"
+BACKEND = "tests/core/watch/test_watch_backend.py"
+CRAWLER = "tests/core/indexing/test_crawler.py"
+SUPERVISOR = "src/synapse/core/watch/supervisor.py"
+LIFECYCLE = "src/synapse/core/lifecycle.py"
+TOOLS = "src/synapse/mcp/tools.py"
+
+
+@dataclass(frozen=True)
+class Case:
+    changes: dict[str, str]
+    chains: tuple[Chain, ...]
+    base: str = "HEAD^"
+
+
+CASES = {
+    "a724be6": Case({"body": "build_reference_relations"}, ()),
+    "6a561db": Case(
+        {
+            "added": "_needs_sweep",
+            "body": "EventWatchBackend.wait build_reconcile_batch",
+        },
+        (
+            ("_needs_sweep", ((BACKEND, 99),)),
+            ("EventWatchBackend.wait", ((BACKEND, 73),)),
+            ("_needs_sweep", ((BACKEND, 73), ("src/synapse/core/watch/backend.py", 124))),
+            (
+                "build_reconcile_batch",
+                (
+                    ("tests/core/watch/test_watch_core.py", 1281),
+                    ("src/synapse/core/watch/reconcile.py", 151),
+                ),
+            ),
+        ),
+    ),
+    "90e1e5b": Case(
+        {
+            "added": "_wait_for_resume _last_use",
+            "body": "ensure_navigation_ready _idle run_watch_foreground",
+            "signature": "record_workspace_use",
+        },
+        (
+            ("record_workspace_use", ((IDLE, 210),)),
+            ("run_watch_foreground", ((IDLE, 191),)),
+            ("_idle", ((IDLE, 191), (SUPERVISOR, 303))),
+            ("_last_use", ((IDLE, 191), (SUPERVISOR, 294))),
+            ("ensure_navigation_ready", ((IDLE, 249), (TOOLS, 180), (TOOLS, 75))),
+        ),
+    ),
+    "8150322": Case(
+        {
+            "signature": "iter_source_entries",
+            "added": "_record_navigation _small_workspace_unchanged",
+            "body": "ensure_navigation_ready _wait_for_resume",
+        },
+        (
+            ("_small_workspace_unchanged", ((IDLE, 264),)),
+            ("_small_workspace_unchanged", ((IDLE, 298),)),
+            ("iter_source_entries", ((IDLE, 264), (LIFECYCLE, 333))),
+            ("iter_source_entries", ((IDLE, 298), (LIFECYCLE, 333))),
+            ("ensure_navigation_ready", ((IDLE, 249), (TOOLS, 180), (TOOLS, 75))),
+        ),
+    ),
+    "1f48e20": Case(
+        {
+            "added": "watch_events_requested",
+            "body": "_record_navigation start_shared_watch run_watch_foreground record_workspace_use",
+        },
+        (
+            ("record_workspace_use", ((IDLE, 212),)),
+            ("watch_events_requested", ((IDLE, 212), ("src/synapse/core/workspace.py", 125))),
+        ),
+    ),
+    "a1e2318": Case(
+        {
+            "added": (
+                "ReadProjections.declaration_pool_filled ReadProjections.relation_names_containing "
+                "ReadProjections.has_import ReadProjections.all_content_hashes "
+                "refresh_isolated_file_map iter_source_entries _patch_name _sweep_delay"
+            ),
+            "body": (
+                "iter_source_files _index_workspace _extract PythonImportBatch._follow "
+                "build_reconcile_batch run_watch_foreground WatchWorker._apply_transaction "
+                "_takes_effect"
+            ),
+            "signature": "PollingSweep.poll",
+        },
+        (
+            ("iter_source_entries", ((CRAWLER, 381),)),
+            ("iter_source_files", ((CRAWLER, 80),)),
+            ("iter_source_entries", ((CRAWLER, 80), ("src/synapse/core/indexing/crawler.py", 33))),
+            ("run_watch_foreground", ((IDLE, 191),)),
+            ("_sweep_delay", ((IDLE, 196),)),
+            ("_sweep_delay", ((IDLE, 191), (SUPERVISOR, 330))),
+        ),
+        base="d5abebe",
+    ),
+}
