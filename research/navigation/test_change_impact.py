@@ -9,6 +9,7 @@ import pytest
 
 from research.navigation import change_impact
 from research.navigation.change_impact import impact
+from research.navigation.review_factories import candidates as factory_candidates
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.navigation import INSPECT_DEFAULT_TOKEN_BUDGET, estimate_tokens
@@ -669,10 +670,8 @@ def test_factory_hints_keep_ambiguous_dispatch_out_of_calls(root: Path) -> None:
     candidates = json.loads(raw)
     assert not candidates["coverage"]["exhaustive"]
     assert candidates["coverage"]["limits"] == []
-    # The literal False is a known false positive. Never promote these leads to calls.
     assert [(row["test"], row["line"]) for row in candidates["unverified"]] == [
         ("test_read", 4),
-        ("test_store_only", 8),
     ]
     for row in candidates["unverified"]:
         assert row["returns"] == [["Cache", 7], ["Store", 8]]
@@ -724,3 +723,126 @@ def test_factory_hints_cap_and_omit_whole_rows(root: Path) -> None:
     for i, row in enumerate(page["unverified"]):
         assert row["test"] == f"test_save_{i}"
         assert row["targets"] == [["Item", 0, None]]
+
+
+def _factory_probe(
+    args: str = "True",
+    *,
+    declaration: str = "flag",
+    guard: str = "flag",
+    service_extra: str = "",
+    module_extra: str = "",
+    test_extra: str = "",
+) -> list[dict[str, Any]]:
+    service = (
+        "class Cache:\n"
+        "    def get(self): return load()\n"
+        "class Store: pass\n"
+        "def load(): return 42\n"
+        f"def make({declaration}):\n"
+        f"    if {guard}:\n"
+        "        return Cache()\n"
+        "    else:\n"
+        "        return Store()\n" + service_extra
+    )
+    test = (
+        "from pkg import service as api\n"
+        f"{module_extra}\n"
+        "def test_get(flag):\n"
+        f"    item = api.make({args})\n"
+        f"    {test_extra}\n"
+        "    item.get()\n"
+    )
+    page = {
+        "files": [["pkg/service.py"]],
+        "symbols": [
+            [0, "method", "Cache.get", "body", 2, 2, "one"],
+            [0, "function", "load", "body", 4, 4, "two"],
+        ],
+    }
+    sources = {"pkg/service.py": service.encode(), "tests/test_get.py": test.encode()}
+    raw = factory_candidates(page, sources, "snapshot")
+    result: list[dict[str, Any]] = json.loads(raw)["unverified"]
+    return result
+
+
+@pytest.mark.parametrize(
+    ("declaration", "guard", "args"),
+    [
+        ("flag", "flag", "False"),
+        ("flag", "not flag", "True"),
+        ("*, flag", "flag", "flag=False"),
+        ("flag=False", "flag", ""),
+        ("*, flag=True", "not flag", ""),
+        ("flag, /", "flag", "flag=True"),
+        ("flag", "flag", "True, flag=False"),
+        ("flag", "flag", "*args"),
+        ("flag", "flag", "**kwargs"),
+    ],
+)
+def test_factory_skips_other_branch_or_unsupported_call(
+    declaration: str, guard: str, args: str
+) -> None:
+    assert not _factory_probe(args, declaration=declaration, guard=guard)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "guard", "args"),
+    [
+        ("flag", "flag", "True"),
+        ("flag", "not flag", "False"),
+        ("*, flag", "flag", "flag=True"),
+        ("flag=True, /", "flag", ""),
+    ],
+)
+def test_factory_selects_one_literal_branch(declaration: str, guard: str, args: str) -> None:
+    (lead,) = _factory_probe(args, declaration=declaration, guard=guard)
+    assert lead["returns"] == [["Cache", 7]]
+    assert lead["targets"] == [["Cache", 0, None], ["Cache", 1, 2]]
+
+
+def test_factory_keeps_unknown_guard_and_drops_rebound_helper() -> None:
+    (lead,) = _factory_probe(guard="flag and enabled()", service_extra="load = other\n")
+    assert lead["returns"] == [["Cache", 7], ["Store", 9]]
+    assert lead["targets"] == [["Cache", 0, None]]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"module_extra": "from other import service as api"},
+        {"module_extra": "import other as api"},
+        {"module_extra": "api = other"},
+        {"module_extra": "from other import *"},
+        {"module_extra": "api.make = other"},
+        {"service_extra": "make = other"},
+        {"service_extra": "Cache = other"},
+        {"service_extra": "Cache.get = other"},
+        {"test_extra": "import other as item"},
+        {"test_extra": "def item(): pass"},
+        {"test_extra": "item.get = other"},
+        {"test_extra": "match flag:\n        case item: pass"},
+        {"test_extra": "try: pass\n    except Exception as item: pass"},
+    ],
+)
+def test_factory_skips_rebound_names(extra: dict[str, str]) -> None:
+    assert not _factory_probe(**extra)
+
+
+def test_factory_collision_includes_changed_file_with_no_visible_rows() -> None:
+    page = {
+        "files": [["src/pkg/service.py"]],
+        "symbols": [[0, "method", "Item.get", "body", 2, 2, "one"]],
+    }
+    sources = {
+        "src/pkg/service.py": (
+            b"class Item:\n    def get(self): return 1\ndef make(): return Item()\n"
+        ),
+        "pkg/service/__init__.py": b"",
+        "tests/test_get.py": (
+            b"from pkg import service\ndef test_get():\n    a = service.make()\n    a.get()\n"
+        ),
+    }
+    result = json.loads(factory_candidates(page, sources, "snapshot"))
+    assert not result["unverified"]
+    assert result["coverage"]["limits"] == ["module_collision"]
