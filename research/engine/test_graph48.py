@@ -347,3 +347,38 @@ func nested(c C) { if c := (Other{}); true { c.item.Run() } }
         (root / "variant.go").write_text(f"//go:build alt\n\npackage p\n{variant}\n")
         assert check(root, ["."])[0] == files
         assert hits() == expected
+
+
+def test_asserted_receivers_against_compiler(root: Path) -> None:
+    (root / "types.go").write_text("""package p
+type A struct{}
+func (*A) Run() {}
+type B int
+func (B) Run() {}
+type Runner interface { Run() }
+type Alias = B
+type Box[T any] struct{}
+func (Box[T]) Run() {}
+""")
+    (root / "caller.go").write_text("""package p
+func call(in any) {
+    c := in.(*A)
+    defer c.Run()
+    var v = in.(B)
+    v.Run()
+    { c := in.(B); c.Run() }
+    go func() { c.Run() }()
+    dynamic := in.(Runner); dynamic.Run()
+    alias := in.(Alias); alias.Run()
+    generic := in.(Box[int]); generic.Run()
+    pair, ok := in.(*A); if ok { pair.Run() }
+    if x := in.(*A); true { x.Run() }
+    in.(*A).Run()
+}
+func shadow(in any) { type A = B; { c := in.(*A); c.Run() } }
+func parameter[A Runner](in any) { c := in.(A); c.Run() }
+""")
+    files, _ = check(root, ["."])
+    rows = list(compare(files, predictions(root, files)))
+    assert all(r["status"] not in ("call-miss", "call-extra") for r in rows)
+    assert [r["site"][1] for r in rows if r["status"] == "call-hit"] == [4, 6]
