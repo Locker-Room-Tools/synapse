@@ -110,6 +110,11 @@ package's internal decomposition, not separate import targets.
   trusted-centrality, entrypoint, and repository-map signals; a term whose
   workspace-wide declaration-match count exceeds `max(25, symbols/100)` is
   reported as crowded and its non-exact candidates demote to weak evidence.
+  The MCP layer requests packed orientation. After budget enforcement,
+  the core reuses surviving rows and their indexed qualified names for
+  same-file collisions. It shares the field order across strong and weak
+  matches only when the representation fits the original reply length.
+  Core callers retain object rows by default.
   Production ranks before tests and generated code. Name retrieval and path
   retrieval are separate channels — the name channel never matches file paths, so
   path-only rows cannot crowd out real name matches — and matched files are

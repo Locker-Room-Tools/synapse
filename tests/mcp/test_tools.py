@@ -375,6 +375,7 @@ def test_tool_docstrings_document_contracts() -> None:
     assert "include_body=True" in (tools.synapse_get_symbol_context.__doc__ or "")
     assert "{found: false" in (tools.synapse_get_symbol_context.__doc__ or "")
     orient_doc = " ".join((tools.synapse_orient.__doc__ or "").split())
+    assert "match_fields" in orient_doc
     assert "never proof of absence" in orient_doc
     assert "4-8 discriminative" in orient_doc
     assert "up to 12" in orient_doc
@@ -383,6 +384,7 @@ def test_tool_docstrings_document_contracts() -> None:
     inspect_doc = " ".join((tools.synapse_inspect.__doc__ or "").split())
     assert "1-8" in inspect_doc
     assert "normally 2-3" in inspect_doc
+    assert "mode=compact for exactly two endpoints" in inspect_doc
     assert "relation handles" in inspect_doc
     assert "exact|scoped|unique-name|ambiguous|unresolved" in inspect_doc
     assert "group_fields" in inspect_doc
@@ -800,6 +802,7 @@ def test_synapse_orient_delegates_to_core(
     assert captured["workspace_root"] == tmp_path
     request = captured["request"]
     assert isinstance(request, OrientRequest)
+    assert request.packed
     assert request.terms == ("open_repository", "app/store.py")
     assert request.path_scope == "app"
     assert request.token_budget == ORIENT_DEFAULT_TOKEN_BUDGET

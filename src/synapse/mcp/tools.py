@@ -162,17 +162,16 @@ def synapse_orient(
     *,
     preview: bool = False,
 ) -> str:
-    """Start here for code questions. Pass 4-8 discriminative identifiers,
-    filenames or path fragments (up to 12) in repository vocabulary,
-    not a natural-language question. Empty terms return a repository map.
-    Ranked production-first handles for synapse_inspect, weak candidates,
-    crowded terms and coverage. Refine once. Check unmatched_terms.
-    Empty results are never proof of absence.
-    Initializes automatically. Responses are bounded server-side.
-    On a new POSIX workspace preview=true may return partial source while
-    indexing. Inspect or omit preview to wait for the full index.
+    """Start with 4-8 discriminative names or paths (up to 12),
+    not a natural-language question. Empty terms give a repo map.
+    Use ranked production-first handles with synapse_inspect.
+    If match_fields exists, decode matches and weak rows in that order.
+    Null and missing trailing fields are absent. q is a qualified name.
+    Check unmatched_terms and coverage. Results are bounded server-side,
+    never proof of absence. On cold POSIX roots preview=true can return
+    partial source while indexing. Omit preview to wait.
     """
-    request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope)
+    request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope, packed=True)
     if preview:
         result = preview_if_cold(_workspace_root(workspace_path), request)
         if result is not None:
@@ -219,7 +218,7 @@ def synapse_inspect(
     Check limits_hit. Misses are inconclusive.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.
-    After a miss, mode=compact on [start,end] skips hierarchy. Omit mode for full detail.
+    After path misses prefer mode=compact for exactly two endpoints. Use default for hierarchy.
     mode=di takes one TS service token for registerSingleton candidates (POSIX).
     callers/callees/refs_in/refs_out use group_fields
     [handle, name, file index, declaration line, sites, omitted count if nonzero].

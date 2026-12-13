@@ -309,3 +309,68 @@ def test_tiny_budget_clamps_and_stays_bounded(tmp_path: Path) -> None:
     assert len(result) <= 400 * CHARS_PER_TOKEN
     budget = payload["budget"]
     assert budget["budget_tokens"] == 400
+
+
+@pytest.mark.parametrize("budget", [400, 800])
+def test_packed_rows_preserve_rank_and_coverage_under_pressure(tmp_path: Path, budget: int) -> None:
+    index = build_index(tmp_path)
+    for i in range(10):
+        file = f"m{i}.py"
+        add_file(
+            index,
+            file,
+            [
+                make_symbol(f"{i}-{j}", "run", file, line=j + 1, qualified_name=f"C{j}.run")
+                for j in range(2)
+            ],
+        )
+    request = OrientRequest(("run", "m2.py", "absent"), token_budget=budget)
+    ordinary = orient_workspace(index, request, workspace_root=tmp_path)
+    packed = orient_workspace(
+        index,
+        OrientRequest(request.terms, token_budget=budget, packed=True),
+        workspace_root=tmp_path,
+    )
+    assert len(packed) <= len(ordinary) <= budget * CHARS_PER_TOKEN
+    actual = json.loads(packed)
+    expected = json.loads(ordinary)
+    fields = actual.pop("match_fields")
+    assert fields[-1] == "q"
+    for key in ("matches", "weak"):
+        if key in actual:
+            decoded = []
+            for row in actual[key]:
+                entry = {k: v for k, v in zip(fields, row, strict=False) if v is not None}
+                if "q" in entry:
+                    assert entry.pop("q") == f"C{entry['l'] - 1}.run"
+                decoded.append(entry)
+            actual[key] = decoded
+    assert actual["budget"].pop("estimated_tokens") <= expected["budget"].pop("estimated_tokens")
+    assert actual == expected
+
+
+def test_packing_does_not_spend_evidence_on_long_qualifiers(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    add_file(
+        index,
+        "a.py",
+        [
+            make_symbol(str(i), "open", "a.py", line=i + 1, qualified_name="X" * 500 + f"{i}.open")
+            for i in range(3)
+        ],
+    )
+    result = _orient(index, tmp_path, ("open",), packed=True)
+    fields, rows = result["match_fields"], result["matches"]
+    assert isinstance(fields, list) and "q" not in fields
+    assert isinstance(rows, list) and len(rows) == 3
+
+
+def test_small_and_hard_cap_replies_stay_unchanged(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    add_file(index, "one.py", [make_symbol("1", "only", "one.py")])
+    for i in range(3):
+        file = str(i) + "long" * 500 + ".py"
+        add_file(index, file, [make_symbol(str(i + 2), "many", file)])
+    for terms in (("absent",), ("only",), ("many",)):
+        normal = _orient(index, tmp_path, terms, token_budget=400)
+        assert _orient(index, tmp_path, terms, token_budget=400, packed=True) == normal

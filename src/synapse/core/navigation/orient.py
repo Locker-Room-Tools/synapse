@@ -1,5 +1,6 @@
 """Ranked, production-first orientation over agent-supplied repository terms."""
 
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -23,6 +24,8 @@ from synapse.core.navigation.budget import (
     DropStep,
     clamp,
     enforce_budget,
+    estimate_tokens,
+    serialize,
 )
 from synapse.core.navigation.matching import (
     TermMatch,
@@ -59,6 +62,7 @@ class OrientRequest:
     terms: tuple[str, ...] = ()
     path_scope: str | None = None
     token_budget: int = ORIENT_DEFAULT_TOKEN_BUDGET
+    packed: bool = False
 
 
 @dataclass(slots=True)
@@ -182,6 +186,49 @@ def _candidate_entry(
     if candidate.entrypoint:
         entry["ep"] = True
     return entry
+
+
+def _pack_matches(page: dict[str, object], state: _OrientState, original: str) -> str:
+    """Share row keys without changing which evidence survived the budget."""
+    matches = cast(list[dict[str, object]], page["matches"])
+    weak = cast(list[dict[str, object]], page.get("weak", []))
+    rows = matches + weak
+    if len(rows) < 2:
+        return original
+
+    used = set().union(*(row.keys() for row in rows))
+    fields: list[str] = [k for k in ("h", "n", "k", "f", "l", "m", "t", "in", "ep") if k in used]
+    if len(fields) != len(used):
+        return original
+    counts = Counter((r["f"], r["n"]) for r in rows)
+    if len(counts) < len(rows):
+        for row, candidate in zip(rows, state.matches + state.weak, strict=True):
+            qualified = candidate.symbol.qualified_name
+            if counts[row["f"], row["n"]] > 1 and qualified and qualified != row["n"]:
+                row["q"] = qualified
+        if any("q" in row for row in rows):
+            fields.append("q")
+
+    def render() -> str:
+        packed = [[row.get(k) for k in fields] for row in rows]
+        for values in packed:
+            while values[-1] is None:
+                values.pop()
+        meta = cast(dict[str, object], page["budget"])
+        result = {"match_fields": fields, **page, "matches": packed[: len(matches)]}
+        if weak:
+            result["weak"] = packed[len(matches) :]
+        meta["estimated_tokens"] = 0
+        meta["estimated_tokens"] = estimate_tokens(serialize(result))
+        return serialize(result)
+
+    result = render()
+    if fields[-1] == "q":
+        if len(result) <= len(original):
+            return result
+        fields.pop()
+        result = render()
+    return result if len(result) < len(original) else original
 
 
 def _rank_key(
@@ -482,7 +529,11 @@ def orient_workspace(
     language_entries = cast(list[dict[str, object]], stats["languages"])
     language_names = [str(entry["language"]) for entry in language_entries]
 
+    # Reuse the surviving rows for the MCP projection without parsing JSON.
+    page: dict[str, object] | None = None
+
     def assemble(meta: dict[str, object]) -> dict[str, object]:
+        nonlocal page
         files = FileTable()
         match_entries = [_candidate_entry(c, files, term_totals) for c in state.matches]
         weak_entries = [_candidate_entry(c, files, term_totals) for c in state.weak]
@@ -561,9 +612,13 @@ def orient_workspace(
         payload["coverage"] = coverage
         payload["payload_complete"] = bool(meta.get("complete"))
         payload["budget"] = meta
+        if request.packed:
+            page = payload
         return payload
 
     def minimal(meta: dict[str, object]) -> dict[str, object]:
+        nonlocal page
+        page = None
         files = FileTable()
         entries: list[dict[str, object]] = [
             {
@@ -617,4 +672,5 @@ def orient_workspace(
     for _ in range(max(0, len(state.matches) - MIN_MATCHES_BEFORE_HARD_CAP)):
         steps.append(DropStep("match", lambda: bool(state.matches.pop()) or True))
 
-    return enforce_budget(assemble, steps, minimal, token_budget=token_budget, shrink_key="matches")
+    raw = enforce_budget(assemble, steps, minimal, token_budget=token_budget, shrink_key="matches")
+    return _pack_matches(page, state, raw) if page is not None else raw

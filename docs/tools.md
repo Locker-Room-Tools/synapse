@@ -117,6 +117,13 @@ The first call for any code question: ranked, production-first orientation.
   declared in it"), `crowded_terms`, `unmatched_terms` (never silently dropped),
   a `map` section for empty-terms orientation (bounded areas, entrypoints, and
   `bridges`), `coverage`, `payload_complete`, and the `budget` block.
+- **Breaking:** When `match_fields` is present, `matches` and `weak` are arrays
+  of rows. Read each row in the listed field order. Ignore null cells and
+  missing trailing values. Optional `q` gives a qualified name for duplicate
+  names in the same file when space permits. Use `h` to select the declaration.
+  Without `match_fields`, read the original objects. File matches and map
+  entries keep their object format. Preview responses keep their own format.
+  Core callers opt into the MCP projection with `OrientRequest(packed=True)`.
 - `map.bridges` are the trusted cross-area links from the repository map, using
   compact area indexes into `map.areas`: `a`/`b` (area indexes), `r` (exact/scoped
   cross-area reference count), `i` (import count), and at most one `path:line`

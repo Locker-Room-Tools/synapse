@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ordinary inspection and path searches retain their existing defaults.
 
 ### Changed
+- **Breaking:** `synapse_orient` can return `matches` and `weak` as arrays
+  of values. Decode them by `match_fields` when present. Optional `q` helps
+  distinguish declarations sharing a name and file. Core orientation keeps
+  object rows by default.
 - Reduce CPU use during inspection by reading optional relation fields
   directly from SQLite rows and reusing validated relation kinds,
   confidence levels and resolution methods.
