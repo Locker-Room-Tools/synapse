@@ -24,13 +24,14 @@ from synapse.core.languages import (
 )
 from synapse.core.models import Relation, RelationKind, Symbol, SymbolKind
 from synapse.core.navigation.budget import (
+    CHARS_PER_TOKEN,
     INSPECT_DEFAULT_TOKEN_BUDGET,
     INSPECT_MIN_TOKEN_BUDGET,
     PUBLIC_MAX_TOKEN_BUDGET,
     DropStep,
     clamp,
     enforce_budget,
-    estimate_tokens,
+    estimate_tokens_for_chars,
     serialize,
 )
 from synapse.core.navigation.call_path import inspect_call_path
@@ -877,7 +878,9 @@ def _add_class_peers(
     reads: ReadProjections, selected: list[_Selected], baseline: str, token_budget: int
 ) -> str:
     """Append bounded class methods without changing the baseline projection."""
-    if len(baseline) + 40 > token_budget * 4 or not any(
+    size = len(baseline)
+    cap = token_budget * CHARS_PER_TOKEN
+    if size + 40 > cap or not any(
         item.symbol.kind is SymbolKind.METHOD
         and item.parent is not None
         and item.parent.kind is SymbolKind.CLASS
@@ -932,26 +935,33 @@ def _add_class_peers(
                 handle, name, line = candidates.pop(0)
                 if handle in exposed:
                     continue
+                peer = {"h": handle, "n": name, "l": line}
+                # Compact JSON adds a comma per extra peer. The first replaces braces
+                # with a single comma when its two fields join the existing entry.
+                if "class_peers" in entry:
+                    added = len(serialize(peer)) + 1
+                else:
+                    added = len(serialize({"class_peers": [peer], "class_peers_total": total})) - 1
+                estimate = estimate_tokens_for_chars(size + added)
+                new_size = size + added + len(str(estimate)) - len(str(budget["estimated_tokens"]))
+                if new_size > cap:
+                    continue
                 peers = entry.setdefault("class_peers", [])
                 assert isinstance(peers, list)
-                peers.append({"h": handle, "n": name, "l": line})
+                peers.append(peer)
                 entry["class_peers_total"] = total
-                old_estimate = budget["estimated_tokens"]
-                budget["estimated_tokens"] = estimate_tokens(serialize(payload))
-                final = serialize(payload)
-                if len(final) <= token_budget * 4:
-                    exposed.add(handle)
-                    counts[index] += 1
-                    changed = advanced = True
-                    break
-                peers.pop()
-                if not peers:
-                    del entry["class_peers"]
-                    del entry["class_peers_total"]
-                budget["estimated_tokens"] = old_estimate
+                budget["estimated_tokens"] = estimate
+                size = new_size
+                exposed.add(handle)
+                counts[index] += 1
+                changed = advanced = True
+                break
         if not advanced:
             break
-    return serialize(payload) if changed else baseline
+    if not changed:
+        return baseline
+    final = serialize(payload)
+    return final if len(final) <= cap else baseline
 
 
 def _pop_sibling(item: _Selected) -> bool:

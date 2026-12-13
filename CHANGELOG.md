@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Speed up `synapse_inspect` for class methods by sizing peer additions
+  without serializing the full reply for every candidate.
 - Speed up `synapse_orient` by counting matches for all terms and the scoped
   declaration population in a single SQLite scan. Skip redundant
   substring scans when full-text search already returned all matches.

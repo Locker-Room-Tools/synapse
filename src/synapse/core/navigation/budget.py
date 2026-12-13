@@ -29,7 +29,11 @@ def clamp(requested: int, low: int, high: int) -> int:
 
 def estimate_tokens(text: str) -> int:
     """Conservative deterministic token estimate: ceil(chars / 4). An estimate only."""
-    return (len(text) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN
+    return estimate_tokens_for_chars(len(text))
+
+
+def estimate_tokens_for_chars(chars: int) -> int:
+    return (chars + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN
 
 
 def serialize(payload: dict[str, object]) -> str:

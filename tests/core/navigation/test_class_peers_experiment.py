@@ -8,6 +8,7 @@ import pytest
 from synapse.core.index import symbol_handle
 from synapse.core.models import SymbolKind
 from synapse.core.navigation import inspection
+from synapse.core.navigation.budget import serialize
 from synapse.core.navigation.inspection import InspectRequest, inspect_symbols
 from tests.core.navigation.builders import add_file, build_index, make_symbol
 
@@ -103,3 +104,37 @@ def test_oversized_peer_is_skipped_and_full_payload_is_unchanged(tmp_path: Path)
         full = json.dumps(payload, separators=(",", ":"))
         assert len(full) == 2000
         assert inspection._add_class_peers(reads, evidence.selected, full, 500) == full
+
+
+def test_peer_append_counts_escaping_and_estimate_growth_at_cap(tmp_path: Path) -> None:
+    index = build_index(tmp_path)
+    parent = make_symbol("C", "C", "app.py", kind=SymbolKind.CLASS)
+    methods = [
+        make_symbol(key, name, "app.py", kind=SymbolKind.METHOD, container_id="C", line=line)
+        for line, (key, name) in enumerate([("m", "m"), ("a", "a"), ("b", 'β"\\')], 10)
+    ]
+    add_file(index, "app.py", [parent, *methods])
+    handle = symbol_handle("m")
+    entry = {
+        "h": handle,
+        "class_peers": [
+            {"h": symbol_handle(m.id), "n": m.name, "l": m.start_line} for m in methods[1:]
+        ],
+        "class_peers_total": 2,
+    }
+    budget = {"budget_tokens": 1000, "estimated_tokens": 1000}
+    expected: dict[str, object] = {"symbols": [entry], "budget": budget, "padding": ""}
+    padding = "z" * (4000 - len(serialize(expected)))
+    expected["padding"] = padding
+    baseline: dict[str, object] = {
+        "symbols": [{"h": handle}],
+        "budget": {"budget_tokens": 1000, "estimated_tokens": 950},
+        "padding": padding,
+    }
+    with index.read_session() as reads:
+        selected = inspection._build_selected(reads, (handle,), tmp_path).selected
+        exact = inspection._add_class_peers(reads, selected, serialize(baseline), 1000)
+        assert exact == serialize(expected)
+        baseline["padding"] = padding + "z"
+        tight = inspection._add_class_peers(reads, selected, serialize(baseline), 1000)
+        assert len(json.loads(tight)["symbols"][0]["class_peers"]) == 1
