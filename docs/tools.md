@@ -153,16 +153,14 @@ One batch inspection of the selected symbols under one read snapshot.
   is `"."`. The optional `line` opens [a source window](#opening-a-known-line)
   within one symbol. The server caps responses at 2400 estimated tokens.
   Only core callers can override `InspectRequest.token_budget`.
-- After a path miss, pass the two endpoints with `mode="compact"` to
-  inspect both definitions, bounded source and one-hop relations without
-  parents, children, siblings or class peers. This mode accepts exactly
-  two handles or stable IDs without a line, column, continuation or
-  non-default focus. Check `coverage.scope` (`compact-one-hop`), omissions,
-  stale source and missing selectors as in ordinary inspection. It does
-  not search for a route. Omit `mode` to restore structural context.
-  Compact mode also works for a follow-up on two known symbols when
-  you need to verify their source or relations and already have the
-  surrounding declarations.
+- Use `mode="compact"` with two or three known handles or stable IDs to
+  verify definitions, bounded source and one-hop relations. For example,
+  after a path miss you can inspect both endpoints and an optional via
+  symbol together. Compact mode skips parents, children, siblings and
+  class peers. Omit `mode` when you need that structure.
+  Omit `focus`, `line` and `column`, and send continuations separately.
+  Check `coverage.scope` (`compact-one-hop`), omissions, stale source and
+  missing selectors as in ordinary inspection.
 - **Breaking:** In a batch, `siblings` can be a list or `{"from": i}`.
   The latter reuses the list at `symbols[i].siblings` in this response.
   The index is zero-based in the returned array, even when a requested

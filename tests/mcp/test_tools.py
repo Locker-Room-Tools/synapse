@@ -384,7 +384,7 @@ def test_tool_docstrings_document_contracts() -> None:
     inspect_doc = " ".join((tools.synapse_inspect.__doc__ or "").split())
     assert "1-8" in inspect_doc
     assert "normally 2-3" in inspect_doc
-    assert "mode=compact for exactly two known symbols" in inspect_doc
+    assert "mode=compact for 2-3 known symbols" in inspect_doc
     assert "Use default for hierarchy or siblings" in inspect_doc
     assert "relation handles" in inspect_doc
     assert "exact|scoped|unique-name|ambiguous|unresolved" in inspect_doc

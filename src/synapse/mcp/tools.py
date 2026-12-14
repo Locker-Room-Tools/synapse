@@ -219,7 +219,7 @@ def synapse_inspect(
     Check limits_hit. Misses are inconclusive.
     Add focus=source for POSIX caller excerpts via src[hop.src].
     Check source_rejected and coverage.source_omitted.
-    Prefer mode=compact for exactly two known symbols after a path miss or to verify source
+    Prefer mode=compact for 2-3 known symbols after a path miss or to verify source
     and relations. Use default for hierarchy or siblings.
     mode=di takes one TS service token for registerSingleton candidates (POSIX).
     callers/callees/refs_in/refs_out use group_fields

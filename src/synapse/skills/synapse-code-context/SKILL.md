@@ -39,7 +39,7 @@ Use `synapse_orient` with 4–8 discriminative terms.
 Inspect 2–3 diverse production anchors with `synapse_inspect`.
 For calls use `mode="path"` on `[start,end]` or `[start,via,end]`.
 Check `limits_hit`. Add `focus="source"` for POSIX excerpts.
-After a miss, `mode="compact"` on `[start,end]` skips hierarchy.
+For 2–3 symbols, `mode="compact"` skips hierarchy and siblings. Omit focus.
 
 Decode endpoints by `group_fields`, sites and hypotheses by `site_fields`.
 `null` means unknown. Prefer production symbols unless tests are relevant.
