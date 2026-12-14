@@ -28,6 +28,35 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-ninth cycle · Default shared host and release scope
+
+Based on `9c335ae`. Default automatic watchers share one process on macOS
+and Linux in `46b617a`. [Migration and rollback](../docs/installation.md#shared-automatic-watcher)
+use separate stores so PID-only clients cannot signal the shared host.
+
+- Verified a live dedicated writer can coexist with a fresh shared index.
+  On macOS, isolated RC4 and RC5 indexes each reused one unchanged file,
+  reindexed an edit and added an untracked file. Original bytes matched.
+  A stop with a missing shared event session now fails safely. After a
+  settings change, registration retries while the empty host exits.
+- Python 3.14 with events passed 2,790 tests (20 skipped), Python 3.12
+  without events passed 2,789 (21 skipped). Both reached 94% coverage.
+  Ruff, strict mypy and a fresh wheel smoke passed. Two Go workspaces
+  shared a PID with independent sessions. No host upgrade or tag.
+- [Free-start trials](benchmarks/TRIAL79.md#agent-results) passed 6/6
+  per arm and model. Visible exchange rose 1.97% for Sol and 6.22% for
+  Astra. Neither cited an added declaration. [Disk probe](benchmarks/TRIAL79.md#disk-prototype)
+  added 56 KiB across 1,007 files and matched rebuilds after nine edits.
+  Keep both changes in research.
+
+### 0.8.0 release boundary
+
+Freeze features here. Check Linux shared startup, crash recovery and
+fallback when cloning is unavailable, plus the Windows dedicated path in CI.
+Verify the final versioned wheel and release notes before tagging.
+Only release blockers should reopen this scope. Defer declaration work
+and further navigation experiments to the next version.
+
 ## Seventy-eighth cycle · Declaration evidence
 
 Based on `64de851`. [Offline probe](navigation/declarations78.py) in
@@ -49,7 +78,7 @@ lines and leaves existing evidence intact. No default or index changes.
   without events passed 2,785 (21 skipped). Both reached 94% coverage.
   All 15 new checks passed on both versions. Ruff and strict mypy passed.
 
-### Cycle 79 candidate · Precompute local declaration sites
+### Original cycle 79 plan · Precompute local declaration sites
 
 - Reuse the indexing parse for C# const arguments and Go package names in
   returns. Keep these candidates separate from proven calls. Check shadowing,

@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 78, the largest confirmed release gain here is **51.24% fewer
+Through cycle 79, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -113,7 +113,7 @@ batches, before any new instructions or follow-ups.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–78 also count requests and submitted answers. None
+follow-ups. Cycles 62–79 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -150,6 +150,8 @@ measures full session billing.
 | [78](benchmarks/TRIAL78.md#agent-results) · Sol, declaration evidence | 34,149 → 28,852 | 15.51% | 10/10 each. Calls fell 18 → 13. Six tasks asked for declaration sites. Controls cost 1.31% more. Offline only. |
 | [78](benchmarks/TRIAL78.md#agent-results) · Astra, declaration evidence | 31,728 → 28,511 | 10.14% | 10/10 each. Calls fell 20 → 13. Excluding pairs with baseline errors leaves 6.51% savings. Controls cost 1.32% more. |
 | [78](benchmarks/TRIAL78.md#cpu-and-preparation) · Fixed replay | 234,236 → 235,092 | −0.37% | Reply tokens on 174 prior inspections. Added source on 20. On-demand CPU overhead remains high. |
+| [79](benchmarks/TRIAL79.md#agent-results) · Sol, free starts | 21,092 → 21,508 | −1.97% | 6/6 each. Calls rose 12 → 13. Both requested declarations already selected in triples. |
+| [79](benchmarks/TRIAL79.md#agent-results) · Astra, free starts | 19,572 → 20,790 | −6.22% | 6/6 each. Calls rose 12 → 13. No added row cited. Keep declaration projection offline. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid

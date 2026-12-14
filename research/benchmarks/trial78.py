@@ -91,7 +91,7 @@ TASKS: Questions = (
 )
 
 
-def experiment(stack: ExitStack) -> Trial:
+def experiment(stack: ExitStack, tasks: Questions = TASKS) -> Trial:
     server = trial77.experiment(stack)
 
     def reply(case: Row, arm: str, task: int, action: str, args: list[str]) -> str:
@@ -100,16 +100,16 @@ def experiment(stack: ExitStack) -> Trial:
             return project(Path(case["root"]), raw)
         return raw
 
-    return Trial("abcd", len(TASKS), reply, routes_only=True, assign=assign)
+    return Trial("abcd", len(tasks), reply, routes_only=True, assign=assign)
 
 
-def main() -> None:
+def main(tasks: Questions = TASKS) -> None:
     folder, command, *params = sys.argv[1:]
     base = Path(folder)
     with ExitStack() as stack:
-        trial = experiment(stack)
+        trial = experiment(stack, tasks)
         if command == "prepare":
-            prepare(base, json.loads(Path(params[0]).read_text()), TASKS)
+            prepare(base, json.loads(Path(params[0]).read_text()), tasks)
         elif command == "blind":
             blind(base, trial)
         elif command == "join":
