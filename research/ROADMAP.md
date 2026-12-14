@@ -1,6 +1,8 @@
 # Synapse optimization roadmap
 
-Baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog.
+Start with the [0.9.0 handoff](NEXT.md). Current baseline **v0.8.0** (`99a123c`).
+
+Original baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog.
 Track engine speed, context cost and navigation quality separately. Start with
 engine performance. Keep the other two tracks visible when prioritizing work.
 
@@ -28,6 +30,19 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Eightieth cycle · Stable 0.8.0
+
+[Published](https://github.com/Locker-Room-Tools/synapse/releases/tag/v0.8.0)
+from `99a123c` after [all 12 CI checks](https://github.com/Locker-Room-Tools/synapse/actions/runs/49193987606)
+passed. The [release workflow](https://github.com/Locker-Room-Tools/synapse/actions/runs/49194428765)
+published the wheel and source distribution to PyPI. The installed wheel
+reported 0.8.0. All 256 package files matched the local build and the
+source distribution digest matched the GitHub asset. Schema 8 and
+writer contract 43 remain current at this baseline.
+
+[Proposed cycle 81](NEXT.md#proposed-cycle-81--git-review-and-related-tests)
+resumes the offline Git review work from cycle 58.
+
 ## Seventy-ninth cycle · Default shared host and release scope
 
 Based on `9c335ae`. Default automatic watchers share one process on macOS
@@ -53,7 +68,7 @@ use separate stores so PID-only clients cannot signal the shared host.
   added 56 KiB across 1,007 files and matched rebuilds after nine edits.
   Keep both changes in research.
 
-### 0.8.0 release boundary
+### Original 0.8.0 release boundary
 
 Freeze features here. Check the full CI matrix, including the Windows
 dedicated path. Verify the final versioned wheel and release notes before tagging.
@@ -1933,7 +1948,8 @@ Try extensions to the existing two tools before expanding the default surface.
 The [DI experiment](https://github.com/Locker-Room-Tools/synapse/blob/v0.7.0/docs/research/registrations.md)
 matched TypeScript bindings on 320/320 selected VS Code sites. An unrelated local
 `registerSingleton` also matched the spelling probe. Recall remains unknown.
-Registration detection stays offline pending further validation.
+This early spelling probe stayed offline. Version 0.8.0 ships a separate
+[TypeScript registration lookup](../docs/tools.md).
 
 ## Shared evaluation protocol
 

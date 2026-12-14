@@ -51,8 +51,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
 - `src/synapse/skills/synapse-code-context/` — the managed cross-agent workflow skill
   (packaged data; the CI wheel gate asserts it ships).
 - `docs/architecture.md` — read this before changing structure.
-- [Optimization roadmap](research/ROADMAP.md) — start here for engine performance,
-  context cost or navigation work. Record experiment results and the next step there.
+- [0.9.0 handoff](research/NEXT.md) — start here for engine performance,
+  context cost or navigation work. Record results and the next step in the
+  [optimization roadmap](research/ROADMAP.md).
 
 ## Architecture rules
 - Keep core logic separate from presentation: `mcp` may import `core`; `core` never imports `mcp`.
@@ -106,7 +107,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   inference) and returns ranked production-first matches with compact handles
   (`s_` + 22 base64url chars of the stable-ID digest). Name and path retrieval are
   separate channels, and matched files are returned explicitly (including files with
-  no declarations). `synapse_inspect` resolves 1–8 handles or stable IDs under one
+  no declarations). Decode packed `matches` and `weak` using `match_fields` when
+  present. `synapse_inspect` resolves 1–8 handles or stable IDs under one
   read snapshot and returns definitions, bounded source slices, parents/children,
   and four relation groups — `callers`, `callees`, `refs_in`, `refs_out` — with
   stored resolution, confidence, and usage kind verbatim. Decode endpoint rows
@@ -124,6 +126,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   symbol and a line for a Python call and optional branch header on POSIX.
   For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
   position. If the position is unknown, use the ordinary line window.
+  For source and one-hop evidence without hierarchy, `mode="compact"` takes
+  two or three plain selectors. Omit focus, line and continuation tokens.
+  Repeated sibling lists may use `{"from": i}` to reference `symbols[i].siblings`.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
   references), or structure. Omit it with line, continuation and snippet requests.
   `mode="di"` takes one TypeScript service token or matching interface on

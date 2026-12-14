@@ -1,10 +1,12 @@
-# Navigation experiments
+# Synapse research
 
-These replays run outside the installed package. The runtime now balances callers
-at a tie, follows explicit local Python imports and supports opt-in cold previews.
-Inspection packs relation groups and their sites by default. Registration detection
-remains an offline experiment.
-The default profile still has two tools and the same response budgets.
+Start with the [0.9.0 handoff](NEXT.md) for the released baseline, open
+questions and a self-contained first check. The [roadmap](ROADMAP.md)
+preserves decisions across cycles.
+
+The replays here run outside the installed package. The default MCP
+profile exposes two tools. The original registration experiment below
+predates the [TypeScript DI inspection mode](../docs/tools.md) in 0.8.0.
 
 | Question | Results and limitations |
 | --- | --- |
@@ -14,7 +16,7 @@ The default profile still has two tools and the same response budgets.
 | Can a file show a registration outside the selected declaration? | [Same-file registrations](../docs/research/registrations.md) |
 | How soon can the first declaration be opened while the global graph is unavailable? | [First probe](../docs/research/lazy-lookup.md) and [large repositories](../docs/research/large-lookup.md) |
 
-## Reproduce the baseline
+## Reproduce the early navigation baseline
 
 Run from the repository root in a development environment with the required grammars
 already installed. Use a fresh directory for each snapshot. The examples below use
