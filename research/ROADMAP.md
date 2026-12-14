@@ -28,6 +28,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-fifth cycle · Free terms and orientation CPU
+
+Based on `5ef7f12`. Implementation `07e9055`. No wire changes.
+
+- [Ranking cost](benchmarks/TRIAL75.md#ranking-cost) reused existing keys
+  and deferred fallback packing. All 830 replies were byte-identical.
+  Median CPU fell 1.44% over five passes on 243 suffix queries. Wall p95
+  rose 18.16 → 18.47 ms. The mixed sample was inconclusive.
+- [Free queries](benchmarks/TRIAL75.md#free-queries) compared cycles 73
+  and 74 on nine repositories in Python, Go, Rust and C#. Both passed
+  20/20. Calls fell 59 → 56, visible tokens rose 1.81%. Both repeated
+  orientation eight times. The 56 fixed searches cost the same in total.
+- [Compact pairs](benchmarks/TRIAL75.md#compact-pairs) saved 33.85% of
+  reply tokens on 12 fixed pairs. Every inspection used source focus,
+  which is incompatible with compact mode. Replacing focus preserved
+  the source and relations but lost hierarchy handles.
+- [Shared qualifiers](benchmarks/TRIAL75.md#sharing-qualified-names)
+  recovered all four missing overload groups. The schema cost outweighed
+  savings on the free queries by 341 tokens. Keep this offline.
+
+Python 3.14 with events passed 2,785 tests (20 skipped), Python 3.12
+without events passed 2,784 (21 skipped). Both reached 94% coverage
+rounded. All 275 research checks, Ruff and strict mypy passed.
+
+### Cycle 76 candidate · Source verification and follow-up cost
+
+- Blindly compare one explicit compact instruction for two known anchors
+  against current guidance. Include hierarchy-dependent controls. Record
+  incorrect combinations, retries, source coverage and later handle use.
+- Measure three-anchor source verification separately. It accounted for
+  40/59 inspections. Check how often siblings, parents or peers are used
+  before considering any cheaper projection.
+- Replay broad second orientations against a single newly discovered name
+  and path scopes. Count lost evidence, ambiguity and subsequent calls,
+  starting with UUID and NodaTime. Preserve the full fallback.
+
 ## Seventy-fourth cycle · Qualified suffixes and optional compact verification
 
 Based on `fce0821`. Implemented both changes after separate blinded
@@ -55,7 +91,7 @@ case passed separately on both versions. All 266 research checks
 passed across runs after freezing cycle 67's original description.
 Ruff and strict mypy passed.
 
-### Cycle 75 candidate · Verify broader use and ranking cost
+### Original cycle 75 plan · Verify broader use and ranking cost
 
 - Compare free first queries across several existing Python, Go, Rust
   and C# fixtures. Measure whether agents supply qualified names,
