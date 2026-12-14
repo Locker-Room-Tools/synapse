@@ -28,6 +28,37 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-eighth cycle · Declaration evidence
+
+Based on `64de851`. [Offline probe](navigation/declarations78.py) in
+`e560278`. The Duration bounds and Go UUID initializer lacked stored
+references at the relevant uses. The probe adds up to two verified source
+lines and leaves existing evidence intact. No default or index changes.
+
+- [Fixed pairs](benchmarks/TRIAL78.md#agent-results) scored 10/10 per
+  arm and model. Sol used 15.51% fewer visible tokens and 18 → 13 calls.
+  Astra used 10.14% fewer and 20 → 13 calls. Six questions explicitly
+  asked for declarations. The four controls cost about 1.3% more.
+- [Broader replay](benchmarks/TRIAL78.md#cost-outside-the-trial) added
+  1.63 tokens per inspection across 4,057 requests. Only 183 changed.
+  On 174 historical inspections the probe added 0.37% reply tokens.
+- [CPU](benchmarks/TRIAL78.md#cpu-and-preparation) rules out parsing
+  on demand for now. Precomputed local lookups added 5.52 ms to 126.17 ms
+  in a warm in-memory comparison. Production costs remain open.
+- Python 3.14 with events passed 2,786 tests (20 skipped), Python 3.12
+  without events passed 2,785 (21 skipped). Both reached 94% coverage.
+  All 15 new checks passed on both versions. Ruff and strict mypy passed.
+
+### Cycle 79 candidate · Precompute local declaration sites
+
+- Reuse the indexing parse for C# const arguments and Go package names in
+  returns. Keep these candidates separate from proven calls. Check shadowing,
+  Unicode identifiers, ambiguous names, stale files, renames and deletions.
+- Compare a disk-backed prototype with clean rebuilds after watch edits.
+  Measure cold index CPU, database size and warm inspection overhead.
+- Run fixed pairs with free orientation and fewer explicit requests for
+  initializers. Count useful citations, redundant rows and follow-up reads.
+
 ## Seventy-seventh cycle · Optional compact triples
 
 Based on `9fbfd33`, which restored fixed task order and alternating paired
@@ -47,7 +78,7 @@ or three plain selectors. Default behavior is unchanged.
   without events passed 2,785 (21 skipped). Coverage rounded to 94% on
   both. All 279 research checks, Ruff and strict mypy passed.
 
-### Cycle 78 candidate · Constants and follow-up evidence
+### Original cycle 78 plan · Constants and follow-up evidence
 
 - Audit the definitions agents opened manually after an inspection.
   Start with MaxDays, MinDays and jsonNull, then sample other repositories.
