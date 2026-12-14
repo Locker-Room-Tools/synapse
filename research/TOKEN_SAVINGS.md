@@ -1,6 +1,6 @@
 # Where Synapse saves tokens
 
-Through cycle 75, the largest confirmed release gain here is **51.24% fewer
+Through cycle 76, the largest confirmed release gain here is **51.24% fewer
 reply tokens** on Go path questions. [Cycle 67](benchmarks/TRIAL67.md)
 introduced packed MCP orientation. It saved **14.45%** of reply
 tokens across 6,180 probes and **4.94%** of visible interaction tokens
@@ -113,7 +113,7 @@ batches, before any new instructions or follow-ups.
 ### What survived agent follow-ups
 
 These are separate small trials. Cycles 60 and 61 count replies including
-follow-ups. Cycles 62–75 also count requests and submitted answers. None
+follow-ups. Cycles 62–76 also count requests and submitted answers. None
 measures full session billing.
 
 | Trial | Tokens before → after | Saving | Quality and decision |
@@ -142,6 +142,8 @@ measures full session billing.
 | [74](benchmarks/TRIAL74.md#voluntary-compact-inspection) · Voluntary compact follow-ups | 70,324 → 68,163 | 3.07% | Both passed 16/16 at 40 calls. Eight attempts used compact with the new description. Final whitespace normalization saves three more tokens per setup. |
 | [75](benchmarks/TRIAL75.md#free-queries) · Combined cycle 74 changes with free terms | 99,713 → 101,519 | 1.81% more | Both passed 20/20. Calls fell 59 → 56. Both repeated orientation 8 times. |
 | [75](benchmarks/TRIAL75.md#compact-pairs) · Replace source focus with compact on 12 pairs | 14,767 → 9,768 | 33.85% | Fixed inspection replies only. Source and relations matched. Hierarchy handles disappeared. No blind quality result for this substitution. |
+| [76](benchmarks/TRIAL76.md#results) · Randomized explicit compact guidance | 91,889 → 95,154 | 3.55% more | 24/24 → 23/24. Calls rose 38 → 42. Token delta inconclusive (p = 0.425). Keep existing wording. |
+| [76](benchmarks/TRIAL76.md#three-symbols) · Compact triples | 74,306 → 54,949 | 26.05% | Fixed replies on 40 calls. All sources and relations matched. Separate sibling controls need full replies. Offline only. |
 
 [Cycle 61's offline exact page](benchmarks/TRIAL61.md#mechanical-control-for-names)
 saved **45.71%** on 2,045 whole names under the Complete policy. It hid

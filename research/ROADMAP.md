@@ -28,6 +28,42 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-sixth cycle · Randomized instructions and three-symbol verification
+
+Based on `a00ec3f`. [Runner and checks](benchmarks/trial76.py) in
+`a054e60`. Keep the current server and tool descriptions.
+
+- [Randomized guidance](benchmarks/TRIAL76.md#results) scored 24/24
+  versus 23/24. Explicitly omitting focus with compact increased its use
+  on verification pairs but raised overall calls 38 → 42. The visible
+  token difference (+3.55%, two-sided randomization p = 0.425) changed sign
+  without one NodaTime task. The lone miss was ambiguous whitespace.
+- [Three symbols](benchmarks/TRIAL76.md#three-symbols) saved 26.05% of
+  reply tokens and 25.29% of CPU on 40 fixed calls across 19 distinct
+  triples. Source and relation groups matched. Three independent sibling
+  controls lost necessary lists. Keep compact opt-in and triples offline.
+- [Repeated orientation](benchmarks/TRIAL76.md#repeated-orientation)
+  lost 20/40 required handles when searching just the first new name.
+  Retaining new terms from prior source saved only 53 tokens over 12
+  further retries. Keep broad queries available.
+
+Python 3.14 with events passed 2,785 tests (20 skipped), Python 3.12
+without events passed 2,784 (21 skipped). The two runtimes produced the
+same schedule. All 278 research checks, Ruff and strict mypy passed.
+
+### Cycle 77 candidate · Voluntary compact triples
+
+- Compare current pairs with optional compact pairs and triples. Randomize
+  order and assignment using [the protocol](benchmarks/CODEX_AB.md).
+  Include new source tasks, hierarchy controls and repeated orientations.
+  Check joint accuracy, calls, incompatible options and lost handle use.
+- Measure whether agents actually choose triples when they supply their
+  own terms. Separate the cost of checking named constants from the cost
+  of opening extra source, especially on NodaTime.
+- Add a second solver family as a separate block if available. Keep the
+  same frozen tasks and judge, report each model separately and avoid
+  pooling runs as independent tasks.
+
 ## Seventy-fifth cycle · Free terms and orientation CPU
 
 Based on `5ef7f12`. Implementation `07e9055`. No wire changes.
@@ -52,7 +88,7 @@ Python 3.14 with events passed 2,785 tests (20 skipped), Python 3.12
 without events passed 2,784 (21 skipped). Both reached 94% coverage
 rounded. All 275 research checks, Ruff and strict mypy passed.
 
-### Cycle 76 candidate · Source verification and follow-up cost
+### Original cycle 76 plan · Source verification and follow-up cost
 
 - Blindly compare one explicit compact instruction for two known anchors
   against current guidance. Include hierarchy-dependent controls. Record
