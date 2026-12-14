@@ -43,6 +43,10 @@ use separate stores so PID-only clients cannot signal the shared host.
   without events passed 2,789 (21 skipped). Both reached 94% coverage.
   Ruff, strict mypy and a fresh wheel smoke passed. Two Go workspaces
   shared a PID with independent sessions. No host upgrade or tag.
+- Linux arm64 with Python 3.14 and events passed 77 focused tests in
+  an offline container using the built wheel. These included shared
+  startup, crash recovery, concurrent repair and rebuild fallback.
+  The native clone test skipped on this filesystem and passed on macOS.
 - [Free-start trials](benchmarks/TRIAL79.md#agent-results) passed 6/6
   per arm and model. Visible exchange rose 1.97% for Sol and 6.22% for
   Astra. Neither cited an added declaration. [Disk probe](benchmarks/TRIAL79.md#disk-prototype)
@@ -51,9 +55,8 @@ use separate stores so PID-only clients cannot signal the shared host.
 
 ### 0.8.0 release boundary
 
-Freeze features here. Check Linux shared startup, crash recovery and
-fallback when cloning is unavailable, plus the Windows dedicated path in CI.
-Verify the final versioned wheel and release notes before tagging.
+Freeze features here. Check the full CI matrix, including the Windows
+dedicated path. Verify the final versioned wheel and release notes before tagging.
 Only release blockers should reopen this scope. Defer declaration work
 and further navigation experiments to the next version.
 
