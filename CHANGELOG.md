@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Reduce repeated ranking and JSON packing in `synapse_orient` for dotted
+  names while preserving the original response at the size limit.
 - Rank complete dotted suffixes higher in `synapse_orient`, keeping
   previously visible exact matches available within the response budget.
 - Suggest compact inspection for verifying source and relations of two

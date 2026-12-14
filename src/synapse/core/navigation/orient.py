@@ -232,10 +232,13 @@ def _pack_matches(page: dict[str, object], state: _OrientState, original: str) -
     return result if len(result) < len(original) else original
 
 
+type _RankKey = tuple[int, int, int, int, int, int, int, int, int, str, int, str]
+
+
 def _rank_key(
     candidate: _Candidate,
     term_totals: dict[str, int],
-) -> tuple[int, int, int, int, int, int, int, int, int, str, int, str]:
+) -> _RankKey:
     symbol = candidate.symbol
     rarest = min(
         (term_totals.get(term, _RARE_SENTINEL) for term in candidate.name_terms),
@@ -448,37 +451,33 @@ def _map_orientation(
 
 
 def _promote_qualified(
-    ranked: list[_Candidate],
+    ranked: list[tuple[_RankKey, _Candidate]],
     state: _OrientState,
     totals: dict[str, int],
     meta: dict[str, object],
-) -> bool:
+) -> _OrientState | None:
     """Promote whole dotted suffixes without losing any already visible exact row."""
     if not any("." in term for term in totals):
-        return False
-    promoted = {
-        c.symbol.id
-        for c in ranked
-        if c.match is not TermMatch.EXACT
-        and any(
-            "." in t and (c.symbol.qualified_name or "").endswith("." + t) for t in c.name_terms
-        )
-    }
-    if not promoted:
-        return False
+        return None
+    # Reuse the initial keys. Only qualified suffixes get a different sort tier.
+    changed = False
+    for i, (_, candidate) in enumerate(ranked):
+        qualified = candidate.symbol.qualified_name or ""
+        if candidate.match is not TermMatch.EXACT and any(
+            "." in term and qualified.endswith("." + term) for term in candidate.name_terms
+        ):
+            key = _rank_key(replace(candidate, match=TermMatch.EXACT), totals)
+            ranked[i] = key, candidate
+            changed = True
+    if not changed:
+        return None
 
-    # Change only the sort tier. The reported match still describes the actual lookup.
-    order = sorted(
-        ranked,
-        key=lambda c: _rank_key(
-            replace(c, match=TermMatch.EXACT) if c.symbol.id in promoted else c, totals
-        ),
-    )
+    order = [c for _, c in sorted(ranked)]
     visible = state.matches + state.weak
     keep = {c.symbol.id for c in visible if c.match is TermMatch.EXACT}
     count = len(visible)
     if order[:count] == visible:
-        return False
+        return None
     for i, candidate in enumerate(order, 1):
         if candidate.symbol.id in keep:
             count = max(count, i)
@@ -488,15 +487,15 @@ def _promote_qualified(
         dropped = cast(dict[str, int], meta.get("dropped", {}))
         remaining = dropped.get("weak", 0) - extra
         if remaining < 0 or len(dropped) != 1:
-            return False
+            return None
         if remaining:
             meta["dropped"] = {**dropped, "weak": remaining}
         else:
             del meta["dropped"]
             meta["complete"] = True
-    state.matches = order[: len(state.matches)]
-    state.weak = order[len(state.matches) : count]
-    return True
+    return replace(
+        state, matches=order[: len(state.matches)], weak=order[len(state.matches) : count]
+    )
 
 
 def orient_workspace(
@@ -562,10 +561,11 @@ def orient_workspace(
                 candidate.trusted_in = max(candidate.trusted_in, trusted.get(symbol_id, 0))
                 candidate.entrypoint = symbol_id in entry_ids or symbol_id in anchor_ids
 
-    ranked = sorted(candidates.values(), key=lambda c: _rank_key(c, term_totals))
+    # The final key component is the unique symbol ID, so ties never compare candidates.
+    ranked = sorted((_rank_key(c, term_totals), c) for c in candidates.values())
     state = _OrientState(
-        matches=ranked[:MAX_MATCHES],
-        weak=ranked[MAX_MATCHES : MAX_MATCHES + MAX_WEAK],
+        matches=[c for _, c in ranked[:MAX_MATCHES]],
+        weak=[c for _, c in ranked[MAX_MATCHES : MAX_MATCHES + MAX_WEAK]],
         crowded=crowded,
         crowded_collapsed=False,
         unmatched=unmatched,
@@ -728,12 +728,16 @@ def orient_workspace(
     raw = enforce_budget(assemble, steps, minimal, token_budget=token_budget, shrink_key="matches")
     if page is None:
         return raw
-    baseline = _pack_matches(page, state, raw)
     meta = cast(dict[str, object], page["budget"]).copy()
-    if not _promote_qualified(ranked, state, term_totals, meta):
-        return baseline
+    promoted = _promote_qualified(ranked, state, term_totals, meta)
+    if promoted is None:
+        return _pack_matches(page, state, raw)
+    original_page, original_state = page, state
+    state = promoted
     updated = assemble(meta)
     meta["estimated_tokens"] = 0
     meta["estimated_tokens"] = estimate_tokens(serialize(updated))
     packed = _pack_matches(updated, state, serialize(updated))
-    return packed if len(packed) <= token_budget * CHARS_PER_TOKEN else baseline
+    if len(packed) <= token_budget * CHARS_PER_TOKEN:
+        return packed
+    return _pack_matches(original_page, original_state, raw)

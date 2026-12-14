@@ -376,9 +376,12 @@ def test_small_and_hard_cap_replies_stay_unchanged(tmp_path: Path) -> None:
         assert _orient(index, tmp_path, terms, token_budget=400, packed=True) == normal
 
 
-@pytest.mark.parametrize(("budget", "competitors"), [(400, 12), (480, 12), (800, 12), (800, 20)])
+@pytest.mark.parametrize(
+    ("budget", "competitors", "owner"),
+    [(400, 12, "App"), (480, 12, "App"), (480, 12, "X" * 110), (800, 12, "App"), (800, 20, "App")],
+)
 def test_packed_suffix_preserves_visible_exact_rows_and_counts(
-    tmp_path: Path, budget: int, competitors: int
+    tmp_path: Path, budget: int, competitors: int, owner: str
 ) -> None:
     index = build_index(tmp_path)
     for i in range(competitors):
@@ -388,7 +391,7 @@ def test_packed_suffix_preserves_visible_exact_rows_and_counts(
         index,
         "run.py",
         [
-            make_symbol(f"run{i}", "Run", "run.py", line=i + 1, qualified_name="App.Task.Run")
+            make_symbol(f"run{i}", "Run", "run.py", line=i + 1, qualified_name=f"{owner}.Task.Run")
             for i in range(2)
         ],
     )
@@ -408,7 +411,12 @@ def test_packed_suffix_preserves_visible_exact_rows_and_counts(
     assert {r["h"] for r in plain["matches"]} <= {r["h"] for r in rows}
     assert packed["coverage"]["returned"] == len(rows)
     assert packed["coverage"]["omitted"] == competitors + 2 - len(rows)
-    if budget == 400 or competitors == 20:
+    if owner != "App":
+        # The promoted page fits only without its qualifiers. Restore the original exact rows.
+        assert packed["budget"]["dropped"] == {"weak": 2}
+        assert not packed["payload_complete"] and "q" not in packed["match_fields"]
+        assert [r["h"] for r in rows] == [r["h"] for r in plain["matches"]]
+    elif budget == 400 or competitors == 20:
         assert all(r["n"] == "Another" for r in rows)
         assert packed["budget"].get("dropped") == plain["budget"].get("dropped")
     else:
