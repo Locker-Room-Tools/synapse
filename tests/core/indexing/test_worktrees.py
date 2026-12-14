@@ -25,8 +25,7 @@ def _link(main: Path, target: Path) -> None:
     (target / ".git").write_text(f"gitdir: {admin}\n")
 
 
-@pytest.fixture
-def checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+def _checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     monkeypatch.delenv("SYNAPSE_WORKTREE_REUSE", raising=False)
     monkeypatch.setenv("SYNAPSE_NO_IGNORE_BOOTSTRAP", "1")
     main, linked = tmp_path / "main", tmp_path / "topic branch"
@@ -38,6 +37,17 @@ def checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     _link(main, linked)
     assert index_workspace(main).indexed_files == 3
     return main, linked
+
+
+@pytest.fixture
+def checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    return _checkouts(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def legacy_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "0")
+    return _checkouts(tmp_path, monkeypatch)[0]
 
 
 def _rows(root: Path) -> list[list[tuple[object, ...]]]:
@@ -230,12 +240,12 @@ def test_divergence_skips_the_copy(
 
 
 def test_shared_seed_reconciles_without_changing_original(
-    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    legacy_checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    main, _ = checkouts
+    main = legacy_checkout
     donor = db_file_path(main)
     before = donor.read_bytes()
-    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.delenv("SYNAPSE_SHARED_WATCH")
     if donor == db_file_path(main):
         pytest.skip("Shared watch unavailable")
     # Exercise reconciliation even on CI filesystems without a native clone operation.
@@ -254,11 +264,11 @@ def test_shared_seed_reconciles_without_changing_original(
 
 
 def test_native_shared_clone_is_private(
-    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    legacy_checkout: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    main, _ = checkouts
+    main = legacy_checkout
     source = db_file_path(main)
-    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.delenv("SYNAPSE_SHARED_WATCH")
     if source == db_file_path(main):
         pytest.skip("Shared watch unavailable")
     target = tmp_path / "probe"
@@ -289,12 +299,12 @@ def test_native_shared_clone_is_private(
     ],
 )
 def test_shared_seed_falls_back_to_rebuild(
-    checkouts: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, reason: str
+    legacy_checkout: Path, monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    main, _ = checkouts
+    main = legacy_checkout
     source = db_file_path(main)
     directory = source.parent
-    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.delenv("SYNAPSE_SHARED_WATCH")
     if source == db_file_path(main):
         pytest.skip("Shared watch unavailable")
     if reason == "lock":

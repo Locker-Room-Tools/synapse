@@ -74,7 +74,7 @@ def data_root() -> Path:
 
 def shared_watch_enabled() -> bool:
     """Older clients must never discover a shared PID in their workspace store."""
-    return sys.platform in {"darwin", "linux"} and os.getenv("SYNAPSE_SHARED_WATCH") == "1"
+    return sys.platform in {"darwin", "linux"} and os.getenv("SYNAPSE_SHARED_WATCH", "1") == "1"
 
 
 def workspaces_dir() -> Path:

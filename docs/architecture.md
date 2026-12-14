@@ -859,8 +859,9 @@ checks still govern whether another client can reuse a live daemon.
 
 ### Shared automatic watcher
 
-On macOS and Linux, `SYNAPSE_SHARED_WATCH=1` routes automatic launches
-through `core/watch/shared.py`. The client holds the per-root handoff
+On macOS and Linux, automatic launches use `core/watch/shared.py` by
+default. Set `SYNAPSE_SHARED_WATCH=0` to use the original store and
+dedicated processes. The client holds the per-root handoff
 lock while it registers. Clients racing on different roots elect a host
 by passing an exclusively locked file descriptor across exec. Only the
 lock owner can replace a stale socket. A private directory under
@@ -884,6 +885,11 @@ session ID stays out of public status. A disconnected client leaves
 registered work running. Idle retirement, SIGTERM and worker failures
 release each supervisor's own lock. After a process crash, the normal
 stale-lock and journal recovery paths run on demand.
+
+A host with incompatible settings rejects new sessions while other
+workspaces are active. Once they stop, the client can retry registration
+during the empty host's short shutdown window. A missing session ID on
+a shared backend prevents a stop by PID, including with native events.
 
 The shared store is isolated from PID-only clients. Both modes use the
 same SQLite format and writer contract. A cold, unforced build in the

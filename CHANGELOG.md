@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** On macOS and Linux automatic watchers share a process
+  by default. Restart MCP clients after upgrading. On first access Synapse
+  clones a verified index when possible or rebuilds it. The original store
+  stays on disk. Set `SYNAPSE_SHARED_WATCH=0` for the previous store and
+  dedicated watchers. See [upgrade instructions](docs/installation.md#shared-automatic-watcher).
 - Reduce repeated ranking and JSON packing in `synapse_orient` for dotted
   names while preserving the original response at the size limit.
 - Rank complete dotted suffixes higher in `synapse_orient`, keeping
@@ -21,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{"from": i}` when the same file's list already appeared. Read
   `symbols[i].siblings` using the zero-based response index. Omitted
   counts remain local to each symbol. Core defaults are unchanged.
+
+### Fixed
+- Retry registration as an empty shared host exits after a settings change.
+  Refuse to signal the entire host if a shared event watcher loses its session ID.
 
 ## [0.8.0rc5] - 2026-12-14
 

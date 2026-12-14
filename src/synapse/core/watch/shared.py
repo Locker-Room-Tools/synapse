@@ -1,4 +1,4 @@
-"""Opt-in local host for automatic polling sessions on macOS and Linux."""
+"""Local host for automatic watch sessions on macOS and Linux."""
 
 from __future__ import annotations
 
@@ -149,6 +149,11 @@ def _request(root: Path, command: dict[str, object]) -> int:
                 if start and reply.get("retry") is True:
                     time.sleep(0.03)
                     continue
+                if start and reply.get("conflict") is True:
+                    raise WatchDaemonError(
+                        "Shared watch version or settings differ. Use matching clients or stop "
+                        "the active workspaces before retrying."
+                    )
                 pid, session = reply.get("pid"), reply.get("session")
                 if type(pid) is not int or pid <= 0 or not isinstance(session, str) or not session:
                     raise WatchDaemonError(f"Shared watch request rejected for {root}")
@@ -224,8 +229,13 @@ def _dispatch(
         interval = request.get("interval")
         if interval is not None and (type(interval) is not int or interval <= 0):
             return {}
-        if request.get("settings") != _settings() or installation_changed():
-            return {}
+        if installation_changed():
+            return {"retry": True}
+        if request.get("settings") != _settings():
+            # A stopped host keeps its socket briefly after the last workspace exits.
+            if any(s.thread.is_alive() and not s.stop.is_set() for s in sessions.values()):
+                return {"conflict": True}
+            return {"retry": True}
         if current and current.thread.is_alive():
             # Stopped status is published just before the worker releases its lock.
             status = read_watch_status(root)

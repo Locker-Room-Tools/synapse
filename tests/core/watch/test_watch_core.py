@@ -1249,6 +1249,7 @@ def test_watch_status_retries_windows_open_during_replacement(
     from synapse.core import workspace
     from synapse.core.watch.state import default_watch_status, read_watch_status, write_watch_status
 
+    monkeypatch.setattr(workspace, "sys", SimpleNamespace(platform="win32"))
     status = replace(default_watch_status(tmp_path), running=True)
     write_watch_status(tmp_path, status)
     real_read = Path.read_text
@@ -1261,7 +1262,6 @@ def test_watch_status_retries_windows_open_during_replacement(
             raise PermissionError(errno.EACCES, "busy")
         return real_read(path, encoding=encoding)
 
-    monkeypatch.setattr(workspace, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(Path, "read_text", read)
     assert read_watch_status(tmp_path).running
     assert attempts == 2

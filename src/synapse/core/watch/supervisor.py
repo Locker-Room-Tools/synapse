@@ -415,7 +415,7 @@ def request_watch_stop(
     if expected_session is not None and status.shared_session != expected_session:
         return status
     if status.running and pid_is_running(status.pid):
-        if status.backend == "shared-polling" or status.shared_session is not None:
+        if status.backend.startswith("shared-") or status.shared_session is not None:
             from synapse.core.watch.shared import stop_shared_watch
 
             stop_shared_watch(root, status)

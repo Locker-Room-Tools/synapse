@@ -201,20 +201,20 @@ the workspace fall back to polling. Large checkouts and noisy generated
 directories can make frequent sweeps expensive. Unset the variable and
 restart the watcher to return to regular polling.
 
-### Shared automatic watcher (experimental)
+### Shared automatic watcher
 
-On macOS and Linux, set `SYNAPSE_SHARED_WATCH=1` in the environment of
-each MCP server and CLI that should use the shared store. Restart the
-MCP servers. Windows and installations without this flag keep the
-regular per-workspace watchers.
+On macOS and Linux, automatic watchers use one process per Synapse data
+directory by default. No flag is needed. Restart MCP clients after upgrading.
+Windows keeps per-workspace watchers. To use the previous behavior on macOS
+or Linux, set `SYNAPSE_SHARED_WATCH=0` for both CLI and MCP clients and
+restart them. Setting it to `1` still selects the shared host.
 
-Automatic watchers sharing a data directory can run in one process.
 Two scans can run concurrently. During contention, a newly opened or
 waking workspace can use a third slot for startup. This can temporarily
 increase peak memory. Each workspace sleeps independently. The process
 exits shortly after the last workspace stops. Use
-`synapse watch stop --workspace PATH` with the flag set to stop one
-workspace. Sending a signal to the process affects every workspace.
+`synapse watch stop --workspace PATH` to stop one workspace.
+Sending a signal to the process affects every workspace.
 A manual watcher started on a stopped workspace still runs separately.
 
 Use the same Synapse version, global config path, idle timeout and reuse
@@ -231,12 +231,21 @@ The original stays in place. Synapse checks the current checkout for
 edits before publishing the new index. An active writer, missing full
 checksum or unavailable clone support can require a fresh index.
 Set `SYNAPSE_WORKTREE_REUSE=0` to skip this optimization as well as
-worktree reuse. Unset `SYNAPSE_SHARED_WATCH` and restart clients to
-return to the original store. Both stores remain on
-disk. They share a cleanup policy, with separate size limits and daily
-runs. Cache commands and automatic collection only see the selected
-store. Stop unwanted watchers before switching modes to avoid duplicate
-work.
+worktree reuse. Both stores remain on disk. They share a cleanup policy,
+with separate size limits and daily runs. Cache commands and automatic
+collection only see the selected store.
+
+Old automatic watchers from recent releases retire when they detect a
+package upgrade. A manual watcher or a client still using the original
+store can keep running. To inspect or stop one on macOS or Linux, run
+
+```sh
+SYNAPSE_SHARED_WATCH=0 synapse watch status --workspace PATH
+SYNAPSE_SHARED_WATCH=0 synapse watch stop --workspace PATH
+```
+
+Use `SYNAPSE_SHARED_WATCH=0 synapse cache list` to check the original
+store before reclaiming disk space. Switching stores never deletes it.
 
 ### Automatic index cleanup
 

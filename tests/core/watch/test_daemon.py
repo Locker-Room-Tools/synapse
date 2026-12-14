@@ -490,9 +490,10 @@ def test_join_initial_sweep_without_spawning_duplicate(
     assert daemon.ensure_watch_daemon(tmp_path) is ready
 
 
-def test_concurrent_launchers_share_a_single_child(
+def test_concurrent_dedicated_launchers_share_a_single_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "0")
     stopped = _status(tmp_path, running=False)
     ready = _status(tmp_path, running=True, pid=222)
     spawned = threading.Event()

@@ -34,6 +34,10 @@ from synapse.core.workspace import (
     watch_state_file_path,
 )
 
+CACHE_STAMP = (
+    "shared-cache-last-run.json" if sys.platform in {"darwin", "linux"} else "cache-last-run.json"
+)
+
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -243,7 +247,7 @@ def test_quota_rechecks_usage_even_within_same_day(project: Path) -> None:
 def test_daily_collection_respects_a_recent_stamp_ahead_of_wall_time(project: Path) -> None:
     CachePolicy(enabled=True).save()
     _age(project, 45)
-    stamp = data_root() / "cache-last-run.json"
+    stamp = data_root() / CACHE_STAMP
     stamp.write_text("{}")
     future = time.time() + 5
     os.utime(stamp, (future, future))
@@ -259,7 +263,7 @@ def test_daily_collection_is_opt_in_and_global(project: Path) -> None:
     index_workspace(current)
     for root in (project, current):
         _age(root, 45)
-    stamp = data_root() / "cache-last-run.json"
+    stamp = data_root() / CACHE_STAMP
     collect_cache(current)
     assert not stamp.exists() and db_file_path(project).exists()
     assert main(["cache", "auto", "--enable", "--max-gb", "8"]) == 0
@@ -323,11 +327,13 @@ def test_cleanup_setup_consent_is_optional_and_remembered(
 def test_shared_collection_uses_independent_store_and_stamp(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "0")
+    index_workspace(project)
     CachePolicy(enabled=True).save()
     legacy_db = db_file_path(project)
     _age(project, 45)
     collect_cache(project)
-    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.delenv("SYNAPSE_SHARED_WATCH")
     index_workspace(project)
     _age(project, 45)
     collect_cache(project.parent)

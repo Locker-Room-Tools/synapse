@@ -1,5 +1,6 @@
 """Tests for workspace storage helpers."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from synapse.core.workspace import (
     write_metadata,
 )
 
+EXPECTED_STORE = "workspaces-shared-v1" if sys.platform in {"darwin", "linux"} else "workspaces"
+
 
 def test_workspace_paths_live_under_the_configured_data_root(
     tmp_path: Path,
@@ -29,7 +32,7 @@ def test_workspace_paths_live_under_the_configured_data_root(
     data_root = tmp_path / "data-root"
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(data_root))
 
-    assert db_path(workspace_root).parent.parent == data_root / "workspaces"
+    assert db_path(workspace_root).parent.parent == data_root / EXPECTED_STORE
     assert metadata_path(workspace_root).name == "metadata.json"
     assert logs_dir(workspace_root).name == "logs"
     assert watch_state_path(workspace_root).name == "watch.json"
@@ -69,7 +72,7 @@ def test_data_dir_path_does_not_create_storage(
 
     resolved = data_dir_path(workspace)
 
-    assert resolved.parent == data_root / "workspaces"
+    assert resolved.parent == data_root / EXPECTED_STORE
     assert not data_root.exists()
 
 

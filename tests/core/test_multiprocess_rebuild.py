@@ -275,10 +275,10 @@ def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
 
     index_workspace(workspace)
     database = db_path(workspace)
-    old_pid = None
+    previous = None
     if missing_index is not None:
         _run_python(_ENSURE_SCRIPT, workspace=workspace, data_root=data_root)
-        old_pid = read_watch_status(workspace).pid
+        previous = read_watch_status(workspace)
         with closing(sqlite3.connect(database)) as connection:
             connection.execute(f"DROP INDEX {missing_index}")
             before = connection.execute("SELECT id, indexed_at FROM files ORDER BY id").fetchall()
@@ -318,7 +318,10 @@ def test_concurrent_navigation_calls_against_a_stale_workspace_converge(
             == reference_extraction_fingerprint()
         )
         if missing_index is not None:
-            assert read_watch_status(workspace).pid != old_pid
+            assert previous is not None
+            current = read_watch_status(workspace)
+            assert current.running and current.pid
+            assert (current.pid, current.shared_session) != (previous.pid, previous.shared_session)
             with closing(sqlite3.connect(database)) as connection:
                 assert connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?",
