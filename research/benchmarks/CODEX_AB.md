@@ -87,19 +87,10 @@ Treat conflicting accuracy, cost or call directions as inconclusive.
 Diagnose the individual misses before changing a variable. Repeated
 observations of the same tasks are paired checks, not new projects.
 
-## Randomized paired blocks
+## Fixed paired blocks
 
-For a new instruction trial, draw and record a seed before launch. The
-[cycle 76 runner](trial76.py) shuffles task order independently per pair
-of sessions and gives the two agents opposite variants on each task.
-Balance variants within each task family. Adapt the family ranges when
-changing questions. Keep stable IDs for the answer key and send solvers
-only the shuffled positions. Save the realized assignment privately.
-
-Report per-block differences and the contribution of the largest task
-alongside pooled totals. For small balanced designs, enumerate the actual
-permitted assignments conditional on task order. Independent coin flips
-would give a different null distribution. The cycle 76 `stats` command
-performs this check for total visible tokens after blind judgment. If
-instructions can carry over, also consider separate fixed-arm sessions
-with independent replication.
+Run tasks in numerical order in every session. Use the fixed assignment
+from [cycle 68](trial68.py). Session a starts with the baseline and b with
+the candidate. Alternate on each task and reverse the mapping in c and d.
+Keep the judge blind. Report differences per block and the influence of
+outlying tasks alongside the totals.

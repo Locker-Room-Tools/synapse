@@ -2,6 +2,10 @@
 
 ## Randomized comparison
 
+The original experiment used runner revision `a054e60`. Its schedule and
+`stats` command are historical. The current runner uses fixed task IDs and
+[fixed paired blocks](CODEX_AB.md#fixed-paired-blocks).
+
 Base `a00ec3f`. Both arms use the same local MCP server. The candidate
 replaces one sentence block in the inspection description. It tells agents
 to omit focus when using compact mode to verify two symbols or after a

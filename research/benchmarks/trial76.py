@@ -1,19 +1,16 @@
-"""Randomized paired comparison of compact guidance on fixed and free starts."""
+"""Fixed paired comparison of compact guidance on fixed and free starts."""
 
 import json
 import sys
 from contextlib import ExitStack
-from itertools import combinations, product
 from pathlib import Path
-from random import Random
 
 from research.benchmarks import trial74, trial75
 from research.benchmarks.trial import wire
 from research.benchmarks.trial62 import Row, Trial, blind, join, record
-from research.benchmarks.trial68 import gateway
+from research.benchmarks.trial68 import assign, gateway
 from research.benchmarks.trial71 import Questions, prepare
 
-SEED = 190031524343923
 ORIGINAL = trial74.HINT.replace("source and", "source\nand")
 HINT = (
     "For exactly two symbols use mode=compact without focus to verify source and relations\n"
@@ -25,54 +22,12 @@ TASKS: Questions = trial74.TASKS + tuple(
 )
 
 
-FAMILIES = (range(1, 7), range(7, 9), range(9, len(TASKS) + 1))
-BLOCKS = (("a", "b"), ("c", "d"))
-
-
-def schedule(seed: int) -> dict[str, list[tuple[int, str]]]:
-    """Pair order within a block and balance treatment within each task family."""
-    rng = Random(seed)
-    plan = {}
-    for pair in BLOCKS:
-        order = list(range(1, len(TASKS) + 1))
-        rng.shuffle(order)
-        selected = set()
-        for family in FAMILIES:
-            selected.update(rng.sample(family, len(family) // 2))
-        for session in pair:
-            plan[session] = [
-                (i, "hint" if (i in selected) == (session == pair[0]) else "base") for i in order
-            ]
-    return plan
-
-
-def randomization_test(rows: list[Row]) -> tuple[int, int, int]:
-    """Two-sided visible token test conditional on the two task orders."""
-    costs = {(r["session"], r["task"]): r["requests"] + r["replies"] + r["answer"] for r in rows}
-    if len(costs) != len(rows) or len(costs) != 4 * len(TASKS):
-        raise ValueError("Expected one observation per task and session")
-    observed = sum(costs[r["session"], r["task"]] * (1 if r["arm"] == "hint" else -1) for r in rows)
-    deltas = []
-    for left, right in BLOCKS:
-        for family in FAMILIES:
-            gaps = [costs[left, i] - costs[right, i] for i in family]
-            deltas.append(
-                [2 * sum(group) - sum(gaps) for group in combinations(gaps, len(gaps) // 2)]
-            )
-    extreme = total = 0
-    for sample in product(*deltas):
-        total += 1
-        extreme += abs(sum(sample)) >= abs(observed)
-    return observed, extreme, total
-
-
 def experiment(stack: ExitStack) -> Trial:
-    plan = schedule(SEED)
     fixed = trial74.experiment(stack)
     server = gateway(stack)
 
     def arm(session: str, task: int) -> str:
-        return dict(plan[session])[task]
+        return "base" if assign(session, task) == "rc4" else "hint"
 
     def reply(case: Row, group: str, task: int, action: str, args: list[str]) -> str:
         if action != "show":
@@ -102,18 +57,12 @@ def main() -> None:
             prepare(base, json.loads(Path(params[0]).read_text()), TASKS)
         elif command == "blind":
             blind(base, trial)
-        elif command == "stats":
-            delta, extreme, total = randomization_test(join(base, trial))
-            print(wire(dict(delta=delta, extreme=extreme, total=total, p=extreme / total)))
         elif command == "join":
             for row in join(base, trial):
                 print(wire(row))
         else:
-            position, action, *args = params
-            if not 1 <= int(position) <= trial.count:
-                raise ValueError("Unknown task position")
-            task, _ = schedule(SEED)[command][int(position) - 1]
-            print(record(base, command, task, action, args, trial))
+            task, action, *args = params
+            print(record(base, command, int(task), action, args, trial))
 
 
 if __name__ == "__main__":

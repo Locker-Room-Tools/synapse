@@ -53,8 +53,8 @@ same schedule. All 278 research checks, Ruff and strict mypy passed.
 
 ### Cycle 77 candidate · Voluntary compact triples
 
-- Compare current pairs with optional compact pairs and triples. Randomize
-  order and assignment using [the protocol](benchmarks/CODEX_AB.md).
+- Compare current pairs with optional compact pairs and triples. Use
+  fixed paired blocks following [the protocol](benchmarks/CODEX_AB.md).
   Include new source tasks, hierarchy controls and repeated orientations.
   Check joint accuracy, calls, incompatible options and lost handle use.
 - Measure whether agents actually choose triples when they supply their
