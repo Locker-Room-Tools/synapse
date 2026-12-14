@@ -28,6 +28,38 @@ Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
 
+## Seventy-seventh cycle · Optional compact triples
+
+Based on `9fbfd33`, which restored fixed task order and alternating paired
+assignments. Implemented in `6685644`. Compact inspection now accepts two
+or three plain selectors. Default behavior is unchanged.
+
+- [Fixed paired trials](benchmarks/TRIAL77.md#agent-results) passed 10/10
+  per model and arm. Sol saved 4.78% of visible exchange tokens, with
+  22 → 20 calls. Excluding two tasks with invalid baseline requests left
+  1.85% savings. Astra saved 8.04%, with 18 → 19 calls due to an extra
+  read of constant definitions. Both models kept hierarchy when needed.
+- [Replay checks](benchmarks/TRIAL77.md#replay-checks) on 66 earlier
+  requests saved 24.95% of reply tokens with matching source and relations.
+  Median CPU fell 24.06% over 25 distinct requests. Latency was noisy.
+  All 122 previous cycle 75 and 76 inspection replies were byte-identical.
+- Python 3.14 with events passed 2,786 tests (20 skipped), Python 3.12
+  without events passed 2,785 (21 skipped). Coverage rounded to 94% on
+  both. All 279 research checks, Ruff and strict mypy passed.
+
+### Cycle 78 candidate · Constants and follow-up evidence
+
+- Audit the definitions agents opened manually after an inspection.
+  Start with MaxDays, MinDays and jsonNull, then sample other repositories.
+  Separate a missing reference from a reference dropped during projection.
+- Compare a bounded literal declaration or handle against a second search.
+  Require a resolved target and current source. Count any added tokens
+  on tasks that do not need the value. Preserve source, calls and coverage.
+- Use fixed paired blocks with fresh tasks and separate solver results.
+  Include controls for ambiguous names, stale files, hierarchy and long
+  initializers. Measure extra reads and avoid changing defaults on a
+  handful of examples.
+
 ## Seventy-sixth cycle · Randomized instructions and three-symbol verification
 
 Based on `a00ec3f`. [Runner and checks](benchmarks/trial76.py) in
@@ -51,7 +83,7 @@ Python 3.14 with events passed 2,785 tests (20 skipped), Python 3.12
 without events passed 2,784 (21 skipped). The two runtimes produced the
 same schedule. All 278 research checks, Ruff and strict mypy passed.
 
-### Cycle 77 candidate · Voluntary compact triples
+### Original cycle 77 plan · Voluntary compact triples
 
 - Compare current pairs with optional compact pairs and triples. Use
   fixed paired blocks following [the protocol](benchmarks/CODEX_AB.md).
