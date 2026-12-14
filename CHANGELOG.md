@@ -6,30 +6,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+Synapse 0.8.0 lets agents trace a call path, open the source at a specific
+line and verify several symbols in one request. Automatic watchers now
+share a process on macOS and Linux. Each workspace keeps its own index.
+
+### Upgrading from 0.7.0
+
+For a uv tool installation, run `uv tool upgrade locker-room-tools-synapse-mcp`,
+then `synapse grammars install` and `synapse install <agent>` for each
+configured agent. Restart your MCP clients. Allow time on the first query
+for older indexes to rebuild for schema 8 and writer contract 43.
+
+- **Breaking:** On macOS and Linux the default store is now
+  `workspaces-shared-v1`. Synapse can clone a verified inactive index
+  from the previous store on supported filesystems. Otherwise it builds
+  a fresh index. The old store remains on disk. Set `SYNAPSE_SHARED_WATCH=0`
+  to use that store and dedicated watchers. Windows retains dedicated
+  watchers. See [migration and cleanup](https://github.com/Locker-Room-Tools/synapse/blob/v0.8.0/docs/installation.md#shared-automatic-watcher).
+- **Breaking:** Custom MCP clients should decode `matches` and `weak`
+  using `match_fields` when present. In inspection batches, a repeated
+  `siblings` list can use `{"from": i}` to refer to `symbols[i].siblings`.
+  Indexes are zero-based. Omitted counts remain local to each symbol.
+  See the [tool reference](https://github.com/Locker-Room-Tools/synapse/blob/v0.8.0/docs/tools.md).
+- **Breaking:** Go and Rust qualified names include more owner information.
+  Run `synapse_orient` again for changed handles and for C tags previously
+  returned at type uses.
+
+### Added
+
+- Open a source window at a known line with `synapse_inspect`. On POSIX,
+  `mode="snippet"` can show a Python call and its enclosing branch header.
+- Trace a bounded chain of indexed calls with `mode="path"`. Supply two
+  endpoints or an intermediate symbol as well. On POSIX, add
+  `focus="source"` for verified caller excerpts along the route.
+- Find TypeScript service registrations using VS Code's `registerSingleton`
+  pattern with `mode="di"` on POSIX.
+- Choose which evidence to prioritize with `focus`. Use `mode="compact"`
+  for source and one-hop relations on two or three known symbols.
+- Reuse verified SQLite snapshots across linked worktrees and on return
+  to a Git branch. Reconcile staged, modified and untracked files.
+- Automatic watchers sleep after about 24 idle hours and reconcile on
+  wake. Install the optional `events` extra and set `SYNAPSE_WATCH_EVENTS=1`
+  for early scans on file changes. Periodic sweeps cover missed events.
+- Review indexes with `synapse cache list` and preview cleanup with
+  `synapse cache prune`. Opt into background cleanup with
+  `synapse cache auto --enable`. Optional update checks support deferral
+  and skipping a specific release.
+
 ### Changed
-- **Breaking:** On macOS and Linux automatic watchers share a process
-  by default. Restart MCP clients after upgrading. On first access Synapse
-  clones a verified index when possible or rebuilds it. The original store
-  stays on disk. Set `SYNAPSE_SHARED_WATCH=0` for the previous store and
-  dedicated watchers. See [upgrade instructions](docs/installation.md#shared-automatic-watcher).
-- Reduce repeated ranking and JSON packing in `synapse_orient` for dotted
-  names while preserving the original response at the size limit.
-- Rank complete dotted suffixes higher in `synapse_orient`, keeping
-  previously visible exact matches available within the response budget.
-- Allow `synapse_inspect` with `mode="compact"` to verify source and
-  relations for two or three symbols. Use the default mode for siblings
-  and hierarchy.
-- Speed up large `synapse_inspect` batches by skipping intermediate JSON
-  renders when removing another sibling, unresolved hypothesis or neutral
-  reference group still cannot meet the budget.
-- **Breaking:** In `synapse_inspect` batches, `siblings` may be
-  `{"from": i}` when the same file's list already appeared. Read
-  `symbols[i].siblings` using the zero-based response index. Omitted
-  counts remain local to each symbol. Core defaults are unchanged.
+
+- Resolve more calls in C, C#, Go, Python, Rust and TypeScript. Check
+  shadowing, receiver types, imports and re-exports more precisely.
+  Unrelated languages no longer compete for reference targets.
+- Reduce indexing and watch work by sharing syntax queries, batching
+  SQLite writes and retaining unaffected declarations and relationships.
+- Speed up orientation and inspection with fewer SQLite scans, selective
+  source decoding and fewer intermediate JSON renders. Rank dotted name
+  suffixes higher while retaining visible exact matches.
 
 ### Fixed
+
+- Keep search results and totals on one snapshot during concurrent edits.
+  Recover from transient reader conflicts during index replacement.
+- Handle files disappearing during a scan and retire automatic watchers
+  after a detected package upgrade. Older MCP processes leave newer
+  writers running and ask the client to restart.
 - Retry registration as an empty shared host exits after a settings change.
-  Refuse to signal the entire host if a shared event watcher loses its session ID.
+  Refuse to signal the entire host if a shared event watcher loses its
+  session ID.
 
 ## [0.8.0rc5] - 2026-12-14
 
