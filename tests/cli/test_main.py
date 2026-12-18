@@ -1,6 +1,8 @@
 """Tests for CLI argument parsing and dispatch."""
 
+import io
 import json
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +17,36 @@ from synapse.core.config import global_ignore_path
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
 from synapse.core.indexing import IndexStats
 from synapse.mcp.profiles import ToolProfile
+
+
+def test_header_only_on_interactive_help(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only top-level help on a capable terminal receives the signal mark."""
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setenv("COLUMNS", "100")
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("WT_SESSION", "test")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    def help_text(*args: str) -> str:
+        stream.seek(0)
+        stream.truncate()
+        with pytest.raises(SystemExit) as exc:
+            cli_main.main([*args, "--help"])
+        assert exc.value.code == 0
+        stream.seek(0)
+        return stream.read()
+
+    plain = help_text()
+    assert plain.startswith("usage:")
+    monkeypatch.setattr(stream, "isatty", lambda: True)
+    assert "Synapse  /  LRT" in help_text()
+    assert "Synapse  /  LRT" not in help_text("install")
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert help_text() == plain
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("COLUMNS", "40")
+    assert "Synapse  /  LRT" not in help_text()
 
 
 def test_version_flag_reports_installed_package_version(
