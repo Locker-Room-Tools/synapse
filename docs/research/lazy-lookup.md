@@ -1,3 +1,6 @@
+---
+title: First declaration source before global indexing
+---
 # First declaration source before global indexing
 
 On the 174-file Synapse snapshot at `b6ee279`, the offline probe returned a first verified source window in **25–95 ms** for six exact names. Building a new global index and fetching the first source window took **3.65 s**. Five of the six successful lookups required content search. The probe also intentionally missed a known declaration when limited to two files and returned one of twelve declarations for a repeated name.

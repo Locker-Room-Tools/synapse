@@ -1,3 +1,6 @@
+---
+title: Caller visibility and response cost
+---
 # Caller visibility and response cost
 
 The [replay](../../research/inspect_replay.py) compares two versions of inspection on

@@ -1,0 +1,45 @@
+<button hidden class="theme" aria-label="Dark theme" data-theme-button>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+    <g class="sun">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+    </g>
+    <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+  </svg>
+</button>
+
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-theme-button]');
+  const root = document.documentElement;
+  function sync() {
+    for (const button of buttons) button.ariaPressed = String(root.dataset.theme === 'dark');
+  }
+  sync();
+  for (const button of buttons) {
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = theme;
+      sync();
+      try { localStorage.setItem('lrt-theme', theme); } catch { /* Keep the in-page choice. */ }
+    });
+  }
+</script>
+
+<style>
+  .theme:not([hidden]) {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    background: transparent;
+    color: var(--ink);
+  }
+  .theme:hover { background: var(--surface); color: var(--accent); }
+  :global([data-theme="dark"]) .moon,
+  :global([data-theme="light"]) .sun { display: none; }
+</style>

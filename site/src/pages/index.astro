@@ -1,0 +1,160 @@
+---
+import Brand from '../Brand.astro';
+import ThemeButton from '../ThemeButton.astro';
+import ThemeProvider from '../ThemeProvider.astro';
+import Wordmark from '../wordmark.svg';
+import Examples from '../Examples.astro';
+import '../theme.css';
+
+const base = import.meta.env.BASE_URL;
+const docs = base + 'docs/';
+const repo = 'https://github.com/Locker-Room-Tools/synapse';
+---
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Synapse · Local code context for AI agents</title>
+    <meta name="description" content="Find definitions, trace callers, and inspect source with Synapse, a local code index for AI agents over MCP." />
+    <link rel="canonical" href={new URL(base, Astro.site)} />
+    <link rel="icon" href={base + 'assets/synapse-logo.svg'} />
+    <ThemeProvider />
+    <script is:inline>
+      // Preserve bookmarks into the former documentation home.
+      if (['#get-started-with-codex', '#documentation'].includes(location.hash)) {
+        location.replace('./docs/' + location.search + location.hash);
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <Brand />
+      <nav aria-label="Main">
+        <a href={base} aria-current="page">Overview</a>
+        <a href={docs}>Docs</a>
+        <a href={repo}>GitHub ↗</a>
+        <ThemeButton />
+      </nav>
+    </header>
+    <main>
+      <div class="world">
+        <div class="pitch">
+          <h1 id="headline" aria-label="Synapse"><Wordmark /></h1>
+          <p>Give your AI agent a local map of your code. Find definitions and trace calls across files.</p>
+          <div class="actions">
+            <a class="primary" href={docs}>Get started <span>→</span></a>
+            <a href={docs + 'tools/'}>MCP tools <span>→</span></a>
+          </div>
+        </div>
+        <div class="land">
+          {['light', 'dark'].map(theme => (
+            <img class={theme} src={base + 'star-observatory-' + theme + '.png'} width="704" height="512"
+              alt="Scout at the Star Observatory" />
+          ))}
+        </div>
+      </div>
+      <section>
+        <div>
+          <h2>Who calls authenticate()?</h2>
+          <p>Follow a request from the profile route to the session store. Switch between the definition, its caller, and the function it calls.</p>
+          <a href={docs + 'tools/#following-a-call-path'}>Trace a call path <span>→</span></a>
+        </div>
+        <Examples />
+      </section>
+    </main>
+    <footer>
+      <a href="https://lockertools.org/">© Locker Room Tools</a>
+      <a href={repo + '/releases'}>Releases ↗</a>
+    </footer>
+  </body>
+</html>
+
+<style>
+  * { box-sizing: border-box; }
+  body {
+    --pad: max(5vw, (100vw - 1200px) / 2);
+    background: var(--base);
+    color: var(--ink);
+    font: 440 1rem/1.5 Inter, system-ui, sans-serif;
+    letter-spacing: -.018em;
+    margin: 0;
+  }
+  header, nav, .actions, footer, a { display: flex; align-items: center; }
+  header, footer { padding-inline: var(--pad); justify-content: space-between; }
+  header { min-height: 74px; border-bottom: 1px solid var(--rule); }
+  nav, .actions { gap: clamp(12px, 2vw, 28px); }
+  a {
+    width: fit-content;
+    min-height: 44px;
+    gap: 8px;
+    text-decoration: none;
+    color: inherit;
+    font-weight: 600;
+    font-size: .94rem;
+  }
+  a:hover, a[aria-current], section a { color: var(--accent); }
+  section a:hover, footer a:hover { text-decoration: underline; }
+  a span { font-size: 1.25rem; }
+  .world {
+    display: grid;
+    grid-template-columns: 49% 51%;
+    background: light-dark(#e9f4ff, #0b152d);
+  }
+  .pitch { padding: clamp(36px, 5vw, 76px) 0 clamp(36px, 5vw, 76px) var(--pad); align-self: center; }
+  h1, h2 { margin: 0; }
+  h1 svg { display: block; width: min(94%, 408px); height: auto; }
+  .pitch p {
+    font-size: clamp(1.05rem, 2.1vw, 1.5rem);
+    font-weight: 510;
+    line-height: 1.4;
+    letter-spacing: -.035em;
+    max-width: 31ch;
+    margin-block: clamp(20px, 2.5vw, 30px);
+  }
+  .actions { flex-wrap: wrap; row-gap: 4px; }
+  .primary { background: var(--accent); color: var(--base); border-radius: 9px; padding: 2px 19px; }
+  .primary:hover { color: var(--base); box-shadow: 0 0 0 3px var(--sl-color-accent-low); }
+  .land {
+    position: relative;
+    width: min(100%, 720px);
+    min-height: 100%;
+    aspect-ratio: 11 / 8;
+    image-rendering: pixelated;
+    clip-path: polygon(10% 0,100% 0,100% 100%,0 100%,0 80%,5% 80%,5% 62%,2% 62%,2% 44%,7% 44%,7% 30%,4% 30%,4% 16%,10% 16%);
+  }
+  .land img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+  :global([data-theme="light"]) .dark,
+  :global([data-theme="dark"]) .light { display: none; }
+  section {
+    display: grid;
+    grid-template-columns: 43% minmax(0, 1fr);
+    gap: 5vw;
+    align-items: center;
+    padding: clamp(36px, 5vw, 76px) var(--pad);
+  }
+  h2 { font-size: clamp(1.9rem, 3.8vw, 2.75rem); line-height: 1.06; letter-spacing: -.055em; text-wrap: balance; overflow-wrap: anywhere; }
+  section p { font-size: clamp(1rem, 1.7vw, 1.125rem); color: var(--sub); margin: 16px 0 7px; }
+  footer { padding-block: 12px; border-top: 1px solid var(--rule); color: var(--sub); }
+  footer a { font-size: .84rem; font-weight: 500; }
+  @media (min-width: 1412px) {
+    .land {
+      clip-path: polygon(10% 0,95% 0,95% 13%,99% 13%,99% 32%,94% 32%,94% 60%,100% 60%,100% 90%,97% 90%,97% 100%,0 100%,0 80%,5% 80%,5% 62%,2% 62%,2% 44%,7% 44%,7% 30%,4% 30%,4% 16%,10% 16%);
+    }
+  }
+  @media (max-width: 48rem) {
+    .world, section { grid-template-columns: 1fr; }
+    .land { clip-path: none; width: 100%; }
+    .pitch { padding-inline: var(--pad); }
+    .pitch p { max-width: 42ch; font-size: 1.2rem; }
+    h1 svg { width: min(86%, 310px); }
+    section { gap: 22px; }
+    nav a:first-child { display: none; }
+    header { min-height: 62px; }
+  }
+  @media (max-width: 27rem) {
+    nav a:last-of-type { display: none; }
+    .actions a { font-size: .875rem; gap: 5px; }
+    .primary { padding-inline: 14px; }
+  }
+</style>

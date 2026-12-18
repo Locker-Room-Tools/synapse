@@ -1,0 +1,10 @@
+<script is:inline>
+  (() => {
+    let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    try {
+      const saved = localStorage.getItem('lrt-theme');
+      if (saved === 'dark' || saved === 'light') theme = saved;
+    } catch { /* Storage is optional. */ }
+    document.documentElement.dataset.theme = theme;
+  })();
+</script>

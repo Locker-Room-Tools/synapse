@@ -1,3 +1,6 @@
+---
+title: Python import evidence
+---
 # Python import evidence
 
 The offline prototype traces direct Python calls through explicit local imports. It reads a Synapse SQLite index in read-only mode and compares existing invocation rows against declarations found by Python's AST and symbol table. It emits JSON with source locations, existing resolution labels, and proposed declaration locations. The source files are parsed without importing or executing them.

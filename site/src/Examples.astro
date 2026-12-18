@@ -1,0 +1,77 @@
+---
+import { Code } from 'astro:components';
+
+const examples = [
+  {
+    title: 'Definition',
+    source: '# auth.py\nfrom store import lookup_session\n\ndef authenticate(token):\n    return lookup_session(token)',
+    note: 'authenticate forwards the token to the session store.',
+  },
+  {
+    title: 'Caller',
+    source: '# routes.py\nfrom auth import authenticate\n\ndef profile(req):\n    return authenticate(req.token)',
+    note: 'profile passes the request token to authenticate.',
+  },
+  {
+    title: 'Callee',
+    source: '# store.py\nsessions = {}\n\ndef lookup_session(token):\n    return sessions.get(token)',
+    note: 'lookup_session returns the matching session or None.',
+  },
+];
+---
+<div class="snippet">
+  <div class="choices" role="group" aria-label="Call path example">
+    {examples.map(({ title }, index) => (
+      <button disabled aria-pressed={index === 0} aria-controls={title}>{title}</button>
+    ))}
+  </div>
+  <div aria-live="polite">
+    {examples.map(({ title, source, note }, index) => (
+      <div id={title} hidden={index !== 0}>
+        <Code code={source} lang="python" themes={{ light: 'github-light', dark: 'github-dark' }} />
+        <p>{note}</p>
+      </div>
+    ))}
+  </div>
+</div>
+
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.choices button');
+  for (const choice of buttons) {
+    choice.disabled = false;
+    choice.addEventListener('click', () => {
+      for (const button of buttons) {
+        button.ariaPressed = String(choice === button);
+        document.getElementById(button.getAttribute('aria-controls')!)!.hidden = choice !== button;
+      }
+    });
+  }
+</script>
+
+<style>
+  .snippet { border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; min-width: 0; }
+  .choices { display: flex; gap: clamp(10px, 1.6vw, 22px); padding: 0 4%; }
+  button {
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    min-height: 48px;
+    color: var(--sub);
+    padding: 0;
+    font: 570 clamp(.78rem, 1.35vw, .9rem) Inter, sans-serif;
+  }
+  button:hover { color: var(--ink); }
+  button[aria-pressed="true"] { color: var(--accent); box-shadow: inset 0 -2px; }
+  .snippet :global(pre) {
+    background: var(--surface) !important;
+    border-block: 1px solid var(--rule);
+    padding: 20px 4%;
+    margin: 0;
+    min-height: 11em;
+    font: 500 clamp(.78rem, 1.25vw, .9rem)/1.65 ui-monospace, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  :global([data-theme="dark"]) .snippet :global(pre span) { color: var(--shiki-dark) !important; }
+  p { overflow-wrap: anywhere; color: var(--ink); font-size: .9rem; margin: 14px 4%; }
+</style>
