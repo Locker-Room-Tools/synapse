@@ -1,6 +1,8 @@
 """Command-line entry point for Synapse."""
 
 import json
+import os
+import shutil
 import sys
 from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
@@ -798,9 +800,30 @@ def build_parser() -> ArgumentParser:
     return parser
 
 
+def _print_help_header() -> None:
+    """Keep the Pixel header out of pipes and terminals without color or UTF-8."""
+    if (
+        not sys.stdout.isatty()
+        or "NO_COLOR" in os.environ
+        or os.environ.get("TERM") == "dumb"
+        or (sys.stdout.encoding or "").lower() != "utf-8"
+        or shutil.get_terminal_size().columns < 80
+        or (os.name == "nt" and not os.environ.get("WT_SESSION"))
+    ):
+        return
+    print(
+        "\033[94m ▄█▀▀▀█▄ ▀\033[0m  Synapse  /  LRT\n"
+        "\033[94m██     ██ \033[0m  Local code context for AI agents\n"
+        "\033[94m ▀█▄▄▄██  \033[0m\n"
+        "\033[94m       ▀█▄\033[0m  Try: synapse install codex\n"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Synapse CLI."""
     arguments = list(argv) if argv is not None else sys.argv[1:]
+    if not arguments or arguments in (["-h"], ["--help"]):
+        _print_help_header()
     if not arguments:
         parser = build_parser()
         parser.print_help()
