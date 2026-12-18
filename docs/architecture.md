@@ -1,18 +1,8 @@
 ---
 title: Synapse Architecture
-doc: Architecture
-doc_order: 3
 description: Learn how Synapse parses repositories with tree-sitter, builds a local SQLite index, and serves code context over MCP.
 ---
 # Synapse Architecture
-
-<details class="page-outline" markdown="1">
-<summary>On this page</summary>
-
-* Contents
-{:toc}
-
-</details>
 
 ## Problem and solution summary
 
@@ -902,7 +892,7 @@ or verification fails, the normal worktree or cold build path applies.
 The original cache stays under its own retention policy. The two
 files can consume additional blocks as their contents diverge.
 See the [operating
-instructions](installation.md#shared-automatic-watcher-experimental).
+instructions](installation.md#shared-automatic-watcher).
 
 ### Branch snapshots in a running watcher
 

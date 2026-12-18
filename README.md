@@ -1,13 +1,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/synapse-lockup-dark.svg">
-    <img src="assets/brand/synapse-lockup.svg" width="320" alt="Synapse">
+    <img src="assets/brand/synapse-lockup.svg" width="303" alt="Synapse">
   </picture>
 </p>
 
-<h1 align="center">Synapse MCP</h1>
-
-<p align="center">Local-first code context for AI coding agents.</p>
+<p align="center">Local code context for AI agents over MCP.</p>
 
 Synapse gives your agent a map of your repository. It can find definitions, trace
 calls and references, and point you to the source behind its answers. Synapse uses
@@ -15,6 +13,8 @@ tree-sitter to parse code and keeps its SQLite index on your machine, up to date
 files change.
 
 ## Quickstart
+
+<img align="right" width="48" src="assets/brand/synapse-mascot.svg" alt="Scout">
 
 With Python 3.12+ and uv installed, run:
 
@@ -32,7 +32,7 @@ Copilot, and other agents, see the [supported agents](docs/installation.md#suppo
 
 ## Explore the docs
 
-[Browse the Synapse documentation site](https://locker-room-tools.github.io/synapse/).
+[Website](https://locker-room-tools.github.io/synapse/) · [Documentation](https://locker-room-tools.github.io/synapse/docs/)
 
 | Guide | What it covers |
 | --- | --- |
@@ -43,4 +43,4 @@ Copilot, and other agents, see the [supported agents](docs/installation.md#suppo
 Synapse stores source context locally and serves excerpts to your agent over MCP.
 Your agent's data handling still applies. Explicit setup can download parsers.
 
-[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license for code](LICENSE) · [Artwork rights](ASSETS.md)

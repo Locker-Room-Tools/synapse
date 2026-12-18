@@ -67,6 +67,24 @@ Windows, audits locked dependencies with `pip-audit`, and builds the wheel to ve
 ships the packaged data (query files, adapter snippets, and the managed skill). If you add packaged data, make sure it lands inside
 `src/synapse/` so the wheel picks it up.
 
+## Website
+
+Edit the Markdown in `docs/`. Starlight reads those files directly. The landing
+page, theme, and navigation live in `site/`. With Node 24, run the following
+commands from `site/`.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run dev
+```
+
+The test builds the site and checks internal links, fragments, and legacy URLs.
+Use `npm run preview` after a build to try Pagefind search. Changes confined
+to the site, documentation, or brand assets skip the Python matrix. Pages
+publishes the tested site from `main`.
+
 ## Adding a language
 
 Languages are data, not code. There is no per-language branching in the parser.

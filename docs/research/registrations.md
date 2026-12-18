@@ -1,3 +1,6 @@
+---
+title: Module-level registration evidence
+---
 # Module-level registration evidence
 
 A same-file Tree-sitter scan recovered the multiline TypeScript

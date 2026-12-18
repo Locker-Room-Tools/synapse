@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Explore the [new documentation](https://locker-room-tools.github.io/synapse/docs/) with search,
+  light and dark themes, and links to the research notes.
+- Updated the README and interactive CLI help with the LRT Pixel identity.
+  Piped output and MCP messages stay plain.
+
 ## [0.8.0] - 2026-12-14
 
 Synapse 0.8.0 lets agents trace a call path, open the source at a specific
