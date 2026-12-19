@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Explore the [new documentation](https://locker-room-tools.github.io/synapse/docs/) with search,
+- Explore the [new documentation](https://synapse.lockertools.org/docs/) with search,
   light and dark themes, and links to the research notes.
 - Updated the README and interactive CLI help with the LRT Pixel identity.
   Piped output and MCP messages stay plain.
