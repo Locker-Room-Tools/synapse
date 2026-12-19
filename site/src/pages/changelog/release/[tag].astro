@@ -1,0 +1,43 @@
+---
+import ProductLayout from '../../../ProductLayout.astro';
+import ReleaseMeta from '../../../ReleaseMeta.astro';
+import { notesUrl, pageSize, pageUrl, releases, repo, type Release } from '../../../releases';
+
+export function getStaticPaths() {
+  return releases.map(item => ({ params: { tag: item.tag }, props: { item } }));
+}
+interface Props { item: Release }
+const { item } = Astro.props;
+const rows = item.prerelease ? releases : releases.filter(r => !r.prerelease);
+const position = rows.findIndex(r => r.tag === item.tag);
+const page = Math.floor(position / pageSize) + 1;
+const back = pageUrl(page, item.prerelease);
+const source = item.archive ? repo + '/blob/main/CHANGELOG.md' : repo + '/releases/tag/' + item.tag;
+---
+<ProductLayout title={'Synapse ' + item.tag + ' · ' + item.title} description={item.summary || item.title}>
+  <article>
+    <a href={back}>← Changelog</a>
+    <h1>{item.title}</h1>
+    <ReleaseMeta release={item} />
+    <a href={source}>{item.archive ? 'View changelog' : 'GitHub release'} ↗</a>
+    <div class="notes" set:html={item.html} />
+    <nav aria-label="Release navigation">
+      {rows[position - 1] && <a rel="prev" href={notesUrl(rows[position - 1].tag)}>← {rows[position - 1].tag}</a>}
+      {rows[position + 1] && <a rel="next" href={notesUrl(rows[position + 1].tag)}>{rows[position + 1].tag} →</a>}
+    </nav>
+  </article>
+</ProductLayout>
+<style>
+  article { max-width: 47rem; margin-inline: auto; padding: clamp(24px, 4vw, 60px) 5vw; overflow-wrap: anywhere; }
+  h1 { margin: 1rem 0; font-size: clamp(2rem, 4vw, 2.75rem); line-height: 1.12; letter-spacing: -.055em; text-wrap: balance; }
+  a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--accent); font-weight: 610; }
+  a:hover { text-decoration: underline; }
+  .notes { margin: 1rem 0 2.25rem; border-top: 1px solid var(--rule); line-height: 1.68; }
+  .notes :global(a) { color: var(--accent); }
+  .notes :global(pre) { overflow: auto; padding: 1rem; background: var(--surface); border-radius: 9px; }
+  .notes :global(code) { font-size: .91em; background: var(--surface); padding: .12em .2em; border-radius: 4px; }
+  .notes :global(img) { max-width: 100%; }
+  .notes :global(li) { margin-block: .5em; }
+  nav { display: flex; gap: 1rem; flex-wrap: wrap; border-top: 1px solid var(--rule); padding-top: .75rem; }
+  nav a[rel="next"] { margin-left: auto; }
+</style>

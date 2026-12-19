@@ -1,0 +1,20 @@
+---
+import { stable, type Release } from './releases';
+interface Props { release: Release; hideDate?: boolean }
+const { release, hideDate } = Astro.props;
+---
+<div>
+  <strong>{release.tag}</strong>
+  {release.tag === stable[0].tag && <span>Latest</span>}
+  {release.prerelease && <span>Pre-release</span>}
+  {release.archive && <span>Archive</span>}
+  {!hideDate && <time datetime={release.date}>{release.when}</time>}
+  {release.breaking && <span class="warning">Breaking</span>}
+</div>
+<style>
+  div { display: flex; gap: .55rem; flex-wrap: wrap; align-items: center; }
+  strong { font: 580 1rem/1.3 Unbounded, sans-serif; letter-spacing: -.035em; }
+  span { font-size: .75rem; font-weight: 620; padding: 2px 7px; border-radius: 5px; background: var(--sl-color-accent-low); color: var(--accent); }
+  .warning { color: light-dark(#8e3800, #ffca88); background: light-dark(#fff0db, #422c1e); }
+  time { font-size: .86rem; color: var(--sub); }
+</style>

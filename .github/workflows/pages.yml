@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'CHANGELOG.md'
       - 'assets/brand/synapse-social-dark.png'
       - 'docs/**'
       - '.github/workflows/pages.yml'
@@ -11,9 +12,13 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'CHANGELOG.md'
       - 'assets/brand/synapse-social-dark.png'
       - 'docs/**'
       - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +30,7 @@ defaults:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -38,6 +44,10 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: site/package-lock.json
+      - name: Load published versions
+        run: node sync-releases.mjs --refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: npm ci
       - run: npm run check
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6

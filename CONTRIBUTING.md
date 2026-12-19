@@ -147,3 +147,11 @@ Open an issue using the bug report form and include the `synapse doctor` and
 `synapse watch status --json` output it asks for — most reports are diagnosed straight
 from those two blocks. For security issues, follow [SECURITY.md](SECURITY.md) instead of
 opening a public issue.
+
+## Website release notes
+
+Synapse takes the matching dated section of `CHANGELOG.md`. The four historical entries without GitHub Releases are explicitly marked as archived. Publish as usual. The Pages workflow rebuilds after a successful Release workflow. The overview and changelog use the same published versions. Drafts stay private and pre-releases stay off the overview.
+
+The first `npm run dev` or `npm test` in `site/` loads public release data from GitHub. Run `npm run releases` to refresh the ignored local cache. CI refreshes it on every build. The deployed pages need no API access. To refresh after editing an existing GitHub Release, rerun the website workflow on `main`.
+
+A headline and short first paragraph in the original notes work best. No separate website entry is required. An optional `site/src/art/<tag>.astro` illustration appears only while that version is featured.

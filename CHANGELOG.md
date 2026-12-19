@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Browse published release notes in the [changelog](https://synapse.lockertools.org/changelog/) or see the latest stable updates on the homepage.
 - Links to the Synapse homepage and documentation now show the Scout cover in social previews.
 - Explore the [new documentation](https://synapse.lockertools.org/docs/) with search,
   light and dark themes, and links to the research notes.
