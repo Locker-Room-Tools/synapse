@@ -1,4 +1,5 @@
 ---
+import SocialImage from '../SocialImage.astro';
 import Brand from '../Brand.astro';
 import ThemeButton from '../ThemeButton.astro';
 import ThemeProvider from '../ThemeProvider.astro';
@@ -7,6 +8,9 @@ import Examples from '../Examples.astro';
 import '../theme.css';
 
 const base = import.meta.env.BASE_URL;
+const title = 'Synapse · Local code context for AI agents';
+const description = 'Find definitions, trace callers, and inspect source with Synapse, a local code index for AI agents over MCP.';
+const canonical = new URL(base, Astro.site);
 const docs = base + 'docs/';
 const repo = 'https://github.com/Locker-Room-Tools/synapse';
 ---
@@ -15,9 +19,16 @@ const repo = 'https://github.com/Locker-Room-Tools/synapse';
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Synapse · Local code context for AI agents</title>
-    <meta name="description" content="Find definitions, trace callers, and inspect source with Synapse, a local code index for AI agents over MCP." />
-    <link rel="canonical" href={new URL(base, Astro.site)} />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Synapse" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical.href} />
+    <SocialImage />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href={base + 'assets/synapse-logo.svg'} />
     <ThemeProvider />
     <script is:inline>

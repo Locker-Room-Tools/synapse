@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'assets/brand/synapse-social-dark.png'
       - 'docs/**'
       - '.github/workflows/pages.yml'
   push:
     branches: [main]
     paths:
       - 'site/**'
+      - 'assets/brand/synapse-social-dark.png'
       - 'docs/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
