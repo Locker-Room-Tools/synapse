@@ -14,7 +14,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from synapse.cli.adapters import (
     AgentAdapter,
     get_adapter,
-    has_managed_instruction_block,
+    instruction_status,
     resolve_instruction_path,
 )
 from synapse.cli.installer import config_has_mcp_server, resolve_config_path
@@ -130,18 +130,18 @@ def _check_mcp_config(
 
 
 def _check_instructions(agent: str, workspace_root: Path) -> DoctorCheck:
-    instruction_path = resolve_instruction_path(agent, workspace_root)
-    if not instruction_path.exists():
-        return DoctorCheck(
-            "instructions", "warn", f"instruction file not found at {instruction_path}"
-        )
-    instruction_text = instruction_path.read_text(encoding="utf-8")
-    if has_managed_instruction_block(instruction_text):
-        return DoctorCheck(
-            "instructions", "ok", f"Synapse instruction block found in {instruction_path}"
-        )
+    target = get_adapter(agent).project_instructions
+    if target is None:
+        return DoctorCheck("instructions", "ok", "Project instructions unsupported")
+    path = resolve_instruction_path(agent, workspace_root)
+    try:
+        status = instruction_status(path, target)
+    except (OSError, UnicodeError) as exc:
+        return DoctorCheck("instructions", "warn", str(exc))
     return DoctorCheck(
-        "instructions", "warn", f"Synapse instruction block not found in {instruction_path}"
+        "instructions",
+        "ok" if status == "current" else "warn",
+        f"Project instructions {status} at {path}",
     )
 
 

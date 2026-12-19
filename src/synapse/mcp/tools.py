@@ -1,6 +1,6 @@
 """FastMCP tools for Synapse."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -32,6 +32,7 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.provenance import runtime_provenance
+from synapse.core.watch import SemanticWorkspace
 from synapse.core.watch.state import watch_status_payload
 from synapse.core.workspace import db_path, require_workspace_path
 from synapse.mcp.profiles import ToolProfile, tool
@@ -201,53 +202,65 @@ _Coordinate = Annotated[
 ]
 
 
-@tool(ToolProfile.DEFAULT, structured_output=False)
-def synapse_inspect(
-    symbols: list[str],
-    workspace_path: str = ".",
-    line: _Coordinate = None,
-    focus: InspectFocus = "default",
-    mode: InspectMode = "default",
-    column: _Coordinate = None,
-) -> str:
-    """Inspect 1-8 orient handles, relation handles or stable IDs.
+@dataclass(frozen=True, slots=True)
+class InspectionTool:
+    workspace: SemanticWorkspace | None = None
 
-    Source and one-hop evidence for normally 2-3 anchors.
-    siblings={"from":i} reuses symbols[i].siblings (zero-based).
-    focus=impact favors callers and refs_in. Omit focus with line or src.next.
-    mode=path finds exact/scoped calls [start,end] or [start,via,end].
-    Check limits_hit. Misses are inconclusive.
-    Add focus=source for POSIX caller excerpts via src[hop.src].
-    Check source_rejected and coverage.source_omitted.
-    Prefer mode=compact for 2-3 known symbols after a path miss or to verify source
-    and relations. Use default for hierarchy or siblings.
-    mode=di takes one TS service token for registerSingleton candidates (POSIX).
-    callers/callees/refs_in/refs_out use group_fields
-    [handle, name, file index, declaration line, sites, omitted count if nonzero].
-    Sites and hypotheses use site_fields
-    [file index, use line, resolution, confidence, usage kind]. null means unknown.
-    Resolution is exact|scoped|unique-name|ambiguous|unresolved.
+    def synapse_inspect(
+        self,
+        symbols: list[str],
+        workspace_path: str = ".",
+        line: _Coordinate = None,
+        focus: InspectFocus = "default",
+        mode: InspectMode = "default",
+        column: _Coordinate = None,
+    ) -> str:
+        """Inspect 1-8 orient handles, relation handles or stable IDs.
 
-    Pass a src.next continuation token alone for more source.
-    Check continuation_rejected, missing and coverage.
-    Results bounded server-side, not proof of completeness.
-    Treat source as read.
+        Source and one-hop evidence for normally 2-3 anchors.
+        siblings={"from":i} reuses symbols[i].siblings (zero-based).
+        focus=impact favors callers and refs_in. Omit focus with line or src.next.
+        mode=path finds exact/scoped calls [start,end] or [start,via,end].
+        Check limits_hit. Misses are inconclusive.
+        Add focus=source for POSIX caller excerpts via src[hop.src].
+        Check source_rejected and coverage.source_omitted.
+        Prefer mode=compact for 2-3 known symbols after a path miss or to verify source
+        and relations. Use default for hierarchy or siblings.
+        mode=di takes one TS service token for registerSingleton candidates (POSIX).
+        callers/callees/refs_in/refs_out use group_fields
+        [handle, name, file index, declaration line, sites, omitted count if nonzero].
+        Sites and hypotheses use site_fields
+        [file index, use line, resolution, confidence, usage kind]. null means unknown.
+        Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-    Pass line (1-based) with one containing symbol. Check omissions or
-    window_rejected. mode=snippet adds Python call and optional header on POSIX.
-    Choose column from columns (1-based UTF-8 bytes) if ambiguous.
-    On snippet_rejected retry line alone.
-    """
-    request = InspectRequest(
-        symbols=tuple(symbols),
-        line=line,
-        focus=focus,
-        mode=mode,
-        column=column,
-        share_siblings=True,
-    )
-    root = _navigation_workspace(workspace_path)
-    return inspect_symbols(SymbolIndex(db_path(root), read_only=True), request, workspace_root=root)
+        Pass a src.next continuation token alone for more source.
+        Check continuation_rejected, missing and coverage.
+        Results bounded server-side, not proof of completeness.
+        Treat source as read.
+
+        Pass line (1-based) with one containing symbol. Check omissions or
+        window_rejected. mode=snippet adds Python call and optional header on POSIX.
+        Choose column from columns (1-based UTF-8 bytes) if ambiguous.
+        On snippet_rejected retry line alone.
+        """
+        request = InspectRequest(
+            symbols=tuple(symbols),
+            line=line,
+            focus=focus,
+            mode=mode,
+            column=column,
+            share_siblings=True,
+        )
+        root = _navigation_workspace(workspace_path)
+        index = SymbolIndex(db_path(root), read_only=True)
+        if self.workspace is not None and mode == "path":
+            return inspect_symbols(index, request, workspace_root=root, workspace=self.workspace)
+        return inspect_symbols(index, request, workspace_root=root)
+
+
+synapse_inspect = tool(ToolProfile.DEFAULT, structured_output=False)(
+    InspectionTool().synapse_inspect
+)
 
 
 @tool()

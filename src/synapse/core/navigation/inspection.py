@@ -1,11 +1,11 @@
 """One-snapshot batch inspection of selected symbols with one-hop evidence."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from synapse.core.index import (
     ReadProjections,
@@ -34,7 +34,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens_for_chars,
     serialize,
 )
-from synapse.core.navigation.call_path import inspect_call_path
+from synapse.core.navigation.call_path import _missing_path, inspect_call_path
 from synapse.core.navigation.continuation import (
     continuation_token,
     looks_like_continuation,
@@ -46,6 +46,10 @@ from synapse.core.navigation.registrations import inspect_registrations
 from synapse.core.navigation.render import FileTable, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import one_hop
+from synapse.core.semantics import Binding, Evidence, Snapshot, bind
+
+if TYPE_CHECKING:
+    from synapse.core.watch import SemanticWorkspace
 
 InspectMode = Literal["default", "path", "snippet", "di", "compact"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
@@ -648,11 +652,78 @@ def _build_selected(
     )
 
 
+def _inspect_path(
+    reads: ReadProjections,
+    request: InspectRequest,
+    root: Path,
+    budget: int,
+    workspace: "SemanticWorkspace | None" = None,
+    *,
+    scoped: bool = False,
+) -> str:
+    return inspect_call_path(
+        reads,
+        request.symbols[0],
+        request.symbols[-1],
+        budget,
+        via_key=request.symbols[1] if len(request.symbols) == 3 else None,
+        source_root=root if request.focus == "source" else None,
+        workspace=workspace,
+        scoped=scoped,
+    )
+
+
+def inspect_backend_path(
+    index: SymbolIndex,
+    request: InspectRequest,
+    *,
+    workspace_root: Path,
+    workspace: "SemanticWorkspace",
+) -> str:
+    """Inspect one published generation. Reject a late result without structural fallback."""
+    if request.mode != "path":
+        raise ValueError("Backend path inspection requires path mode")
+    budget = clamp(request.token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
+    if workspace.root != workspace_root.resolve():
+        return _missing_path("stale", budget)
+    with index.read_session() as reads:
+        return _inspect_path(reads, request, workspace_root, budget, workspace)
+
+
+def inspect_backend_target(
+    index: SymbolIndex,
+    facts: Sequence[Evidence],
+    *,
+    workspace_root: Path,
+    current: Callable[[], Snapshot | None],
+    token_budget: int = INSPECT_DEFAULT_TOKEN_BUDGET,
+) -> tuple[Binding, str | None]:
+    """Inspect one provider location in a pinned read. Never expand trusted paths."""
+    if not facts:
+        return Binding(gap="unavailable"), None
+    if len(facts) != 1:
+        return Binding(gap="ambiguous"), None
+    (fact,) = facts
+    if fact.snapshot.root != workspace_root.resolve():
+        return Binding(gap="stale"), None
+    with index.read_session() as reads:
+        binding = bind(reads, fact, current())
+        reply = None
+        if binding.handle is not None:
+            request = InspectRequest((binding.handle,), focus="source")
+            budget = clamp(token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
+            reply = _inspect_in_session(reads, request, workspace_root, budget)
+    if current() != fact.snapshot:
+        return Binding(gap="stale"), None
+    return binding, reply
+
+
 def inspect_symbols(
     index: SymbolIndex,
     request: InspectRequest,
     *,
     workspace_root: Path,
+    workspace: "SemanticWorkspace | None" = None,
 ) -> str:
     """Inspect 1-8 selected symbols in one read snapshot.
 
@@ -670,13 +741,12 @@ def inspect_symbols(
         if request.mode == "di":
             return inspect_registrations(reads, workspace_root, request.symbols[0], token_budget)
         if request.mode == "path":
-            return inspect_call_path(
-                reads,
-                request.symbols[0],
-                request.symbols[-1],
-                token_budget,
-                via_key=request.symbols[1] if len(request.symbols) == 3 else None,
-                source_root=workspace_root if request.focus == "source" else None,
+            if workspace is not None and (
+                not workspace.path_languages or workspace.root != workspace_root.resolve()
+            ):
+                workspace = None
+            return _inspect_path(
+                reads, request, workspace_root, token_budget, workspace, scoped=True
             )
         if request.line is not None:
             args = reads, workspace_root, request.symbols[0], request.line, token_budget

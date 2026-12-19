@@ -16,6 +16,57 @@ equal answer quality remains open.
 Read each comparison against its own baseline. Counts use `o200k_base` unless
 marked estimated. The workloads overlap and the percentages cannot be added.
 
+## 0.9 cycle 9 · Native Rust evidence
+
+[Offline path replay](navigation/NATIVE-0.9-09.md#path-replay) reduced
+reply tokens from 6,815,514 to 4,816,443 on 2,446 compiler-derived
+questions, with three unsupported answers. On 66 additional questions
+the same comparison was 145,058 to 66,554 with no unsupported answers.
+The [four selected agent tasks](navigation/NATIVE-0.9-09.md#blinded-agent-diagnostic)
+cost 24,162 → 12,099 visible tokens including setup. Behavior passed
+4/4 per arm, but exact citations fell from 10/10 to 9/10. No release
+credit. The structural control remains available.
+
+## 0.9 guidance baseline
+
+The [six-layer audit](AGENT_GUIDANCE.md#static-cost) measures the v0.8.0
+default tool schemas plus server instructions at 1,394 `o200k_base`
+tokens in the gateway before the question. Global and Codex project
+snippets cost 372 and 642 standalone tokens. Charge only delivered
+layers at their actual frequency. The 5–15% adoption target remains open.
+Do not add it to earlier savings or the original task-input target.
+
+[0.9 cycle 4](GUIDANCE-0.9-04.md) measured Codex CLI 0.177.4 prompt
+text with fixed paths. Global alone added 386 tokens, project alone
+662 and both 1,039. The skill listing added 36. These deltas include
+client formatting. The probe did not show the full skill or the MCP
+schemas. Keep client and gateway counts separate. No solver ran.
+
+[0.9 cycle 5](benchmarks/GUIDANCE05.md) · Four fixed follow-ups
+cost 832 request and reply tokens with line versus 3,092 with src.next.
+Both arms already chose line on 16/16 eligible tasks. The candidate
+sentence raised setup by four tokens and full visible exchange by
+3.50% (79,655 → 82,443), with 24/24 joint passes per arm.
+Free starts fell 0.71% with inconsistent block directions. No wording
+change shipped.
+
+[0.9 cycle 7](benchmarks/GUIDANCE07.md) · The global stopping rule
+saved seven setup tokens per task. Full exchange fell 7.28%
+(94,268 → 87,405), with 24/24 joint passes in both arms. One supplied
+UUID task contributed 77% of the saving and all eight avoided calls.
+On free starts A → B was 58,160 → 57,636 (−0.90%), with 33 calls
+each. Sol and Astra moved in opposite directions. Charging global
+text once per session gives −0.82% on free starts. Keep the original
+snippet. These measurements are independent of cycle 5.
+
+[0.9 cycle 8](benchmarks/GUIDANCE08.md) · Explicit compact arity
+and focus wording changed full visible exchange from 106,984 to
+106,273 tokens (−0.66%). Free starts fell 1.26% with opposite block
+directions. Both arms used compact successfully on 20/20 eligible
+tasks and passed 32/32 overall. The five-token reminder cost 160
+setup tokens. The single rejected request and reply in A cost 56.
+The largest difference came from orient terms. Keep the original text.
+
 ## Shipped behavior
 
 ### Go paths from RC2 to RC4
@@ -64,6 +115,16 @@ Compact inspection remains optional. Decode packed orientation rows
 using match_fields when present.
 
 ## Navigation experiments
+
+### Factory returns and type evidence
+
+In the [independent v0.8.0 replay](navigation/SEMANTIC-BACKENDS.md#cheaper-control-and-context-cost),
+seven known factory declarations took 8,243 reply tokens in seven default
+inspections or 1,290 in eight line windows. On a separate set of twenty
+internal sites, adding a proposed type fact to the use-line window cost
+a median 51 more tokens. Both measurements use `o200k_base` and exclude
+the preceding caller inspection. Agent choices and total task effects
+remain open.
 
 ### Why the path experiment approached 48%
 

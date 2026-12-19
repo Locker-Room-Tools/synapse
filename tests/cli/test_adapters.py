@@ -4,6 +4,8 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from synapse.cli.adapters import (
     ADAPTERS,
     LEGACY_BEGIN_MARKER,
@@ -13,6 +15,7 @@ from synapse.cli.adapters import (
     remove_instruction_snippet,
     render_mcp_config,
 )
+from synapse.cli.doctor import _check_instructions
 
 PROJECT_HEADING = "## Synapse Context Engine (use first)"
 
@@ -127,16 +130,27 @@ def test_install_instruction_snippet_replaces_a_managed_block_without_force(
 ) -> None:
     """A block Synapse owns is replaced in place; several adapters share one file."""
     target = tmp_path / "AGENTS.md"
-    target.write_text(
-        f"{PROJECT_HEADING}\n\nold content\n",
-        encoding="utf-8",
+    current = project_snippet("codex")
+    old = current[: current.index("   Set ")] + current[current.index("4. Synthesize") :]
+    target.write_bytes(
+        ("# User  \r\n\r\n" + old.replace("\n", "\r\n") + "\r\n## More\r\nend  ").encode()
     )
+    assert "stale" in _check_instructions("codex", tmp_path).message
+    assert install_instruction_snippet("opencode", tmp_path, dry_run=True).status == "would-update"
 
     result = install_instruction_snippet("opencode", tmp_path)
 
     content = target.read_text(encoding="utf-8")
     assert result.status == "updated"
-    assert "old content" not in content
+    assert _check_instructions("opencode", tmp_path).status == "ok"
+    assert (
+        target.read_bytes()
+        == (
+            "# User  \r\n\r\n"
+            + project_snippet("opencode").replace("\n", "\r\n")
+            + "\r\n## More\r\nend  "
+        ).encode()
+    )
     assert "synapse doctor --path . --agent opencode" in content
 
 
@@ -181,7 +195,8 @@ def test_install_instruction_snippet_migrates_a_legacy_marker_block(
     """A pre-0.5.1 marker-delimited block is replaced in place and the markers stripped."""
     target = tmp_path / "AGENTS.md"
     target.write_text(
-        f"# Guide\n\n{LEGACY_BEGIN_MARKER}\nold content\n{LEGACY_END_MARKER}\n\n## After\n",
+        f"# Guide\n\n{LEGACY_BEGIN_MARKER}\n"
+        f"{project_snippet('codex')}{LEGACY_END_MARKER}\n\n## After\n",
         encoding="utf-8",
     )
 
@@ -218,7 +233,7 @@ def test_remove_instruction_snippet_removes_a_legacy_marker_block(tmp_path: Path
     """Uninstall still recognizes and strips a pre-0.5.1 marker-delimited block."""
     target = tmp_path / "AGENTS.md"
     target.write_text(
-        f"before\n\n{LEGACY_BEGIN_MARKER}\nold content\n{LEGACY_END_MARKER}\n\nafter\n",
+        f"before\n\n{LEGACY_BEGIN_MARKER}\n{project_snippet('codex')}{LEGACY_END_MARKER}\n\nafter\n",
         encoding="utf-8",
     )
 
@@ -248,3 +263,59 @@ def test_remove_instruction_snippet_dry_run_writes_nothing(tmp_path: Path) -> No
 
     assert result.status == "would-remove"
     assert (tmp_path / "AGENTS.md").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PROJECT_HEADING + "\n\nold content\n",
+        project_snippet("codex") + "\nlocal notes\n",
+        project_snippet("codex") * 2,
+        LEGACY_BEGIN_MARKER,
+        LEGACY_BEGIN_MARKER + "\nuser notes\n" + LEGACY_END_MARKER,
+        LEGACY_END_MARKER + "\n" + LEGACY_BEGIN_MARKER,
+        LEGACY_BEGIN_MARKER + "\n" + LEGACY_BEGIN_MARKER + "\n" + LEGACY_END_MARKER,
+        LEGACY_BEGIN_MARKER + "\n" + LEGACY_END_MARKER + "\n" + project_snippet("codex"),
+    ],
+)
+def test_unverified_sections_survive_install_and_uninstall(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes(text.encode())
+    assert _check_instructions("codex", tmp_path).status == "warn"
+    for preview in (True, False):
+        with pytest.raises(FileExistsError):
+            install_instruction_snippet("codex", tmp_path, dry_run=preview, force=True)
+        assert remove_instruction_snippet("codex", tmp_path, dry_run=preview).status in {
+            "modified",
+            "ambiguous",
+        }
+        assert path.read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "broken", "hardlink"])
+def test_instruction_links_are_never_followed(tmp_path: Path, kind: str) -> None:
+    source = tmp_path / "user"
+    if kind != "broken":
+        source.write_text(project_snippet("codex"), encoding="utf-8")
+    target = tmp_path / "AGENTS.md"
+    if kind == "hardlink":
+        target.hardlink_to(source)
+    else:
+        target.symlink_to(source)
+    with pytest.raises(FileExistsError):
+        install_instruction_snippet("opencode", tmp_path, force=True)
+    assert remove_instruction_snippet("opencode", tmp_path).status == "ambiguous"
+    if kind == "broken":
+        assert target.is_symlink() and not source.exists()
+    else:
+        assert target.samefile(source)
+        assert source.read_bytes() == project_snippet("codex").encode()
+
+
+def test_non_utf8_instruction_file_survives_force_and_removal(tmp_path: Path) -> None:
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes(b"\xff")
+    with pytest.raises(FileExistsError):
+        install_instruction_snippet("codex", tmp_path, force=True)
+    assert remove_instruction_snippet("codex", tmp_path).status == "ambiguous"
+    assert path.read_bytes() == b"\xff"

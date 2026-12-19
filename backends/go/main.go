@@ -1,0 +1,242 @@
+// Report compiler-selected local calls in one explicitly trusted offline Go module.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/types/typeutil"
+)
+
+type request struct {
+	Root  string
+	Build struct {
+		GOOS, GOARCH string
+		Tags         []string
+	}
+	Hashes map[string]string
+}
+
+type location struct {
+	File       string
+	Start, End int
+}
+
+type fact struct {
+	Site, Target location
+	Owner        *location
+	Role, Symbol string
+}
+
+type selection struct {
+	Files, Imports []string
+}
+
+type module struct {
+	Version, GoVersion, Replacement, ReplacementVersion string
+}
+
+func (r request) relative(path string) string {
+	name, err := filepath.Rel(r.Root, path)
+	if err != nil || !filepath.IsLocal(name) {
+		return ""
+	}
+	return filepath.ToSlash(name)
+}
+
+func (r request) checkInput(name string, describe bool) error {
+	data, err := os.ReadFile(filepath.Join(r.Root, name))
+	if name == "go.sum" && os.IsNotExist(err) && r.Hashes[name] == "" {
+		return nil
+	}
+	if err != nil || (!describe && fmt.Sprintf("%x", sha256.Sum256(data)) != r.Hashes[name]) {
+		return fmt.Errorf("missing or changed %s", name)
+	}
+	return nil
+}
+
+func (r request) load(describe bool) (any, error) {
+	if !filepath.IsAbs(r.Root) || r.Build.GOOS == "" || r.Build.GOARCH == "" {
+		return nil, fmt.Errorf("missing module or target")
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		if err := r.checkInput(name, describe); err != nil {
+			return nil, err
+		}
+	}
+	cfg := &packages.Config{
+		Dir: r.Root, Mode: packages.LoadAllSyntax | packages.NeedModule,
+		Env:        append(os.Environ(), "GOOS="+r.Build.GOOS, "GOARCH="+r.Build.GOARCH),
+		BuildFlags: []string{"-mod=readonly", "-tags=" + strings.Join(r.Build.Tags, ",")},
+		ParseFile: func(fs *token.FileSet, filename string, src []byte) (*ast.File, error) {
+			if path := r.relative(filename); !describe && path != "" && fmt.Sprintf("%x", sha256.Sum256(src)) != r.Hashes[path] {
+				return nil, &os.PathError{Op: "verify", Path: filename, Err: fmt.Errorf("undeclared or changed file")}
+			}
+			return parser.ParseFile(fs, filename, src, parser.SkipObjectResolution)
+		},
+	}
+	pkgs, err := packages.Load(cfg, "./...")
+	if err != nil || len(pkgs) == 0 {
+		return nil, fmt.Errorf("package load failed")
+	}
+	graph := map[string]selection{}
+	for _, p := range pkgs {
+		if p.IllTyped || len(p.Errors) > 0 || p.Module == nil || !p.Module.Main ||
+			r.relative(p.Module.GoMod) != "go.mod" || len(p.Syntax) != len(p.CompiledGoFiles) {
+			return nil, fmt.Errorf("incomplete Go package %s", p.PkgPath)
+		}
+		files := []string{}
+		for _, path := range p.CompiledGoFiles {
+			name := r.relative(path)
+			if name == "" {
+				return nil, fmt.Errorf("nonlocal source")
+			}
+			files = append(files, name)
+		}
+		slices.Sort(files)
+		graph[p.PkgPath] = selection{files, slices.Sorted(maps.Keys(p.Imports))}
+	}
+	modules := map[string]module{}
+	deps := map[string]string{}
+	for p := range packages.Postorder(pkgs) {
+		if p.IllTyped || len(p.Errors) != 0 || p.Types == nil {
+			return nil, fmt.Errorf("incomplete dependency %s", p.PkgPath)
+		}
+		m := p.Module
+		if m == nil {
+			deps[p.PkgPath] = ""
+			continue
+		}
+		if m.Error != nil {
+			return nil, fmt.Errorf("incomplete module %s", m.Path)
+		}
+		info := module{Version: m.Version, GoVersion: m.GoVersion}
+		if replacement := m.Replace; replacement != nil {
+			info.Replacement, info.ReplacementVersion = replacement.Path, replacement.Version
+			if replacement.Version == "" {
+				name := r.relative(replacement.GoMod)
+				if name == "" || r.checkInput(name, describe) != nil {
+					return nil, fmt.Errorf("untracked local replacement %s", m.Path)
+				}
+			}
+		}
+		modules[m.Path] = info
+		if !m.Main {
+			deps[p.PkgPath] = m.Path
+		}
+	}
+	build := struct {
+		GOOS, GOARCH, Compiler string
+		Tags                   []string
+		Packages               map[string]selection
+		Modules                map[string]module
+		Dependencies           map[string]string
+	}{r.Build.GOOS, r.Build.GOARCH, runtime.Version(), r.Build.Tags, graph, modules, deps}
+	if describe {
+		return build, nil
+	}
+	facts := []fact{}
+	external := []location{}
+	for _, p := range pkgs {
+		span := func(pos token.Pos, name string) location {
+			loc := p.Fset.PositionFor(pos, false)
+			return location{r.relative(loc.Filename), loc.Offset, loc.Offset + len(name)}
+		}
+		for _, file := range p.Syntax {
+			ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+				if _, ok := node.(*ast.FuncLit); ok {
+					return false
+				}
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				var id *ast.Ident
+				switch f := ast.Unparen(call.Fun).(type) {
+				case *ast.Ident:
+					id = f
+				case *ast.SelectorExpr:
+					id = f.Sel
+				default:
+					return true
+				}
+				fn := typeutil.StaticCallee(p.TypesInfo, call)
+				var owner *location
+				role := "declaration"
+				if fn == nil {
+					fn, _ = typeutil.Callee(p.TypesInfo, call).(*types.Func)
+					if fn == nil {
+						return true
+					}
+				} else {
+					for i := len(stack) - 1; i >= 0; i-- {
+						if decl, ok := stack[i].(*ast.FuncDecl); ok {
+							loc := span(decl.Name.Pos(), decl.Name.Name)
+							owner = &loc
+							role = "call"
+							break
+						}
+					}
+				}
+				if fn.Pkg() != nil && fn.Pos().IsValid() {
+					if _, local := graph[fn.Pkg().Path()]; !local {
+						external = append(external, span(id.Pos(), id.Name))
+						return true
+					}
+					facts = append(facts, fact{
+						Site: span(id.Pos(), id.Name), Target: span(fn.Pos(), fn.Name()),
+						Owner: owner, Role: role, Symbol: fn.FullName(),
+					})
+				}
+				return true
+			})
+		}
+	}
+	return map[string]any{"Build": build, "Facts": facts, "External": external}, nil
+}
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--info" {
+		json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"Protocol": "synapse-go/1", "Compiler": runtime.Version(),
+			"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH,
+		})
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(runtime.Version())
+		return
+	}
+	var r request
+	if err := json.NewDecoder(os.Stdin).Decode(&r); err != nil {
+		os.Exit(1)
+	}
+	for k, v := range map[string]string{
+		"GOWORK": "off", "GOENV": "off", "GOFLAGS": "", "GOPACKAGESDRIVER": "off", "GOTOOLCHAIN": "local",
+		"GOPROXY": "off", "GOSUMDB": "off", "GONOPROXY": "none", "GOVCS": "*:off", "CGO_ENABLED": "0",
+		"PATH": filepath.Join(runtime.GOROOT(), "bin"),
+	} {
+		if err := os.Setenv(k, v); err != nil {
+			os.Exit(1)
+		}
+	}
+	result, err := r.load(len(os.Args) == 2 && os.Args[1] == "--describe")
+	if err != nil {
+		result = map[string]string{"Gap": err.Error()}
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		os.Exit(1)
+	}
+}

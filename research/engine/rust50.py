@@ -108,7 +108,9 @@ def typed_calls(thir: Path) -> Iterator[tuple[str, str, str]]:
                 yield owner, callee, span[9:] if flag == "from_hir_call: true," else ""
 
 
-def extract(sources: dict[str, bytes], hir: Path, thir: Path) -> Manifest:
+def extract(
+    sources: dict[str, bytes], hir: Path, thir: Path, *, ambiguous: set[Site] | None = None
+) -> Manifest:
     lines = {k: v.splitlines(keepends=True) for k, v in sources.items()}
     decls = declarations(hir, lines)
     manifest = Manifest(sources, {}, Counter())
@@ -125,8 +127,13 @@ def extract(sources: dict[str, bytes], hir: Path, thir: Path) -> Manifest:
             manifest.excluded["unkeyed"] += 1
             continue
         key = span[1], line, byte + len(text[: path.start(1)].encode())
-        if key in manifest.calls:
-            raise ValueError(f"Duplicate compiler site at {key}")
+        if key in manifest.calls or (ambiguous is not None and key in ambiguous):
+            if ambiguous is None:
+                raise ValueError(f"Duplicate compiler site at {key}")
+            # Several macro expansions can share one physical site.
+            ambiguous.add(key)
+            manifest.calls.pop(key, None)
+            continue
         target = decls.get(callee)
         if target:
             binding = target.kind

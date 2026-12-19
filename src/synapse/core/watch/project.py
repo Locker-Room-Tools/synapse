@@ -1,0 +1,415 @@
+"""Select local analysis for one host-trusted workspace at server startup."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from shutil import which
+from tempfile import TemporaryDirectory
+from threading import Event
+
+from synapse.core.semantics import (
+    GoProducer,
+    PyrightCalls,
+    RoslynCalls,
+    RustProducer,
+    Snapshot,
+    TypeScriptCalls,
+)
+from synapse.core.watch.semantic import Batch, SemanticWorkspace
+from synapse.core.watch.typescript import (
+    TS_INPUTS,
+    TS_LANGUAGES,
+    EntryLimit,
+    Project,
+    TypeScriptWorkspace,
+    unsupported_source,
+)
+from synapse.core.workspace import data_root
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _manifest(root: Path) -> str | None:
+    entries = [
+        path
+        for path in root.iterdir()
+        if (
+            path.name in ("go.mod", "Cargo.toml", "tsconfig.json", "pyrightconfig.json")
+            or path.suffix == ".csproj"
+        )
+        and path.is_file()
+    ]
+    return entries[0].name if len(entries) == 1 and not entries[0].is_symlink() else None
+
+
+def _inputs(root: Path, manifest: str) -> dict[str, bytes]:
+    if _manifest(root) != manifest:
+        raise ValueError("Missing or ambiguous project manifest")
+    rust = manifest == "Cargo.toml"
+    typescript = manifest == "tsconfig.json"
+    python = manifest == "pyrightconfig.json"
+    suffixes: tuple[str, ...]
+    files: tuple[str, ...]
+    if python:
+        suffixes = (".py", ".pyi")
+        files = (manifest,)
+    elif typescript:
+        suffixes = TS_INPUTS
+        files = ()
+    elif manifest.endswith(".csproj"):
+        suffixes = (".cs", ".csproj", ".props", ".targets", ".proj", ".editorconfig")
+        files = ("project.assets.json", "global.json", "packages.lock.json")
+    elif rust:
+        suffixes = (".rs", ".toml")
+        files = ("Cargo.lock", "rust-toolchain")
+    else:
+        suffixes = (".go",)
+        files = ("go.mod", "go.sum")
+    sources: dict[str, bytes] = {}
+    remaining = 8 * 1024 * 1024
+    for folder, dirs, names in root.walk(on_error=_raise):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        if rust and folder == root and "target" in dirs:
+            dirs.remove("target")
+        dependency = typescript and "node_modules" in folder.relative_to(root).parts
+        if python:
+            if ".venv" in dirs or "pyvenv.cfg" in names:
+                raise ValueError("Project Python environment is unsupported")
+            if "__pycache__" in dirs:
+                dirs.remove("__pycache__")
+        for name in names:
+            path = folder / name
+            if (python or typescript) and (
+                path.is_symlink() or (name == manifest and folder != root)
+            ):
+                raise ValueError("Unsupported linked input or nested project")
+            if python and name.endswith((".pth", ".so", ".pyd")):
+                raise ValueError("Unsupported Python input")
+            if typescript and not dependency and unsupported_source(name):
+                raise ValueError("Unsupported TypeScript input")
+            if (
+                not dependency
+                and name not in files
+                and not name.endswith(suffixes)
+                and not (rust and path == root / ".cargo/config")
+            ):
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Unsupported project input")
+            if typescript or python:
+                with path.open("rb") as stream:
+                    raw = stream.read(remaining + 1)
+                remaining -= len(raw)
+                if remaining < 0 or len(sources) >= 2048:
+                    raise ValueError("Project exceeds capture limit")
+            else:
+                raw = path.read_bytes()
+            sources[path.relative_to(root).as_posix()] = raw
+    if rust and "Cargo.lock" not in sources:
+        raise ValueError("Missing Cargo.lock")
+    if python and (manifest not in sources or not any(name.endswith(".py") for name in sources)):
+        raise ValueError("Missing Python project inputs")
+    return sources
+
+
+def _probe(binary: Path, *args: str, cwd: Path, request: bytes | None = None) -> bytes:
+    return subprocess.run(
+        [binary, *args],
+        cwd=cwd,
+        stdin=subprocess.DEVNULL if request is None else None,
+        input=request,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=2,
+        env={**os.environ, "CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"},
+    ).stdout
+
+
+def _go_workspace(root: Path, helper: Path) -> SemanticWorkspace | None:
+    info = json.loads(_probe(helper, "--info", cwd=helper.parent))
+    if (
+        not isinstance(info, dict)
+        or info.get("Protocol") != "synapse-go/1"
+        or not all(isinstance(info.get(k), str) and info[k] for k in ("GOOS", "GOARCH", "Compiler"))
+    ):
+        return None
+    build = json.dumps(
+        dict(GOOS=info["GOOS"], GOARCH=info["GOARCH"], Compiler=info["Compiler"], Tags=[])
+    )
+    return SemanticWorkspace(
+        root,
+        provider="go/packages",
+        version=info["Compiler"],
+        path_languages=("go",),
+        inputs=lambda: (build, _inputs(root, "go.mod")),
+        produce=GoProducer(helper, describe=True),
+    )
+
+
+def _host_tool(root: Path, name: str) -> Path:
+    binary = which(name)
+    if (
+        not binary
+        or not (path := Path(binary)).is_absolute()
+        or path.resolve().is_relative_to(root)
+    ):
+        raise ValueError("Expected external host tool")
+    return path
+
+
+def _rust_workspace(
+    root: Path, analyzer: Path, decoder: Path, *, managed: bool = False
+) -> SemanticWorkspace | None:
+    for package in ("@bufbuild/protobuf", "@scip-code/scip"):
+        path = decoder / "node_modules" / package / "package.json"
+        if path.resolve(strict=True) != path:
+            return None
+    node = _host_tool(root, "node")
+    rustc = _host_tool(root, "rustc")
+    cargo = _host_tool(root, "cargo")
+    version = _probe(analyzer, "--version", cwd=decoder).decode().strip()
+    if managed and version != "rust-analyzer 1.92.0 (ded5c06c 2025-12-08)":
+        return None
+    if not version.startswith("rust-analyzer ") or not version.removeprefix("rust-analyzer "):
+        return None
+    help_text = _probe(analyzer, "--help", cwd=decoder)
+    if b"rust-analyzer scip" not in help_text or b"--config-path" not in help_text:
+        return None
+    _probe(
+        node,
+        "--input-type=module",
+        "-e",
+        'import {fromBinary,toJson} from "@bufbuild/protobuf"; '
+        'import {IndexSchema} from "@scip-code/scip"; '
+        "toJson(IndexSchema,fromBinary(IndexSchema,new Uint8Array()))",
+        cwd=decoder,
+    )
+    _probe(cargo, "--version", cwd=decoder)
+    compiler = _probe(rustc, "-vV", cwd=decoder).decode()
+    target = next(
+        (line[6:].strip() for line in compiler.splitlines() if line.startswith("host: ")), ""
+    )
+    if not target:
+        return None
+    build = json.dumps(
+        dict(
+            cargo=dict(
+                target=target,
+                cfgs=["debug_assertions"],
+                allTargets=False,
+                noDefaultFeatures=False,
+                features=[],
+                buildScripts=dict(enable=True),
+            ),
+            cfg=dict(setTest=False),
+            procMacro=dict(enable=False),
+            checkOnSave=False,
+        ),
+        sort_keys=True,
+    )
+
+    scratch = data_root()
+
+    def produce(snap: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> Batch:
+        with TemporaryDirectory(dir=scratch) as tmp:
+            return RustProducer(analyzer, node, decoder, Path(tmp))(snap, sources, cancel)
+
+    return SemanticWorkspace(
+        root,
+        provider="rust-analyzer",
+        version=version.removeprefix("rust-analyzer "),
+        path_languages=("rust",),
+        inputs=lambda: (build, _inputs(root, "Cargo.toml")),
+        produce=produce,
+    )
+
+
+def _restored_build(root: Path, project: str, raw: bytes) -> str:
+    try:
+        restore = json.loads(raw)["project"]["restore"]
+        frameworks = restore["originalTargetFrameworks"]
+        if (
+            restore["projectPath"] == str(root / project)
+            and isinstance(frameworks, list)
+            and len(frameworks) == 1
+            and isinstance(frameworks[0], str)
+            and frameworks[0]
+        ):
+            return json.dumps(dict(project=project, framework=frameworks[0], configuration="Debug"))
+    except (KeyError, TypeError) as error:
+        raise ValueError("Invalid project assets") from error
+    raise ValueError("Expected one restored target framework")
+
+
+def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspace | None:
+    assets = "obj/project.assets.json"
+    path = root / assets
+    if path.resolve(strict=True) != path or not path.is_file():
+        return None
+    _restored_build(root, project, path.read_bytes())
+    dotnet = _host_tool(root, "dotnet").resolve()
+    info = json.loads(_probe(dotnet, str(helper), "--info", cwd=helper.parent))
+    if (
+        not isinstance(info, dict)
+        or info.get("protocol") != "synapse-roslyn/1"
+        or not isinstance(info.get("provider"), str)
+        or not info["provider"]
+    ):
+        return None
+
+    def inputs() -> tuple[str, dict[str, bytes]]:
+        sources = _inputs(root, project)
+        return _restored_build(root, project, sources[assets]), sources
+
+    return SemanticWorkspace(
+        root,
+        provider="Roslyn",
+        version=info["provider"],
+        path_languages=("csharp",),
+        inputs=inputs,
+        produce=RoslynCalls(dotnet, helper, project, describe=True),
+    )
+
+
+def _typescript_workspace(root: Path, helper: Path, compiler: Path) -> SemanticWorkspace | None:
+    if compiler.resolve(strict=True) != compiler or not compiler.is_file():
+        return None
+    node = _host_tool(root, "node").resolve()
+    query = TypeScriptCalls(node, helper, compiler)
+    manifest = "tsconfig.json"
+    if os.name == "posix":
+        try:
+            large = Project.scan(root).exceeds_capture_limit()
+        except EntryLimit:
+            # A small capture with many unrelated entries still uses the original path.
+            large = False
+        if large:
+            info = _probe(node, str(helper), str(compiler), "--discover-info", cwd=helper.parent)
+            if info != f"synapse-typescript/discover/1 {query.VERSION}".encode():
+                return None
+            return TypeScriptWorkspace(root, query)
+    texts = {name: raw.decode() for name, raw in _inputs(root, manifest).items()}
+    info = _probe(
+        node,
+        str(helper),
+        str(compiler),
+        "--info",
+        cwd=helper.parent,
+        request=query.request(root, texts),
+    )
+    if info != b"synapse-typescript/2":
+        return None
+    return SemanticWorkspace(
+        root,
+        provider="TypeScript",
+        version=query.VERSION,
+        path_languages=TS_LANGUAGES,
+        inputs=lambda: (manifest, _inputs(root, manifest)),
+        produce=query,
+    )
+
+
+def _python_workspace(root: Path, server: Path) -> SemanticWorkspace | None:
+    package = server.parent
+    cli = package / "index.js"
+    for path in (cli, package / "package.json", package / "dist/pyright-langserver.js"):
+        if path.resolve(strict=True) != path or not path.is_file():
+            return None
+    node = _host_tool(root, "node").resolve()
+    query = PyrightCalls(node, server)
+    manifest = "pyrightconfig.json"
+    query.preflight(root, _inputs(root, manifest))
+    if (
+        _probe(node, str(cli), "--version", cwd=package).decode().strip()
+        != f"pyright {query.VERSION}"
+    ):
+        return None
+    return SemanticWorkspace(
+        root,
+        provider="Pyright",
+        version=query.VERSION,
+        path_languages=("python",),
+        inputs=lambda: (sys.executable, _inputs(root, manifest)),
+        produce=query,
+    )
+
+
+def _active_bundle(root: Path, store: Path) -> Path | None:
+    """Only an absent pointer permits the fixed layout."""
+    if store.is_relative_to(root) or root.is_relative_to(store) or store.resolve() != store:
+        raise ValueError("Invalid host tool directory")
+    pointer = store / "active"
+    try:
+        mode = pointer.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise ValueError("Invalid tool pointer")
+    with pointer.open("rb") as stream:
+        name = stream.read(3)
+    if name not in (b"v1", b"v2"):
+        raise ValueError("Invalid tool selection")
+    bundle = store / name.decode("ascii")
+    if bundle.resolve(strict=True) != bundle or not bundle.is_dir():
+        raise ValueError("Invalid tool bundle")
+    return bundle
+
+
+def project_workspace(root: Path) -> SemanticWorkspace | None:
+    """The host supplies a canonical root. Project files can only narrow that grant."""
+    if Path(os.environ.get("SYNAPSE_TRUSTED_WORKSPACE", "")) != root or not root.is_absolute():
+        return None
+    try:
+        manifest = _manifest(root)
+        if manifest is None:
+            return None
+        data = data_root()
+        family = {"Cargo.toml": "rust", "tsconfig.json": "typescript"}.get(manifest)
+        bundle = _active_bundle(root, data / "managed" / family) if family else None
+        if manifest == "pyrightconfig.json":
+            helper = data / "pyright" / "langserver.index.js"
+        elif manifest == "tsconfig.json":
+            helper = (bundle or data) / "typescript" / "calls.cjs"
+        elif manifest.endswith(".csproj"):
+            helper = data / "roslyn" / "RoslynProject.dll"
+        else:
+            name = "synapse-go" if manifest == "go.mod" else "rust-analyzer"
+            helper = (bundle or data / "bin") / (name + (".exe" if os.name == "nt" else ""))
+        if (
+            helper.is_relative_to(root)
+            or helper.resolve(strict=True) != helper
+            or not helper.is_file()
+        ):
+            return None
+        if manifest == "go.mod":
+            return _go_workspace(root, helper)
+        if manifest == "pyrightconfig.json":
+            return _python_workspace(root, helper)
+        if manifest == "tsconfig.json":
+            package = helper.parent / "node_modules/typescript"
+            if bundle:
+                package = helper.parent
+                metadata = package / "package.json"
+                if metadata.resolve(strict=True) != metadata or not metadata.is_file():
+                    return None
+                info = json.loads(metadata.read_bytes())
+                if (
+                    not isinstance(info, dict)
+                    or info.get("name") != "typescript"
+                    or info.get("version") != TypeScriptCalls.VERSION
+                ):
+                    return None
+            return _typescript_workspace(root, helper, package / "lib/typescript.js")
+        if manifest.endswith(".csproj"):
+            return _csharp_workspace(root, manifest, helper)
+        return _rust_workspace(root, helper, (bundle or data) / "scip", managed=bundle is not None)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None

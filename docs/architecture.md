@@ -21,6 +21,525 @@ more intellectual property than necessary. Synapse is a local-first structural c
 engine: it parses code into symbols and relationships locally, stores an index on disk, and
 exposes concise structural answers through MCP.
 
+## Semantic backend architecture
+
+**Accepted for 0.9 development.** Synapse delegates language semantics to
+existing local analyzers. The current 0.8.0 structural engine remains
+available during migration. The sections below describe the running
+engine unless they explicitly describe the migration.
+
+| Responsibility | Owner |
+| --- | --- |
+| Source ranges, syntax, declarations, enclosing scopes and call expressions | Synapse structural index |
+| Name binding, inferred types, overload and trait selection, active build configuration | Language backend |
+| Local invocation or artifact decoding, coordinate conversion and capability reporting | Backend adapter |
+| Snapshot validation, stable handles, graph admission, traversal, ranking, coverage and budgets | Synapse core |
+| Task interpretation, search strategy and conclusions | Agent |
+
+Integration starts with rust-analyzer batch references via SCIP and
+Roslyn queries at selected C# uses. The same contract accepts either
+capability independently. A compiler API, index format or LSP connection
+stays inside the adapter. Python hosts the integration in 0.9.
+
+### From a backend result to a navigation answer
+
+1. Associate the result with a project, build configuration, source and
+   dependency generation, provider and version. Retain the original
+   identity and range alongside project-relative half-open UTF-8 byte
+   offsets. An adapter reports missing or unsupported information.
+2. Verify the snapshot and file bytes, then bind each local destination
+   to a unique indexed handle. Preserve static declarations, type evidence,
+   possible implementations and ambiguous alternatives as distinct facts.
+3. Admit a backend call to a trusted path only when the syntax proves a
+   call, the owner matches, and the backend confirms the active use and
+   static target for this build. Two active declarations alone cannot
+   establish an active call. An implementation candidate cannot establish
+   runtime dispatch.
+4. On edits or configuration changes, discard stale results, including
+   late replies. When the provider is unavailable, keep structural
+   navigation usable and report the gap. A known conflict or inactive
+   site cannot regain trust through fallback.
+5. Project evidence through the existing orient and inspect tools.
+   Keep processing local and bounded. Ordinary navigation must never
+   trigger downloads or implicitly execute a project's build.
+
+Existing language-specific resolvers are in maintenance mode. Retire
+their responsibilities incrementally as adapters take over. When an
+analyzer lacks a capability, use another existing provider or report
+the gap. Do not recreate language semantics in an adapter or fallback.
+
+### Initial backend contract
+
+The internal Python contract lives in `core.semantics`. It supports a
+batch of references or facts at selected positions. Each adapter can
+provide either capability. A provider does not have to implement a
+server, worker lifecycle or a particular wire protocol.
+
+| Value | Meaning |
+| --- | --- |
+| `Snapshot` | Resolved project root, provider and version, build identity, dependency generation and ordered input hashes captured before analysis. |
+| `BatchManifest` | Producer snapshot and SHA-256 of the precise artifact consumed by the adapter. Keep them together across publication. |
+| `Location` | Relative file, half-open UTF-8 byte interval and original provider coordinates. |
+| `Evidence` | Snapshot, use location, provider symbol or display, role and local destinations. A call also carries its owner. Inactive uses have no destination. References, declarations, types, candidates and alternatives stay distinct. |
+| `Binding` | Destination handle, role, owner handle, matching indexed call site where available and any coverage gap. `unverified-site` permits opening a location. `inactive-site` withholds the destination. |
+| `CallBatch` | Immutable incoming and outgoing candidates from one published generation, ordered by endpoint file and byte position. |
+
+The [Rust replay](../research/navigation/NATIVE-0.9-12.md) supplies the
+same explicit build configuration to rust-analyzer SCIP and LSP. It
+matches a selected call to one outgoing hierarchy entry from its owner
+and checks the static target against SCIP. A missing entry leaves
+activity unknown. Only an explicit inactive diagnostic without a
+contradictory call marks a site inactive. When both exports identify
+the same [trait method](../research/navigation/NATIVE-0.9-45.md)
+at a direct call, retain a declaration even if the method has a
+default body. A method in a trait implementation remains a candidate.
+Both roles allow inspection of a bound location and exclude the site
+from verified paths. Build selection and semantic resolution stay with
+the provider.
+
+`core.navigation.inspect_backend_target` checks the current snapshot,
+binds and inspects a single destination in one SQLite read transaction,
+then checks the snapshot again before returning. The caller must keep
+the binding and source reply together. An empty, ambiguous, unsupported,
+invalid, conflicting or stale result provides no destination. No backend
+fact enters the structural relations table. This initial path is internal.
+The installed MCP tools continue to use the structural index.
+
+### Explicit Go package evidence
+
+`core.semantics.GoProducer` runs a separately built [Go helper](../backends/go/main.go)
+for a trusted module. The caller first requests `--describe` with the
+module root, target OS, architecture and build tags. The description
+records the compiler version, package imports, active files, module
+versions, replacements and dependency package identities. The caller
+captures local Go files, module manifests and the root checksum file
+when present. A changed package graph requires a fresh description.
+
+`go/packages` loads typed syntax offline. The helper checks the local
+bytes passed to the parser against the snapshot. It uses `typeutil.StaticCallee`
+for calls inside named functions. An interface method returned only
+by `typeutil.Callee` supplies a declaration with no call edge. Binding
+requires exact declaration ranges before checking uniqueness, so a
+same-name package and function remain distinct. A path also requires
+the indexed call site to belong to the reported owner.
+
+The [dependency control](../research/navigation/NATIVE-0.9-20.md) extends
+the [local fixture](../research/navigation/NATIVE-0.9-19.md) with standard
+library imports, cached modules and an editable replacement within the
+workspace. External calls count as unavailable sites. Only targets in the
+main module can enter a path. Missing or incompatible dependencies withhold
+the generation. The caller must invalidate external toolchain and cache
+changes. The packaged experiment fixes the external environment for
+the lifetime of a trusted session.
+
+### Direct Roslyn point queries
+
+`core.semantics.RoslynPoint` accepts absolute paths to a trusted local
+.NET host and [prebuilt helper](../backends/roslyn/Program.cs), a relative
+C# file and the UTF-8 byte offset of an invocation name. A caller supplies
+it as the producer for one `SemanticWorkspace`. Each generation starts a
+local process for a single UTF-16 position. A caller must select a new
+point when the use moves.
+
+The `net11.0/corelib` helper compiles the supplied texts in memory.
+Project evaluation requires a separate [Workspaces helper](../backends/roslyn-project/Program.cs)
+and an explicit project path. Only use it on a trusted local project.
+MSBuild evaluation can execute project code. Ordinary navigation never
+selects a project, restores a package or starts this helper.
+
+The [project control](../research/navigation/NATIVE-0.9-18.md) first runs
+`--describe` to obtain the project graph, configuration, framework,
+compiler settings, assembly identities and document inventory. That
+description is the build identity. The caller captures its files as
+snapshot inputs. Each project query loads the graph again and checks
+the documents and hashes. The adapter rejects changed descriptions
+and incomplete loads.
+
+The [import control](../research/navigation/NATIVE-0.9-22.md) adds
+workspace-local files from MSBuild's evaluated imports for each loaded
+project. The helper uses a separate design-time evaluation and the same
+configuration and framework. A changed or missing captured import
+withdraws the old generation. When settings or membership change, the
+explicit point caller refreshes the description outside navigation.
+The SDK supplies Microsoft.Build at runtime through MSBuildLocator.
+
+Roslyn chooses the static declaration and receiver type. Interface
+implementations and ambiguous overloads retain separate roles.
+The adapter checks the provider version, point, inputs and ranges, and
+keeps both coordinate systems. Look up receiver evidence at the start of
+the receiver and method facts at the requested name. Pass a single fact
+to `inspect_backend_target` to open its declaration with its role intact.
+None of these roles authorizes a path hop. See the [live controls](../research/navigation/NATIVE-0.9-17.md).
+
+### Roslyn project calls
+
+The [cycle 28 control](../research/navigation/NATIVE-0.9-28.md) supplies
+`core.semantics.RoslynCalls` to an explicit semantic workspace. It uses
+the same evaluated project, provider version and input checks as the
+point query. The [project helper](../backends/roslyn-project/CallFact.cs)
+asks Roslyn for ordinary invocations and explicit object creation inside
+ordinary methods across the loaded documents. It reports the enclosing
+declaration, physical name and selected source method or constructor.
+Roslyn resolves references
+between projects. The adapter converts UTF-16 spans to UTF-8 bytes and
+retains the original spans. The shared binder verifies the indexed
+owner, source site and unique destination within a read snapshot.
+
+For [conditional C# signatures](../research/navigation/NATIVE-0.9-46.md)
+Roslyn can report the physical block shared by the branches. The
+structural index can associate that block with the second signature
+even when the first is active. The binder requires an exact active
+declaration, a unique physical reference and matching block bounds
+on the adjacent alternate method. Only the transient call uses the
+active owner ID. Traversal and excerpts use the verified block range
+for that site. The index and ordinary inspection keep their original
+ranges. Missing proof leaves an out-of-range call unbound.
+
+The [constructor replay](../research/navigation/NATIVE-0.9-36.md)
+requires an explicit type name and a source constructor declaration
+with a block or expression body. Implicit and primary constructors,
+target-typed `new` and dynamic construction supply no edge. A unique
+`object-creation` reference may point to the selected constructor's
+own enclosing type. The binder accepts that refinement and keeps
+`object-creation` on the hop. An exact or scoped reference to a
+different type or overload still vetoes the edge.
+
+Interface and virtual selections remain declarations. A method group
+alone supplies no invocation. External targets and unsupported sites
+provide no edges. A compilation error including an ambiguous overload
+withholds the batch. A stale input or changed project description also
+prevents publication. The [installed project trial](../research/navigation/NATIVE-0.9-29.md)
+automates this lifecycle for one explicitly trusted project.
+
+The [two-target control](../research/navigation/NATIVE-0.9-47.md)
+showed that the same restore assets and source position can yield
+different overloads. At startup a multi-target restore keeps structural
+navigation. If a selected project becomes ambiguous, verified paths
+become unavailable until a single restored target matches evaluation
+again. The server never combines edges from different frameworks.
+
+### TypeScript project calls
+
+The [cycle 30 replay](../research/navigation/NATIVE-0.9-30.md) supplies
+`core.semantics.TypeScriptCalls` with trusted external paths to Node,
+the helper and TypeScript 6.0.3. The worker sees a captured tree of
+local TypeScript and JSON inputs plus compiler libraries. The compiler
+reads the root tsconfig, selects sources and resolves modules and
+overloads. The helper accepts a named top-level caller and a selected
+function symbol with one local implementation. A re-export can change
+the target without changing the caller or its spelling.
+
+The adapter checks the compiler version, physical spans and source
+spellings. It shares UTF-16 conversion with Roslyn and binds both
+endpoints through the ordinary index. Instance dispatch, declaration-only
+targets and nested callbacks supply no direct calls. In the
+[member call replay](../research/navigation/NATIVE-0.9-37.md), a helper
+replaced methods on a locally constructed object while TypeScript still
+reported a single original implementation at each call. Compilation errors
+withhold the batch. The [installed server trial](../research/navigation/NATIVE-0.9-31.md)
+applies the same contract to a trusted root tsconfig.
+
+The [TSX replay](../research/navigation/NATIVE-0.9-51.md) uses the
+same compiler for .ts and .tsx. Both input strategies count TSX files
+against the capture limit. Each declaration still binds through the
+grammar for its indexed file. A call expression inside a JSX attribute
+can contribute a hop. A JSX tag, a callback passed as a value and an
+implicit JSX factory invocation supply no explicit call site.
+
+### Python project calls
+
+The [cycle 32 replay](../research/navigation/NATIVE-0.9-32.md) supplies
+`core.semantics.PyrightCalls` to an explicit semantic workspace. Its
+snapshot includes the host interpreter path, a root pyrightconfig.json,
+Python files and stubs. The adapter stages those bytes in a temporary
+directory and starts a pinned external Pyright language server. Rust and
+Python share the [stdio transport](../src/synapse/core/semantics/lsp.py)
+and cancellable process lifetime. Each adapter owns its settings,
+coordinate checks and admission rules.
+
+Pyright resolves imports and reports outgoing calls. Synapse checks
+the owner's selection range, physical call name and local destination
+against syntax in the same capture. A direct name call may originate in
+a module function or an ordinary method declared directly in a top-level
+class. The [method caller replay](../research/navigation/NATIVE-0.9-35.md)
+checks that only a single module function with a body can be the target.
+Decorated classes and functions, nested definitions, async functions,
+generators, stubs and receiver dispatch remain outside this path.
+A diagnostic error withholds the batch. The
+[installed Python trial](../research/navigation/NATIVE-0.9-33.md)
+applies this contract to a supported trusted project.
+
+### Explicit Rust producer
+
+`core.semantics.RustProducer` is an internal callable supplied to
+`SemanticWorkspace` for one explicitly trusted Cargo root. The caller
+selects absolute paths to rust-analyzer, Node and the directory holding
+the local SCIP decoder modules. The caller also supplies the provider
+version and an input callback returning serialized analyzer settings
+and project-relative file bytes. See the [local example and limits](../research/navigation/NATIVE-0.9-15.md#activation).
+
+The worker checks the declared manifest and sends the same configuration
+to the SCIP export and a single UTF-8 LSP session for that generation.
+For [non-default feature selection](../research/navigation/NATIVE-0.9-23.md)
+it first runs `cargo metadata --frozen` with the selected target and
+features. Cargo must be available on the trusted PATH with an up-to-date
+lockfile and a populated offline cache. Failure withholds the generation.
+This checks feature resolution only. It cannot certify that a build compiles.
+It reads Rust reference positions and enclosing declaration ranges from
+the structural index. Syntax supplies declaration name coordinates.
+The analyzer determines build membership and targets. Only owners with
+a corresponding SCIP use need a hierarchy query. Structural references
+without a matching use remain uncovered.
+
+After export, the producer [waits for the structural writer](../research/navigation/NATIVE-0.9-16.md)
+when a declared Rust file selected by the crawler is missing from the
+index or its hash differs. Each probe checks the complete selection
+and reads sites in one snapshot. The worker keeps the decoded export
+and releases SQLite between probes. A newer generation or shutdown
+cancels the wait. If the writer stalls, semantic evidence stays unavailable.
+
+The producer sets Cargo offline and disables rustup automatic installation
+in its child environment. The selected tools and project build scripts
+must be trusted. Export, decoding and LSP requests share a 180-second
+timeout that excludes the index wait. The producer uses temporary
+artifacts and responds to cancellation during each stage.
+Only the background worker runs the producer. The
+[installed Rust experiment](../research/navigation/NATIVE-0.9-27.md)
+also checks frozen metadata for the default build. It requires the
+selected Cargo workspace root to match the trusted directory, and
+local package manifests and target sources to belong to the captured
+inventory. The worker redirects Cargo output to a temporary directory
+outside the project for each generation. It waits for the first index
+if the export completes before the first navigation request.
+
+### Internal path inspection
+
+`core.navigation.inspect_backend_path` accepts a path request and an
+explicit `SemanticWorkspace`. The worker publishes the point facts and
+call candidates together. Only single call facts with one owner and one
+target enter the candidate lists. The generation and the indexed use
+coordinates must match. Binding runs during traversal under one SQLite
+read transaction. It requires a unique indexed reference at the site
+whose caller matches the verified owner. A conflicting resolution vetoes
+the hop. No provider relation is persisted.
+
+The [live replay](../research/navigation/NATIVE-0.9-14.md) uses the same
+directed search, optional intermediate symbol, source excerpts and
+budgets as structural inspection. This path uses provider evidence alone.
+Coverage identifies the provider, version, generation, exclusions and
+limits. Each hop identifies its byte column and backend origin. A miss
+leaves reachability unknown. An unpublished generation returns
+`unavailable`. A changed generation discards the entire response,
+including excerpts, and returns `stale`. Ordinary inspection remains
+independently available.
+
+### MCP path integration
+
+The [in-memory MCP control](../research/navigation/NATIVE-0.9-24.md)
+passes a caller-owned `SemanticWorkspace` to `register_tools` on first
+registration. The caller declares the provider's `path_languages` and owns the
+watch context. Registration alone starts no work.
+
+Only `synapse_inspect(mode="path")` can use this binding. Core checks
+the resolved root and the indexed language of the endpoints and optional
+intermediate symbol within one read session. A different root or a
+selection wholly outside the provider's languages keeps structural
+routing. Partial overlap yields `unavailable`. TS and TSX can share a
+single TypeScript generation. For matching requests, pending
+or stale evidence and provider misses cannot trigger structural fallback.
+Orientation and other inspection modes keep their structural behavior.
+
+The [stdio control](../research/navigation/NATIVE-0.9-25.md) places
+the watch context around a test server's stdio loop. On ordinary client
+disconnect, EOF lets that caller cancel the active analysis and join
+its worker. The shared structural watcher has a separate lifetime.
+The control verifies POSIX process group cleanup on macOS. A new
+server starts with a new semantic generation.
+
+The [installed server experiment](../research/navigation/NATIVE-0.9-26.md)
+moves ownership into the stdio entry point. The host may grant trust
+to one canonical workspace path through `SYNAPSE_TRUSTED_WORKSPACE`.
+Only the configured root is eligible. A different root supplied to a
+tool cannot extend that grant. The [core selector](../src/synapse/core/watch/project.py)
+recognizes a single root manifest for Go, Rust, C#, TypeScript or Python. A root with
+multiple recognized manifests stays structural. The host provisions tools outside the
+checkout. Each startup probe has a two-second timeout. Missing tools
+or failed probes leave the ordinary server intact. Neither installation
+nor navigation downloads project dependencies.
+
+For Rust and TypeScript the [installed selector](../research/navigation/NATIVE-0.9-62.md)
+reads the active file for the selected family once during startup.
+An absent file keeps the fixed layout. A malformed file, linked path,
+missing target or failed probe leaves the workspace structural. The
+Rust analyzer and decoder share one selection, as do the TypeScript
+compiler and driver. Rust scratch directories stay outside the bundle.
+See the [host layout](installation.md#optional-tool-directories-for-rust-and-typescript).
+
+Go, C# and Python continue to use fixed paths. A [research launcher](../research/navigation/NATIVE-0.9-63.md)
+tested one Go executable, a complete Roslyn output directory and a
+complete Pyright package in separate read-only directories. The Roslyn
+`--info` probe succeeded even when the .NET MSBuild host DLL was missing.
+Check that dependency before accepting a managed Roslyn installation.
+MSBuild can still write design-time output under the project's `obj/`.
+
+A [research launcher](../research/navigation/NATIVE-0.9-57.md)
+tested external tools from explicitly approved directories. Its results
+assume those files remain stable for the lifetime of the server.
+The [replacement replay](../research/navigation/NATIVE-0.9-58.md)
+shows why. A single Rust job can open the analyzer path separately for
+SCIP and LSP while retaining the version selected at startup. Keep
+active tool directories intact when staging an upgrade. The
+[launch replay](../research/navigation/NATIVE-0.9-59.md) also exercised
+changes to the Node launcher, SCIP decoder, TS driver and compiler
+library. A final file check alone cannot guarantee which files a
+child process will use. The [activation replay](../research/navigation/NATIVE-0.9-60.md)
+selected a versioned directory once per stdio server. Switching the
+active file or rolling it back affected only new sessions. Keep
+each selected directory intact until its last user exits. The
+[family replay](../research/navigation/NATIVE-0.9-61.md) gave Rust
+and TypeScript independent active files. Its launcher used the fixed
+layout only when the corresponding file was absent. An invalid
+selection left the affected family structural. Staging and switching
+remain outside normal navigation.
+
+The monitor captures local Go files, manifests and checksums. The worker
+requests a fresh description with no extra tags, checks the selected
+target, then requires the export to match that description. A module edit
+can change the generation without changing a single source file. Each
+trusted server owns its worker through stdio shutdown. This experiment
+assumes stable external tools and caches.
+
+For Cargo the host checks the analyzer's SCIP support, decoder imports
+and local toolchain. The build uses the host target and default features,
+explicit debug assertions, no test configuration and no procedural macro
+expansion. The monitor tracks Rust sources, TOML files, Cargo.lock,
+rust-toolchain and the root .cargo/config. Build scripts can execute code
+and read arbitrary data. The inventory cannot guarantee freshness for
+undeclared build inputs. Projects with external path dependencies are
+outside this experiment. [Rust standard library metadata](../research/navigation/NATIVE-0.9-43.md)
+also depends on the host Cargo cache. Missing entries can reduce both
+SCIP and call hierarchy coverage without failing the project build.
+Cache changes are outside the monitored inputs. Keep the
+[offline toolchain check](../research/navigation/NATIVE-0.9-44.md)
+in host provisioning. Both missing sources and incomplete metadata
+permit useful verified calls. Neither condition identifies a specific
+invalid edge or justifies rejecting the entire export.
+
+For C# the selector requires a root SDK project with one framework in
+`obj/project.assets.json`. It checks the external .NET host and helper
+protocol before binding the session. A background worker obtains a fresh
+Debug description for each input generation. It compares evaluated
+frameworks and project links to restore assets, then requires the call
+export to match the evaluated graph, file inventory and captured hashes.
+MSBuild can generate local design-time files. Changes during the load
+invalidate the generation and cause a fresh attempt.
+
+The monitor tracks candidate documents and build inputs including new
+or removed `.cs`, `.props` and `.targets` files. Only evaluated C# documents
+can supply call sites. An evaluated local input outside the captured set
+withholds the batch. External SDK, package cache and import changes
+require a restart. No navigation request evaluates MSBuild or restores
+packages. Project trust remains necessary because evaluation can run code.
+
+For small TypeScript projects the selector captures local .ts, .tsx and .json candidates,
+including declarations, base configurations, package metadata and
+files outside the initial program. The [dependency trial](../research/navigation/NATIVE-0.9-38.md)
+also captures every regular file under project-local node_modules,
+including unused packages and nested candidates. It skips .git.
+Each capture accepts up to 2,048 inputs and 8 MiB total. A dependency
+capture requires a root package.json to bound package lookup.
+The startup probe uses the pinned
+compiler to check the configuration and module graph against this tree.
+Only the external compiler's standard libraries come from disk in the
+compiler host. There is no emit, dependency installation or execution
+of project scripts. The worker repeats the checks and computes calls
+from one captured generation. New candidate files can redirect a path.
+Only declaration files from node_modules can enter the TypeScript
+program. A resolved JavaScript dependency without declarations or a
+package implementation selected as a source file prevents admission.
+The adapter rejects dependency paths at both ends of a call. Checking
+the whole capture before serving a path also detects new packages in
+directories omitted by structural indexing.
+For [larger TypeScript projects](../research/navigation/NATIVE-0.9-42.md)
+on POSIX, the selector checks aggregate input sizes before reading
+project content. Only a tree above 8 MiB can enter selective discovery.
+The helper must advertise `synapse-typescript/discover/1` and the
+pinned version. An older helper still supports its existing small
+projects. A missing grant, failed probe or unsupported inventory
+keeps the server structural.
+
+The [TypeScript workspace](../src/synapse/core/watch/typescript.py)
+retains up to 2,048 names, including directories. The worker gives
+the compiler the inventory and answers requests for regular files
+up to 8 MiB in total. It opens components relative to directory
+descriptors, rejects links and rechecks file identity and metadata.
+One compiler invocation selects the sources and produces calls.
+Before publication and on reuse, the monitor checks membership
+and selected bytes. A stale read withdraws the graph. The next
+monitor pass schedules work outside the request. A transient process
+failure gets one retry. A failed job then waits for a membership or
+file metadata change. Shutdown cancels discovery and reaps the child.
+The checks do not provide an atomic filesystem snapshot.
+
+Python uses the same capture limits for .py, .pyi and the root
+pyrightconfig.json. The selector checks the external Pyright package
+and CLI version. The worker uses the server interpreter. A project
+environment, competing manifest, link or unsupported configuration
+prevents selection at startup. Configured search and stub directories
+must exist in the capture. The worker analyzes a temporary copy and
+never imports project modules to discover calls. Interpreter packages
+and host tools must remain stable for the session. A change to a local
+stub, search path or re-export invalidates the whole generation.
+
+The [environment replay](../research/navigation/NATIVE-0.9-48.md)
+found that an external re-export can select a local target. Replacing
+its package leaves the interpreter path and captured inputs unchanged.
+An external stub can also disagree with the runtime implementation.
+
+The [import check](../research/navigation/NATIVE-0.9-49.md) asks
+Pyright for document highlights at the call. A same-file call needs
+the exact function declaration. For a top-level from-import the
+adapter records the syntax positions of the binding, module and
+original name. Pyright supplies the module definition and references
+for the original name. Only a unique captured Python source module
+can continue the chain. The final declaration must agree with the
+call hierarchy. Missing, ambiguous, cyclic, external or stub-mediated
+chains leave that site unverified. Project diagnostics still apply
+to the entire batch. Keep the stable host environment requirement.
+
+### Freshness during migration
+
+Preserve the time from saving a file to seeing its updated structural
+source. Track time to refreshed semantic evidence separately. The
+watcher and structural reader must continue while a provider is absent,
+busy or restarting. Never wait for a batch export on a navigation call.
+
+The host owns the current generation. Invalidate affected evidence on
+a source, dependency or build change before scheduling fresh analysis.
+An outstanding request may finish after another edit. Publish it only
+if its snapshot still matches. Independently check the indexed hashes
+and live bytes at the use and destination. Those two checks alone cannot
+detect a dependency-only edit.
+
+The internal `core.watch.SemanticWorkspace` runs only inside an explicit
+`watch()` context. It owns one project and provider. Its input callback
+supplies the build identity and all files that can affect the result.
+External dependency changes outside that inventory require a new build
+identity or an explicit `invalidate()`. The host checks for workspace
+replacement and reconciles the inventory on a timer as well as native
+wakeups. A lost native stream withdraws the published batch.
+
+A single background worker runs the supplied producer. The host signals
+cancellation on replacement, cancels queued obsolete jobs and rechecks
+the requested generation and inputs before publication. A failed
+producer leaves no evidence until an input change or explicit retry.
+Shutdown waits for a running producer to cooperate or finish.
+
+Use `workspace.at(file, offset)` and pass `workspace.current` to
+`inspect_backend_target`. These internal reads recheck the full declared
+inventory. They never run a producer. Scoped path queries use the same
+freshness checks. The structural watcher remains independent.
+
 ## Normalized symbol model
 
 Synapse normalizes language-specific syntax into an idiomatic, language-agnostic set of
@@ -49,8 +568,8 @@ MCP presentation (FastMCP tools) ──► Core (model, parsing, indexing, query
 - `core` holds the symbol model and the parse/index/query logic. It never imports `mcp`.
 - `mcp` is a thin FastMCP layer that delegates to `core`.
 
-Abstractions (interfaces, alternate backends) are introduced only when a concrete second
-implementation appears — for example, the Phase 2 Go indexer.
+Extract common interfaces from concrete implementations. Keep provider
+types and transport details out of navigation and MCP.
 
 ## Component responsibilities
 
@@ -202,7 +721,7 @@ package's internal decomposition, not separate import targets.
   instead of `None` so not-found never serializes as an empty result.
   Relations populated during indexing are `CONTAINS` (resolved member edges), `IMPORTS`
   (unresolved import target name), and `REFERENCES` (usage edges from reference queries).
-  Reference resolution is syntactic and structural, never semantic.
+  The 0.8.0 fallback resolves references using syntax and structure.
   `core.indexing.resolution` binds a reference as `exact` only when the source syntax plus
   the indexed declarations prove one target — a fully-qualified name, an unambiguous dotted
   suffix, or a member reached through a receiver whose type is declared in the source.
@@ -594,8 +1113,8 @@ package's internal decomposition, not separate import targets.
   the result of a direct factory call used to initialize a package
   variable. C# uses visible namespaces for reduced extensions and
   checks declared generic collection types for foreach receivers.
-  These are structural checks on indexed files. Compilers run only
-  in research and test fixtures.
+  These are structural checks on indexed files. In 0.8.0 compilers
+  run only in research and test fixtures.
 
   Writer 38 and extractor 24 track C# local function scope and the
   declared generic arity of interface receivers. Simple value-type
@@ -902,7 +1421,7 @@ or verification fails, the normal worktree or cold build path applies.
 The original cache stays under its own retention policy. The two
 files can consume additional blocks as their contents diverge.
 See the [operating
-instructions](installation.md#shared-automatic-watcher-experimental).
+instructions](installation.md#shared-automatic-watcher).
 
 ### Branch snapshots in a running watcher
 
@@ -974,8 +1493,10 @@ Merkle tree summaries for directories and richer dependency invalidation.
 
 ## Roadmap
 
-- **Phase 1**: Python MVP, tree-sitter parsing, SQLite index, MCP tools, CLI, and adapters.
-- **Phase 2**: Go `synapse-indexer` subprocess for faster parsing and indexing.
+- **0.8.0 baseline** uses Python, tree-sitter, SQLite, MCP tools and the CLI.
+- **0.9 development** integrates [existing language backends](#semantic-backend-architecture)
+  behind the current navigation surface. The host language and process
+  model can evolve independently of the backend contract.
 
 ## Open questions and risks
 

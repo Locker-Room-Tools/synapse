@@ -6,6 +6,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental call paths for trusted Go modules, Rust workspaces,
+  restored C# SDK projects and self-contained TypeScript and Python
+  projects use local build information when available.
+  Verified Python paths can follow a direct call from a method to a
+  module function, even when both share a name.
+  Python paths now check the intervening imports with Pyright and
+  omit calls through unverified re-exports even when both endpoints
+  are local.
+  Verified C# paths can follow an explicit `new` expression to the
+  selected source constructor overload.
+  With the updated Roslyn helper, verified C# paths can also follow
+  calls in a shared method body after conditional signatures.
+  Verified Rust path coverage now counts confirmed trait method
+  declarations separately from unresolved references. Neither a
+  declaration nor a possible implementation adds a path hop.
+  Trusted TypeScript projects can follow ordinary calls across TS and
+  TSX, including calls inside JSX expressions. JSX tags and callback
+  values alone add no verified call.
+  Trusted TypeScript projects can retain verified local paths with
+  installed dependencies that resolve to declarations. This requires
+  the matching external TypeScript helper and a root `package.json`.
+  On POSIX, projects over 8 MiB can use compiler-selected inputs
+  when the inventory fits 2,048 entries and selected files fit 8 MiB.
+  The two default tools and ordinary structural navigation stay unchanged.
+- Hosts can switch or roll back preinstalled Rust and TypeScript tools
+  independently. New servers pick up the change. Running servers keep
+  their selected paths. Existing installations need no changes.
+
+### Fixed
+
+- **Breaking:** Global installation no longer implicitly forces replacement of
+  dedicated instruction files. Preview with `synapse install <agent> --dry-run`.
+  Preserve local edits before explicitly using `--force` for a dedicated file.
+  Shared blocks with unrecognized content require manual review even with force.
+- Installation and removal now check instruction text and legacy skill files
+  before replacing or deleting them. Project setup checks guidance conflicts
+  before indexing. Doctor warns about stale or edited project instructions.
+
 ## [0.8.0] - 2026-12-14
 
 Synapse 0.8.0 lets agents trace a call path, open the source at a specific

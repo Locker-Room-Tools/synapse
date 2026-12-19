@@ -44,6 +44,12 @@ python -m research.benchmarks.trial62 .ai/batch a 1 show
 
 Give both arms the same instructions within a task family.
 
+- Display each gateway reply in full, including every show. Do not
+  extract only the question or suppress apparently repeated fields.
+  Descriptions and supplied evidence can change on each task. Ask
+  each solver to confirm full receipt and identify which tasks supplied
+  handles or initial evidence. Check this before grading. Replay alone cannot
+  detect filtering between the gateway and the solver.
 - Begin each task with one show. Use up to six additional requests by
   replacing show with `orient TERM ...` (1–8 terms), `inspect HANDLE [LINE]`
   (one handle) or `read FILE FIRST COUNT` (1-based, at most 60 lines).

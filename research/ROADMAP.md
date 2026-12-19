@@ -2,9 +2,66 @@
 
 Start with the [0.9.0 handoff](NEXT.md). Current baseline **v0.8.0** (`99a123c`).
 
+**0.9 architecture decision.** [Existing language backends](../docs/architecture.md#semantic-backend-architecture)
+own semantic resolution. Synapse owns the structural index, evidence
+validation and agent navigation. Maintain 0.8.0 compatibility during
+migration. New language work goes into adapters and regression tests.
+Older proposals to expand in-house resolvers are superseded.
+
+### Proposed 0.9.0 language scope
+
+Prioritize Rust, Go, C#, TypeScript including TSX, and Python for
+0.9.0. For each, check packaged setup, build selection, positive and
+negative paths, edit recovery and structural fallback. Track mixed
+roots and distribution separately. Keep the two consumer-facing MCP
+tools and let the host select the adapter.
+
+Assess Java and Kotlin on the JVM and Swift as optional additions.
+Each needs evidence from its own toolchain and a realistic project.
+Revisit their release placement after the core set is ready. Expand
+language support incrementally in 0.9.x.
+
+For TypeScript, the [Language Service comparison](navigation/NATIVE-0.9-52.md)
+found a warm latency gain with explicit invalidation. The
+[lifetime replay](navigation/NATIVE-0.9-53.md) preserved published
+paths after idle eviction. [Selective discovery](navigation/NATIVE-0.9-54.md)
+exposed reads of obsolete dependencies. Keep service reuse experimental
+and limited to complete captures. Keep version-specific interfaces
+inside the adapter. Evaluate [native TypeScript 7](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)
+separately because 7.0 shipped without the 6.x compiler API. Treat
+[Angular template navigation](https://angular.dev/tools/language-service)
+as a separate capability for inline and external templates. Check
+the Angular language server against component and binding examples
+before admitting framework-specific evidence.
+
+#### TypeScript version comparison
+
+Before adopting any TypeScript update, run the current pin and candidate
+on the same host, sources and ordered edits. Use the [cycle 55 comparison](navigation/NATIVE-0.9-55.md#typescript-process-and-program-reuse)
+for each version. Separate one-shot compilation, a persistent process
+with a fresh program and service reuse. Record unsupported arms and
+the adapter or transport used. A native interface needs its own control.
+Never extrapolate the 6.0.3 speedup to a different compiler.
+
+Check each candidate against its own fresh result and review changes
+from the previous pin. Include files read, diagnostics, call coordinates,
+exclusions and recovery across [dependency edits](navigation/NATIVE-0.9-52.md),
+[worker failures](navigation/NATIVE-0.9-53.md) and [selective discovery](navigation/NATIVE-0.9-54.md).
+Compare first path, warm source and verified path p50/p95, retained
+heap and RSS. Keep the existing pin until discrepancies are explained.
+
+### Release numbering and baselines
+
+Number cycles within each release. The v0.8.0 release was cycle 80
+of the previous series. **0.9 cycle 1** and **0.9 cycle 2** were originally
+called 81 and 82. Keep those file names and commands for reproducibility.
+The planned 83 becomes **0.9 cycle 3**. Historical references retain
+their original numbers.
+
 Original baseline **v0.7.0** (`36e710a`), recorded 2026-12-12. This is a research backlog.
-Track engine speed, context cost and navigation quality separately. Start with
-engine performance. Keep the other two tracks visible when prioritizing work.
+Track engine speed, context cost, navigation quality and API adoption
+separately. Use the [0.9 research sequence](#09-research-sequence) for
+current priorities.
 
 See [token savings by release and experiment](TOKEN_SAVINGS.md). Update that
 summary when a trial changes the evidence or a candidate ships. Record the
@@ -12,8 +69,8 @@ baseline, workload, token scope, quality checks and decision.
 
 ## Active backlog · Agent navigation and engine performance
 
-Keep these eight directions visible across cycles. Cycle 36 starts A, B and C
-from `6b2181c`. Experiments need evidence before changing the default tools.
+Keep the eight existing directions alongside the new ninth track.
+The A, B and C assignments from cycle 36 are historical. Experiments need evidence before changing the default tools.
 
 | ID | Priority | Direction | Experiment and acceptance checks |
 | --- | --- | --- | --- |
@@ -22,13 +79,714 @@ from `6b2181c`. Experiments need evidence before changing the default tools.
 | 3 · C | P0 | Git diff to symbols | Map both sides of hunks to declarations, including deletion, rename, signature and body changes. Cover staged, unstaged and untracked files. Report missing evidence and measure calls, tokens and accuracy on review tasks. |
 | 4 · C | P1 | Related tests | Walk incoming proven calls from changed symbols. Rank tests by distance, confidence and independent paths. Show file and line witnesses, bound traversal and flag gaps. Check recall on known tests and false positives on unrelated tests. |
 | 5 | P1 | Cross-call context deduplication | Replay complete agent trajectories. Compare explicit known projections with full replies, including selector and retry costs. Invalidate changed projections and recover safely after context loss. |
-| 6 | P1 | Cross-file graph accuracy | Start with Go package and import targets and Rust use, mod, impl, aliases and re-exports. Follow with C# interfaces and DI, TypeScript barrels and inheritance, Python imports and methods, C headers and conditional code. Check precision and recall on several compiler-backed projects per language. |
+| 6 | P0 | Semantic backend migration | Integrate Rust batch evidence and Roslyn point queries. Use Go package targets, C# interfaces and DI, TypeScript barrels and inheritance, Python imports and methods, C headers and conditional code as acceptance cases for existing analyzers. Preserve structural fallback and measure precision and recall. |
 | 7 | P1 | Adaptive watcher scheduling | Compare per-root activity, backoff and fair scheduling under a shared CPU and memory budget. Measure idle CPU, peak USS, small wake p95 and longest wait during sustained large edits. |
 | 8 | P2 | Git-assisted branch reconciliation | Use tree differences plus staged, unstaged and untracked files to narrow scans. Test ignored files, submodules, conflicts, rebase and divergence from disk. Fall back to a complete crawl and compare graphs to clean builds. |
+| 9 | Research | Agent Guidance & API Adoption | Test whether agents choose existing navigation modes appropriately. Compare total task cost, evidence and recovery, including instruction delivery and upgrade safety. |
 
 Track correctness, unsupported claims, time to first useful evidence, total
 input tokens, calls and manual reads on the same tasks across all tracks.
 Keep structural evidence distinct from model interpretation.
+
+## Agent Guidance & API Adoption
+
+The 0.9 hypothesis is that some existing API capabilities go unused
+because clients deliver incomplete, duplicated or poorly placed guidance.
+Test short navigation advice, conditional hints, distribution across six
+instruction layers and safe upgrades of managed content. Keep the two
+default tools and leave planning and interpretation to the agent.
+A 5–15% reduction in total interaction cost against v0.8.0 is a target
+to test, conditional on preserving correctness and evidence accuracy.
+
+The [delivery audit and experiment plan](AGENT_GUIDANCE.md) records
+the six surfaces, file ownership risks, proposed variants A–F, metrics
+and acceptance checks. [0.8 cycle 74](benchmarks/TRIAL74.md#voluntary-compact-inspection)
+found 0/16 → 8/16 voluntary compact uses after a wording change, with
+16/16 correct per arm and 3.07% less visible exchange. [0.8 cycle 77](benchmarks/TRIAL77.md#agent-results)
+found different adoption by model. Both gains predate the baseline.
+[Free starts](benchmarks/TRIAL79.md) and [unsuccessful guidance](benchmarks/TRIAL76.md)
+make held-out behavior and full setup cost essential.
+
+## 0.9 research sequence
+
+Cycle 10 starts implementation. Keep guidance experiments independent
+of backend changes. Change one variable per comparison.
+
+| Cycle or queue | Question and connection to existing work |
+| --- | --- |
+| 4 · Delivery and ownership | [Measured](GUIDANCE-0.9-04.md) on historical adapter files, Codex prompt input and a fresh MCP connection. Live client caching remains open. |
+| 5 · Mode choice | [Fixed paired A/C results](benchmarks/GUIDANCE05.md) for line windows, sequential reading and already-visible evidence. |
+| 6 · Engine and watcher | [Measured](engine/PROFILE-0.9-06.md) on tracks 1, 2 and 7. Keep grouped counts and polling unchanged. |
+| 7 · Placement | [A/B stopping rule](benchmarks/GUIDANCE07.md) helped on supplied evidence. No consistent free-start win. |
+| 8 · Compact constraints | [A/C comparison](benchmarks/GUIDANCE08.md) preserved useful batches. Keep the existing description. |
+| 9 · Native semantic backends | [Rust paths and Roslyn point queries](navigation/NATIVE-0.9-09.md) improved reach but exposed inactive calls. Keep offline. |
+| 10 · First backend integration | [Shared contract, Rust import and Roslyn control](navigation/NATIVE-0.9-10.md). Inspection opens local targets. Build activity remains unverified. |
+| 11 · Refresh after edits | [Background publication and edit replay](navigation/NATIVE-0.9-11.md). The explicit host preserves structural access while the backend refreshes. |
+| 12 · Active Rust calls | [Build-specific evidence](navigation/NATIVE-0.9-12.md) matched both endpoints of 11 active calls and excluded six inactive uses in selected controls. |
+| 13 · Rust path replay | [Isolated replay](navigation/NATIVE-0.9-13.md) verified 88 known positive routes on two Rust crates, including the three earlier failures. |
+| 14 · Internal path inspection | [Live path replay](navigation/NATIVE-0.9-14.md) reproduced the 88 original routes and both transitions. A changed generation discards the full answer. |
+| 15 · Explicit Rust producer | [Packaged producer](navigation/NATIVE-0.9-15.md) selected indexed Rust sites and preserved all 88 original routes in a wheel replay. |
+| 16 · Rust refresh | [Ordinary saves](navigation/NATIVE-0.9-16.md) recovered with one export when the structural writer finished late. All eight fixed replay files matched cycle 15. |
+| 17 · Direct Roslyn point queries | [C# point queries](navigation/NATIVE-0.9-17.md) refreshed the selected declaration after a factory edit and excluded candidates from paths. |
+| 18 · Roslyn project context | [Project references and build selection](navigation/NATIVE-0.9-18.md) matched the SDK compiler after an edit and configuration switch. |
+| 19 · Go package evidence | [Two-package replay](navigation/NATIVE-0.9-19.md) verified six static calls, kept interface dispatch separate and followed the selected build tag. |
+| 20 · Go dependency coverage | [Offline imports and replacements](navigation/NATIVE-0.9-20.md) retained local calls and withheld external targets. |
+| 21 · Go path replay | [Fixed compiler labels](navigation/NATIVE-0.9-21.md) verified 773 structural routes and 1,122 provider routes. Both arms rejected 31 controls. |
+| 22 · Roslyn project inputs | [Local MSBuild imports](navigation/NATIVE-0.9-22.md) withdrew stale declarations after an edit, deletion and a late reply. |
+| 23 · Rust workspace features | [Cross-crate feature selection](navigation/NATIVE-0.9-23.md) matched both compiled paths and withheld a graph for an invalid feature. |
+| 24 · Explicit backend paths through MCP | [In-memory MCP clients](navigation/NATIVE-0.9-24.md) verified Rust and Go paths with unchanged tool schemas. |
+| 25 · Backend paths over stdio | [Independent stdio clients](navigation/NATIVE-0.9-25.md) verified Go recovery, Rust shutdown and shared watcher survival. |
+| 26 · Trusted Go modules | [Installed server](navigation/NATIVE-0.9-26.md) verified cold navigation, module changes and recovery without a backend switch. |
+| 27 · Trusted Rust workspaces | [Installed Cargo replay](navigation/NATIVE-0.9-27.md) verified real and cross-crate paths, failure recovery and cancellation. |
+| 28 · Roslyn call evidence | [Project invocation replay](navigation/NATIVE-0.9-28.md) verified callers and overloads across projects without guessing interface dispatch. |
+| 29 · Trusted C# projects | [Installed SDK replay](navigation/NATIVE-0.9-29.md) verified a Serilog path, automatic project refresh and recovery without a restore. |
+| 30 · TypeScript call evidence | [Compiler replay](navigation/NATIVE-0.9-30.md) verified overload implementations and path changes after re-export, inherited config and package edits. |
+| 31 · Trusted TypeScript projects | [Installed TypeScript replay](navigation/NATIVE-0.9-31.md) checked a real call chain, 12 fixture generations and cancellation. |
+| 32 · Python call evidence | [Pyright replay](navigation/NATIVE-0.9-32.md) verified local implementations, re-exports, search paths and stub changes. |
+| 33 · Trusted Python projects | [Installed Python replay](navigation/NATIVE-0.9-33.md) verified idna from an empty index, eight generations and worker cancellation. |
+| 34 · Coverage across five languages | [Fixed replay](navigation/NATIVE-0.9-34.md) verified 126/136 direct pairs on prepared roots. Only two original roots selected an analyzer. |
+| 35 · Python method callers | [Installed method replay](navigation/NATIVE-0.9-35.md) recovered the four Python calls and retained all ten exclusions across five languages. |
+| 36 · C# constructor calls | [Installed Roslyn replay](navigation/NATIVE-0.9-36.md) verified the Serilog constructor and retained all 75 structural positives. |
+| 37 · TypeScript member calls | [Execution controls](navigation/NATIVE-0.9-37.md) changed all six runtime targets without changing the compiler selections. Keep the five pairs excluded. |
+| 38 · TypeScript dependency layouts | [Installed dependency replay](navigation/NATIVE-0.9-38.md) verified bounded declaration inputs and withdrawal through eleven generations. |
+| 39 · Compiler inputs for larger TypeScript projects | [Compiler replay](navigation/NATIVE-0.9-39.md) reproduced eleven states with a smaller capture and isolated a missing eligibility check. |
+| 40 · Bounded TypeScript project membership | [Background discovery](navigation/NATIVE-0.9-40.md) caught nested projects and recovered seven generations without filesystem events. |
+| 41 · TypeScript discovery without fixture assumptions | [Compiler-selected reads](navigation/NATIVE-0.9-41.md) matched eleven offline compiler states and verified an independent bundler project. |
+| 42 · Installed TypeScript discovery trial | [Installed stdio replay](navigation/NATIVE-0.9-42.md) verified six generations above 8 MiB, recovery and worker shutdown. |
+| 43 · Rust call sites in matchit | [Offline standard library metadata](navigation/NATIVE-0.9-43.md) recovered six sites, reaching 82/82 with the same 46 pairs. |
+| 44 · Rust toolchain coverage | [Offline host checks](navigation/NATIVE-0.9-44.md) distinguished missing sources from incomplete metadata. Both crates recovered in fresh sessions. |
+| 45 · Rust trait evidence | [Trait declarations](navigation/NATIVE-0.9-45.md) distinguished 206 declarations, 53 implementation candidates and 17 disagreements in memchr. |
+| 46 · C# conditional signatures | [Shared block coordinates](navigation/NATIVE-0.9-46.md) recovered all 13 Serilog sites under FEATURE_SPAN. |
+| 47 · C# target framework selection | [Two builds](navigation/NATIVE-0.9-47.md) selected different overloads with identical restore metadata. Keep one verified target. |
+| 48 · Python environment selection | [Two host environments](navigation/NATIVE-0.9-48.md) exposed stale external re-exports and a stub that changed a local call target. |
+| 49 · Python import evidence | [Pyright import checks](navigation/NATIVE-0.9-49.md) withheld external re-exports and retained the independent local path. |
+| 50 · Python package evidence | [Two relative imports](navigation/NATIVE-0.9-50.md) shared Pyright evidence under a stub but called different functions. Keep both idna sites unverified. |
+| 51 · TSX call evidence | [Verified mixed TS/TSX paths](navigation/NATIVE-0.9-51.md) through edits and recovery. The Language Service also resolved two non-call uses. |
+| 52 · TypeScript Language Service | [Matched 51/51 snapshots](navigation/NATIVE-0.9-52.md) with explicit resolution invalidation. Versions alone missed three dependency changes per trial. |
+| 53 · TypeScript worker lifetime | [Persistent worker replay](navigation/NATIVE-0.9-53.md) matched 51/51 results, rejected late replies and retained the published path after eviction. |
+| 54 · TypeScript compiler-selected inputs | [Retained programs read obsolete declarations](navigation/NATIVE-0.9-54.md) even when the new graph was correct. Keep fresh discovery. |
+| 55 · Installed backend readiness | [One wheel matched 158/158 rows](navigation/NATIVE-0.9-55.md). Service reuse cut warm TSX latency by 26% against a resident compiler. |
+| 56 · Host provisioning | [Tested 20 installed sessions](navigation/NATIVE-0.9-56.md) across the five families. Reuse SDKs and supply missing components per family. |
+| 57 · Host tool discovery | [Matched all 64 case scores](navigation/NATIVE-0.9-57.md) with external Rust and TypeScript tools in approved locations. |
+| 58 · Tool replacement during a session | [One Rust generation used two executable identities](navigation/NATIVE-0.9-58.md). Keep active tool directories stable. |
+| 59 · Tool identity at launch | [Both replacements ran after the final check](navigation/NATIVE-0.9-59.md). The research monitor withheld both paths. Keep active tool sets stable. |
+| 60 · Versioned tool activation | [Verified 10/10 paths after edits](navigation/NATIVE-0.9-60.md) across concurrent sessions during activation and rollback. |
+| 61 · Independent tool activation | [Switched Rust and TypeScript independently](navigation/NATIVE-0.9-61.md) with the fixed layout still available. |
+| 62 · Installed family selection | [Verified independent selection in the wheel](navigation/NATIVE-0.9-62.md) and matched 158/158 fixed-layout rows. |
+| 63 · Remaining tool families | [Verified 12/12 paths after edits](navigation/NATIVE-0.9-63.md) in read-only Go, Roslyn and Pyright directories. Check the Roslyn build host separately. |
+| 64 · Installed selection for all five families | [Extend the packaged selector](NEXT.md#09-cycle-64--installed-selection-for-all-five-families) and replay the installed wheel. |
+| Following · Semantic backends | [Review coverage and rollout](NEXT.md#following--other-languages) before retiring legacy rules. |
+| Queued · Graph and recovery | [Extend Go recovery checks](NEXT.md#queued--why-paths-fail-in-go) to held-out production callers and free-start tasks. Keep F for verified duplication and validate stopping separately on held-out contexts. |
+| Next · Recovery | Track 6 separates missing graph edges from navigation mistakes. Test D only where observed failures remain after wording changes. Test E against the strongest single change and A on held-out tasks. |
+| Continuing work | Tracks 3–4 retain offline Git review, writer isolation, Windows cleanup and test recall. Track 8 keeps branch reconciliation and dirty-worktree parity. The pinned 50–100 task evaluation suite, cold indexing and cross-turn context work continue separately. |
+
+## 0.9 cycle 63 · Remaining tool families
+
+The [offline rehearsal](navigation/NATIVE-0.9-63.md) matched the
+82 fixed case outcomes for Go, C# and Python. The three families
+kept their selected directories through activation and rollback.
+Roslyn passed its startup probe without the build host DLL, then
+failed on the first analysis. Add the file check for managed copies.
+Keep the SDKs and caches external and retain the explicit project grant.
+
+## 0.9 cycle 62 · Installed family selection
+
+The [packaged selector](navigation/NATIVE-0.9-62.md) now reads only
+the Rust or TypeScript pointer for the chosen project. New servers
+follow switches and rollbacks. Active sessions retain their paths.
+Missing pointers preserve the fixed layout. A failed selection leaves
+structural navigation available. Keep provisioning outside navigation
+and check the helper boundaries for the remaining families.
+
+## 0.9 cycle 61 · Independent tool activation
+
+The [family replay](navigation/NATIVE-0.9-61.md) separated the Rust
+analyzer and decoder from the TypeScript compiler and driver. Failed
+staging no longer blocked the other family. Across three saves per
+project, all ten checks in existing sessions returned fresh paths
+from the selected directories. Keep host SDKs stable and test the
+same selection rules in a wheel.
+
+## 0.9 cycle 60 · Versioned tool activation
+
+The [activation replay](navigation/NATIVE-0.9-60.md) kept each running
+server on its original installation through a switch and rollback.
+All ten checks after edits returned fresh verified paths and current
+source. A TypeScript metadata mismatch blocked the combined update
+for both families. Separate their activation while retaining the
+existing trust checks and stable host dependencies.
+
+## 0.9 cycle 59 · Tool identity at launch
+
+The [launch replay](navigation/NATIVE-0.9-59.md) separated the
+decision to start a process, evidence that a replacement ran and
+publication of a verified path. Entry-file checks missed five
+dependency changes. Watching the sampled files stopped those launches
+when replacement preceded the check. Keep managed versions side by side
+and mutable external discovery experimental. Retain the five-family
+scope, mixed-root work and TypeScript memory experiments.
+
+## 0.9 cycle 58 · Tool replacement during a session
+
+The [running session](navigation/NATIVE-0.9-58.md) used the original
+Rust executable for SCIP and a replacement for LSP under one version
+label. TS rejected the incompatible module on the next edit. The
+research check withheld both paused jobs and preserved structural
+source. Keep upgrades separate from active installations. Check the
+remaining interval before LSP launch and the scope of dependencies
+before enabling mutable external tools.
+
+## 0.9 cycle 57 · Host tool discovery
+
+The [installed comparison](navigation/NATIVE-0.9-57.md) reused an
+external rust-analyzer and TypeScript package without duplicating
+59.56 MiB of files. Both came from trusted local caches. The default
+rustup proxy and global npm directory could not supply them. Preserve
+fixed locations until replacement during an active session is understood.
+Keep the SCIP decoder, TypeScript script and missing components in the
+distribution plan. Continue to track mixed roots and worker memory separately.
+
+## 0.9 cycle 56 · Host provisioning
+
+All five SDKs or runtimes were present. The [offline replay](navigation/NATIVE-0.9-56.md)
+still needed separate components. Controlled replacement and restart
+restored five verified paths. The original 158 control rows matched.
+Compare existing host installations before adding distribution logic.
+Keep managed upgrades, rollback and mixed roots separate.
+
+After [idle eviction](navigation/NATIVE-0.9-56.md#language-service-after-idle-eviction)
+the service won 5/12 first requests and 33/36 subsequent requests.
+Test a shared memory limit across active roots with complete captures.
+Retain the fresh compiler for selective discovery.
+
+## 0.9 cycle 55 · Installed backend readiness
+
+The [installed control](navigation/NATIVE-0.9-55.md) verified 131/136
+pairs across five prepared projects. Only two original layouts selected
+an analyzer. Prioritize provisioning and project selection. On TypeScript
+6.0.3, keeping Node alive brought median save-to-path time from 525 to
+354 ms. Language Service reuse brought it to 262 ms and retained about
+119 MiB more JS heap. Keep fresh compilation in production and repeat
+the [comparison for each version](#typescript-version-comparison).
+
+## 0.9 cycle 54 · TypeScript compiler-selected inputs
+
+The [bounded replay](navigation/NATIVE-0.9-54.md) compared a fresh
+program with three Language Service strategies. Both retained programs
+requested three obsolete declarations after a redirect. An inactive
+file with invalid bytes or a size at the input cap blocked recovery.
+Clearing the semantic cache matched all ten fresh captures but held
+189 MiB of JS heap. Keep the existing fresh compiler for discovery.
+Return to the [release scope](#proposed-090-language-scope).
+
+## 0.9 cycle 53 · TypeScript worker lifetime
+
+The [research worker](navigation/NATIVE-0.9-53.md) reduced median
+save-to-path time from 525 to 248 ms on eight TSX edits per arm.
+The first edit after eviction took 499 ms. Idle shutdown removed the
+process while the published graph remained usable. Resident memory
+reached 782 MiB in the mixed fixture samples. Keep production on the
+existing helper while validating compiler-selected reads.
+
+## 0.9 cycle 52 · TypeScript Language Service
+
+The [offline comparison](navigation/NATIVE-0.9-52.md) reproduced two
+stale targets and one failed recovery with versions alone. Invalidating
+resolutions on changes to membership or JSON content matched fresh
+compiler results throughout. Warm median analysis fell 39% on TS/TSX
+and 34% on the codec. The service retained about 122–128 MiB of
+additional JS heap. Keep the cycle 51 wheel as the installed control.
+
+## 0.9 cycle 51 · TSX call evidence
+
+The [installed replay](navigation/NATIVE-0.9-51.md) passed six valid
+generations across both capture strategies. An invalid edit withdrew
+verified paths while source stayed available. The five-language control
+matched all 158 comparison rows. One Language Service instance followed
+the initial state and three edits. Definition lookup also returned a component
+and a callback passed by value. Keep explicit call checks in the adapter.
+
+## 0.9 cycle 50 · Python package evidence
+
+The [package replay](navigation/NATIVE-0.9-50.md) found the same
+references, highlights, call destination and file dependencies for
+two bindings with different runtime targets. Keep the cycle 49
+module check. The idna batch retained 54 direct calls and all 19
+labelled sites. All 158 five-language comparison rows matched.
+The TypeScript helper already found an ordinary call inside JSX when
+given the full input. The installed selector declined the TSX project.
+
+## 0.9 cycle 49 · Python import evidence
+
+The [installed replay](navigation/NATIVE-0.9-49.md) stopped publishing
+the two external re-export paths across package and stub changes.
+The adapter follows Pyright's highlights, module definitions and
+references to the local implementation. Two idna sites lost their
+verified status because the intermediate module remained unknown.
+
+## 0.9 cycle 48 · Python environment selection
+
+The [installed replay](navigation/NATIVE-0.9-48.md) matched CPython
+in two stable environments. Replacing or removing a host package
+left the old generation available. Restarting captured the change,
+but a contradictory stub still sent a fresh session to the wrong
+runtime target. Keep the selector narrow while testing whether
+Pyright can establish the import chain behind a local call.
+
+## 0.9 cycle 47 · C# target framework selection
+
+The [installed replay](navigation/NATIVE-0.9-47.md) withdrew verified
+paths on a dual restore and recovered on each single target. All 581
+direct calls agreed across two prepared Serilog builds. A separate
+fixture proved that a shared site can change its destination. Keep
+builds separate and require a trusted signal before selecting among
+multiple frameworks.
+
+## 0.9 cycle 46 · C# conditional signatures
+
+The [Roslyn replay](navigation/NATIVE-0.9-46.md) bound 581/581
+calls on the prepared Serilog project. The installed control switched
+the caller and target together across three generations. Keep the
+active handle and physical block separate from the structural index.
+The installed selector still requires one restored target framework.
+
+## 0.9 cycle 45 · Rust trait evidence
+
+The [receiver edit](navigation/NATIVE-0.9-45.md) changed the executed
+method while generic and dynamic calls still pointed to the same trait
+declarations. The adapter now preserves confirmed declarations as a
+separate role. Implementation candidates and disagreements remain
+outside verified paths. The original 358 memchr call sites stayed
+in the batch.
+
+## 0.9 cycle 44 · Rust toolchain coverage
+
+All 88 historical Rust paths survived [four toolchain states](navigation/NATIVE-0.9-44.md).
+The wider library comparison found four memchr sites that needed
+rust-src and six matchit sites that also needed complete standard
+library metadata. Check both during host setup. A failed check
+cannot identify which calls are missing. Preserve verified evidence
+and keep this diagnostic outside navigation.
+
+## 0.9 cycle 43 · Rust call sites in matchit
+
+The [three-cache replay](navigation/NATIVE-0.9-43.md) isolated a
+dependency of rust-analyzer on offline standard library metadata.
+Withholding one registry entry reproduced all six missing sites.
+The installed comparison retained 131/136 pairs and gained six bound
+sites, reaching 215/221. Keep library and integration-test counts
+separate. No adapter or build selection change was needed.
+
+## 0.9 cycle 42 · Installed TypeScript discovery trial
+
+[Trusted POSIX projects](navigation/NATIVE-0.9-42.md) can retain
+verified paths above the whole-tree byte cap with a bounded inventory
+and the updated external helper. The installed server rejected stale
+results and recovered from dependency changes. Small-tree controls
+retained eleven generations. The next cycle returns to the Rust site
+gaps identified by the five-language comparison.
+
+## 0.9 cycle 41 · TypeScript discovery without fixture assumptions
+
+The [reusable compiler host](navigation/NATIVE-0.9-41.md) kept file
+names visible while requesting only the required content. Descriptor
+checks rejected a directory replaced during a read. An invalid
+dependency withdrew evidence when selected and recovered after repair.
+Keep the installed selector unchanged until the lifecycle trial.
+
+## 0.9 cycle 40 · Bounded TypeScript project membership
+
+The [research callback](navigation/NATIVE-0.9-40.md) rechecked
+membership and selected bytes before publication and reuse. It
+discarded a stale export selection and recovered from missing and
+incompatible dependencies. The installed selector remains unchanged.
+The next step removes fixture assumptions and checks the boundary
+between compiler requests and project reads.
+
+## 0.9 cycle 39 · Compiler inputs for larger TypeScript projects
+
+[TypeScript](navigation/NATIVE-0.9-39.md) read seven files in both
+the small and full dependency trees. Missing paths and directory
+membership affected selection. A nested tsconfig.json escaped all
+compiler checks, and a nearer package boundary hid a required root
+manifest. Keep the installed limits while testing bounded membership
+checks and background rediscovery.
+
+## 0.9 cycle 38 · TypeScript dependency layouts
+
+[Small installed trees](navigation/NATIVE-0.9-38.md) can supply package
+declarations while local calls remain verifiable. Whole-tree capture
+detects new candidates and deleted declarations. The larger tree
+containing TypeScript exceeded the existing byte cap. Next check
+whether compiler-observed inputs and failed lookups suffice for a
+bounded replay. The other language and dispatch work remains queued.
+
+## 0.9 cycle 37 · TypeScript member calls
+
+The [compiler and execution comparison](navigation/NATIVE-0.9-37.md)
+found that even a locally constructed writer could have its methods
+replaced by a helper. All six sites retained one implementation result.
+Keep the adapter unchanged. The fixed sample retained 131/136 verified
+pairs. Next isolate TypeScript project selection with installed packages.
+
+## 0.9 cycle 36 · C# constructor calls
+
+[Roslyn and compiled controls](navigation/NATIVE-0.9-36.md) selected
+the same explicit overloads. Constructor calls retain the indexed
+object-creation kind and can refine a reference to their own type.
+The verified graph reached 131/136 on the five prepared roots.
+Keep structural support for unsupported projects. Check TypeScript
+member calls next and track the 13 conditional C# binding gaps separately.
+
+## 0.9 cycle 35 · Python method callers
+
+[Pyright and CPython](navigation/NATIVE-0.9-35.md) agreed on four
+idna calls from ordinary methods to module functions. The installed
+server followed import edits, withdrew paths during a failure and
+recovered. The fixed sample reached 130/136 verified pairs. Check
+the C# constructor loss next. Five TypeScript member pairs and
+broader project layouts remain open.
+
+## 0.9 cycle 34 · Coverage across five languages
+
+The [installed comparison](navigation/NATIVE-0.9-34.md) found 75
+structural and 126 verified direct paths on 136 pairs. Rust contributed
+42 of 56 gains. All five losses occurred before binding, four in Python
+and one C# constructor. Both arms missed five TypeScript member pairs.
+Keep structural support while validating method callers and expanding
+project selection separately. Revisit conditional C# declarations after
+isolating the 13 invalid bindings outside this sample.
+
+## 0.9 cycle 33 · Trusted Python projects
+
+The [installed server](navigation/NATIVE-0.9-33.md) followed a
+cross-file call in idna and confirmed the shifted call site after
+editing the source. It tracked imports, stubs and search paths and
+recovered from a missing module and a local environment change.
+All five languages now have installed server controls. Next measure
+how much of each project and its calls these controls represent.
+
+## 0.9 cycle 32 · Python call evidence
+
+The [explicit Pyright replay](navigation/NATIVE-0.9-32.md) matched
+CPython on three import selections in seven generations. Removing and
+restoring a stub changed path admission. A broken import withdrew
+evidence and a late result could not replace the current generation.
+Next verify the installed server and preserve all four previous controls.
+
+## 0.9 cycle 31 · Trusted TypeScript projects
+
+The [installed server](navigation/NATIVE-0.9-31.md) verified a path
+in sourcemap-codec. Changes to package metadata, inherited configuration
+and candidate files moved the same call between implementations. The
+trial covers bounded, self-contained projects. Keep dependency trees,
+TSX, project references and broader dispatch open. Next verify Python
+call evidence with Pyright.
+
+## 0.9 cycle 30 · TypeScript call evidence
+
+The [explicit compiler replay](navigation/NATIVE-0.9-30.md) followed
+two calls through an alias and a barrel to the selected overload body.
+All seven generations matched their fixed routes. Broken configuration
+withdrew evidence and a late answer could not replace the current route.
+Next verify project selection and cancellation through installed stdio.
+
+## 0.9 cycle 29 · Trusted C# projects
+
+The [installed server](navigation/NATIVE-0.9-29.md) followed a real
+Serilog call chain and refreshed local SDK project inputs. It kept the
+same two tools and exact-root trust decision. The worker recovered from
+missing imports and restore assets. Keep broader solution support and
+tool distribution open. Next verify TypeScript call evidence.
+
+## 0.9 cycle 28 · Roslyn call evidence
+
+The [C# replay](navigation/NATIVE-0.9-28.md) verified a two-hop route
+across a project reference and a direct call after a dependency or
+import edit. Interface and virtual declarations stayed outside the
+graph. A compiler error withheld the entire batch. The caller still
+supplies the evaluated build. Next automate that step for one trusted
+project and repeat the installed server checks.
+
+## 0.9 cycle 27 · Trusted Rust workspaces
+
+The [wheel replay](navigation/NATIVE-0.9-27.md) exercised the same
+host trust decision on Rust. Changing only Cargo features switched a
+cross-crate route. Invalid inputs withdrew verified paths while the
+structural peer remained available. Keep the two refresh times separate.
+Next establish call evidence for Roslyn before exposing C# paths.
+
+## 0.9 cycle 26 · Trusted Go modules
+
+The [wheel replay](navigation/NATIVE-0.9-26.md) used the ordinary
+stdio entry point. Grant trust to a project once and let Synapse
+choose local analysis. The cold module and edit controls passed with
+unchanged tool schemas. The two clients retained separate path evidence.
+Keep the helper separate during the Rust trial. Automatic provisioning
+and mixed-language routing remain open.
+
+## 0.9 cycle 25 · Backend paths over stdio
+
+The [stdio replay](navigation/NATIVE-0.9-25.md) reproduced the in-memory
+paths. Closing a client during Rust analysis left the structural peer
+and its watcher running. A new session recovered the verified route.
+The launcher still knows the fixture inputs. Test explicit activation
+on one real Go module from an installed wheel next.
+
+## 0.9 cycle 24 · Explicit backend paths through MCP
+
+The [MCP integration control](navigation/NATIVE-0.9-24.md) verified
+direct and via requests on Rust and Go while another server kept
+structural behavior. Mixed selectors and stale results exposed no
+hops. Test stdio process ownership and shutdown next.
+
+## 0.9 cycle 23 · Rust workspace features
+
+The [workspace replay](navigation/NATIVE-0.9-23.md) switched both
+directions across a crate dependency. The producer checks non-default
+features with Cargo because rust-analyzer returned a default call for
+a rejected request. Exercise the path at the MCP boundary next with
+explicit activation in a controlled server.
+
+## 0.9 cycle 22 · Roslyn project inputs
+
+The [import replay](navigation/NATIVE-0.9-22.md) changed a transitive
+MSBuild property without touching the caller or either project file.
+The updated declaration matched the independent compiler. Keep external
+inputs and newly activated imports on the explicit invalidation list.
+Next verify Rust paths across workspace feature changes.
+
+## 0.9 cycle 21 · Go path replay
+
+The [three-module comparison](navigation/NATIVE-0.9-21.md) found 349
+structural coverage misses. The internal provider recovered all 349.
+Examples accounted for 330. Relative to release compact fallback,
+provider replies cost 26.3% less overall and 1.8% more outside examples.
+Keep recovery hints queued until free-start tasks show a remaining gap.
+Check C# build input tracking next.
+
+## 0.9 cycle 20 · Go dependency coverage
+
+The [dependency control](navigation/NATIVE-0.9-20.md) verified local
+paths across cached imports and an editable replacement. In google/uuid
+v1.6.0, 52 emitted static calls bound to indexed sites. Measure recall
+and wrong targets with an independent, fixed path replay next.
+
+## 0.9 cycle 19 · Go package evidence
+
+The [local Go control](navigation/NATIVE-0.9-19.md) reproduced compiler
+results across a receiver change and build switch. Exact declaration
+ranges distinguished the main function from its package. External
+imports currently withhold the graph. Test that boundary next.
+
+## 0.9 cycle 18 · Roslyn project context
+
+The [two-project control](navigation/NATIVE-0.9-18.md) opened the
+compiler-selected declaration across an SDK project reference. An
+absent reference and a late reply both withheld stale targets.
+The structural watcher served edits in 78–178 ms. Project loading
+still runs on every query. Keep activation explicit and test Go next.
+
+## 0.9 cycle 17 · Direct Roslyn point queries
+
+The [C# control](navigation/NATIVE-0.9-17.md) used the same evidence
+and freshness contract as Rust. A dependency edit changed one selected
+declaration and preserved the other overload. The live watcher rejected
+a late reply. Project evaluation and references remain open.
+
+## 0.9 cycle 16 · Rust refresh after an ordinary save
+
+The [live Rust driver](navigation/NATIVE-0.9-16.md) saw the new body
+in 91–96 ms and the verified path in 4.58–5.38 s on three ordinary
+saves. A late index now delays site selection without rerunning the
+export. Keep this control for later scheduling work. Next exercise the
+same freshness rules with direct Roslyn queries.
+
+## 0.9 cycle 15 · Explicit Rust producer
+
+The [local producer](navigation/NATIVE-0.9-15.md) selects references
+and declaration coordinates from the structural index. A broader file
+set reproduced the cycle 14 routes and exposed trait candidates that
+remain excluded from paths. Keep activation explicit. Next verify the
+ordering of structural and semantic updates under ordinary saves.
+
+## 0.9 cycle 14 · Internal path inspection with live evidence
+
+The [internal reader](navigation/NATIVE-0.9-14.md) shares the existing
+bounded path search and checks each provider hop in one structural read
+snapshot. The live generation reproduced the isolated routes without
+modifying structural relations. Keep analyzer execution explicit while
+moving the research producer into the package.
+
+## 0.9 cycle 13 · Rust path replay
+
+The [fixed sample](navigation/NATIVE-0.9-13.md) verified 205 hops on
+the original host build. Removing one call withdrew four paths. A
+target switch restored those paths through an active branch and removed
+four others. Keep the public graph unchanged until internal navigation
+can validate live evidence throughout a read.
+
+## 0.9 cycle 12 · Rust build membership at the use site
+
+The [fixed replay](navigation/NATIVE-0.9-12.md) paired rust-analyzer
+SCIP with its outgoing call hierarchy and inactive-code diagnostics.
+Matching the Cargo build settings corrected the miri target in bytes.
+Source stayed available during fresh analysis. Keep the provider
+explicit and test bounded paths before admitting edges to navigation.
+
+## 0.9 cycle 11 · Independent semantic refresh
+
+The [local replay](navigation/NATIVE-0.9-11.md) verified three edits
+against disabled and clean structural controls. Source remained visible
+while a separate producer refreshed. A previous generation could not
+supply current evidence. Keep deployment explicit and distinguish
+freshness from proof that a call belongs to the selected build.
+
+## 0.9 cycle 10 · Backend contract and Rust import
+
+The [core contract](../docs/architecture.md#initial-backend-contract)
+connects local Rust SCIP and direct Roslyn facts to bounded inspection.
+[Five Rust projects](navigation/NATIVE-0.9-10.md) reproduced the
+configuration controls. Preserve the existing structural edit path.
+Measure structural and semantic freshness separately. Defer performance
+optimization of the new architecture until its lifecycle is implemented.
+Keep watcher correctness and regression checks active during development.
+
+## 0.9 cycle 9 · Native evidence and paths
+
+[Cycle 9](navigation/NATIVE-0.9-09.md) accounts for all 1,073 earlier
+gaps. 772 pairs matched at least one configuration, only three in the
+default host library. The remaining 301 calls belonged to closures or
+initializers. Filtering imported owners reduced unsupported routes
+from 33 to three across 2,512 questions. All three used an inactive
+memchr call. The direct Roslyn control recovered after a dependency
+edit. Four paired questions passed behavior grading in both arms,
+but exact sites fell from 10/10 to 9/10. Keep the structural fallback
+and check build membership at the use site before promotion.
+
+## 0.9 research · Native semantic adapters
+
+2026-12-14, v0.8.0 (`99a123c`). The [native comparison](navigation/NATIVE-BACKENDS.md)
+raised matching Rust caller and target pairs from 319 to 1,824 of 2,502
+in the filtered union and from 25 to 337 of 360 on eight additional
+crates. Another 1,073 candidate sites initially lacked comparable labels. The
+[type study](navigation/SEMANTIC-BACKENDS.md) found that eight of eleven
+exact internal Python links survived default projection. Evaluate binding
+quality and visible evidence separately. The [shared binding check](navigation/evidence09.py)
+exercises the common contract on both providers.
+
+## 0.9 cycle 8 · Valid compact requests
+
+[Compact wording A/C](benchmarks/GUIDANCE08.md) · Both arms passed
+32/32 answers and 76/76 sites. Each completed 20/20 useful compact
+batches. The reminder added 160 setup tokens against one observed
+56-token failure in A. Total cost fell 0.66%, driven by different
+orient queries. Free-start savings reversed between blocks for both
+models. Keep the v0.8.0 text. [Require full gateway output](benchmarks/CODEX_AB.md#run-the-solvers)
+and check solver receipt before scoring.
+
+[Cycle 9](navigation/NATIVE-0.9-09.md) returns to
+track 6. The [Go recovery study](NEXT.md#queued--why-paths-fail-in-go)
+remains queued for tracks 6 and 9.
+
+## 0.9 cycle 7 · Stopping after sufficient evidence
+
+[Global guidance A/B](benchmarks/GUIDANCE07.md) · Both arms passed
+24/24 answers and 56/56 evidence sites. Cost fell 7.28% overall,
+with eight fewer calls on a single solved control. Free starts saved
+0.90% at 33 calls per arm. Sol saved 5.41% while Astra spent 4.00%
+more. Both reversed direction between blocks. Keep the global snippet
+unchanged. Check stopping on new paired contexts before promotion.
+
+Four of 34 compact attempts failed, split between focus conflicts
+and single-handle requests. [Cycle 8](benchmarks/GUIDANCE08.md)
+tested the parameter constraint independently.
+
+## 0.9 cycle 6 · Warm navigation and freshness
+
+[Warm replay and watcher comparison](engine/PROFILE-0.9-06.md) · The
+SQLite variant kept all 162 replies byte-identical with 2,754 SELECTs
+per pass. Median paired elapsed fell 4.06%, but the seven-pass series
+reversed and isolated count queries saved only 1.20%. Keep it offline.
+
+On macOS, both backends saw 12/12 markers each and all eight final
+indexes matched clean builds. Native events cut mixed-root median
+latency from 1,682 to 104 ms. Host CPU rose from about 0.74% to 11%
+of one core. Retain opt-in events. Test longer traces on both macOS
+and Linux before revisiting the default. [Cycle 7](benchmarks/GUIDANCE07.md)
+measured global guidance and stopping behavior.
+
+## 0.9 cycle 5 · Line windows and sequential reading
+
+[Fixed paired A/C](benchmarks/GUIDANCE05.md) · Sol and Astra already
+used line on every eligible task in A. Both arms passed 24/24 joint
+checks. C added four setup tokens, shifted free-start cost by −0.71%
+with opposing block directions, and raised overall exchange from
+79,655 to 82,443 tokens. Calls rose from 47 to 50. Excluding the UUID
+stop control leaves +0.18%. Keep the v0.8.0 description. The cheaper
+targeted replay did not translate into an adoption gain.
+
+Keep compact parameter validity separate from placement and stopping tests.
+
+## 0.9 cycle 4 · Guidance delivery and safe upgrades
+
+[Release replay and client probe](GUIDANCE-0.9-04.md) · Across 22
+adapters, all 16 global snippets matched after the v0.7.0 switch.
+All 21 project snippets and 37 skills needed explicit refresh. All
+74 v0.8.0 copies were current. Dry runs and repeat installs left file
+bytes and modification times unchanged. The CLI now checks known
+renderings, guards edited files and honors the global force flag.
+There is no automatic refresh.
+
+Codex rendered both instructions (+1,039 tokens) and listed the skill
+(+36 with normalized paths). The two-tool gateway setup remains 1,394
+tokens. Keep those measurements separate. [Cycle 5](benchmarks/GUIDANCE05.md)
+tests one inspect description change before considering wider placement.
+
+## 0.9 cycle 3 · Wait only after checkout drift
+
+[96 fixed-order trials](navigation/DIFF-0.9-03.md) compared a 150 ms
+quiet period before launch with the same wait on retry. Moving the
+wait saved about 160–195 ms on quiet requests, raised retries from
+18 to 32 and reduced final answers from 36/48 to 33/48. All 69 final
+answers matched clean builds. Keep both policies offline. Revisit
+scheduling on independent edit traces and retain writer-only controls.
+
+Reproduce with `SYNAPSE_REVIEW_090_03_PAIRS=2 .venv/bin/python -u -m pytest -qs
+research/navigation/test_review82.py`. The two trials per arm per condition
+do not establish a default. [Cycle 4](GUIDANCE-0.9-04.md)
+starts the delivery audit before any instruction rollout.
+
+## 0.9 cycle 2 · Waiting for quiet before Git review
+
+[Paired starts](navigation/DIFF82.md) on the v0.8.0 production code
+at `235d87a` used one immediate retry on explicit drift. The scheduler
+had no signal for the last edit. On Linux, waiting up to 1.5 s for
+150 ms of quiet increased final answers from 11/24 to 16/24 and reduced
+retries from 15 to 8. On APFS, final answers rose from 12/24 to 18/24.
+Quiet median latency rose by 138–197 ms across both platforms.
+Spaced edits could still supersede an answer. Keep the tool offline.
+
+Reproduce with `SYNAPSE_REVIEW82_PAIRS=2 .venv/bin/python -u -m pytest -qs
+research/navigation/test_review82.py`. These are generated fixtures
+with two trials per arm and condition. [0.9 cycle 3](navigation/DIFF-0.9-03.md)
+moved the wait to the retry to spare quiet requests.
+
+## 0.9 cycle 1 · Git review during edits
+
+[Paired worker trials](navigation/DIFF81.md) on the v0.8.0 code at
+`235d87a` compared reuse with direct private rebuilds. On Linux overlayfs
+without reflinks, reuse reduced median time to the final checkout across
+both sizes and all five edit schedules. Continuous writes defeated all
+four initial copies. Every active trial in both arms required a retry.
+All 16 Linux reuse retries verified after the burst. The longest write
+with reuse reached 37.8 ms. Writer isolation needs further measurement.
+
+Reproduce with `SYNAPSE_REVIEW81_PAIRS=2 .venv/bin/python -u -m pytest -qs
+research/navigation/test_review81.py`. Two trials per cell on generated
+repositories give no reliable edit-rate threshold. Keep review offline.
+[0.9 cycle 2](navigation/DIFF82.md)
+compares immediate startup with waiting for quiet.
 
 ## Eightieth cycle · Stable 0.8.0
 
@@ -40,7 +798,7 @@ reported 0.8.0. All 256 package files matched the local build and the
 source distribution digest matched the GitHub asset. Schema 8 and
 writer contract 43 remain current at this baseline.
 
-[Proposed cycle 81](NEXT.md#proposed-cycle-81--git-review-and-related-tests)
+[0.9 cycle 1](navigation/DIFF81.md)
 resumes the offline Git review work from cycle 58.
 
 ## Seventy-ninth cycle · Default shared host and release scope

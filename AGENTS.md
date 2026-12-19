@@ -21,6 +21,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   Grouped into cohesive sub-packages, each with a re-export `__init__.py` that is the
   package's public surface — import from the package, not its private submodules:
   - `core/models` — normalized symbol model.
+  - `core/semantics` — [backend evidence contract](docs/architecture.md#initial-backend-contract)
+    with Rust SCIP import, Roslyn points and Go package evidence. Keep refresh independent
+    of structural navigation.
   - `core/config` — ordered ignore layers (`settings.py`), the shared gitignore-style matcher
     (`ignores.py`), and the ecosystem templates plus first-run bootstrap (`ignore_presets.py`).
   - `core/languages` — the language seam: `registry.py`, `grammars.py`, `grammar_install.py`,
@@ -37,9 +40,16 @@ This file is the contract for any human or AI agent contributing to THIS reposit
     `references.py` → `resolution.py` (conservative structural reference resolution).
     `python_imports.py` tracks indexed Python bindings and watch dependencies.
     `module_calls.py` checks TypeScript module functions, lexical helpers and named imports.
-  - `core/watch` — incremental watch daemon.
+  - `core/watch` — incremental watch daemon and the separately activated
+    `SemanticWorkspace` for backend refresh. Keep builds off the structural path.
   - `core/workspace.py`, `core/lifecycle.py`, `core/provenance.py` — flat: a universal
     leaf, the top-level facade, and running-build provenance.
+- `backends/go` — separately built helper for trusted Go modules with offline dependencies.
+- `backends/typescript/calls.cjs` — external compiler host for trusted TypeScript
+  projects. The POSIX discovery worker in `core/watch/typescript.py` supplies
+  bounded project inputs when the complete tree exceeds the byte limit.
+- `backends/roslyn` and `backends/roslyn-project` — separately built C# helpers for
+  explicit point queries. MSBuild project evaluation requires a trusted local project.
 - `src/synapse/mcp` — FastMCP presentation layer; thin, delegates to `core`.
 - `src/synapse/cli` — CLI entrypoints for indexing, agent setup, and MCP install helpers.
   `cli/adapters/` is the declarative agent registry (`registry.py`, `model.py`,
@@ -58,8 +68,12 @@ This file is the contract for any human or AI agent contributing to THIS reposit
 ## Architecture rules
 - Keep core logic separate from presentation: `mcp` may import `core`; `core` never imports `mcp`.
 - Start simple. Introduce interfaces/abstractions only when a real second implementation appears.
-- New languages are added via `.scm` queries + a mapping to Container/Entity/Worker —
-  NOT via per-language branching in the parser.
+- Follow the [accepted semantic backend architecture](docs/architecture.md#semantic-backend-architecture).
+  Delegate language semantics to existing analyzers. Maintain the 0.8.0 structural
+  fallback during migration. Do not add custom resolvers or extend language-specific
+  inference in the parser, fallback or adapters.
+- Add structural syntax support through declarative `.scm` queries and normalized
+  symbol mappings. Keep backend-specific code outside navigation and MCP.
 
 ## Coding conventions
 - English only (code, comments, docs). KISS, DRY, SOLID; no premature abstraction.

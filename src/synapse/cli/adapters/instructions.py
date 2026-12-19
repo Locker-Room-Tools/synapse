@@ -1,13 +1,7 @@
-"""Installation and removal of Synapse-managed agent instructions.
+"""Install and remove known Synapse renderings without rewriting adjacent user text."""
 
-Two ownership modes exist. ``BLOCK`` splices a heading-anchored section into a
-file the agent shares with the user (``CLAUDE.md``, ``AGENTS.md``). ``OWNED``
-writes a dedicated rule file that Synapse owns end to end. Ownership is proven
-by the snippet's own heading line — no HTML-comment markers enter agent
-context. Blocks delimited by the pre-0.5.1 BEGIN/END markers are still
-recognized and migrated on the next install or removal.
-"""
-
+import hashlib
+import re
 from importlib import resources
 from pathlib import Path
 
@@ -18,13 +12,7 @@ from synapse.cli.adapters.model import (
     InstructionTarget,
 )
 from synapse.cli.adapters.paths import resolve_project_path, resolve_user_path
-from synapse.cli.adapters.registry import get_adapter
-from synapse.cli.marker_blocks import (
-    append_marker_block,
-    find_heading_block,
-    find_marker_block,
-    splice_marker_block,
-)
+from synapse.cli.adapters.registry import ADAPTERS, get_adapter
 from synapse.core.workspace import normalize_workspace_path
 
 ADAPTERS_ROOT = resources.files("synapse") / "adapters"
@@ -37,27 +25,50 @@ MANAGED_HEADINGS: tuple[str, ...] = (
 )
 LEGACY_BEGIN_MARKER = "<!-- BEGIN SYNAPSE CONTEXT ENGINE -->"
 LEGACY_END_MARKER = "<!-- END SYNAPSE CONTEXT ENGINE -->"
-_PARTIAL_MARKERS_MESSAGE = (
-    "Instruction file contains partial legacy Synapse markers; fix the file manually."
+# SHA-256 of stripped release templates, before rendering the adapter id.
+_GLOBAL_050_SHA256 = "11946b5aa06001b5c15483fe74e920bc3141bf0939a44ade2d49ded08044173c"
+_PROJECT_050_SHA256 = "df0124144ee94960e4a148a8932514142df66322ddc55b3d734a6641b536ebd9"
+_PROJECT_070_SHA256 = "f70ab2b301b9c37e85501ce7a6a6941deeca2d0a190bd3cc001b5de7fd9384a8"
+_ANCHORS = re.compile(
+    r"^(?:"
+    + "|".join(map(re.escape, (*MANAGED_HEADINGS, LEGACY_BEGIN_MARKER, LEGACY_END_MARKER)))
+    + r")\r?$",
+    re.MULTILINE,
 )
 
 
 def find_managed_instruction_span(existing: str) -> tuple[int, int] | None:
-    """Locate the managed instruction block: legacy marker pair first, then heading."""
-    legacy = find_marker_block(
-        existing, LEGACY_BEGIN_MARKER, LEGACY_END_MARKER, partial_message=_PARTIAL_MARKERS_MESSAGE
-    )
-    if legacy is not None:
-        return legacy
-    return find_heading_block(existing, MANAGED_HEADINGS)
+    """Locate a single candidate section. Its contents still need verification."""
+    anchors = list(_ANCHORS.finditer(existing))
+    if LEGACY_BEGIN_MARKER in existing or LEGACY_END_MARKER in existing:
+        if (
+            len(anchors) in (2, 3)
+            and anchors[0].group().rstrip() == LEGACY_BEGIN_MARKER
+            and anchors[-1].group().rstrip() == LEGACY_END_MARKER
+            and existing.count(LEGACY_BEGIN_MARKER) == existing.count(LEGACY_END_MARKER) == 1
+        ):
+            return anchors[0].start(), anchors[-1].start() + len(LEGACY_END_MARKER)
+        raise ValueError("Ambiguous legacy Synapse markers.")
+    if not anchors:
+        return None
+    if len(anchors) != 1:
+        raise ValueError("Multiple Synapse instruction headings.")
+    start = anchors[0].start()
+    end = existing.find("\n#", start)
+    section = existing[start:] if end < 0 else existing[start:end]
+    return start, start + len(section.rstrip("\r\n"))
 
 
 def has_managed_instruction_block(existing: str) -> bool:
     """Return whether the text contains a Synapse-managed instruction block."""
     try:
-        return find_managed_instruction_span(existing) is not None
+        span = find_managed_instruction_span(existing)
+        if span is None:
+            return False
+        start, end = span
+        return _rendering_status(existing[start:end].replace("\r\n", "\n")) != "modified"
     except ValueError:
-        return True
+        return False
 
 
 def project_snippet(agent_id: str) -> str:
@@ -117,23 +128,68 @@ def resolve_global_instruction_path(agent_id: str) -> Path:
     return resolve_user_path(target.location)
 
 
-def _replace_managed_block(existing: str, block: str) -> tuple[str, str]:
-    """Replace a Synapse-owned block in place.
+def _rendering_status(block: str) -> str:
+    if block.startswith(LEGACY_BEGIN_MARKER):
+        block = block.removeprefix(LEGACY_BEGIN_MARKER + "\n").removesuffix(
+            "\n" + LEGACY_END_MARKER
+        )
+        if hashlib.sha256(block.encode()).hexdigest() == _GLOBAL_050_SHA256:
+            return "stale"
+    if block == global_snippet().strip():
+        return "current"
+    # Several agents share AGENTS.md. Only the doctor command varies.
+    before, separator, tail = block.rpartition("--agent ")
+    agent = tail.removesuffix("`.")
+    if separator and agent in ADAPTERS and tail.endswith("`."):
+        if block == project_snippet(agent).strip():
+            return "current"
+        template = before + separator + "{agent_id}`."
+        if hashlib.sha256(template.encode()).hexdigest() in {
+            _PROJECT_070_SHA256,
+            _PROJECT_050_SHA256,
+        }:
+            return "stale"
+    return "modified"
 
-    A span found here is provably Synapse-managed, so replacing it needs no
-    ``--force``: several adapters share one instruction file (``AGENTS.md``),
-    and installing a second of them must update the single block rather than
-    fail. Unmanaged content is never touched — it yields no span and the block
-    is appended instead.
-    """
-    span = find_managed_instruction_span(existing)
+
+def _instruction_state(
+    path: Path, target: InstructionTarget
+) -> tuple[str, str, tuple[int, int] | None]:
+    if path.is_symlink():
+        return "ambiguous", "", None
+    if not path.exists():
+        return "absent", "", None
+    if not path.is_file() or path.stat().st_nlink > 1:
+        return "ambiguous", "", None
+    try:
+        existing = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return "ambiguous", "", None
+    try:
+        span = find_managed_instruction_span(existing)
+    except ValueError:
+        return "ambiguous", existing, None
     if span is None:
-        return append_marker_block(existing, block), "updated"
+        return "unmanaged", existing, None
+    start, end = span
+    block = existing[start:end].replace("\r\n", "\n")
+    if target.mode is InstructionMode.OWNED:
+        document = _owned_document(block, target)
+        if existing.replace("\r\n", "\n") != document:
+            return "modified", existing, span
+    status = _rendering_status(block)
+    if status == "current":
+        global_target = target.location.path.startswith("~/")
+        if block.startswith(LEGACY_BEGIN_MARKER) or global_target != block.startswith(
+            MANAGED_HEADINGS[1]
+        ):
+            status = "stale"
+    return status, existing, span
 
-    start, block_end = span
-    if existing[start:block_end].strip() == block:
-        return existing, "unchanged"
-    return splice_marker_block(existing, span, block), "updated"
+
+def instruction_status(path: Path, target: InstructionTarget) -> str:
+    """Check freshness without changing the instruction file."""
+    return _instruction_state(path, target)[0]
 
 
 def install_instructions(
@@ -144,11 +200,34 @@ def install_instructions(
     force: bool = False,
     dry_run: bool = False,
 ) -> InstructionInstallResult:
-    """Install a Synapse instruction snippet at a resolved path."""
+    """Install a verified block or a dedicated instruction file."""
+    status, existing, span = _instruction_state(path, target)
+    owned = target.mode is InstructionMode.OWNED
+    if status == "ambiguous" or (status == "modified" and not owned):
+        raise FileExistsError(f"{path} has {status} Synapse instructions. Review manually.")
+    if owned and status in {"unmanaged", "modified"} and not force:
+        raise FileExistsError(f"{path} has {status} instructions. Review before using --force.")
+
     block = snippet.strip()
-    if target.mode is InstructionMode.OWNED:
-        return _install_owned(path, block, target, force=force, dry_run=dry_run)
-    return _install_block(path, block, dry_run=dry_run)
+    newline = "\r\n" if "\r\n" in existing else "\n"
+    if owned:
+        updated = _owned_document(block, target).replace("\n", newline)
+    elif span is None:
+        separator = "" if not existing or existing.endswith(newline * 2) else newline
+        if existing and not existing.endswith("\n"):
+            separator += newline
+        updated = existing + separator + block.replace("\n", newline) + newline
+    else:
+        start, end = span
+        updated = existing[:start] + block.replace("\n", newline) + existing[end:]
+    if updated == existing:
+        return InstructionInstallResult(path, "unchanged")
+    creating = status == "absent"
+    if dry_run:
+        return InstructionInstallResult(path, "would-create" if creating else "would-update")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(updated.encode())
+    return InstructionInstallResult(path, "created" if creating else "updated")
 
 
 def remove_instructions(
@@ -157,88 +236,26 @@ def remove_instructions(
     *,
     dry_run: bool = False,
 ) -> InstructionInstallResult:
-    """Remove Synapse-managed instruction content at a resolved path."""
-    if target.mode is InstructionMode.OWNED:
-        return _remove_owned(path, dry_run=dry_run)
-    return _remove_block(path, dry_run=dry_run)
-
-
-def _install_block(
-    path: Path,
-    block: str,
-    *,
-    dry_run: bool,
-) -> InstructionInstallResult:
-    if not path.exists():
-        if not dry_run:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"{block}\n", encoding="utf-8")
-        return InstructionInstallResult(path, "would-create" if dry_run else "created")
-
-    existing = path.read_text(encoding="utf-8")
-    next_text, status = _replace_managed_block(existing, block)
-    if status == "unchanged":
+    """Preserve unknown and locally edited instructions on uninstall."""
+    status, existing, span = _instruction_state(path, target)
+    if span is None or status == "modified":
         return InstructionInstallResult(path, status)
-    if not dry_run:
-        path.write_text(next_text, encoding="utf-8")
-    return InstructionInstallResult(path, "would-update" if dry_run else status)
-
-
-def _install_owned(
-    path: Path,
-    block: str,
-    target: InstructionTarget,
-    *,
-    force: bool,
-    dry_run: bool,
-) -> InstructionInstallResult:
-    document = _owned_document(block, target)
-    if not path.exists():
-        if not dry_run:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(document, encoding="utf-8")
-        return InstructionInstallResult(path, "would-create" if dry_run else "created")
-
-    existing = path.read_text(encoding="utf-8")
-    if existing == document:
-        return InstructionInstallResult(path, "unchanged")
-    if not force:
-        if not has_managed_instruction_block(existing):
-            msg = f"{path} already contains an unmanaged instruction file; use --force."
-        else:
-            msg = "Synapse instruction block already exists; use --force to replace it."
-        raise FileExistsError(msg)
-    if not dry_run:
-        path.write_text(document, encoding="utf-8")
-    return InstructionInstallResult(path, "would-update" if dry_run else "updated")
-
-
-def _remove_block(path: Path, *, dry_run: bool) -> InstructionInstallResult:
-    if not path.exists():
-        return InstructionInstallResult(path, "absent")
-    existing = path.read_text(encoding="utf-8")
-    span = find_managed_instruction_span(existing)
-    if span is None:
-        return InstructionInstallResult(path, "absent")
     if dry_run:
         return InstructionInstallResult(path, "would-remove")
-    next_text = splice_marker_block(existing, span)
-    if next_text:
-        path.write_text(next_text, encoding="utf-8")
-    else:
+    start, end = span
+    if target.mode is InstructionMode.OWNED:
         path.unlink()
-    return InstructionInstallResult(path, "removed")
-
-
-def _remove_owned(path: Path, *, dry_run: bool) -> InstructionInstallResult:
-    if not path.exists():
-        return InstructionInstallResult(path, "absent")
-    if not has_managed_instruction_block(path.read_text(encoding="utf-8")):
-        return InstructionInstallResult(path, "unmanaged")
-    if dry_run:
-        return InstructionInstallResult(path, "would-remove")
-    path.unlink()
-    _prune_empty_parents(path)
+        _prune_empty_parents(path)
+    else:
+        suffix = re.sub(r"^(?:\r?\n){1,2}", "", existing[end:])
+        prefix = existing[:start]
+        if not suffix:
+            prefix = re.sub(r"(\r?\n)\1\Z", r"\1", prefix)
+        remaining = prefix + suffix
+        if remaining:
+            path.write_bytes(remaining.encode())
+        else:
+            path.unlink()
     return InstructionInstallResult(path, "removed")
 
 

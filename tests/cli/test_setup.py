@@ -93,7 +93,11 @@ def test_setup_runs_installation_steps_in_order(
         *,
         output_path: str | Path | None,
         force: bool,
+        dry_run: bool = False,
     ) -> InstructionInstallResult:
+        if dry_run:
+            calls.append("preview instructions")
+            return InstructionInstallResult(instruction_path, "would-create")
         calls.append(("instructions", agent, path, output_path, force))
         return InstructionInstallResult(instruction_path, "created")
 
@@ -123,6 +127,7 @@ def test_setup_runs_installation_steps_in_order(
 
     assert exit_code == 0
     assert calls == [
+        "preview instructions",
         "grammars",
         ("index", workspace),
         ("mcp", "codex", workspace, "project", False),
@@ -155,11 +160,6 @@ def test_setup_dry_run_previews_every_step_without_writes(
     )
     monkeypatch.setattr(
         cli_main,
-        "install_instruction_snippet",
-        lambda *args, **kwargs: pytest.fail("installed instructions"),
-    )
-    monkeypatch.setattr(
-        cli_main,
         "ensure_watch_daemon",
         lambda path: pytest.fail("started daemon"),
     )
@@ -172,6 +172,7 @@ def test_setup_dry_run_previews_every_step_without_writes(
     assert "Synapse setup preview (no changes made)." in captured.out
     assert "Grammars: would install 2 missing parsers" in captured.out
     assert f"MCP config: would install at {workspace / '.codex' / 'config.toml'}" in captured.out
+    assert f"Instructions: {workspace / 'AGENTS.md'} (would-create)" in captured.out
     assert "Watch daemon: would ensure a healthy detached process" in captured.out
     assert not (workspace / ".codex").exists()
     assert not (workspace / "AGENTS.md").exists()
@@ -356,3 +357,20 @@ def test_setup_uses_repaired_index_without_a_second_build(
     monkeypatch.setattr(cli_main, "index_workspace", lambda _: pytest.fail("duplicate indexing"))
     assert cli_main.main(["setup", "codex", "--path", str(workspace)]) == 0
     assert "repaired stale-writer" in capsys.readouterr().out
+
+
+def test_setup_checks_guidance_before_index_or_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_main, "missing_grammars", lambda: ())
+    monkeypatch.setattr(cli_main, "index_workspace", lambda path: pytest.fail("indexed"))
+    target = tmp_path / "custom.md"
+    content = b"## Synapse Context Engine (use first)\n\nlocal note\n"
+    target.write_bytes(content)
+    args = ["setup", "codex", "--path", str(tmp_path), "--instructions-output", target.name]
+    assert cli_main.main([*args, "--dry-run"]) == 2
+    assert cli_main.main(args) == 2
+    assert target.read_bytes() == content
+    assert list(tmp_path.iterdir()) == [target]
+    assert cli_main.main([*args, "--no-instructions", "--dry-run"]) == 0
