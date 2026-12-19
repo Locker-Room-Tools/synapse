@@ -32,7 +32,7 @@ Copilot, and other agents, see the [supported agents](docs/installation.md#suppo
 
 ## Explore the docs
 
-[Website](https://locker-room-tools.github.io/synapse/) · [Documentation](https://locker-room-tools.github.io/synapse/docs/)
+[Website](https://synapse.lockertools.org/) · [Documentation](https://synapse.lockertools.org/docs/)
 
 | Guide | What it covers |
 | --- | --- |
