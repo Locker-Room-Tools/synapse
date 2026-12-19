@@ -39,10 +39,12 @@ export default defineConfig({
     starlight({
       title: 'Synapse',
       markdown: { processedDirs: ['../docs'] },
+      description: 'Explore the design and evaluation of Synapse, a local code index for AI agents.',
       favicon: '/assets/synapse-logo.svg',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       customCss: ['./src/theme.css'],
       components: {
+        Head: './src/Head.astro',
         SiteTitle: './src/Brand.astro',
         ThemeProvider: './src/ThemeProvider.astro',
         ThemeSelect: './src/ThemeButton.astro',

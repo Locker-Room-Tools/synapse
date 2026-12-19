@@ -1,0 +1,9 @@
+---
+import cover from '../../assets/brand/synapse-social-dark.png';
+---
+
+<meta property="og:image" content={new URL(cover.src, Astro.site).href} />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content={String(cover.width)} />
+<meta property="og:image:height" content={String(cover.height)} />
+<meta property="og:image:alt" content="Synapse logo and Scout, the pixel art mascot, on a dark background." />
