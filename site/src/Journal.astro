@@ -1,0 +1,64 @@
+---
+import { changelog, notesUrl, stable } from './releases';
+import ReleaseMeta from './ReleaseMeta.astro';
+
+const [latest, ...earlier] = stable.slice(0, 3);
+const artwork = import.meta.glob<() => astroHTML.JSX.Element>('./art/*.astro', { eager: true, import: 'default' });
+const Art = artwork['./art/' + latest.tag + '.astro'];
+---
+<section aria-labelledby="news">
+  <div class="top">
+    <h2 id="news">What’s new</h2>
+    <a href={changelog}>Full changelog →</a>
+  </div>
+  <div class:list={['feature', { illustrated: Art }]}>
+    <div>
+      <ReleaseMeta release={latest} />
+      <h3>{latest.title}</h3>
+      <p>{latest.summary}</p>
+      <a class="read" href={notesUrl(latest.tag)}>Read release notes →</a>
+    </div>
+    {Art && <div class="art"><Art /></div>}
+  </div>
+  <div class="older">
+    {earlier.map(item => (
+      <a href={notesUrl(item.tag)}>
+        <div>
+          <span>{item.tag}</span> <time datetime={item.date}>{item.when}</time>
+          <strong>{item.title}</strong>
+        </div>
+        <span aria-hidden="true">→</span>
+      </a>
+    ))}
+  </div>
+</section>
+<style>
+  section { padding: clamp(32px, 4vw, 56px) var(--pad) 1rem; border-bottom: 1px solid var(--rule); }
+  .top, a { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .top { flex-wrap: wrap; gap: 0 1rem; margin-bottom: 1.5rem; }
+  h2 { margin: 0; font: 610 clamp(1.35rem, 3vw, 2.25rem)/1.2 Unbounded, sans-serif; letter-spacing: -.055em; }
+  a { color: var(--accent); text-decoration: none; font-weight: 610; min-height: 44px; }
+  .top a:hover, .older a:hover strong { text-decoration: underline; }
+  .feature { margin-bottom: 1.75rem; }
+  .illustrated { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; align-items: center; }
+  h3 { margin: .8rem 0 .5rem; font-size: clamp(1.45rem, 3vw, 2.1rem); line-height: 1.14; letter-spacing: -.05em; max-width: 38ch; text-wrap: balance; }
+  h3, p, strong { overflow-wrap: anywhere; }
+  p { color: var(--sub); margin: 0 0 1.15rem; max-width: 76ch; font-size: 1.06rem; }
+  .read { width: fit-content; padding-inline: 1rem; border-radius: 9px; color: var(--base); background: var(--accent); }
+  .read:hover { box-shadow: 0 0 0 3px var(--sl-color-accent-low); }
+  .art {
+    display: grid; place-items: center; align-self: stretch; border-radius: 12px;
+    background: radial-gradient(color-mix(in srgb, var(--accent) 17%, transparent) 1px, transparent 1.2px) center / 14px 14px,
+      color-mix(in srgb, var(--accent) 8%, var(--base));
+  }
+  .art :global(svg) { width: min(96%, 400px); height: auto; display: block; }
+  .older { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; }
+  .older a { padding-block: 1.2rem; border-top: 1px solid var(--rule); }
+  .older span:first-child { font: 560 .8rem Unbounded, sans-serif; margin-right: .6rem; color: var(--sub); }
+  time { font-size: .85rem; color: var(--sub); font-weight: 460; }
+  strong { display: block; margin-top: .35rem; color: var(--ink); font-weight: 620; }
+  @media (max-width: 44rem) {
+    .illustrated, .older { grid-template-columns: 1fr; }
+    .older { gap: 0; }
+  }
+</style>

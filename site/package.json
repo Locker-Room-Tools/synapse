@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "releases": "node sync-releases.mjs --refresh",
+    "predev": "node sync-releases.mjs",
+    "prebuild": "node sync-releases.mjs",
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
@@ -15,7 +18,8 @@
   "dependencies": {
     "@astrojs/markdown-satteri": "0.4.10",
     "@astrojs/starlight": "0.43.3",
-    "astro": "7.5.2"
+    "astro": "7.5.2",
+    "micromark": "4.0.3"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
