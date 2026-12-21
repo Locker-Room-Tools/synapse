@@ -50,6 +50,19 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest 
 
 ## 4. Version references
 
-Only `pyproject.toml` and `uv.lock` carry the version. `src/synapse/__init__.py` reads
+The Python package version lives in `pyproject.toml` and `uv.lock`. `src/synapse/__init__.py` reads
 `__version__` from distribution metadata, and provenance, watch state, `--version`, and doctor
-all consume that. Never grep-replace version strings in `src/` or `docs/` — there are none.
+all consume that. Never grep-replace version strings in `src/` or `docs/`.
+
+The Codex and Claude Code plugin versions are independent of the Python package.
+When changing the plugin bundle, update both manifests under `plugins/synapse/` together.
+Mirror changes to `src/synapse/skills/synapse-code-context/` in the plugin's `skills/`
+directory and run `pytest tests/cli/test_plugins.py`. Check the repository catalogs
+and plugin with both clients before shipping plugin changes.
+
+For a stable release, build the versioned wheel from the final source and
+README before tagging. Set `plugins/synapse/requirements.txt` to the exact
+package version and wheel SHA-256. Run `uv build` again and check the hash
+against the release workflow. The plugin files belong to the sdist only,
+so changing the pin leaves the wheel unchanged. Bump both plugin manifests
+when the pin changes. Publish the wheel before advertising the plugin.

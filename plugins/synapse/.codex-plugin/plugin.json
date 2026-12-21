@@ -1,0 +1,14 @@
+{
+  "name": "synapse",
+  "version": "0.9.7",
+  "description": "Navigate local source, references and call paths. Uses uv to install Synapse and parsers on first launch.",
+  "author": { "name": "Locker Room Tools" },
+  "homepage": "https://github.com/Locker-Room-Tools/synapse",
+  "skills": "./skills/",
+  "mcpServers": "./.codex-mcp.json",
+  "interface": {
+    "displayName": "Synapse",
+    "shortDescription": "Explore local code and trace call paths",
+    "category": "Productivity"
+  }
+}

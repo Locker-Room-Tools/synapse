@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/launch"
+    }
+  }
+}
