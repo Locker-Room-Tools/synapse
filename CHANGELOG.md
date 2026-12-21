@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Codex and Claude Code plugins now include the Synapse Pixel icon in version 0.9.8.
+
 ## [0.9.0] - 2026-12-22
 
 Install Synapse as a Codex or Claude Code plugin, or keep your existing CLI setup. In trusted projects, Synapse can now use local language tools to verify call paths. The two default MCP tools stay the same.
