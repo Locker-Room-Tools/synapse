@@ -8,126 +8,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0] - 2026-12-22
 
-Synapse 0.9 adds experimental verified call paths and a plugin installation
-option for Codex and Claude Code. The two default tools remain the same.
+Install Synapse as a Codex or Claude Code plugin, or keep your existing CLI setup. In trusted projects, Synapse can now use local language tools to verify call paths. The two default MCP tools stay the same.
 
 ### Upgrading from 0.8.0
 
-For uv tool installations, run `uv tool upgrade locker-room-tools-synapse-mcp`
-and `synapse grammars install`. On macOS and Linux with several active
-projects, close all MCP clients and run `synapse watch stop --workspace PATH`
-for each project before restarting them. Old shared sessions can survive
-client shutdown and block startup after an upgrade. Preview
-direct integration updates with `synapse install <agent> --dry-run`
-and review edited files before applying changes. Existing setups can
-keep using the CLI. Verified paths depend on local tools, trusted
-projects and supported build inputs.
+- **Breaking:** Global installation no longer overwrites dedicated instruction
+  files automatically. Preview changes with `synapse install <agent> --dry-run`.
+  Save local edits before using `--force`. Shared instruction blocks with
+  unrecognized content still require manual review, even with `--force`.
+- **CLI users** can keep their existing connections. For a uv tool installation,
+  run `uv tool upgrade locker-room-tools-synapse-mcp`, then
+  `synapse grammars install`. Restart your clients after the upgrade.
+- **Several active projects on macOS or Linux?** Close all MCP clients first.
+  After upgrading, run `synapse watch stop --workspace PATH` for each active
+  project before reopening clients. Old shared sessions can survive client
+  shutdown and block startup. The first query rebuilds older indexes once.
+  See the [upgrade guide](https://synapse.lockertools.org/docs/installation/#upgrading-from-080).
+- **Switching to a plugin?** Remove the existing Synapse registration for that
+  client first to avoid duplicate MCP servers. You can keep the CLI for other
+  clients. Follow the [plugin installation guide](https://synapse.lockertools.org/docs/installation/#codex-and-claude-code-plugins).
 
 ### Added
 
-- Codex and Claude Code can install `synapse@locker-room-tools` from
-  this repository. On first connection, uv installs a shared plugin
-  runtime from a SHA-256 pinned Synapse wheel and prepares missing
-  grammars. Both clients include the navigation skill. Choose one
-  integration per client to avoid duplicate MCP servers.
-- Codex plugin sessions can verify call paths for a project explicitly
-  trusted by the host. Pass the absolute project root as `workspace_path`
-  to both tools. Other projects retain structural navigation.
-- Managed Go helpers can use an optional host-supplied `goroot` file
-  to find the matching SDK even when the server inherits a stale or
-  missing `GOROOT`. Invalid records leave structural navigation available.
-- `synapse doctor` and project setup now report whether the probed server
-  advertises verified call paths alongside structural navigation.
-  The `server_instructions` check clarifies that no path was tested
-  when verification is advertised. Both modes remain healthy.
-- Experimental call paths for trusted Go modules, Rust workspaces,
-  restored C# SDK projects and self-contained TypeScript and Python
-  projects use local build information when available.
-  In trusted Go modules, path requests now return `outside-build`
-  when the selected build excludes a requested file.
-  `coverage.outside_build` identifies the affected roles.
-  Verified Python paths can follow a direct call from a method to a
-  module function, even when both share a name.
-  Python paths now check the intervening imports with Pyright and
-  omit calls through unverified re-exports even when both endpoints
-  are local.
-  Python paths now omit an imported call when Pyright confirms a
-  possible assignment to the same module attribute. This includes
-  conditional assignments whose branch may never run.
-  With the updated Roslyn helper, trusted C# projects also report
-  `outside-build` for files excluded from every loaded project.
-  Verified C# paths can follow an explicit `new` expression to the
-  selected source constructor overload.
-  With the updated Roslyn helper, verified C# paths can also follow
-  calls in a shared method body after conditional signatures.
-  Verified Rust path coverage now counts confirmed trait method
-  declarations separately from unresolved references. Neither a
-  declaration nor a possible implementation adds a path hop.
-  With the updated TypeScript helper, trusted TS and TSX paths report
-  `outside-build` for files outside the compiler program. Files imported
-  despite `exclude` remain eligible for verified paths.
-  Trusted TypeScript projects can follow ordinary calls across TS and
-  TSX, including calls inside JSX expressions. JSX tags and callback
-  values alone add no verified call.
-  Trusted TypeScript projects can retain verified local paths with
-  installed dependencies that resolve to declarations. This requires
-  the matching external TypeScript helper and a root `package.json`.
-  On POSIX, projects over 8 MiB can use compiler-selected inputs
-  when the inventory fits 2,048 entries and selected files fit 8 MiB.
-  The two default tools and ordinary structural navigation stay unchanged.
-- Hosts can switch or roll back preinstalled Go, Rust, C#, TypeScript
-  and Python tools independently. New servers pick up the change.
-  Running servers keep their selected paths. Existing installations
-  need no changes.
+- **Codex and Claude Code plugins.** Install `synapse@locker-room-tools`
+  from the repository marketplace. Both plugins include the navigation skill.
+  On first connection, uv installs a shared runtime from a wheel pinned by
+  SHA-256 and downloads missing parsers. Later connections can work offline.
+- **Experimental call verification.** In a trusted project with the required
+  local tools, `synapse_inspect` can verify a path against the selected build.
+  Check `coverage.scope` for `verified-backend-calls`. Structural navigation
+  remains available without extra tools or project trust.
+- **Project selection in Codex.** Pass the absolute project root as
+  `workspace_path` on both tools. Only a project explicitly trusted by
+  the host can use verification. Build tools can execute project code.
+  Review the [trust requirements](https://synapse.lockertools.org/docs/installation/#verified-paths-in-trusted-projects)
+  before enabling this feature.
+- **Diagnostics.** Project setup and `synapse doctor` report whether the server
+  advertises verified paths. The `server_instructions` check describes the
+  capability. It does not test a particular call.
+
+### Verified paths by language
+
+For Go, C# and TypeScript, `outside-build` means the active build excludes
+a requested file. Check `coverage.outside_build` to see which endpoint or
+intermediate symbol was excluded.
+
+- **Go** verifies calls with explicit type arguments such as `Identity[int](1)`
+  and `(Single[int])()`. Ambiguous indexing and conversions alone do not
+  establish a call. Rebuild the Go helper with Synapse to use this support.
+  An optional host-managed `goroot` file selects the matching SDK if
+  `GOROOT` is missing or stale. Invalid settings leave structural navigation available.
+- **Rust** reports confirmed trait method declarations separately from
+  unresolved references. A declaration or a possible implementation alone
+  cannot establish a call path.
+- **C#** follows explicit `new` expressions to the selected source constructor
+  overload and handles shared method bodies after conditional signatures.
+  The Roslyn helper uses restored SDK projects and checks membership across
+  loaded projects.
+- **TypeScript and TSX** follow calls across files, including calls inside JSX
+  expressions. A JSX tag or callback value alone does not count as a call.
+  Imported files can belong to the compiler program even when listed in
+  `exclude`. With a root `package.json` and the matching helper, dependencies
+  that resolve to declarations can coexist with verified local paths.
+  On POSIX, larger projects can use up to 2,048 inventory entries and
+  8 MiB of compiler-selected files.
+- **Python** can follow a method's call to a module function with the same
+  name. Pyright checks imports along the path. Synapse withholds calls
+  through unverified re-exports or potentially reassigned module attributes,
+  including conditional assignments.
 
 ### Changed
 
-- Copy an install or upgrade command on the homepage and continue in [Quick start](https://synapse.lockertools.org/docs/) with indexing examples, client setup and verification.
-- Switch between LRT products from the site header. Documentation search now prioritizes page titles and links directly to matching MCP tools and commands.
-- Browse published release notes in the [changelog](https://synapse.lockertools.org/changelog/) or see the latest stable updates on the homepage.
-- Links to the Synapse homepage and documentation now show the Scout cover in social previews.
-- Explore the [new documentation](https://synapse.lockertools.org/docs/) with search,
-  light and dark themes, and links to the research notes.
-- Updated the README and interactive CLI help with the LRT Pixel identity.
+- Hosts can switch or roll back preinstalled tools independently for each
+  language. Restart the server to use a new selection. Running sessions
+  keep their existing tools.
+- Installation and removal now check managed instructions and legacy skill
+  files before replacing or deleting them. Project setup checks for guidance
+  conflicts before indexing. Doctor flags stale or edited project instructions.
+- The homepage and [Quick start](https://synapse.lockertools.org/docs/)
+  share install and upgrade commands. Documentation search prioritizes
+  page titles and links directly to tools and commands.
+- The site adds light and dark themes, research links, a product menu,
+  a [release history](https://synapse.lockertools.org/changelog/) and
+  the latest stable updates on the homepage. Social previews use the Scout cover.
+- The README and interactive CLI help use the LRT Pixel identity.
   Piped output and MCP messages stay plain.
 
 ### Fixed
 
-- Navigation can finish rebuilding an index when a SQLite reader
-  closes during the journal switch. A persistent lock now reports a
-  repair error without an extra two-minute wait for another writer.
-- Shared watchers now check the reference extraction rules before
-  accepting a workspace. This keeps Go generic calls visible after
-  edits following an upgrade. The first query rebuilds older indexes
-  once under writer contract 44. If other projects still use an older
-  shared watcher, stop those sessions and retry.
-- The updated Go helper can verify calls with explicit type arguments
-  such as `NewList[K, V]()`, `(Single[int])()` and `Identity[int](1)`.
-  Update Synapse and rebuild the helper together. Ambiguous indexing
-  and conversion syntax alone does not establish a call.
-- Repeating `synapse setup codex` after a tool upgrade now preserves
-  a managed project command when only the Python alias changed within
-  the same virtual environment. Setup and its dry run detect MCP
-  conflicts before downloading grammars or indexing.
-- `synapse doctor --agent <agent> --scope user` now checks global
-  instructions alongside the user MCP configuration. A global install
-  no longer warns about missing project instructions in this mode.
-  The check at the end of `synapse setup` follows `--instructions-output`
-  and respects `--no-instructions`.
-- Trusted C# sessions now refresh verified paths when local file names
-  change. This fixes stale overloads after an MSBuild `Exists` condition
-  changes without a source or project edit.
-- Trusted C# sessions withdraw verified paths when a parent directory
-  contains `Directory.Build.props` or `Directory.Build.targets`. This
-  prevents an outdated overload after a change outside the project.
-  Structural navigation stays available.
-- **Breaking:** Global installation no longer implicitly forces replacement of
-  dedicated instruction files. Preview with `synapse install <agent> --dry-run`.
-  Preserve local edits before explicitly using `--force` for a dedicated file.
-  Shared blocks with unrecognized content require manual review even with force.
-- Installation and removal now check instruction text and legacy skill files
-  before replacing or deleting them. Project setup checks guidance conflicts
-  before indexing. Doctor warns about stale or edited project instructions.
+- A temporary SQLite reader can release its lock during an index rebuild
+  and let navigation finish. Persistent locks now report a repair error
+  without an extra two-minute wait.
+- Shared watchers check reference extraction rules before accepting a
+  workspace. This keeps Go generic calls visible after the first edit
+  following an upgrade to writer contract 44.
+- `synapse setup codex` preserves the managed project command when only
+  the Python alias changes within the same virtual environment. Setup and
+  its dry run detect MCP conflicts before downloading grammars or indexing.
+- `synapse doctor --agent <agent> --scope user` checks global instructions
+  alongside the user MCP configuration. The setup check respects
+  `--instructions-output` and `--no-instructions`.
+- C# sessions refresh paths when local file names change the result of an
+  MSBuild `Exists` condition. They also withdraw verified paths if a parent
+  directory contains `Directory.Build.props` or `Directory.Build.targets`,
+  preventing stale overloads after external changes.
 
 ## [0.8.0] - 2026-12-14
 

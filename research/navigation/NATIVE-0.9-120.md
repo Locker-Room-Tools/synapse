@@ -50,6 +50,5 @@ The Python dependency audit does not cover npm packages.
 
 ## Next step
 
-[Cycle 121](../NEXT.md#09-cycle-121--public-release) covers the release
-decision. The local plugin test uses a wheel constraint. Verify the
+[Cycle 121](NATIVE-0.9-121.md) covers release documentation. The local plugin test uses a wheel constraint. Verify the
 public wheel and both catalogs after publication.
