@@ -15,8 +15,8 @@ const guideLinks = {
     return { type: 'html', value: '<span id="' + id + '"></span>' };
   },
   link(node, ctx) {
-    if (node.url.startsWith('../../')) {
-      ctx.setField(node, 'url', repo + '/blob/main/' + node.url.slice(6));
+    if (node.url.startsWith('../../') || /^\.\.\/(backends|research|src)\//.test(node.url)) {
+      ctx.setField(node, 'url', repo + '/blob/main/' + node.url.replace(/^(\.\.\/){1,2}/, ''));
       return;
     }
     const match = node.url.match(/^((?:\.\.\/)?[\w-]+)\.md(#.*)?$/);

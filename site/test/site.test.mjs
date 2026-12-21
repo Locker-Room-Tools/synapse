@@ -110,7 +110,12 @@ test('all guides retain a single title and their old entry points', () => {
     assert.ok(legacy.includes('location.hash'), file);
   }
   assert.ok(html('docs/index.html').includes('id="get-started-with-codex"'));
-  assert.ok(html('docs/research/inspection/index.html').includes('https://github.com/Locker-Room-Tools/synapse/blob/main/research/inspect_replay.py'));
+  const repo = 'https://github.com/Locker-Room-Tools/synapse/blob/main/';
+  assert.ok(html('docs/research/inspection/index.html').includes(repo + 'research/inspect_replay.py'));
+  assert.ok(html('docs/installation/index.html').includes(repo + 'research/navigation/NATIVE-0.9-110.md#codex-readiness'));
+  const architecture = html('docs/architecture/index.html');
+  assert.ok(architecture.includes(repo + 'backends/go/main.go'));
+  assert.ok(architecture.includes(repo + 'src/synapse/core/semantics/lsp.py'));
 });
 
 test('both Observatory scenes and all three call views ship on the overview', () => {

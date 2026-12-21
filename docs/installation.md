@@ -27,7 +27,7 @@ agent once. The install command:
 
 1. Downloads missing supported tree-sitter grammars.
 2. Adds a portable user-scoped MCP entry that runs `synapse serve`.
-3. Adds a short marker-managed global instruction.
+3. Adds a short global instruction where supported.
 4. Installs the managed `synapse-code-context` skill.
 5. Where the agent supports it, registers a suggest-only pre-shell hook that reminds the
    agent about Synapse tools when it runs shell exploration commands (grep/cat/find) in an
@@ -37,7 +37,150 @@ agent once. The install command:
 Use `--dry-run` to detect conflicts without writing files or downloading grammars. Use
 `--offline` to reject missing grammars instead of downloading them, `--no-skill` to install
 only the mandatory instruction, `--no-hook` to skip the hook, or `--force` to
-replace an existing conflicting Synapse MCP entry or unmanaged skill.
+replace a conflicting Synapse MCP entry, skill or dedicated instruction file.
+Review the affected files first. See [Merge safety](#merge-safety).
+
+## Codex and Claude Code plugins
+
+Choose one connection per client. The plugin provides the local MCP
+server and the `synapse-code-context` skill. Choose [global install](#global-install)
+if you want managed instruction files or the Claude Code shell hook.
+
+Install uv in `~/.local/bin` or on the client's PATH. The first connection
+needs network access to obtain managed Python 3.12 if missing, install
+the pinned Synapse wheel and dependencies, and fetch missing parsers.
+Allow time for setup and reconnect if the client times out. Both plugins
+share this runtime. They leave any separate CLI installation alone.
+You can reconnect offline with the runtime, managed Python and grammars
+in place.
+
+**Switching an existing client?** Preview removal with
+`synapse uninstall codex --global --dry-run` (use `claude-code` for Claude
+Code). Review the files, preserve your edits and repeat without
+`--dry-run` to remove the managed integration. Check for
+[project overrides](#existing-project-scoped-installations) or manual MCP
+entries too. Resolve any remaining duplicates before enabling the plugin.
+Keep the CLI if you use it directly or with other agents.
+
+Use the commands for your client. For a local checkout, replace
+`Locker-Room-Tools/synapse` with the absolute path to the checkout root.
+The GitHub commands require the plugin catalogs and the pinned wheel
+to be published. Keep local marketplace directories available.
+
+### Codex
+
+```console
+codex plugin marketplace add Locker-Room-Tools/synapse
+codex plugin add synapse@locker-room-tools
+codex mcp list
+```
+
+### Claude Code
+
+```console
+claude plugin marketplace add Locker-Room-Tools/synapse
+claude plugin install synapse@locker-room-tools
+claude plugin details synapse@locker-room-tools
+```
+
+Restart the client in your project and review its usual trust prompts.
+Ask it to find a known symbol with `synapse_orient` and verify the source
+with `synapse_inspect`. Client-specific prefixes may appear on the tools.
+The CLI's config checks inspect direct installations. Use the client
+commands above to check plugin registration.
+
+Codex can list the skill while the server is still starting. If the
+tools are missing on the first request, wait for Synapse to connect
+and retry in the **same thread**. This worked in the
+[two-turn check](../research/navigation/NATIVE-0.9-110.md#codex-readiness).
+If startup failed, check uv and the setup logs before reconnecting.
+[Claude Code](../research/navigation/NATIVE-0.9-109.md#clients-and-project-selection)
+used the current Git project automatically once connected, including
+from a subdirectory of a linked worktree.
+
+### Codex project selection
+
+Codex launches the bundled server inside the plugin cache. The server
+instructs the agent to pass the absolute project root as `workspace_path`
+on **both** tools. For a linked worktree use its own root, even when
+starting Codex in a subdirectory. An absolute subdirectory limits the
+search to that directory. If expected files are missing, check the
+root in the tool arguments. A missing or relative path returns an error.
+
+Structural navigation needs no trust grant. For experimental verified
+paths, first read [trusted project requirements](#trusted-projects-in-the-09-development-build).
+The plugin forwards `SYNAPSE_TRUSTED_WORKSPACE` from the process that
+launches Codex. Set it for that process only, to the canonical absolute
+root of one project whose build tools you allow to run. Restart Codex
+to change or remove the grant. It applies across threads in that process.
+The agent must still pass the root explicitly.
+
+Only a matching request can start that project's monitor. Other roots
+stay structural. Check `coverage.scope` for `verified-backend-calls`.
+An unavailable first result may mean the monitor is still working.
+If an optional tool was missing at selection time, install it and
+restart the client.
+
+### Plugin updates and recovery
+
+For a Git marketplace, refresh the catalog and update the installed plugin.
+Run the pair for your client, then reconnect.
+
+```console
+codex plugin marketplace upgrade locker-room-tools
+codex plugin add synapse@locker-room-tools
+```
+
+```console
+claude plugin marketplace update locker-room-tools
+claude plugin update synapse@locker-room-tools
+```
+
+A higher required Synapse version installs alongside the previous one in
+`~/.local/share/synapse/plugin-runtimes/` under your home directory.
+The launcher reuses the newest compatible installation across clients.
+Rolling a plugin back keeps the newer runtime. A checksum mismatch stops
+startup. Review the reported directory and move it aside only if you
+recognize it, then reconnect. For an incomplete parser download, restore
+connectivity and reconnect. Direct CLI updates are independent.
+
+Remove the plugin with `codex plugin remove synapse@locker-room-tools`
+or `claude plugin uninstall synapse@locker-room-tools`. This leaves the
+runtime, grammars and indexes available to other clients.
+
+## Upgrading from 0.8.0
+
+For a uv tool installation, run `uv tool upgrade locker-room-tools-synapse-mcp`
+and `synapse grammars install`. Existing direct installations can stay in
+place. Preview guidance updates with `synapse install <agent> --dry-run`
+and repeat without `--dry-run` after reviewing the changes. For a pinned
+project use `synapse setup <agent> --path . --dry-run` in that project
+instead. See [merge safety](#merge-safety) before replacing edited files.
+Plugin users update their plugin through the client separately.
+
+On macOS and Linux, several projects can share one background watcher.
+Closing the MCP clients can leave their watch sessions running. If you
+have several active projects, close all clients using Synapse and use
+the updated CLI to stop each project's session before reopening them.
+Use the same account and Synapse data directory as the clients.
+
+```sh
+synapse watch stop --workspace /path/to/first-project
+synapse watch stop --workspace /path/to/second-project
+```
+
+Repeat for any other active projects. If startup reports
+`Shared watch version or settings differ`, follow the same steps or
+let the old sessions expire. Stopping an already stopped workspace
+is safe. Keep the indexes and avoid sending signals to the shared PID.
+If an old client reports a newer writer contract, restart that client
+with the updated installation. See [shared watcher settings](#shared-automatic-watcher)
+for details.
+
+Restart the clients to load the updated runtime. Structural
+navigation still uses two tools. Verified paths depend on local tools,
+project trust and build inputs. See [trusted projects](#trusted-projects-in-the-09-development-build)
+for the supported configurations and limits.
 
 ## Worktrees, branch switches and index cleanup
 
@@ -341,6 +484,38 @@ check the installed version and writer contract. Doctor can replace an
 older incompatible watch writer. It probes a fresh MCP process and cannot
 refresh tool descriptions cached in a running client.
 
+The `server_instructions` check in `synapse doctor` and project setup
+reports the navigation capabilities advertised by that fresh server.
+Structural navigation is a healthy result. In an eligible
+[trusted project](#trusted-projects-in-the-09-development-build), the
+server can also advertise verified call paths. Doctor checks orientation
+and leaves paths untested. A path can remain unavailable even after a
+successful build, for example with a [linked C# source](../research/navigation/NATIVE-0.9-95.md).
+For a specific call, check the status and `coverage.scope` of the
+`synapse_inspect` result with `mode="path"`. Use the same environment as
+your MCP client when checking a project. With `doctor --json`, read the
+message of the same check.
+
+Upgrading the package leaves installed instructions and skills in place.
+To refresh copies, preview the scope you previously configured with
+`synapse install <agent> --dry-run` for global files or
+`synapse setup <agent> --path . --dry-run` for a supported project.
+Resolve conflicts, then repeat without `--dry-run`. Project setup also
+configures MCP, indexes the workspace and starts watching. Use the same
+opt-outs and custom paths as before. Restart the client after refreshing.
+After a global install, run `synapse doctor --agent codex --scope user`
+to check the user MCP entry and global instructions. The check respects
+the agent's home override, such as `CODEX_HOME`. Adapters without a
+global instruction target report that the check is unsupported.
+
+Without `--scope`, doctor checks the adapter's default MCP location
+and the default project instruction path. Use `--scope project` to
+check both project files. Project setup checks the file it wrote,
+including a custom `--instructions-output` path, even when
+`setup --scope user` places the MCP entry in user settings.
+`setup --no-instructions` skips the instruction check.
+These checks cannot verify what the model received.
+
 ## Supported agents
 
 Every path below was verified against official documentation on 2026-08-17, and against upstream
@@ -418,8 +593,9 @@ agents fails with a message pointing at `synapse install`.
 
 Several adapters share `AGENTS.md` (Codex, OpenCode, Kimi, Amp, Droid), and both Copilot
 adapters share `.github/copilot-instructions.md`. The file keeps **exactly one** Synapse block
-no matter how many of them you install: a block Synapse already owns is replaced in place. Text
-Synapse does not own is never overwritten — the block is appended after it.
+when installing multiple adapters. A recognized block is replaced in place.
+Without a block, Synapse appends one. To keep the block for another agent
+when uninstalling, use `--keep-instructions`.
 
 The same block rule covers the shared global instruction file `~/.gemini/GEMINI.md`, which
 Gemini CLI and Google Antigravity both read.
@@ -506,10 +682,29 @@ still resolves to it, and the last uninstall removes it — at project and user 
 JSON and YAML configs are merged structurally: installing adds or updates only the `synapse`
 entry and uninstalling removes only that entry. YAML is read and written round-trip, so
 comments, key order, and anchor/alias pairs in a user's `config.yaml` survive; an anchor with
-no alias is dropped, which changes formatting but not meaning. Codex TOML and instruction
-content use explicit managed markers. Repeated installation updates only Synapse-owned content
-and preserves neighboring user configuration. Invalid configuration produces a clear error and
-the file is left untouched.
+no alias is dropped, which changes formatting but not meaning. Codex TOML uses explicit managed
+markers. Invalid configuration stops the merge.
+
+After a tool upgrade, run `synapse setup codex --path . --dry-run` to check
+the planned MCP change. Setup checks for conflicts before downloading
+grammars or indexing. A managed project command stays unchanged if only
+`bin/python` and `bin/python3` differ and both point to the same file in
+the active virtual environment. Review any other differences before
+using `--force`.
+
+In shared instruction files such as `AGENTS.md`, Synapse checks the
+section text against known templates. A heading alone is insufficient.
+An edited section, duplicate headings or broken legacy markers stop
+installation. Uninstall leaves the affected section in place. Move your
+notes under a separate heading and review any remaining differences
+before retrying. Unknown older templates may need manual migration.
+
+Dedicated rule files such as Kiro's `steering/synapse.md` include any
+required frontmatter in the check. Only explicit `--force` can replace a
+conflicting dedicated file or edited skill. Back up your edits first.
+Managed skills use file hashes from their manifest. For marker-only
+0.5.0 installations Synapse checks the packaged release hashes. An
+unrecognized or changed skill is left in place during removal.
 
 ### Hooks
 
@@ -600,7 +795,7 @@ Manual diagnostics remain available:
 ```console
 synapse watch status --workspace . --json
 synapse watch restart --workspace .
-synapse doctor --path . --agent codex
+synapse doctor --path . --agent codex --scope user
 ```
 
 ## Existing project-scoped installations
@@ -686,6 +881,332 @@ and `synapse_workspace_stats`, so an agent can check it without shell access.
 
 Synapse never modifies your Python environment on its own; run the reinstall yourself.
 
+### Trusted projects in the 0.9 development build
+
+Ordinary installations need no changes. For the development experiment,
+the launching host can set `SYNAPSE_TRUSTED_WORKSPACE` to the canonical
+absolute path of one trusted project for that server process. Only grant
+trust where running local project tools is acceptable. Keep the tool
+directory outside the project and under host control. Never source the
+grant from a checkout. Remove it and restart the server to disable analysis.
+
+Synapse recognizes a [Go module](../research/navigation/NATIVE-0.9-26.md),
+[Rust workspace](../research/navigation/NATIVE-0.9-27.md),
+[C# SDK project](../research/navigation/NATIVE-0.9-29.md),
+[TypeScript project](../research/navigation/NATIVE-0.9-31.md) or
+[Python project](../research/navigation/NATIVE-0.9-33.md) when the local
+tools have already been provisioned. Multiple recognized root manifests
+keep structural navigation. Rust requires a current lockfile and offline
+dependencies. C# requires one root `.csproj`, one target framework and
+existing restore assets. Synapse uses Debug and never runs a package
+restore. Build scripts and MSBuild evaluation can execute project code.
+The wheel does not install or download these tools. Agent configuration
+and tool selection stay the same.
+
+In trusted C# projects, creating or removing a local file can change
+which sources MSBuild includes. Synapse [checks file names](../research/navigation/NATIVE-0.9-78.md)
+during refresh, so even unrelated additions can temporarily suspend
+verified paths. If a custom build reads the contents of a file outside
+the tracked input types, restart the server after changing that file.
+
+A [linked C# source](../research/navigation/NATIVE-0.9-95.md) outside
+the workspace can leave verified paths `unavailable` across the project,
+even when the project builds and `synapse doctor` reports support.
+MSBuild can read files outside the granted directory during evaluation.
+The grant controls when Synapse starts analysis. It does not sandbox
+MSBuild. Keep the grant scoped to the project. Open the parent separately
+without a grant for structural navigation across both directories.
+
+If any directory above the C# workspace contains `Directory.Build.props`
+or `Directory.Build.targets`, the server starts with structural navigation.
+This includes [settings shared by several projects](../research/navigation/NATIVE-0.9-75.md).
+The check applies even if the workspace has its own file of the same
+name. An active verified session suspends paths while a parent file is
+present and can recover after removal. A session that started structural
+needs a restart to recheck eligibility. Keep the trust grant limited to
+the intended workspace.
+
+For a [multi-target C# project](../research/navigation/NATIVE-0.9-47.md),
+the server starts in structural mode. If you later switch to one target
+and restore it, restart that session to enable verified paths. An
+already active C# session can recover after a matching single-target
+restore without restarting.
+
+For the C# trial, update the host's Roslyn helper and restart the
+server to enable [shared method bodies](../research/navigation/NATIVE-0.9-46.md).
+The [cycle 68 helper](../research/navigation/NATIVE-0.9-68.md) also
+reports which source files the loaded projects include. Earlier
+helpers can still serve ordinary paths. Helpers predating cycle 46
+lack the block coordinates needed for a call outside its indexed
+signature.
+
+For the Rust trial, check that the host has matching `rust-src` and
+can resolve the standard library's locked dependencies offline in the
+server's Cargo home. A successful project build alone can still leave
+some calls unresolved. The [offline check](../research/navigation/NATIVE-0.9-43.md#offline-check)
+uses the host toolchain outside the project. If the library manifest
+is missing, check the matching rust-src component first. If Cargo
+reports missing packages, check the host's offline registry cache.
+The [two-crate comparison](../research/navigation/NATIVE-0.9-44.md)
+shows why the server can still verify some paths in either case.
+Restart the server after changing the toolchain or its cache.
+
+The TypeScript trial supports self-contained TS and TSX projects with a
+single root `tsconfig.json`. The host provides Node on PATH and places
+`calls.cjs` and `node_modules/typescript` (6.0.3) together under
+`typescript/` in the Synapse data directory. Project-local tools are
+never selected. Update the external `calls.cjs` with this development
+build and restart the server to enable `outside-build` for TS and TSX.
+An older helper with the `synapse-typescript/2` handshake can still
+supply paths without program membership. Without that handshake,
+ordinary capture stays structural.
+
+Installed dependencies are supported when the project has a
+root `package.json` and package imports resolve to declarations.
+The usual 2,048-file and 8 MiB limits cover local .ts, .tsx and .json inputs
+plus all files under node_modules, including unused packages.
+
+On POSIX, if that content exceeds 8 MiB, the current helper can
+request just the files TypeScript reads. This requires a bounded
+inventory of at most 2,048 entries, including directories. The project
+files read by the compiler and required root metadata must together
+fit 8 MiB. Captured bytes must be UTF-8. Changes to package metadata
+can make a previously unused file necessary. A failed read then
+withholds verified paths until recovery.
+
+Missing helper support, links (including linked package binaries),
+nested tsconfigs and local JS or JSX leave the server structural at
+startup. The compiler runs in the background on larger trees. Verified
+paths can be unavailable during analysis or if the compiler rejects
+the configuration, references, ambient types or selected sources.
+Structural source and relation queries remain available. Synapse
+never installs packages or runs their scripts.
+
+The Python trial uses the server's own external interpreter. The host
+provides Node on PATH and the contents of the Pyright 1.1.414 npm
+package under `pyright/` in the Synapse data directory. A single root
+`pyrightconfig.json` must specify `pythonVersion` matching the server's
+major and minor version. The supported optional settings are
+`typeCheckingMode` set to `basic`, `extraPaths` and `stubPath`. Use
+relative directories containing captured Python files or stubs.
+The same 2,048-file and 8 MiB limits cover .py, .pyi and configuration
+files together. Projects with local virtual environments, links or
+native extensions keep structural navigation at startup. Restart
+the MCP server after installing, replacing or removing a package in
+its interpreter environment, or after changing tools. The running
+server does not monitor host package changes. The
+[import check](../research/navigation/NATIVE-0.9-49.md) withholds
+unproven calls through external re-exports. It does not refresh the
+interpreter environment.
+
+#### Optional tool directories
+
+Hosts that stage tools outside the checkout can switch installations
+independently in the 0.9 development build. Existing setups can keep
+the fixed paths. The optional layout is relative to the Synapse data
+directory. The examples use `v1`. Each family can use its own slot.
+
+| Active file | Required contents of the selected directory |
+| --- | --- |
+| `managed/go/active` | `managed/go/v1/synapse-go` built for the host platform (`.exe` on Windows) |
+| `managed/rust/active` | `managed/rust/v1/rust-analyzer` and `managed/rust/v1/scip/node_modules` with the SCIP and protobuf packages |
+| `managed/csharp/active` | Complete Roslyn output with `RoslynProject.dll` and `BuildHost-netcore/` directly under `managed/csharp/v1/` |
+| `managed/typescript/active` | `managed/typescript/v1/typescript/` containing the complete TypeScript package and Synapse's `calls.cjs` |
+| `managed/python/active` | Complete Pyright 1.1.414 package with `langserver.index.js`, `index.js`, `package.json` and `dist/` directly under `managed/python/v1/` |
+
+Use the tested rust-analyzer build `1.92.0 (ded5c06c 2025-12-08)`
+and TypeScript `6.0.3`. Include the .NET MSBuild host DLL with Roslyn.
+Keep the SDKs, Node, server interpreter and package caches stable and
+outside these directories. The [installed replay](../research/navigation/NATIVE-0.9-64.md)
+covered macOS arm64. Project restore and trust requirements still apply.
+
+1. Prepare and validate the complete directory under host control.
+   Keep both the directory and its contents free of symlinks.
+2. Atomically replace the family's `active` file with a regular file
+   containing exactly `v1` or `v2` without a newline. A new server
+   uses that directory. To roll back, select the previous directory.
+3. Keep every selected directory intact until its last server exits.
+   Synapse does not install, update or clean up these directories.
+
+An absent active file selects the fixed layout. A broken selection or
+failed startup check leaves structural navigation available. The host
+still needs to grant trust to the exact workspace.
+
+#### Optional Go SDK path
+
+For a portable Go helper built with `-trimpath`, the host can put a
+regular file named `goroot` beside `synapse-go` in the selected v1 or
+v2 directory. Write the canonical absolute path to the host SDK in
+UTF-8, at most 4096 bytes, without quotes or a trailing newline.
+Resolve the SDK on the target machine outside the project. Keep the
+record, SDK and helper under host control and stable for the session.
+The SDK and project must be separate trees. Avoid links in these paths.
+
+On a trusted startup Synapse checks the Go executable, compiler and
+runtime source, and compares host OS, architecture and Go version
+with the helper. A failed check keeps navigation structural even if
+another SDK is on PATH. The server leaves its own environment unchanged.
+Fixed helpers and managed directories without the record retain the
+previous SDK lookup behavior.
+
+Older servers ignore this file. During a rolling upgrade, pass the
+approved `GOROOT` to those server and doctor processes or wait to
+activate the portable helper until those servers have been upgraded.
+[Check a real call](../research/navigation/NATIVE-0.9-92.md#installed-results)
+after staging. Doctor reports what the server advertises.
+
+#### Offline Go helper for the development build
+
+The Python wheel leaves Go verification optional. An installation host
+can stage an approved `synapse-go` executable for its OS, architecture
+and Go version, then write the [SDK record](#optional-go-sdk-path)
+on the target machine. The helper's build dependencies are unnecessary
+on that machine. The project still needs its own dependencies.
+
+For [calls with explicit type arguments](../research/navigation/NATIVE-0.9-115.md),
+update Synapse and the helper together. Restart the MCP server to pick
+up the selected helper. An open session keeps its original executable.
+
+For a local build, use `backends/go` from the matching approved Synapse
+source distribution outside the project. The [macOS arm64 trial](../research/navigation/NATIVE-0.9-98.md)
+used Go 1.26.2 on PATH. Set `MIRROR` to the absolute path of a local
+file proxy with the following files from an approved module cache,
+relative to `cache/download`.
+
+| Directory | Files |
+| --- | --- |
+| `golang.org/x/tools/@v/` | `v0.53.0.mod`, `v0.53.0.zip` |
+| `golang.org/x/mod/@v/` | `v0.43.0.mod`, `v0.43.0.zip` |
+| `golang.org/x/sync/@v/` | `v0.25.0.mod`, `v0.25.0.zip` |
+
+Run from the extracted `backends/go` directory on the target host.
+Keep the supplied `go.mod` and `go.sum` intact.
+
+```sh
+(
+  set -eu
+  umask 077
+  unset GOROOT
+  export GOENV=off GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0
+  export GOPROXY="file://${MIRROR:?}" GOSUMDB=off GONOPROXY=none GOVCS='*:off'
+  stage=$(mktemp -d)
+  go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o "$stage/synapse-go" .
+  sdk=$(cd "$(go env GOROOT)" && pwd -P)
+  printf %s "$sdk" > "$stage/goroot"
+  echo "$stage"
+)
+```
+
+The command prints a private staging directory. Validate the executable
+and SDK before activating an unused [tool directory](#optional-tool-directories).
+Leave the current selection intact on failure. Restart the server and
+check a call in a trusted fixture. The workspace grant stays separate
+from installation.
+
+#### Offline Roslyn helper for the development build
+
+The simplest tested setup uses an approved copy of the complete
+`RoslynProject` Release directory and a compatible .NET SDK on PATH.
+Keep `RoslynProject.dll`, its adjacent files and `BuildHost-netcore/`
+together. The prebuilt helper needs no local NuGet feed. Each project
+still needs its own explicit restore with the SDK and dependencies it
+uses.
+
+To build locally, start at the root of the matching approved Synapse
+source distribution outside the project. Set `FEED` to an absolute
+directory containing the [18 tested NuGet archives](../research/navigation/NATIVE-0.9-99.md#offline-package-feed).
+The macOS arm64 trial used SDK 11.0.100. Keep the linked
+`roslyn/PointFact.cs` and use separate source and output directories.
+
+```sh
+(
+  set -eu
+  umask 077
+  test "$(dotnet --version)" = 11.0.100
+  work=$(mktemp -d)
+  work=$(cd "$work" && pwd -P)
+  mkdir -p "$work/src/backends/roslyn" "$work/src/backends/roslyn-project"
+  cp backends/roslyn/PointFact.cs "$work/src/backends/roslyn/"
+  cp backends/roslyn-project/*.cs backends/roslyn-project/RoslynProject.csproj \
+    "$work/src/backends/roslyn-project/"
+  export NUGET_PACKAGES="$work/packages" NUGET_HTTP_CACHE_PATH="$work/http"
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1
+  dotnet build "$work/src/backends/roslyn-project" -c Release \
+    --source "${FEED:?}" --artifacts-path "$work/out" -p:UseSharedCompilation=false \
+    "-p:PathMap=$work=/_" -warnaserror
+  echo "$work/out/bin/RoslynProject/release"
+)
+```
+
+The last line gives the directory to stage. Check its full inventory
+against an approved build and verify a cross-file call in a disposable,
+restored fixture before switching the [active directory](#optional-tool-directories).
+The version probe can succeed even when the MSBuild host DLL is
+missing. Leave the working selection intact on failure. Keep the
+grant for the test fixture separate from any project grant.
+
+#### Offline Rust tools for the development build
+
+Stage rust-analyzer and both decoder packages in the same
+[tool directory](#optional-tool-directories). The [offline
+trial](../research/navigation/NATIVE-0.9-101.md) used rust-analyzer
+1.92.0, matching rustc, Cargo and rust-src, and Node.js 26.13.0.
+On macOS arm64 the server inherited the toolchain's `bin` on PATH
+and `$(rustc --print sysroot)/lib` on DYLD_LIBRARY_PATH.
+
+For the Codex plugin on macOS, setting that variable in the parent
+shell alone left the test crate on structural paths. The tested analyzer
+looks for its matching `librustc_driver-*.dylib` in `../lib` relative to
+the binary. To [keep each slot independent](../research/navigation/NATIVE-0.9-110.md#rust-on-macos),
+put the binary in `bin/rust-analyzer` and its matching library from
+the same toolchain in `lib/` inside each slot. Use this executable file
+as the slot's top-level `rust-analyzer` on that platform.
+
+```sh
+#!/bin/sh
+exec "${0%/*}/bin/rust-analyzer" "$@"
+```
+
+Check `coverage.provider` for `rust-analyzer` on a known call. A
+structural path can still exist if the library failed to load.
+
+Extract the contents under each approved npm archive's `package/`
+prefix into the following directories in the slot.
+
+- `scip/node_modules/@scip-code/scip/` for version 0.10.0
+- `scip/node_modules/@bufbuild/protobuf/` for version 2.17.0
+
+Check the whole directory and verify a call on a disposable trusted
+crate before activation. Keep the project's Cargo home separate.
+In a trusted project, run `cargo metadata --format-version=1 --frozen`
+with the server's environment to check the lockfile and cached
+dependencies. A missing crate can prevent verification even when
+the server advertises support. Restore the dependency outside
+Synapse and restart the MCP server. A new server can verify the
+unchanged source while an existing session still reports
+`unavailable`. Check [standard library dependencies](../research/navigation/NATIVE-0.9-43.md#offline-check)
+separately when calls are missing.
+
+#### Offline TypeScript and Python tools for the development build
+
+The [offline trial](../research/navigation/NATIVE-0.9-100.md) used one
+Node.js 26.13.0 installation on PATH for both tools. Obtain the approved
+npm archives separately and verify their digests before extraction.
+Stage the contents of each archive's `package/` directory in a fresh
+[tool directory](#optional-tool-directories) outside the project.
+
+- For TypeScript 6.0.3, put the package contents under `typescript/`
+  in the slot. Copy `backends/typescript/calls.cjs` from the matching
+  Synapse source distribution next to the package's `package.json`.
+- For Pyright 1.1.414, put the package contents directly in the Python
+  slot. Keep the bundled stubs and the complete `dist/` directory.
+
+Neither tool required `npm install` or lifecycle scripts. Keep the full
+packages. Check each inventory and verify a call on a disposable trusted
+project before switching that family's active file. Restart the affected
+server. Project declarations, Python imports and the server interpreter
+still need to be available separately.
+
 ## Uninstall
 
 Remove global MCP, instruction, and skill artifacts:
@@ -710,8 +1231,8 @@ synapse watch stop --workspace .
 
 Skills can lazily install ordinary CLI workflows, as Graphify does. MCP tools are discovered
 when the agent client starts, so a skill that adds MCP configuration during a request cannot
-make those tools appear reliably in the same session. Synapse therefore installs MCP once
-through `synapse install`; the skill only supplies the detailed navigation workflow.
+make those tools appear reliably in the same session. Configure MCP through the CLI or a client plugin before starting the
+session. The skill supplies the detailed navigation workflow.
 
 ## Advanced commands
 
