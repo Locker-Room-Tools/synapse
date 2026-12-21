@@ -9,6 +9,7 @@ stale evidence indefinitely. These tests pin the complete decision and its cost.
 import json
 import sqlite3
 from contextlib import closing
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +25,7 @@ from synapse.core.lifecycle import (
     ensure_navigation_ready,
     navigation_repair_reason,
 )
-from synapse.core.watch.supervisor import WatchAlreadyRunning
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock
 from synapse.core.workspace import db_file_path
 from synapse.mcp.tools import synapse_inspect, synapse_orient
 
@@ -277,6 +278,50 @@ def test_lost_repair_race_with_a_still_stale_index_fails_by_name(
         ensure_navigation_ready(workspace)
 
 
+def test_locked_reader_does_not_wait_for_a_competing_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.index import schema
+
+    root = _workspace(tmp_path)
+    index_workspace(root)
+    db = db_file_path(root)
+    SymbolIndex(db).set_meta(REFERENCE_FINGERPRINT_KEY, "stale")
+    ticks = count(step=6)
+    monkeypatch.setattr(schema, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(lifecycle, "sleep", lambda _: pytest.fail("no competing writer"))
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as reader:
+        assert reader.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        with pytest.raises(WorkspaceNotReadyError, match="locked"):
+            ensure_navigation_ready(root)
+        assert reader.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert SymbolIndex(db).get_meta(REFERENCE_FINGERPRINT_KEY) == "stale"
+    assert not list(db.parent.glob(".index.*.tmp*"))
+
+
+@pytest.mark.parametrize("handoff", [False, True])
+def test_abandoned_repair_stops_waiting_after_the_owner_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handoff: bool
+) -> None:
+    root = _workspace(tmp_path)
+    _healthy(monkeypatch, state="stopped")
+    lock = WatchLock.for_handoff(root) if handoff else WatchLock(root)
+    ticks = count()
+    polls = 0
+
+    def poll(_: float) -> None:
+        nonlocal polls
+        polls += 1
+        if polls == 4:
+            lock.release()
+
+    monkeypatch.setattr(lifecycle, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(lifecycle, "sleep", poll)
+    with lock:
+        assert not lifecycle._await_concurrent_repair(root)
+    assert 4 <= polls < 10
+
+
 def test_repair_that_does_not_restore_freshness_raises(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -414,11 +459,13 @@ def test_ready_navigation_uses_only_two_read_snapshots(
     monkeypatch.setattr(lifecycle, "missing_grammars", lambda: ())
     original = sqlite3.connect
     opened: list[str] = []
+    connections: list[sqlite3.Connection] = []
     queries: list[str] = []
 
     def trace(database: str, **kwargs: Any) -> sqlite3.Connection:
         opened.append(database)
         conn: sqlite3.Connection = original(database, **kwargs)
+        connections.append(conn)
         conn.set_trace_callback(queries.append)
         return conn
 
@@ -428,6 +475,9 @@ def test_ready_navigation_uses_only_two_read_snapshots(
     assert len(opened) == 2
     assert "def entrypoint()" in synapse_inspect([handle], workspace_path=str(root))
     assert len(opened) == 4 and all("mode=ro" in uri for uri in opened)
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
     assert not any(q.lstrip().upper().startswith("CREATE") for q in queries)
 
     with closing(original(db_file_path(root))) as conn:

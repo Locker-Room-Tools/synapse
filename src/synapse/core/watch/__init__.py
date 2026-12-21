@@ -8,7 +8,9 @@ from synapse.core.watch.daemon import (
     watch_is_running,
 )
 from synapse.core.watch.debounce import WatchBatch
+from synapse.core.watch.project import project_workspace
 from synapse.core.watch.reconcile import ReconcileResult, reconcile_workspace
+from synapse.core.watch.semantic import SemanticWorkspace
 from synapse.core.watch.state import (
     WatchStatus,
     WriterProvenance,
@@ -23,6 +25,7 @@ from synapse.core.watch.worker import WatchBatchResult, WatchWorker
 
 __all__ = [
     "ReconcileResult",
+    "SemanticWorkspace",
     "WatchAlreadyRunning",
     "WatchBatch",
     "WatchBatchResult",
@@ -32,6 +35,7 @@ __all__ = [
     "WriterProvenance",
     "current_writer_provenance",
     "ensure_watch_daemon",
+    "project_workspace",
     "read_watch_status",
     "reconcile_workspace",
     "run_watch_foreground",

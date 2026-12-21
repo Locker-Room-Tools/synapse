@@ -21,6 +21,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   Grouped into cohesive sub-packages, each with a re-export `__init__.py` that is the
   package's public surface — import from the package, not its private submodules:
   - `core/models` — normalized symbol model.
+  - `core/semantics` — [backend evidence contract](docs/architecture.md#initial-backend-contract)
+    with Rust SCIP import, Roslyn points and Go package evidence. Keep refresh independent
+    of structural navigation.
   - `core/config` — ordered ignore layers (`settings.py`), the shared gitignore-style matcher
     (`ignores.py`), and the ecosystem templates plus first-run bootstrap (`ignore_presets.py`).
   - `core/languages` — the language seam: `registry.py`, `grammars.py`, `grammar_install.py`,
@@ -37,9 +40,16 @@ This file is the contract for any human or AI agent contributing to THIS reposit
     `references.py` → `resolution.py` (conservative structural reference resolution).
     `python_imports.py` tracks indexed Python bindings and watch dependencies.
     `module_calls.py` checks TypeScript module functions, lexical helpers and named imports.
-  - `core/watch` — incremental watch daemon.
+  - `core/watch` — incremental watch daemon and the separately activated
+    `SemanticWorkspace` for backend refresh. Keep builds off the structural path.
   - `core/workspace.py`, `core/lifecycle.py`, `core/provenance.py` — flat: a universal
     leaf, the top-level facade, and running-build provenance.
+- `backends/go` — separately built helper for trusted Go modules with offline dependencies.
+- `backends/typescript/calls.cjs` — external compiler host for trusted TypeScript
+  projects. The POSIX discovery worker in `core/watch/typescript.py` supplies
+  bounded project inputs when the complete tree exceeds the byte limit.
+- `backends/roslyn` and `backends/roslyn-project` — separately built C# helpers for
+  explicit point queries. MSBuild project evaluation requires a trusted local project.
 - `src/synapse/mcp` — FastMCP presentation layer; thin, delegates to `core`.
 - `src/synapse/cli` — CLI entrypoints for indexing, agent setup, and MCP install helpers.
   `cli/adapters/` is the declarative agent registry (`registry.py`, `model.py`,
@@ -51,14 +61,19 @@ This file is the contract for any human or AI agent contributing to THIS reposit
 - `src/synapse/skills/synapse-code-context/` — the managed cross-agent workflow skill
   (packaged data; the CI wheel gate asserts it ships).
 - `docs/architecture.md` — read this before changing structure.
-- [Optimization roadmap](research/ROADMAP.md) — start here for engine performance,
-  context cost or navigation work. Record experiment results and the next step there.
+- [0.9.0 handoff](research/NEXT.md) — start here for engine performance,
+  context cost or navigation work. Record results and the next step in the
+  [optimization roadmap](research/ROADMAP.md).
 
 ## Architecture rules
 - Keep core logic separate from presentation: `mcp` may import `core`; `core` never imports `mcp`.
 - Start simple. Introduce interfaces/abstractions only when a real second implementation appears.
-- New languages are added via `.scm` queries + a mapping to Container/Entity/Worker —
-  NOT via per-language branching in the parser.
+- Follow the [accepted semantic backend architecture](docs/architecture.md#semantic-backend-architecture).
+  Delegate language semantics to existing analyzers. Maintain the 0.8.0 structural
+  fallback during migration. Do not add custom resolvers or extend language-specific
+  inference in the parser, fallback or adapters.
+- Add structural syntax support through declarative `.scm` queries and normalized
+  symbol mappings. Keep backend-specific code outside navigation and MCP.
 
 ## Coding conventions
 - English only (code, comments, docs). KISS, DRY, SOLID; no premature abstraction.
@@ -106,7 +121,8 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   inference) and returns ranked production-first matches with compact handles
   (`s_` + 22 base64url chars of the stable-ID digest). Name and path retrieval are
   separate channels, and matched files are returned explicitly (including files with
-  no declarations). `synapse_inspect` resolves 1–8 handles or stable IDs under one
+  no declarations). Decode packed `matches` and `weak` using `match_fields` when
+  present. `synapse_inspect` resolves 1–8 handles or stable IDs under one
   read snapshot and returns definitions, bounded source slices, parents/children,
   and four relation groups — `callers`, `callees`, `refs_in`, `refs_out` — with
   stored resolution, confidence, and usage kind verbatim. Decode endpoint rows
@@ -124,6 +140,9 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   symbol and a line for a Python call and optional branch header on POSIX.
   For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
   position. If the position is unknown, use the ordinary line window.
+  For source and one-hop evidence without hierarchy, `mode="compact"` takes
+  two or three plain selectors. Omit focus, line and continuation tokens.
+  Repeated sibling lists may use `{"from": i}` to reference `symbols[i].siblings`.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
   references), or structure. Omit it with line, continuation and snippet requests.
   `mode="di"` takes one TypeScript service token or matching interface on

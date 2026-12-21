@@ -1,6 +1,6 @@
 """FastMCP tools for Synapse."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -32,10 +32,11 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.provenance import runtime_provenance
+from synapse.core.watch import SemanticWorkspace
 from synapse.core.watch.state import watch_status_payload
 from synapse.core.workspace import db_path, require_workspace_path
 from synapse.mcp.profiles import ToolProfile, tool
-from synapse.mcp.workspace import current_workspace
+from synapse.mcp.workspace import PluginWorkspace, current_workspace
 
 _DIRECTORIES_ARGUMENT = "the directories argument"
 _ACCEPTED_FORMS = (
@@ -154,34 +155,6 @@ def synapse_ensure_workspace(workspace_path: str = ".") -> dict[str, object]:
     return ensure_workspace(_workspace_root(workspace_path)).to_payload()
 
 
-@tool(ToolProfile.DEFAULT, structured_output=False)
-def synapse_orient(
-    terms: list[str] | None = None,
-    path_scope: str | None = None,
-    workspace_path: str = ".",
-    *,
-    preview: bool = False,
-) -> str:
-    """Start with 4-8 discriminative names or paths (up to 12),
-    not a natural-language question. Empty terms give a repo map.
-    Use ranked production-first handles with synapse_inspect.
-    If match_fields exists, decode matches and weak rows in that order.
-    Null and missing trailing fields are absent. q is a qualified name.
-    Check unmatched_terms and coverage. Results are bounded server-side,
-    never proof of absence. On cold POSIX roots preview=true can return
-    partial source while indexing. Omit preview to wait.
-    """
-    request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope, packed=True)
-    if preview:
-        result = preview_if_cold(_workspace_root(workspace_path), request)
-        if result is not None:
-            return result
-    root = _navigation_workspace(workspace_path)
-    return orient_workspace(
-        SymbolIndex(db_path(root), read_only=True), request, workspace_root=root
-    )
-
-
 def _omit_coordinate_default(schema: dict[str, object]) -> None:
     # None signals omission internally, but null is invalid on the wire.
     schema.pop("default", None)
@@ -201,53 +174,102 @@ _Coordinate = Annotated[
 ]
 
 
-@tool(ToolProfile.DEFAULT, structured_output=False)
-def synapse_inspect(
-    symbols: list[str],
-    workspace_path: str = ".",
-    line: _Coordinate = None,
-    focus: InspectFocus = "default",
-    mode: InspectMode = "default",
-    column: _Coordinate = None,
-) -> str:
-    """Inspect 1-8 orient handles, relation handles or stable IDs.
+@dataclass(frozen=True, slots=True)
+class NavigationTools:
+    workspace: SemanticWorkspace | PluginWorkspace | None = None
 
-    Source and one-hop evidence for normally 2-3 anchors.
-    siblings={"from":i} reuses symbols[i].siblings (zero-based).
-    focus=impact favors callers and refs_in. Omit focus with line or src.next.
-    mode=path finds exact/scoped calls [start,end] or [start,via,end].
-    Check limits_hit. Misses are inconclusive.
-    Add focus=source for POSIX caller excerpts via src[hop.src].
-    Check source_rejected and coverage.source_omitted.
-    Prefer mode=compact for 2-3 known symbols after a path miss or to verify source
-    and relations. Use default for hierarchy or siblings.
-    mode=di takes one TS service token for registerSingleton candidates (POSIX).
-    callers/callees/refs_in/refs_out use group_fields
-    [handle, name, file index, declaration line, sites, omitted count if nonzero].
-    Sites and hypotheses use site_fields
-    [file index, use line, resolution, confidence, usage kind]. null means unknown.
-    Resolution is exact|scoped|unique-name|ambiguous|unresolved.
+    def synapse_orient(
+        self,
+        terms: list[str] | None = None,
+        path_scope: str | None = None,
+        workspace_path: str = ".",
+        *,
+        preview: bool = False,
+    ) -> str:
+        """Start with 4-8 discriminative names or paths (up to 12),
+        not a natural-language question. Empty terms give a repo map.
+        Use ranked production-first handles with synapse_inspect.
+        If match_fields exists, decode matches and weak rows in that order.
+        Null and missing trailing fields are absent. q is a qualified name.
+        Check unmatched_terms and coverage. Results are bounded server-side,
+        never proof of absence. On cold POSIX roots preview=true can return
+        partial source while indexing. Omit preview to wait.
+        """
+        request = OrientRequest(terms=tuple(terms or ()), path_scope=path_scope, packed=True)
+        if preview:
+            result = preview_if_cold(_workspace_root(workspace_path), request)
+            if result is not None:
+                return result
+        root = _navigation_workspace(workspace_path)
+        if isinstance(self.workspace, PluginWorkspace):
+            self.workspace.select(root)
+        return orient_workspace(
+            SymbolIndex(db_path(root), read_only=True), request, workspace_root=root
+        )
 
-    Pass a src.next continuation token alone for more source.
-    Check continuation_rejected, missing and coverage.
-    Results bounded server-side, not proof of completeness.
-    Treat source as read.
+    def synapse_inspect(
+        self,
+        symbols: list[str],
+        workspace_path: str = ".",
+        line: _Coordinate = None,
+        focus: InspectFocus = "default",
+        mode: InspectMode = "default",
+        column: _Coordinate = None,
+    ) -> str:
+        """Inspect 1-8 orient handles, relation handles or stable IDs.
 
-    Pass line (1-based) with one containing symbol. Check omissions or
-    window_rejected. mode=snippet adds Python call and optional header on POSIX.
-    Choose column from columns (1-based UTF-8 bytes) if ambiguous.
-    On snippet_rejected retry line alone.
-    """
-    request = InspectRequest(
-        symbols=tuple(symbols),
-        line=line,
-        focus=focus,
-        mode=mode,
-        column=column,
-        share_siblings=True,
-    )
-    root = _navigation_workspace(workspace_path)
-    return inspect_symbols(SymbolIndex(db_path(root), read_only=True), request, workspace_root=root)
+        Source and one-hop evidence for normally 2-3 anchors.
+        siblings={"from":i} reuses symbols[i].siblings (zero-based).
+        focus=impact favors callers and refs_in. Omit focus with line or src.next.
+        mode=path finds exact/scoped calls [start,end] or [start,via,end].
+        Check limits_hit. Misses are inconclusive.
+        Add focus=source for POSIX caller excerpts via src[hop.src].
+        Check source_rejected and coverage.source_omitted.
+        Prefer mode=compact for 2-3 known symbols after a path miss or to verify source
+        and relations. Use default for hierarchy or siblings.
+        mode=di takes one TS service token for registerSingleton candidates (POSIX).
+        callers/callees/refs_in/refs_out use group_fields
+        [handle, name, file index, declaration line, sites, omitted count if nonzero].
+        Sites and hypotheses use site_fields
+        [file index, use line, resolution, confidence, usage kind]. null means unknown.
+        Resolution is exact|scoped|unique-name|ambiguous|unresolved.
+
+        Pass a src.next continuation token alone for more source.
+        Check continuation_rejected, missing and coverage.
+        Results bounded server-side, not proof of completeness.
+        Treat source as read.
+
+        Pass line (1-based) with one containing symbol. Check omissions or
+        window_rejected. mode=snippet adds Python call and optional header on POSIX.
+        Choose column from columns (1-based UTF-8 bytes) if ambiguous.
+        On snippet_rejected retry line alone.
+        """
+        request = InspectRequest(
+            symbols=tuple(symbols),
+            line=line,
+            focus=focus,
+            mode=mode,
+            column=column,
+            share_siblings=True,
+        )
+        root = _navigation_workspace(workspace_path)
+        index = SymbolIndex(db_path(root), read_only=True)
+        if self.workspace is not None and mode == "path":
+            workspace = (
+                self.workspace.select(root)
+                if isinstance(self.workspace, PluginWorkspace)
+                else self.workspace
+            )
+            return inspect_symbols(index, request, workspace_root=root, workspace=workspace)
+        return inspect_symbols(index, request, workspace_root=root)
+
+
+synapse_orient = tool(ToolProfile.DEFAULT, structured_output=False)(
+    NavigationTools().synapse_orient
+)
+synapse_inspect = tool(ToolProfile.DEFAULT, structured_output=False)(
+    NavigationTools().synapse_inspect
+)
 
 
 @tool()

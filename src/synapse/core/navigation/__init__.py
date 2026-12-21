@@ -15,6 +15,8 @@ from synapse.core.navigation.inspection import (
     InspectFocus,
     InspectMode,
     InspectRequest,
+    inspect_backend_path,
+    inspect_backend_target,
     inspect_symbols,
 )
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
@@ -30,6 +32,8 @@ __all__ = [
     "OrientRequest",
     "estimate_tokens",
     "inspect_symbols",
+    "inspect_backend_path",
+    "inspect_backend_target",
     "orient_workspace",
     "preview_orientation",
 ]

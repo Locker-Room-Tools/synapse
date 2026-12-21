@@ -1,7 +1,7 @@
 """FastMCP server skeleton for Synapse."""
 
 import os
-from contextlib import suppress
+from contextlib import ExitStack, nullcontext, suppress
 from inspect import getdoc
 from pathlib import Path
 from threading import Event, Thread
@@ -11,29 +11,48 @@ from mcp.server.fastmcp import FastMCP
 from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
+from synapse.core.watch import SemanticWorkspace, project_workspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
 from synapse.core.watch.supervisor import WatchAlreadyRunning
 from synapse.core.workspace import db_file_path, read_metadata
-from synapse.mcp.instructions import SERVER_INSTRUCTIONS
+from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, specs_for_profile
-from synapse.mcp.workspace import configure_workspace
+from synapse.mcp.workspace import PluginWorkspace, configure_workspace
 
 mcp = FastMCP("synapse", instructions=SERVER_INSTRUCTIONS)
 
 # Keyed by the live server, never by id(): a dead server's entry must die with it,
 # or a new server allocated at a recycled address inherits its registration state.
-_registered: WeakKeyDictionary[FastMCP, set[str]] = WeakKeyDictionary()
+_registered: WeakKeyDictionary[
+    FastMCP, tuple[set[str], SemanticWorkspace | PluginWorkspace | None]
+] = WeakKeyDictionary()
 
 
-def register_tools(server: FastMCP, profile: ToolProfile) -> None:
-    """Register the profile's tools on a server, skipping already-registered names."""
-    names = _registered.setdefault(server, set())
+def register_tools(
+    server: FastMCP,
+    profile: ToolProfile,
+    *,
+    workspace: SemanticWorkspace | PluginWorkspace | None = None,
+) -> None:
+    """Bind the caller's workspace on first registration. Its lifetime stays with the caller."""
+    from synapse.mcp.tools import NavigationTools, synapse_inspect, synapse_orient
+
+    if isinstance(workspace, SemanticWorkspace) and not workspace.path_languages:
+        raise ValueError("A path provider requires a language")
+    names, bound = _registered.setdefault(server, (set(), workspace))
+    if workspace is not None and workspace is not bound:
+        raise ValueError("Cannot change a registered server's path provider")
     for spec in specs_for_profile(profile):
         if spec.func.__name__ not in names:
+            func = spec.func
+            if func is synapse_inspect and workspace is not None:
+                func = NavigationTools(workspace).synapse_inspect
+            elif func is synapse_orient and isinstance(workspace, PluginWorkspace):
+                func = NavigationTools(workspace).synapse_orient
             # Normalize docstring indentation on Python versions before 3.13.
             server.tool(description=getdoc(spec.func), structured_output=spec.structured_output)(
-                spec.func
+                func
             )
             names.add(spec.func.__name__)
 
@@ -52,26 +71,46 @@ def run(
     available_update: Version | None = None,
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces."""
+    if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
+        # The client launched inside its plugin cache, outside the user's project.
+        instructions = "Pass the absolute project root as workspace_path on every call.\n"
+        instructions += (
+            VERIFIED_PATH_INSTRUCTIONS
+            if os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+            else SERVER_INSTRUCTIONS
+        )
+        server = FastMCP("synapse", instructions=instructions)
+        with ExitStack() as lifetime:
+            register_tools(server, profile, workspace=PluginWorkspace(lifetime))
+            server.run(transport="stdio")
+        return
     workspace_root = configure_workspace(workspace_path)
     if read_metadata(workspace_root) is not None and db_file_path(workspace_root).is_file():
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    server = mcp
+    workspace = project_workspace(workspace_root)
+    instructions = VERIFIED_PATH_INSTRUCTIONS if workspace is not None else SERVER_INSTRUCTIONS
     if available_update is not None:
         notice = (
             f"Synapse {available_update} is available. Mention it once when convenient. "
             f"User options include `synapse update`, `synapse update --skip {available_update}`, "
             "or ignoring this reminder. Never update without explicit approval."
         )
-        server = FastMCP("synapse", instructions=f"{SERVER_INSTRUCTIONS}\n\n{notice}")
-    register_tools(server, profile)
+        instructions += f"\n\n{notice}"
+    server = (
+        mcp
+        if instructions == SERVER_INSTRUCTIONS
+        else FastMCP("synapse", instructions=instructions)
+    )
+    register_tools(server, profile, workspace=workspace)
     stop = Event()
     policy = cache_policy()
     if policy and policy.enabled and not os.getenv("_SYNAPSE_PROBE"):
         with suppress(RuntimeError):
             Thread(target=_maintain_cache, args=(workspace_root, stop), daemon=True).start()
     try:
-        server.run(transport="stdio")
+        with workspace.watch() if workspace is not None else nullcontext():
+            server.run(transport="stdio")
     finally:
         stop.set()

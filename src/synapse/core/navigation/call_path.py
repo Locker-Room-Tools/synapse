@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from synapse.core.index import ReadProjections, is_symbol_handle, symbol_handle
 from synapse.core.languages import is_call_usage
@@ -9,6 +10,10 @@ from synapse.core.models import Relation, RelationKind, Symbol
 from synapse.core.navigation.budget import DropStep, enforce_budget
 from synapse.core.navigation.path_source import path_excerpts
 from synapse.core.navigation.traversal import edge_sort_key, edge_trust
+from synapse.core.semantics import CallBatch, bind
+
+if TYPE_CHECKING:
+    from synapse.core.watch import SemanticWorkspace
 
 MAX_HOPS = 5
 MAX_NODES = 64
@@ -22,6 +27,37 @@ def _resolve(reads: ReadProjections, key: str) -> Symbol | None:
     if is_symbol_handle(key):
         return reads.get_symbols_by_handles([key]).get(key)
     return reads.get_symbols_by_ids([key]).get(key)
+
+
+def _backend_neighbors(
+    reads: ReadProjections,
+    calls: CallBatch,
+    node: Symbol,
+    reverse: bool,
+    limits: set[str],
+    targets: Collection[str],
+    coverage: dict[str, object],
+    bodies: dict[str, Symbol],
+) -> list[Relation]:
+    candidates = calls.candidates(node, reverse, MAX_ROWS if reverse else MAX_OUTGOING_SCAN)
+    if candidates is None:
+        limits.add("fanin" if reverse else "fanout")
+        return []
+    rows = []
+    for fact in candidates:
+        binding = bind(reads, fact, calls.snapshot)
+        edge = binding.call_site
+        if edge is None:
+            coverage[binding.gap or "unindexed-site"] = True
+        elif (edge.to_symbol_id if reverse else edge.from_symbol_id) == node.id:
+            if binding.source_owner is not None:
+                bodies[edge.id] = binding.source_owner
+            rows.append(edge)
+    rows.sort(key=lambda edge: (edge.start_line or 0, edge.id))
+    if len(rows) > MAX_ROWS:
+        limits.add("fanout")
+        rows.sort(key=lambda edge: edge.to_symbol_id not in targets)
+    return rows[:MAX_ROWS]
 
 
 def _neighbors(
@@ -59,7 +95,9 @@ def _neighbors(
     ]
 
 
-def _inside(edge: Relation, caller: Symbol) -> bool:
+def _inside(edge: Relation, caller: Symbol, bodies: dict[str, Symbol] | None = None) -> bool:
+    if bodies:
+        caller = bodies.get(edge.id, caller)
     return (
         edge.from_file_path == caller.file_path
         and edge.start_line is not None
@@ -76,6 +114,8 @@ def _search(
     max_hops: int,
     max_nodes: int,
     excluded: set[str],
+    calls: CallBatch | None,
+    bodies: dict[str, Symbol],
 ) -> tuple[Chain, int, set[str]]:
     # Each entry stores a forward-oriented path, even on the destination side.
     left: dict[str, Chain] = {start.id: []}
@@ -95,13 +135,20 @@ def _search(
         remaining = max_nodes - len(symbols)
         pending: dict[str, list[tuple[Symbol, Relation]]] = {}
         for node in layer:
-            for edge in _neighbors(reads, node, reverse, languages, limits, targets=other.keys()):
+            neighbors = (
+                _neighbors(reads, node, reverse, languages, limits, targets=other.keys())
+                if calls is None
+                else _backend_neighbors(
+                    reads, calls, node, reverse, limits, other.keys(), coverage, bodies
+                )
+            )
+            for edge in neighbors:
                 key = edge.from_symbol_id if reverse else edge.to_symbol_id
-                if not key or key in excluded or (not reverse and not _inside(edge, node)):
+                if not key or key in excluded or (not reverse and not _inside(edge, node, bodies)):
                     continue
                 if key in other:
                     caller, callee = (symbols[key], node) if reverse else (node, symbols[key])
-                    if _inside(edge, caller):
+                    if _inside(edge, caller, bodies):
                         result = [*left[caller.id], (callee, edge), *right[callee.id]]
                         break
                 elif key not in symbols:
@@ -136,7 +183,7 @@ def _search(
                 continue
             for node, edge in pending[key]:
                 if reverse:
-                    if not _inside(edge, neighbor):
+                    if not _inside(edge, neighbor, bodies):
                         continue
                     right[key] = [(node, edge), *right[node.id]]
                 else:
@@ -159,6 +206,8 @@ def _route(
     via: Symbol | None,
     end: Symbol,
     coverage: dict[str, object],
+    calls: CallBatch | None,
+    bodies: dict[str, Symbol],
 ) -> Chain:
     # Reserve one hop and one symbol for the final leg. Never cross the destination
     # early or revisit a node on the chosen prefix.
@@ -171,6 +220,8 @@ def _route(
         max_hops=MAX_HOPS - reserve,
         max_nodes=MAX_NODES - reserve,
         excluded={end.id} if via else set(),
+        calls=calls,
+        bodies=bodies,
     )
     if via is not None and path:
         tail, visits, hits = _search(
@@ -181,6 +232,8 @@ def _route(
             max_hops=MAX_HOPS - len(path),
             max_nodes=MAX_NODES - visited + 1,
             excluded={start.id, *(node.id for node, _ in path[:-1])},
+            calls=calls,
+            bodies=bodies,
         )
         visited += visits - 1  # The two searches share the intermediate.
         limits.update(hits)
@@ -196,6 +249,30 @@ def _route(
     return path
 
 
+def _missing_path(status: str, budget: int) -> str:
+    def missing(meta: dict[str, object]) -> dict[str, object]:
+        return {
+            "status": status,
+            "coverage": {"scope": "verified-backend-calls", "exhaustive": False},
+            "payload_complete": False,
+            "budget": meta,
+        }
+
+    return enforce_budget(missing, (), missing, token_budget=budget)
+
+
+def _outside_build(
+    calls: CallBatch | None, start: Symbol, via: Symbol | None, end: Symbol
+) -> list[str]:
+    if calls is None or calls.selected_files is None:
+        return []
+    return [
+        role
+        for role, node in (("start", start), ("via", via), ("end", end))
+        if node is not None and node.file_path not in calls.selected_files
+    ]
+
+
 def inspect_call_path(
     reads: ReadProjections,
     start_key: str,
@@ -204,11 +281,22 @@ def inspect_call_path(
     *,
     via_key: str | None = None,
     source_root: Path | None = None,
+    workspace: "SemanticWorkspace | None" = None,
+    scoped: bool = False,
 ) -> str:
     """Return one witnessed chain, never a partial chain or a claim of absence."""
     start = _resolve(reads, start_key)
     via = _resolve(reads, via_key) if via_key is not None else None
     end = _resolve(reads, end_key)
+    if scoped and workspace is not None:
+        languages = {s.language for s in (start, via, end) if s is not None}
+        if languages.isdisjoint(workspace.path_languages):
+            workspace = None
+        elif not languages.issubset(workspace.path_languages):
+            return _missing_path("unavailable", token_budget)
+    calls = workspace.calls() if workspace is not None else None
+    if workspace is not None and calls is None:
+        return _missing_path("unavailable", token_budget)
     coverage: dict[str, object] = {
         "scope": "indexed-exact-scoped-calls",
         "exhaustive": False,
@@ -219,7 +307,16 @@ def inspect_call_path(
         "visited": 0,
         "limits_hit": [],
     }
+    if calls is not None:
+        coverage.update(
+            scope="verified-backend-calls",
+            provider=calls.snapshot.provider,
+            version=calls.snapshot.version,
+            generation=calls.snapshot.generation,
+            excluded_sites=dict(calls.excluded),
+        )
     result: dict[str, object]
+    bodies: dict[str, Symbol] = {}
     enriched: dict[str, object] = {}
     steps: list[DropStep] = []
     if start is None or end is None or (via_key is not None and via is None):
@@ -233,15 +330,22 @@ def inspect_call_path(
         }
     elif start.id == end.id or (via is not None and via.id in (start.id, end.id)):
         result = {"status": "same-symbol"}
-    elif path := _route(reads, start, via, end, coverage):
+    elif outside := _outside_build(calls, start, via, end):
+        coverage["outside_build"] = outside
+        result = {"status": "outside-build"}
+        enriched["payload_complete"] = False
+    elif path := _route(reads, start, via, end, coverage, calls, bodies):
         nodes = [start, *(node for node, _ in path)]
         hops: list[dict[str, object]] = [
             {
                 "file": site.from_file_path,
                 "line": site.start_line,
                 "use": site.usage_kind,
-                "res": site.resolution,
-                "conf": site.confidence,
+                **(
+                    {"res": site.resolution, "conf": site.confidence}
+                    if calls is None
+                    else {"res": "backend", "column": site.start_byte_col}
+                ),
             }
             for _, site in path
         ]
@@ -259,7 +363,10 @@ def inspect_call_path(
             "hops": hops,
         }
         if source_root is not None:
-            sites = [(caller, site) for caller, (_, site) in zip(nodes[:-1], path, strict=True)]
+            sites = [
+                (bodies.get(site.id, caller), site)
+                for caller, (_, site) in zip(nodes[:-1], path, strict=True)
+            ]
             detailed = [hop.copy() for hop in hops]
             excerpts = path_excerpts(reads, source_root, sites, detailed)
             omitted = sum("src" not in hop for hop in detailed)
@@ -306,5 +413,7 @@ def inspect_call_path(
         # Even the drop metadata can crowd out a route that fits on its own.
         del coverage["source_omitted"]
         enriched["payload_complete"] = False
-        return enforce_budget(assemble, (), minimal, token_budget=token_budget)
+        wire = enforce_budget(assemble, (), minimal, token_budget=token_budget)
+    if workspace is not None and calls is not None and workspace.current() != calls.snapshot:
+        return _missing_path("stale", token_budget)
     return wire
