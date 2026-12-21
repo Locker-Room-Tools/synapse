@@ -1,6 +1,7 @@
 """Live call paths pin both the structural index and one provider generation."""
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -94,6 +95,15 @@ def ready(host: SemanticWorkspace) -> None:
     while host.calls() is None and not host.error:
         assert monotonic() < deadline
         sleep(0.01)
+
+
+def assert_path_source(path: dict[str, Any]) -> None:
+    assert path["status"] == "found" and path["hops"]
+    if os.name == "posix":
+        assert path["src"]
+    else:
+        assert path["src"] == []
+        assert all(hop["source_rejected"] == "unsupported-platform" for hop in path["hops"])
 
 
 def test_build_membership_uses_the_published_generation(
@@ -225,7 +235,7 @@ def test_live_path_preserves_structure_and_budget(
         assert all(h["res"] == "backend" and "conf" not in h for h in reply["hops"])
         via = tuple(n["h"] for n in reply["nodes"])
         detailed = read(replace(req, symbols=via, focus="source", token_budget=500))
-        assert detailed["status"] == "found" and detailed["src"]
+        assert_path_source(detailed)
         assert read(replace(req, symbols=req.symbols[::-1]))["status"] == "not-found"
         with monkeypatch.context() as scoped:
             scoped.setattr("synapse.core.navigation.call_path.MAX_ROWS", 1)
@@ -305,4 +315,4 @@ def test_changed_during_traversal(
         fresh = json.loads(
             inspect_backend_path(index, req, workspace_root=tmp_path, workspace=host)
         )
-        assert fresh["status"] == "found" and fresh["src"]
+        assert_path_source(fresh)
