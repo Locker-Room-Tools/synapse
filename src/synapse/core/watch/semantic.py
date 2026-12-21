@@ -1,0 +1,178 @@
+"""Opt-in semantic refresh independent of the structural watcher and its writer lock."""
+
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from os.path import samestat
+from pathlib import Path
+from threading import Event, Lock, Thread
+from uuid import uuid4
+
+from synapse.core.semantics import CallBatch, Evidence, Snapshot
+from synapse.core.watch.backend import watch_backend
+
+type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
+type Producer = Callable[
+    [Snapshot, Mapping[str, bytes], Event], Batch | tuple[Batch, frozenset[str] | None]
+]
+
+
+class SemanticWorkspace:
+    """One explicitly selected backend and project. Only the monitor schedules work."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        provider: str,
+        version: str,
+        inputs: Callable[[], tuple[str, Mapping[str, bytes]]],
+        produce: Producer,
+        path_languages: tuple[str, ...] = (),
+    ) -> None:
+        self._root = root.resolve(strict=True)
+        self._path_languages = path_languages
+        self._identity = self._root.stat()
+        self._provider = provider
+        self._version = version
+        self._inputs = inputs
+        self._produce = produce
+        self._lock = Lock()
+        self._requested: Snapshot | None = None
+        self._published: Batch | None = None
+        self._calls: CallBatch | None = None
+        self._cancel = Event()
+        self._pending: Future[None] | None = None
+        self._running = False
+        self.error: str | None = None
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    @property
+    def path_languages(self) -> tuple[str, ...]:
+        """Only explicitly scoped call providers can serve ordinary path requests."""
+        return self._path_languages
+
+    def _withdraw(self) -> None:
+        self._cancel.set()
+        if self._pending is not None:
+            self._pending.cancel()
+        self._requested = None
+        self._published = None
+        self._calls = None
+
+    def invalidate(self) -> None:
+        """Withdraw a generation on external dependency changes or lost events."""
+        with self._lock:
+            self._withdraw()
+
+    def _check(self) -> tuple[Snapshot, Mapping[str, bytes]] | None:
+        """Reconcile the complete declared inputs even when a native hint was missed."""
+        try:
+            if not samestat(self._identity, self._root.stat()):
+                raise OSError("Workspace replaced")
+            build, captured = self._inputs()
+            sources = dict(captured)
+            active = self._requested
+            observed = Snapshot.capture(
+                self._root,
+                sources,
+                provider=self._provider,
+                version=self._version,
+                build=build,
+                generation=active.generation if active else uuid4().hex,
+            )
+        except Exception as exc:
+            self._withdraw()
+            self.error = str(exc)
+            return None
+        if active is not None and observed != active:
+            self._withdraw()
+            observed = replace(observed, generation=uuid4().hex)
+        return observed, sources
+
+    def current(self) -> Snapshot | None:
+        """Validate a published generation without invoking the producer."""
+        with self._lock:
+            if self._published is not None:
+                self._check()
+            return self._requested if self._published is not None else None
+
+    def calls(self) -> CallBatch | None:
+        """Capture a generation without holding the monitor lock during traversal."""
+        with self._lock:
+            if self._calls is not None:
+                self._check()
+            return self._calls
+
+    def at(self, file: str, offset: int) -> tuple[Evidence, ...]:
+        with self._lock:
+            if self._published is not None:
+                self._check()
+            return self._published.get((file, offset), ()) if self._published else ()
+
+    def _analyze(self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> None:
+        try:
+            result = self._produce(snapshot, sources, cancel)
+            if cancel.is_set():
+                return
+            facts, selected_files = result if isinstance(result, tuple) else (result, None)
+            batch = dict(facts)
+            calls = CallBatch.collect(snapshot, batch, selected_files)
+        except Exception as exc:
+            with self._lock:
+                if self._requested is snapshot:
+                    self.error = str(exc)
+            return
+        with self._lock:
+            if self._requested is not snapshot:
+                return
+            self._check()
+            if self._requested is snapshot:
+                self._published = batch
+                self._calls = calls
+
+    def _monitor(self, stop: Event, events: bool) -> None:
+        backend = watch_backend(self._root, events=events)
+        try:
+            backend.start()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                while not stop.is_set():
+                    with self._lock:
+                        checked = self._check()
+                        if checked and self._requested is None and not stop.is_set():
+                            snapshot, sources = checked
+                            self._requested = snapshot
+                            self.error = None
+                            self._cancel = Event()
+                            self._pending = pool.submit(
+                                self._analyze, snapshot, sources, self._cancel
+                            )
+                    previous = backend.name
+                    backend.wait(stop, 0.2)
+                    if backend.name != previous:
+                        self.invalidate()
+        finally:
+            backend.stop()
+
+    @contextmanager
+    def watch(self, *, events: bool = True) -> Iterator[None]:
+        """Run one producer at a time. Superseded jobs receive cooperative cancellation."""
+        with self._lock:
+            if self._running:
+                raise RuntimeError("Semantic monitor already running")
+            self._running = True
+        stop = Event()
+        thread = Thread(target=self._monitor, args=(stop, events))
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            self.invalidate()
+            thread.join()
+            with self._lock:
+                self._running = False

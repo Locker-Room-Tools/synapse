@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from synapse import __version__
 from synapse.core.config import config_file_path
-from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION
+from synapse.core.indexing import reference_extraction_fingerprint
 from synapse.core.provenance import installation_changed
 from synapse.core.watch.daemon import DEFAULT_START_TIMEOUT_S, WatchDaemonError
 from synapse.core.watch.state import WatchStatus, read_watch_status
@@ -72,7 +72,7 @@ def _check_peer(peer: socket.socket) -> None:
 def _settings() -> list[object]:
     return [
         __version__,
-        INDEX_WRITER_CONTRACT_VERSION,
+        reference_extraction_fingerprint(),
         str(config_file_path().resolve()),
         watch_idle_timeout_s(),
         os.getenv("SYNAPSE_BRANCH_SNAPSHOTS") != "0",

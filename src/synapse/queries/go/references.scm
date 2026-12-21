@@ -5,6 +5,35 @@
 (call_expression function: (selector_expression field: (field_identifier) @reference @dispatch.external))
 (composite_literal type: (type_identifier) @reference @dispatch.external)
 
+; Go instantiations can parse as indexing or conversions. Keep only a neutral
+; site for the compiler to bind, including when the callee is parenthesized.
+(call_expression function: [
+  (index_expression operand: [
+    (identifier) @reference @dispatch.external
+    (selector_expression field: (field_identifier) @reference @dispatch.external)
+  ])
+  (parenthesized_expression [
+    (index_expression operand: [
+      (identifier) @reference @dispatch.external
+      (selector_expression field: (field_identifier) @reference @dispatch.external)
+    ])
+    (type_instantiation_expression type: [
+      (type_identifier) @reference @dispatch.external
+      (qualified_type name: (type_identifier) @reference @dispatch.external)
+    ])
+  ])
+])
+(type_conversion_expression type: [
+  (generic_type type: [
+    (type_identifier) @reference @dispatch.external
+    (qualified_type name: (type_identifier) @reference @dispatch.external)
+  ])
+  (parenthesized_type (generic_type type: [
+    (type_identifier) @reference @dispatch.external
+    (qualified_type name: (type_identifier) @reference @dispatch.external)
+  ]))
+])
+
 ; Direct, non-generic receivers have a package type name, optionally behind *.
 (source_file (type_declaration (type_spec !type_parameters) @package.owner))
 (method_declaration

@@ -45,3 +45,8 @@ Two calls remain the common fast path, not a cap; a weakly matched orientation m
 need one more synapse_orient call with better terms.
 Additional administrative and primitive tools are available with --profile full.
 """
+
+VERIFIED_PATH_INSTRUCTIONS = SERVER_INSTRUCTIONS + (
+    "\n\nPath coverage.scope distinguishes verified-backend-calls from structural paths. "
+    "Unavailable or stale paths prove nothing. Other modes remain structural."
+)

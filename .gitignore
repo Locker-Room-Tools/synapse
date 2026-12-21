@@ -11,6 +11,10 @@ dist/
 build/
 *.egg-info/
 /.ai/
+/backends/roslyn/bin/
+/backends/roslyn/obj/
+/backends/roslyn-project/bin/
+/backends/roslyn-project/obj/
 
 opencode.json
 .coverage*

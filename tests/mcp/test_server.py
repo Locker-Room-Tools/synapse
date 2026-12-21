@@ -42,6 +42,25 @@ def test_server_instructions_carry_the_orchestration_contract() -> None:
     assert "guard or recovery path" in instructions
 
 
+def test_plugin_cache_is_never_the_default_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from synapse.mcp.workspace import current_workspace
+
+    monkeypatch.setenv("_SYNAPSE_PLUGIN_CWD", "1")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(server, "configure_workspace", lambda path: pytest.fail("used cache"))
+    with pytest.raises(ValueError, match="absolute project root"):
+        current_workspace()
+
+    def check_stdio(instance: FastMCP, *, transport: str) -> None:
+        assert transport == "stdio"
+        assert "workspace_path" in (instance.instructions or "")
+
+    monkeypatch.setattr(FastMCP, "run", check_stdio)
+    server.run()
+
+
 def test_server_rejects_a_missing_workspace_before_starting(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

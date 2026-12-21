@@ -1,0 +1,157 @@
+"""An explicitly bound server borrows one path provider without owning its lifecycle."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from mcp.server.fastmcp import FastMCP
+from mcp.types import TextContent
+
+from synapse.core.index import ReadProjections, symbol_handle
+from synapse.core.models import Relation
+from synapse.core.watch import SemanticWorkspace
+from synapse.mcp.profiles import ToolProfile
+from synapse.mcp.server import register_tools
+from synapse.mcp.workspace import PluginWorkspace
+from tests.core.navigation.test_backend_path import ready, setup_project
+
+
+def path(server: FastMCP, root: Path, keys: tuple[str, ...]) -> dict[str, Any]:
+    result = anyio.run(
+        server.call_tool,
+        "synapse_inspect",
+        dict(symbols=list(keys), workspace_path=str(root), mode="path", focus="source"),
+    )
+    assert not isinstance(result, dict)
+    (item,) = result
+    assert isinstance(item, TextContent) and len(item.text) <= 9600
+    data: dict[str, Any] = json.loads(item.text)
+    return data
+
+
+def test_server_scope_and_provider_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("synapse.mcp.tools._navigation_workspace", Path)
+    (tmp_path / "other.py").write_text("def entry(): return leaf()\ndef leaf(): return 1\n")
+    index, host, request = setup_project(tmp_path, "inactive")
+    keys = request.symbols
+    with index.read_session() as reads:
+        ids = {s.name: symbol_handle(s.id) for s in reads.list_symbols_for_file("other.py")}
+    python = ids["entry"], ids["leaf"]
+    other = tmp_path / "second"
+    other.mkdir()
+    _, second, foreign = setup_project(other)
+    server = FastMCP("scoped")
+    plain = FastMCP("plain")
+    register_tools(plain, ToolProfile.DEFAULT)
+    register_tools(server, ToolProfile.DEFAULT, workspace=host)
+    register_tools(server, ToolProfile.DEFAULT, workspace=host)
+    assert anyio.run(plain.list_tools) == anyio.run(server.list_tools)
+    with pytest.raises(ValueError, match="Cannot change"):
+        register_tools(server, ToolProfile.DEFAULT, workspace=second)
+    assert path(server, tmp_path, keys)["status"] == "unavailable"
+    with host.watch(events=False):
+        ready(host)
+        assert path(plain, tmp_path, keys)["status"] == "found"
+        miss = path(server, tmp_path, keys)
+        assert miss["status"] == "not-found" and miss["coverage"]["excluded_sites"] == {
+            "inactive": 1
+        }
+        assert path(server, other, foreign.symbols) == path(plain, other, foreign.symbols)
+        assert path(server, tmp_path, python) == path(plain, tmp_path, python)
+        assert path(server, tmp_path, python)["status"] == "found"
+        assert path(server, tmp_path, (keys[0], python[0], keys[1]))["status"] == "unavailable"
+        (tmp_path / "build").write_text("pending")
+        assert path(server, tmp_path, keys)["status"] == "unavailable"
+        assert path(plain, tmp_path, keys)["status"] == "found"
+    assert path(server, tmp_path, keys)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("orient_first", [True, False])
+def test_plugin_activates_only_the_granted_root_and_releases_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, orient_first: bool
+) -> None:
+    root = tmp_path.resolve()
+    other = root / "worktree"
+    other.mkdir()
+    _, host, request = setup_project(root)
+    _, _, foreign = setup_project(other)
+    monkeypatch.setattr("synapse.mcp.tools._navigation_workspace", Path)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    selected: list[Path] = []
+
+    def select(path: Path) -> SemanticWorkspace:
+        selected.append(path)
+        return host
+
+    monkeypatch.setattr("synapse.mcp.workspace.project_workspace", select)
+    server = FastMCP("plugin")
+    plain = FastMCP("plain")
+    register_tools(plain, ToolProfile.DEFAULT)
+    with ExitStack() as lifetime:
+        register_tools(server, ToolProfile.DEFAULT, workspace=PluginWorkspace(lifetime))
+        assert anyio.run(plain.list_tools) == anyio.run(server.list_tools)
+        structural = path(plain, other, foreign.symbols)
+        assert path(server, other, foreign.symbols) == structural
+        assert not selected
+        if orient_first:
+            anyio.run(server.call_tool, "synapse_orient", {"workspace_path": str(root)})
+        else:
+            path(server, root, request.symbols)
+        assert selected == [root]
+        ready(host)
+        assert path(server, root, request.symbols)["coverage"]["scope"] == "verified-backend-calls"
+        assert path(server, other, foreign.symbols) == structural
+        assert selected == [root]
+    assert host.current() is None
+
+
+def test_plugin_grant_is_fixed_and_failed_selection_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    selected: list[Path] = []
+    monkeypatch.setattr("synapse.mcp.workspace.project_workspace", selected.append)
+    with ExitStack() as lifetime:
+        untrusted = PluginWorkspace(lifetime)
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+        assert untrusted.select(root) is None
+        assert not selected
+        plugin = PluginWorkspace(lifetime)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(plugin.select, [root] * 8)) == [None] * 8
+        assert selected == [root]
+
+
+def test_superseded_path_drops_source_over_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("synapse.mcp.tools._navigation_workspace", Path)
+    _, host, request = setup_project(tmp_path)
+    server = FastMCP("scoped")
+    register_tools(server, ToolProfile.DEFAULT, workspace=host)
+    original = ReadProjections.reference_at
+
+    def race(reads: ReadProjections, file_path: str, line: int, column: int) -> Relation | None:
+        site = original(reads, file_path, line, column)
+        (tmp_path / "build").write_text("pending")
+        return site
+
+    with host.watch(events=False):
+        ready(host)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(ReadProjections, "reference_at", race)
+            stale = path(server, tmp_path, request.symbols)
+        assert stale["status"] == "stale" and not {"nodes", "hops", "src"}.intersection(stale)
+        (tmp_path / "build").write_text("next")
+        ready(host)
+        fresh = path(server, tmp_path, request.symbols)
+        assert fresh["status"] == "found" and fresh["src"]
+        current = host.current()
+        assert current and fresh["coverage"]["generation"] == current.generation

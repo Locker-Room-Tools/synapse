@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from synapse.core.index import SymbolIndex
-from synapse.core.indexing import index_workspace
+from synapse.core.indexing import index_workspace, references
 from synapse.core.lifecycle import ensure_navigation_ready
 from synapse.core.watch import shared, supervisor
 from synapse.core.watch.daemon import (
@@ -249,6 +249,14 @@ def test_default_start_with_live_legacy_writer(
             monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "0")
             request_watch_stop(root)
             assert wait_for_watch_to_stop(root)
+
+
+def test_shared_host_rejects_different_queries_from_same_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = shared._settings()
+    monkeypatch.setattr(references, "PACKAGED_QUERIES", {})
+    assert settings != shared._settings()
 
 
 @pytest.mark.slow

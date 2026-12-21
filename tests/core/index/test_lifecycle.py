@@ -182,6 +182,8 @@ def test_replacement_waits_for_a_transient_wal_reader(
     SymbolIndex(path)
     reader = sqlite3.connect(path)
     retries: list[float] = []
+    ticks = iter([1.0, 2.5])
+    monkeypatch.setattr(schema, "monotonic", lambda: next(ticks))
 
     def release(delay: float) -> None:
         retries.append(delay)
@@ -208,7 +210,7 @@ def test_replacement_respects_persistent_reader_lock(
     try:
         reader.execute("BEGIN")
         reader.execute("SELECT COUNT(*) FROM symbols").fetchone()
-        ticks = iter([1.0, 3.0])
+        ticks = iter([1.0, 6.0])
         monkeypatch.setattr(schema, "monotonic", lambda: next(ticks))
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             schema.prepare_database_for_replacement(path)

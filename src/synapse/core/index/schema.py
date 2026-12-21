@@ -393,8 +393,8 @@ def prepare_database_for_replacement(db_path: Path) -> None:
         if busy:
             raise sqlite3.OperationalError("database is locked during WAL checkpoint")
         # A concurrent reader can make the journal switch fail immediately
-        # without honoring SQLite's busy timeout. Retry only this transition.
-        deadline = monotonic() + 1.0
+        # without honoring SQLite's five-second busy timeout. Match it here.
+        deadline = monotonic() + 5.0
         while True:
             try:
                 mode = connection.execute("PRAGMA journal_mode = DELETE").fetchone()[0]

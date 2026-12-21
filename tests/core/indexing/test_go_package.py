@@ -10,10 +10,42 @@ import pytest
 
 from synapse.core.index import ReadProjections, load_repo_map
 from synapse.core.indexing import index_workspace, parse_source, references
+from synapse.core.models import ResolutionMethod
 from synapse.core.watch import WatchWorker
 from synapse.core.workspace import db_path
 
 type ExpectedCalls = str | tuple[str, ...] | None
+
+
+@pytest.mark.parametrize(
+    ("expr", "name"),
+    [
+        ("Single[int]()", "Single"),
+        ("(Single[int])()", "Single"),
+        ("pair.Single[int]()", "Single"),
+        ("(pair.Single[int])()", "Single"),
+        ("(pair.Make[int, string])()", "Make"),
+        ("(Make[int, string])()", "Make"),
+        ("Single[int](v)", "Single"),
+        ("(Single[int])(v)", "Single"),
+        ("pair.Single[int](v)", "Single"),
+        ("(pair.Single[int])(v)", "Single"),
+        ("Box[int](v)", "Box"),
+        ("handlers[i]()", "handlers"),
+    ],
+)
+def test_ambiguous_generic_sites_are_neutral(tmp_path: Path, expr: str, name: str) -> None:
+    line = f"func Run() {{ {expr} }}"
+    (tmp_path / "main.go").write_text(
+        f"package p\nfunc Single[T any]() {{}}\ntype Box[T any] int\n{line}\n"
+    )
+    assert not index_workspace(tmp_path).failed_files
+    with closing(sqlite3.connect(db_path(tmp_path))) as db:
+        db.row_factory = sqlite3.Row
+        site = ReadProjections(db).reference_at("main.go", 4, line.index(name) + 1)
+        assert site is not None
+        assert site.usage_kind is None
+        assert site.resolution in (ResolutionMethod.UNIQUE_NAME, ResolutionMethod.UNRESOLVED)
 
 
 def _graph(root: Path, expected: ExpectedCalls) -> tuple[object, ...]:

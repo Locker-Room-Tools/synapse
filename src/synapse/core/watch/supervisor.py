@@ -115,11 +115,13 @@ class WatchLock:
                 fcntl.flock(mutex, fcntl.LOCK_EX)
             if not self.path.exists():
                 return
-            owner_pid = self._read_owner_pid()
-            if not pid_is_running(owner_pid) and not (
-                owner_pid is None and self._owner_is_initializing()
-            ):
+            if not self.has_owner():
                 retry_windows_sharing_violation(lambda: self.path.unlink(missing_ok=True))
+
+    def has_owner(self) -> bool:
+        """Check for a live or initializing owner without acquiring the lock."""
+        pid = self._read_owner_pid()
+        return pid_is_running(pid) or (pid is None and self._owner_is_initializing())
 
     def release(self) -> None:
         """Release the lock file."""

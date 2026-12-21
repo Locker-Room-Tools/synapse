@@ -47,7 +47,7 @@ from synapse.core.watch.state import (
     watch_status_payload,
     watch_writer_reason,
 )
-from synapse.core.watch.supervisor import WatchAlreadyRunning, request_watch_stop
+from synapse.core.watch.supervisor import WatchAlreadyRunning, WatchLock, request_watch_stop
 from synapse.core.workspace import (
     db_file_path,
     db_path,
@@ -235,8 +235,10 @@ def _build_progress(root: Path) -> int:
 
 def _await_concurrent_repair(root: Path) -> bool:
     """Wait out another process's repair, reporting whether the workspace became ready."""
+    writer, handoff = WatchLock(root), WatchLock.for_handoff(root)
     progress = _build_progress(root)
     deadline = monotonic() + NAVIGATION_REPAIR_TIMEOUT_S
+    owner_missing_since: float | None = None
     while True:
         reason = navigation_repair_reason(root)
         if reason is None:
@@ -245,7 +247,15 @@ def _await_concurrent_repair(root: Path) -> bool:
             owner = read_watch_status(root)
             if owner.running and pid_is_running(owner.pid):
                 reject_newer_writer(owner)
-        if monotonic() >= deadline:
+        # A publisher can release watch.lock just before electing a daemon launcher.
+        now = monotonic()
+        if writer.has_owner() or handoff.has_owner():
+            owner_missing_since = None
+        elif owner_missing_since is None:
+            owner_missing_since = now
+        elif now - owner_missing_since >= 1.0:
+            return False
+        if now >= deadline:
             updated = _build_progress(root)
             if updated <= progress:
                 return False
@@ -398,14 +408,19 @@ def _ensure_navigation_ready(root: Path) -> Path:
         )
     except GrammarNotInstalledError as exc:
         raise WorkspaceNotReadyError(str(exc)) from exc
-    except (WatchAlreadyRunning, WorkspaceNotReadyError, sqlite3.OperationalError) as exc:
+    except sqlite3.OperationalError as exc:
+        # A reader can block publication without another writer taking over.
+        if navigation_repair_reason(root) is None:
+            return root
+        msg = f"Synapse index repair failed ({exc}). Retry or run 'synapse doctor'."
+        raise WorkspaceNotReadyError(msg) from exc
+    except WatchAlreadyRunning as exc:
         # The winner stops the daemon, rebuilds under the watch lock, and swaps the
         # database atomically, so the workspace reads as not-ready until it finishes.
         if not _await_concurrent_repair(root):
             msg = (
                 f"Synapse workspace is {reason} and a concurrent repair did not finish "
-                f"after {NAVIGATION_REPAIR_TIMEOUT_S:.0f}s without progress ({exc}). "
-                "Retry, or call synapse_ensure_workspace."
+                f"({exc}). Retry or run 'synapse doctor'."
             )
             raise WorkspaceNotReadyError(msg) from exc
         return root

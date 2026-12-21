@@ -10,7 +10,9 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 43 invariants:
+Contract 44 invariants:
+  - shared writers use the same reference extraction rules as the registering client;
+  - Go generic reference sites survive incremental file replacement;
   - Go range variables track the slice element type of a direct method result;
   - Rust field calls require concrete types and by-value receiver evidence;
   - C# tracks enclosing static members and partial-class property overload evidence;
@@ -85,4 +87,4 @@ Contract 43 invariants:
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 43
+INDEX_WRITER_CONTRACT_VERSION = 44

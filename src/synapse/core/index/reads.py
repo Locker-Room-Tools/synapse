@@ -368,6 +368,27 @@ class ReadProjections:
         """Read file metadata after the final file write in this transaction."""
         return _BatchFiles(self, eager=eager)
 
+    def reference_at(self, file_path: str, line: int, column: int) -> Relation | None:
+        """Return the unique indexed use at a one-based byte position."""
+        rows = self.connection.execute(
+            """SELECT * FROM relations WHERE kind='references' AND from_file_path=?
+               AND start_line=? AND start_byte_col=? LIMIT 2""",
+            (file_path, line, column),
+        ).fetchall()
+        return _map_relation(rows[0]) if len(rows) == 1 else None
+
+    def conflicting_reference(self, file_path: str, line: int, column: int, target_id: str) -> bool:
+        """Check a backend destination against independently resolved local evidence."""
+        return (
+            self.connection.execute(
+                """SELECT 1 FROM relations WHERE kind='references' AND from_file_path=?
+               AND start_line=? AND start_byte_col=? AND resolution IN ('exact','scoped')
+               AND to_symbol_id<>? LIMIT 1""",
+                (file_path, line, column, target_id),
+            ).fetchone()
+            is not None
+        )
+
     def list_symbols_for_file(
         self,
         file_path: str,
