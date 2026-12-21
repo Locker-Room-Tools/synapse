@@ -221,8 +221,8 @@ def test_installed_skill_describes_the_orchestration_workflow(
     assert installed_reference == _packaged_reference()
 
 
-def test_reinstall_migrates_a_legacy_marker_managed_skill(isolated_home: Path) -> None:
-    """A pre-0.5.1 skill stamped with the HTML marker upgrades without --force."""
+def test_force_can_replace_a_modified_legacy_skill(isolated_home: Path) -> None:
+    """Explicit force allows replacing an unknown marker-only skill."""
     target = resolve_global_skill_path("claude-code")
     target.mkdir(parents=True)
     (target / "SKILL.md").write_text(
@@ -230,7 +230,7 @@ def test_reinstall_migrates_a_legacy_marker_managed_skill(isolated_home: Path) -
         encoding="utf-8",
     )
 
-    result = install_global_skill("claude-code")
+    result = install_global_skill("claude-code", force=True)
 
     assert result.status == "updated"
     installed = (target / "SKILL.md").read_text(encoding="utf-8")

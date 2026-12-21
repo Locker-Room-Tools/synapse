@@ -205,7 +205,7 @@ def test_setup_dry_run_previews_project_capabilities(
     if adapter.project_skill is None:
         assert f"Skill: not supported by {adapter.display_name}" in output
     else:
-        assert "Skill: would install at" in output
+        assert f"Skill: {tmp_path / adapter.project_skill.path} (would-create)" in output
 
 
 def test_only_context_injecting_agents_register_a_hook(
