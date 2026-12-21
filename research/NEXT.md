@@ -4,7 +4,7 @@ The previous series ended with cycle 80 and [v0.8.0](https://github.com/Locker-R
 at `99a123c`. Keep that tag as the comparison baseline. Use release-local
 cycle numbers for 0.9. Cycles 1 and 2 retain the original identifiers
 81 and 82 in files and replay commands. [Cycle 3](navigation/DIFF-0.9-03.md)
-was originally planned as 83. Next is **0.9 cycle 121**.
+was originally planned as 83. Next is **0.9 cycle 122**.
 
 **Decision made.** Implement the [semantic backend architecture](../docs/architecture.md#semantic-backend-architecture).
 Delegate language semantics to existing analyzers. Keep the 0.8.0
@@ -39,7 +39,7 @@ Use the worktree interpreter to test changes. A client running the
 installed release cannot exercise uninstalled changes. Give Synapse
 the actual worktree root when navigating from a different session.
 
-## 0.9 cycle 121 · Public release
+## 0.9 cycle 122 · Public release
 
 1. Check [PR #76](https://github.com/Locker-Room-Tools/synapse/pull/76)
    for reviews, changes to main and successful checks on the final
@@ -53,6 +53,12 @@ the actual worktree root when navigating from a different session.
    completes, verify PyPI, the GitHub release and the website. Install
    the plugins from both public catalogs using fresh profiles without
    local wheel constraints. Verify both tools before announcing them.
+
+## 0.9 cycle 121 · Release documentation
+
+[Quick start and the release notes](navigation/NATIVE-0.9-121.md) cover
+client selection, upgrades and verified paths by language. The website
+was tested with both the published list and a simulated 0.9.0 entry.
 
 ## 0.9 cycle 120 · Release pull request
 

@@ -10,6 +10,7 @@ predates the [TypeScript DI inspection mode](../docs/tools.md) in 0.8.0.
 
 | Question | Results and limitations |
 | --- | --- |
+| What will users see on release day? | [Cycle 121 release documentation](navigation/NATIVE-0.9-121.md) |
 | Did Codex and Claude Code load both tools on Ubuntu and Windows? | [Cycle 120 platform checks](navigation/NATIVE-0.9-120.md) |
 | What passed on the integrated 0.9.0 candidate and what still needs CI? | [Cycle 119 release integration](navigation/NATIVE-0.9-119.md) |
 | Can two active projects upgrade from 0.8.0, and what blocks the release? | [Cycle 118 upgrade and release decision](navigation/NATIVE-0.9-118.md) |
