@@ -135,7 +135,7 @@ def test_setup_command_prints_workspace_details(
     monkeypatch.setattr(
         cli_main,
         "run_doctor",
-        lambda path, *, agent, scope: DoctorReport(str(path), agent, []),
+        lambda path, *, agent, scope, **kwargs: DoctorReport(str(path), agent, []),
     )
 
     exit_code = cli_main.main(["setup", "codex", "--path", str(tmp_path)])
@@ -172,7 +172,7 @@ def test_setup_command_can_write_agent_instructions(
     monkeypatch.setattr(
         cli_main,
         "run_doctor",
-        lambda path, *, agent, scope: DoctorReport(str(path), agent, []),
+        lambda path, *, agent, scope, **kwargs: DoctorReport(str(path), agent, []),
     )
 
     exit_code = cli_main.main(["setup", "codex", "--path", str(tmp_path), "--write-instructions"])
@@ -362,7 +362,7 @@ def test_uninstall_removes_managed_config_and_instructions(
     monkeypatch.setattr(
         cli_main,
         "run_doctor",
-        lambda path, *, agent, scope: DoctorReport(str(path), agent, []),
+        lambda path, *, agent, scope, **kwargs: DoctorReport(str(path), agent, []),
     )
     assert cli_main.main(["setup", "opencode", "--path", str(workspace_root)]) == 0
 

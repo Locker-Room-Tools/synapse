@@ -79,10 +79,10 @@ Never:
 
 ## 7. Evidence semantics
 
-`exact`/`scoped` = structural evidence  
-`unique-name` = heuristic  
-`ambiguous`/`unresolved` = hypothesis  
-empty relations != proof of absence
+- `exact`/`scoped` = structural evidence
+- `unique-name` = heuristic
+- `ambiguous`/`unresolved` = hypothesis
+- empty relations != proof of absence
 
 See [evidence semantics](references/evidence-semantics.md) for coverage and call-kind
 details.

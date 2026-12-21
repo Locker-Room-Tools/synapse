@@ -52,13 +52,15 @@ def _stub_successful_runtime(
     monkeypatch.setattr(
         cli_main,
         "run_doctor",
-        lambda path, *, agent, scope: DoctorReport(str(path), agent, []),
+        lambda path, *, agent, scope, **kwargs: DoctorReport(str(path), agent, []),
     )
 
 
+@pytest.mark.parametrize("scope_args", [[], ["--scope", "user"]])
 def test_setup_runs_installation_steps_in_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    scope_args: list[str],
 ) -> None:
     """Setup performs grammar, index, config, instructions, daemon, then doctor."""
     workspace = tmp_path / "workspace"
@@ -83,8 +85,9 @@ def test_setup_runs_installation_steps_in_order(
         *,
         scope: str,
         force: bool,
+        dry_run: bool = False,
     ) -> InstallResult:
-        calls.append(("mcp", agent, path, scope, force))
+        calls.append(("preview mcp" if dry_run else "mcp", agent, path, scope, force))
         return InstallResult(config_path, "created", "")
 
     def fake_install_instructions(
@@ -93,7 +96,11 @@ def test_setup_runs_installation_steps_in_order(
         *,
         output_path: str | Path | None,
         force: bool,
+        dry_run: bool = False,
     ) -> InstructionInstallResult:
+        if dry_run:
+            calls.append("preview instructions")
+            return InstructionInstallResult(instruction_path, "would-create")
         calls.append(("instructions", agent, path, output_path, force))
         return InstructionInstallResult(instruction_path, "created")
 
@@ -106,8 +113,10 @@ def test_setup_runs_installation_steps_in_order(
         *,
         agent: str,
         scope: str,
+        project_instruction_path: Path | None,
+        skip_instructions: bool,
     ) -> DoctorReport:
-        calls.append(("doctor", path, agent, scope))
+        calls.append(("doctor", path, agent, scope, project_instruction_path, skip_instructions))
         return DoctorReport(str(path), agent, [])
 
     monkeypatch.setattr(cli_main, "missing_grammars", lambda: ("python",))
@@ -119,16 +128,19 @@ def test_setup_runs_installation_steps_in_order(
     monkeypatch.setattr(cli_main, "run_doctor", fake_doctor)
     monkeypatch.setattr(cli_main, "config_has_mcp_server", lambda *args, **kwargs: False)
 
-    exit_code = cli_main.main(["setup", "codex", "--path", str(workspace)])
+    exit_code = cli_main.main(["setup", "codex", "--path", str(workspace), *scope_args])
 
     assert exit_code == 0
+    scope = "user" if scope_args else "project"
     assert calls == [
+        "preview instructions",
+        ("preview mcp", "codex", workspace, scope, False),
         "grammars",
         ("index", workspace),
-        ("mcp", "codex", workspace, "project", False),
+        ("mcp", "codex", workspace, scope, False),
         ("instructions", "codex", workspace, None, False),
         ("daemon", workspace),
-        ("doctor", workspace, "codex", "project"),
+        ("doctor", workspace, "codex", scope, instruction_path, False),
     ]
 
 
@@ -150,16 +162,6 @@ def test_setup_dry_run_previews_every_step_without_writes(
     monkeypatch.setattr(cli_main, "index_workspace", lambda path: pytest.fail("indexed"))
     monkeypatch.setattr(
         cli_main,
-        "install_mcp_server",
-        lambda *args, **kwargs: pytest.fail("installed MCP config"),
-    )
-    monkeypatch.setattr(
-        cli_main,
-        "install_instruction_snippet",
-        lambda *args, **kwargs: pytest.fail("installed instructions"),
-    )
-    monkeypatch.setattr(
-        cli_main,
         "ensure_watch_daemon",
         lambda path: pytest.fail("started daemon"),
     )
@@ -171,10 +173,27 @@ def test_setup_dry_run_previews_every_step_without_writes(
     assert exit_code == 0
     assert "Synapse setup preview (no changes made)." in captured.out
     assert "Grammars: would install 2 missing parsers" in captured.out
-    assert f"MCP config: would install at {workspace / '.codex' / 'config.toml'}" in captured.out
+    assert f"MCP config: {workspace / '.codex' / 'config.toml'} (would-create)" in captured.out
+    assert f"Instructions: {workspace / 'AGENTS.md'} (would-create)" in captured.out
     assert "Watch daemon: would ensure a healthy detached process" in captured.out
     assert not (workspace / ".codex").exists()
     assert not (workspace / "AGENTS.md").exists()
+
+
+def test_setup_checks_mcp_conflicts_before_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli_main, "missing_grammars", lambda: ("python",))
+    monkeypatch.setattr(cli_main, "install_grammars", lambda: pytest.fail("installed grammars"))
+    target = install_mcp_server("codex", tmp_path, python_executable="/other/python").path
+    original = target.read_bytes()
+    args = ["setup", "codex", "--path", str(tmp_path)]
+    for extra in (["--dry-run"], []):
+        assert cli_main.main([*args, *extra]) == 2
+        assert "Synapse MCP block already exists" in capsys.readouterr().err
+    assert cli_main.main([*args, "--dry-run", "--force"]) == 0
+    assert f"MCP config: {target} (would-update)" in capsys.readouterr().out
+    assert target.read_bytes() == original
 
 
 def test_setup_offline_fails_when_grammars_are_missing(
@@ -319,7 +338,7 @@ def test_setup_returns_failure_when_doctor_reports_hard_failure(
     monkeypatch.setattr(
         cli_main,
         "run_doctor",
-        lambda path, *, agent, scope: DoctorReport(
+        lambda path, *, agent, scope, **kwargs: DoctorReport(
             str(path),
             agent,
             [DoctorCheck("watch", "fail", "daemon unhealthy")],
@@ -356,3 +375,20 @@ def test_setup_uses_repaired_index_without_a_second_build(
     monkeypatch.setattr(cli_main, "index_workspace", lambda _: pytest.fail("duplicate indexing"))
     assert cli_main.main(["setup", "codex", "--path", str(workspace)]) == 0
     assert "repaired stale-writer" in capsys.readouterr().out
+
+
+def test_setup_checks_guidance_before_index_or_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_main, "missing_grammars", lambda: ())
+    monkeypatch.setattr(cli_main, "index_workspace", lambda path: pytest.fail("indexed"))
+    target = tmp_path / "custom.md"
+    content = b"## Synapse Context Engine (use first)\n\nlocal note\n"
+    target.write_bytes(content)
+    args = ["setup", "codex", "--path", str(tmp_path), "--instructions-output", target.name]
+    assert cli_main.main([*args, "--dry-run"]) == 2
+    assert cli_main.main(args) == 2
+    assert target.read_bytes() == content
+    assert list(tmp_path.iterdir()) == [target]
+    assert cli_main.main([*args, "--no-instructions", "--dry-run"]) == 0

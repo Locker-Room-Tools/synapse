@@ -315,13 +315,10 @@ def _install_toml_config(
     portable: bool,
 ) -> InstallResult:
     created = not target.exists()
-    block = render_managed_toml_block(
-        adapter,
-        None if portable else workspace_root,
-        python_executable,
+    existing = target.read_text(encoding="utf-8") if not created else ""
+    next_text, changed = _upsert_managed_toml_block(
+        existing, adapter, None if portable else workspace_root, python_executable, force=force
     )
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
-    next_text, changed = _upsert_managed_toml_block(existing, block, adapter.mcp, force=force)
     if not changed:
         return InstallResult(target, "unchanged", next_text)
     action = "created" if created else "updated"
@@ -365,19 +362,48 @@ def _uninstall_toml_config(
     return InstallResult(target, "removed", next_text)
 
 
+def _matches_python_alias(existing: str, saved: str, adapter: AgentAdapter, root: Path) -> bool:
+    # Different virtual environments can share the same underlying Python binary.
+    current = Path(sys.executable)
+    if sys.prefix == sys.base_prefix or current.parent != Path(sys.prefix) / "bin":
+        return False
+    name = {"python": "python3", "python3": "python"}.get(current.name)
+    if name is None:
+        return False
+    alias = current.with_name(name)
+    if saved != render_managed_toml_block(adapter, root, str(alias)):
+        return False
+    try:
+        if not current.samefile(alias):
+            return False
+    except OSError:
+        return False
+    # TOML keys after the closing marker can still belong to this server.
+    entry: object = read_entry(tomllib.loads(existing), adapter.mcp)
+    return entry == build_server_entry(adapter.mcp, root, str(alias))
+
+
 def _upsert_managed_toml_block(
     existing: str,
-    block: str,
-    mcp: McpTarget,
+    adapter: AgentAdapter,
+    workspace_root: Path | None,
+    python_executable: str | None,
     *,
     force: bool,
 ) -> tuple[str, bool]:
+    mcp = adapter.mcp
+    block = render_managed_toml_block(adapter, workspace_root, python_executable)
     span = find_marker_block(
         existing, MANAGED_TOML_BEGIN, MANAGED_TOML_END, partial_message=_PARTIAL_MARKERS_MESSAGE
     )
     if span is not None:
         start, block_end = span
-        if existing[start:block_end].strip() == block:
+        saved = existing[start:block_end].strip()
+        if saved == block or (
+            workspace_root is not None
+            and python_executable is None
+            and _matches_python_alias(existing, saved, adapter, workspace_root)
+        ):
             return existing, False
         if not force:
             msg = "Synapse MCP block already exists; use --force to replace it."

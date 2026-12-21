@@ -1,5 +1,6 @@
 """Tests for doctor checks (fast paths; the MCP probe is stubbed)."""
 
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 
 from synapse import __version__
 from synapse.cli import doctor
+from synapse.cli.adapters import global_snippet, install_global_instruction, project_snippet
 from synapse.cli.doctor import (
     DoctorReport,
     expected_tools,
@@ -23,7 +25,12 @@ from synapse.core.watch import WatchStatus, watch_status_payload
 from synapse.core.watch.state import default_watch_status, write_watch_status
 from synapse.core.watch.supervisor import WatchLock
 from synapse.core.workspace import db_path
+from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile
+
+_VERIFIED_MESSAGE = (
+    "Fresh server advertises structural navigation and verified call paths. No path tested."
+)
 
 
 def _check_status(report: DoctorReport, name: str) -> str:
@@ -167,6 +174,72 @@ def test_doctor_flags_unknown_agent(
     assert has_failures(report)
 
 
+@pytest.mark.parametrize(
+    ("text", "state"),
+    [
+        (None, "absent"),
+        ("# Personal notes\n\n" + global_snippet(), "current"),
+        (project_snippet("codex"), "stale"),
+        (global_snippet().replace("synapse_orient", "my_orient"), "modified"),
+    ],
+)
+def test_user_scope_checks_codex_home_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str | None, state: str
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "AGENTS.md").write_text(project_snippet("codex"), encoding="utf-8")
+    home = tmp_path / "custom"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    _stub_probe(monkeypatch)
+    path = home / "AGENTS.md"
+    if text is not None:
+        home.mkdir()
+        path.write_bytes(text.encode())
+
+    report = run_doctor(root, agent="codex", scope="user")
+    check = next(c for c in report.checks if c.name == "instructions")
+    assert check.status == ("ok" if state == "current" else "warn")
+    assert check.message == f"Global instructions {state} at {path}"
+    assert (path.read_bytes() if path.exists() else None) == (
+        text.encode() if text is not None else None
+    )
+
+
+def test_setup_checks_only_the_requested_project_instructions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    _stub_probe(monkeypatch)
+    guide = tmp_path / "GUIDE.md"
+    guide.write_text(project_snippet("codex"), encoding="utf-8")
+
+    report = run_doctor(tmp_path, "codex", scope="user", project_instruction_path=guide)
+    check = next(c for c in report.checks if c.name == "instructions")
+    assert check.status == "ok" and check.message == f"Project instructions current at {guide}"
+
+    skipped = run_doctor(tmp_path, "codex", scope="user", skip_instructions=True)
+    assert "instructions" not in {c.name for c in skipped.checks}
+    assert _check_status(skipped, "mcp_config") == "warn"
+
+
+def test_global_instruction_check_respects_owned_files_and_unsupported_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KIRO_HOME", str(tmp_path / "kiro"))
+    path = install_global_instruction("kiro").path
+    assert doctor._check_instructions("kiro", tmp_path, scope="user").status == "ok"
+    edited = path.read_bytes().replace(b"inclusion: always", b"inclusion: manual")
+    path.write_bytes(edited)
+    check = doctor._check_instructions("kiro", tmp_path, scope="user")
+    assert check.status == "warn" and "modified" in check.message
+    assert path.read_bytes() == edited
+    unsupported = doctor._check_instructions("cursor", tmp_path, scope="user")
+    assert unsupported.status == "ok" and unsupported.message == "Global instructions unsupported"
+
+
 def test_doctor_missing_agent_setup_warns_but_healthy_daemon_passes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -213,6 +286,40 @@ def test_doctor_unhealthy_watch_is_a_hard_failure(
 
     assert _check_status(report, "watch") == "fail"
     assert has_failures(report)
+
+
+@pytest.mark.parametrize(
+    ("instructions", "message"),
+    [
+        (SERVER_INSTRUCTIONS, "Fresh server advertises structural navigation."),
+        (
+            SERVER_INSTRUCTIONS + "\n\nUpdate available.",
+            "Fresh server advertises structural navigation.",
+        ),
+        (VERIFIED_PATH_INSTRUCTIONS, _VERIFIED_MESSAGE),
+        (VERIFIED_PATH_INSTRUCTIONS + "\n\nUpdate available.", _VERIFIED_MESSAGE),
+        ("No verified-backend-calls available", "server instructions advertised"),
+    ],
+    ids=["structural", "structural-notice", "verified", "verified-notice", "unknown"],
+)
+def test_doctor_reports_advertised_navigation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, instructions: str, message: str
+) -> None:
+    _stub_probe(monkeypatch, instructions=instructions)
+    report = DoctorReport(str(tmp_path), None, doctor._check_mcp_probe(tmp_path))
+    checks = json.loads(report_to_json(report))["checks"]
+    assert {"name": "server_instructions", "status": "ok", "message": message} in checks
+    assert f"[ok] server_instructions: {message}" in format_report(report)
+    assert not has_failures(report)
+
+
+def test_doctor_does_not_advertise_navigation_with_missing_inspect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_probe(monkeypatch, tools={"synapse_orient"}, instructions=VERIFIED_PATH_INSTRUCTIONS)
+    report = DoctorReport(str(tmp_path), None, doctor._check_mcp_probe(tmp_path))
+    assert has_failures(report)
+    assert "verified call paths" not in format_report(report)
 
 
 def test_doctor_fails_when_tools_are_missing(

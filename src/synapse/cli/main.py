@@ -11,6 +11,8 @@ from pathlib import Path
 from synapse import __version__
 from synapse.cli import updates
 from synapse.cli.adapters import (
+    InstructionInstallResult,
+    SkillInstallResult,
     adapter_choices,
     get_adapter,
     install_global_instruction,
@@ -22,7 +24,6 @@ from synapse.cli.adapters import (
     remove_instruction_snippet,
     remove_project_skill,
     resolve_global_skill_path,
-    resolve_instruction_path,
     resolve_project_skill_path,
 )
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
@@ -37,6 +38,7 @@ from synapse.cli.hooks import (
 )
 from synapse.cli.ignore import build_ignore_parser
 from synapse.cli.installer import (
+    InstallResult,
     agents_sharing_skill,
     config_has_mcp_server,
     install_mcp_server,
@@ -132,7 +134,7 @@ def _handle_install(args: Namespace) -> int:
     if adapter.global_instructions is not None:
         instruction_preview = install_global_instruction(
             args.agent,
-            force=True,
+            force=args.force,
             dry_run=True,
         )
     skill_preview = None
@@ -161,7 +163,7 @@ def _handle_install(args: Namespace) -> int:
             )
         instruction_result = None
         if adapter.global_instructions is not None:
-            instruction_result = install_global_instruction(args.agent, force=True)
+            instruction_result = install_global_instruction(args.agent, force=args.force)
         skill_result = None
         if not args.no_skill and adapter.global_skill is not None:
             skill_result = install_global_skill(args.agent, force=args.force)
@@ -312,11 +314,35 @@ def _print_legacy_codex_config_warning(
     )
 
 
+def _project_guidance(
+    args: Namespace, workspace_root: Path, *, dry_run: bool
+) -> tuple[InstructionInstallResult | None, SkillInstallResult | None]:
+    adapter = get_adapter(args.agent)
+    instructions_result = None
+    if not args.no_instructions and adapter.project_instructions is not None:
+        instructions_result = install_instruction_snippet(
+            args.agent,
+            workspace_root,
+            output_path=args.instructions_output,
+            force=args.force,
+            dry_run=dry_run,
+        )
+    skill_result = None
+    if not args.no_skill and adapter.project_skill is not None:
+        skill_result = install_project_skill(
+            args.agent, workspace_root, force=args.force, dry_run=dry_run
+        )
+    return instructions_result, skill_result
+
+
 def _print_setup_preview(
     args: Namespace,
     workspace_root: Path,
     grammar_names: tuple[str, ...],
     scope: str,
+    config: InstallResult,
+    instructions: InstructionInstallResult | None,
+    skill: SkillInstallResult | None,
 ) -> None:
     adapter = get_adapter(args.agent)
     print("Synapse setup preview (no changes made).")
@@ -327,24 +353,19 @@ def _print_setup_preview(
     else:
         print("Grammars: local cache is ready")
     print("Index: would initialize or update")
-    print(f"MCP config: would install at {resolve_config_path(adapter, workspace_root, scope)}")
+    print(f"MCP config: {config.path} ({config.action})")
     if adapter.project_instructions is None:
         print(f"Instructions: not supported by {adapter.display_name}")
-    elif args.no_instructions:
+    elif instructions is None:
         print("Instructions: skipped by --no-instructions")
     else:
-        instruction_path = resolve_instruction_path(
-            args.agent,
-            workspace_root,
-            output_path=args.instructions_output,
-        )
-        print(f"Instructions: would install at {instruction_path}")
+        print(f"Instructions: {instructions.path} ({instructions.status})")
     if adapter.project_skill is None:
         print(f"Skill: not supported by {adapter.display_name}")
-    elif args.no_skill:
+    elif skill is None:
         print("Skill: skipped by --no-skill")
     else:
-        print(f"Skill: would install at {resolve_project_skill_path(args.agent, workspace_root)}")
+        print(f"Skill: {skill.path} ({skill.status})")
     print("Watch daemon: would ensure a healthy detached process")
     print("Doctor: would validate the completed installation")
     _print_legacy_codex_config_warning(args.agent, workspace_root, scope)
@@ -367,8 +388,14 @@ def _handle_setup(args: Namespace) -> int:
             "Rerun without --offline or run 'synapse grammars install'."
         )
         raise ValueError(msg)
+    instructions, skill = _project_guidance(args, workspace_root, dry_run=True)
+    config_preview = install_mcp_server(
+        args.agent, workspace_root, scope=scope, force=args.force, dry_run=True
+    )
     if args.dry_run:
-        _print_setup_preview(args, workspace_root, grammar_names, scope)
+        _print_setup_preview(
+            args, workspace_root, grammar_names, scope, config_preview, instructions, skill
+        )
         return 0
     if args.write_instructions:
         print(
@@ -395,17 +422,7 @@ def _handle_setup(args: Namespace) -> int:
         scope=scope,
         force=args.force,
     )
-    instructions_result = None
-    if not args.no_instructions and adapter.project_instructions is not None:
-        instructions_result = install_instruction_snippet(
-            args.agent,
-            workspace_root,
-            output_path=args.instructions_output,
-            force=args.force,
-        )
-    skill_result = None
-    if not args.no_skill and adapter.project_skill is not None:
-        skill_result = install_project_skill(args.agent, workspace_root, force=args.force)
+    instructions_result, skill_result = _project_guidance(args, workspace_root, dry_run=False)
     watch_status = ensure_watch_daemon(workspace_root)
 
     print()
@@ -426,7 +443,13 @@ def _handle_setup(args: Namespace) -> int:
     print(f"Watch daemon: running via {watch_status.backend} (pid {watch_status.pid})")
     _print_legacy_codex_config_warning(args.agent, workspace_root, scope)
 
-    report = run_doctor(workspace_root, agent=args.agent, scope=scope)
+    report = run_doctor(
+        workspace_root,
+        agent=args.agent,
+        scope=scope,
+        project_instruction_path=instructions_result.path if instructions_result else None,
+        skip_instructions=instructions_result is None,
+    )
     print()
     print(format_report(report), end="")
     if has_failures(report):
@@ -787,7 +810,11 @@ def build_parser() -> ArgumentParser:
     doctor_parser = subparsers.add_parser("doctor", help="Validate Synapse through MCP")
     doctor_parser.add_argument("--path", default=".")
     doctor_parser.add_argument("--agent", choices=adapter_choices())
-    doctor_parser.add_argument("--scope", choices=("project", "user"))
+    doctor_parser.add_argument(
+        "--scope",
+        choices=("project", "user"),
+        help="Check MCP config and instructions at this scope for --agent.",
+    )
     doctor_parser.add_argument("--json", action="store_true")
     doctor_parser.set_defaults(func=_handle_doctor)
 

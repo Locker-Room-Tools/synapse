@@ -14,7 +14,8 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from synapse.cli.adapters import (
     AgentAdapter,
     get_adapter,
-    has_managed_instruction_block,
+    instruction_status,
+    resolve_global_instruction_path,
     resolve_instruction_path,
 )
 from synapse.cli.installer import config_has_mcp_server, resolve_config_path
@@ -23,6 +24,7 @@ from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import repair_running_watch
 from synapse.core.watch import current_writer_provenance, watch_status_payload
 from synapse.core.workspace import db_path, normalize_workspace_path
+from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, tool_names_for_profile
 
 
@@ -129,19 +131,32 @@ def _check_mcp_config(
         return DoctorCheck("mcp_config", "warn", str(exc))
 
 
-def _check_instructions(agent: str, workspace_root: Path) -> DoctorCheck:
-    instruction_path = resolve_instruction_path(agent, workspace_root)
-    if not instruction_path.exists():
-        return DoctorCheck(
-            "instructions", "warn", f"instruction file not found at {instruction_path}"
+def _check_instructions(
+    agent: str,
+    workspace_root: Path,
+    *,
+    scope: str | None = None,
+    project_path: Path | None = None,
+) -> DoctorCheck:
+    adapter = get_adapter(agent)
+    user = scope == "user" and project_path is None
+    label = "Global" if user else "Project"
+    target = adapter.global_instructions if user else adapter.project_instructions
+    if target is None:
+        return DoctorCheck("instructions", "ok", f"{label} instructions unsupported")
+    try:
+        path = (
+            resolve_global_instruction_path(agent)
+            if user
+            else project_path or resolve_instruction_path(agent, workspace_root)
         )
-    instruction_text = instruction_path.read_text(encoding="utf-8")
-    if has_managed_instruction_block(instruction_text):
-        return DoctorCheck(
-            "instructions", "ok", f"Synapse instruction block found in {instruction_path}"
-        )
+        status = instruction_status(path, target)
+    except (OSError, UnicodeError) as exc:
+        return DoctorCheck("instructions", "warn", str(exc))
     return DoctorCheck(
-        "instructions", "warn", f"Synapse instruction block not found in {instruction_path}"
+        "instructions",
+        "ok" if status == "current" else "warn",
+        f"{label} instructions {status} at {path}",
     )
 
 
@@ -227,7 +242,16 @@ def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
             )
         )
     if instructions:
-        checks.append(DoctorCheck("server_instructions", "ok", "server instructions advertised"))
+        message = "server instructions advertised"
+        if not missing_tools and instructions.startswith(SERVER_INSTRUCTIONS):
+            if instructions.startswith(VERIFIED_PATH_INSTRUCTIONS):
+                message = (
+                    "Fresh server advertises structural navigation and verified call paths. "
+                    "No path tested."
+                )
+            else:
+                message = "Fresh server advertises structural navigation."
+        checks.append(DoctorCheck("server_instructions", "ok", message))
     else:
         checks.append(DoctorCheck("server_instructions", "warn", "server instructions missing"))
     if payload_chars > 0:
@@ -242,8 +266,10 @@ def run_doctor(
     agent: str | None = None,
     *,
     scope: str | None = None,
+    project_instruction_path: Path | None = None,
+    skip_instructions: bool = False,
 ) -> DoctorReport:
-    """Run installation checks and return a structured report."""
+    """Check scoped agent files or the project instructions selected by setup."""
     checks: list[DoctorCheck] = []
     workspace_root = normalize_workspace_path(path)
 
@@ -264,7 +290,12 @@ def run_doctor(
 
     if agent is not None and adapter is not None:
         checks.append(_check_mcp_config(agent, adapter, workspace_root, scope))
-        checks.append(_check_instructions(agent, workspace_root))
+        if not skip_instructions:
+            checks.append(
+                _check_instructions(
+                    agent, workspace_root, scope=scope, project_path=project_instruction_path
+                )
+            )
 
     index_check = _check_index(workspace_root)
     checks.append(index_check)

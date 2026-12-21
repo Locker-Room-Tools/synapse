@@ -12,6 +12,7 @@ from synapse.cli.adapters import (
     MANAGED_SKILL_MANIFEST,
     install_global_instruction,
     install_global_skill,
+    remove_global_instruction,
     remove_global_skill,
     render_mcp_config,
     resolve_global_instruction_path,
@@ -222,8 +223,8 @@ def test_global_skill_files_are_agent_specific(isolated_home: Path, agent: str) 
         assert set(files) == {"SKILL.md", "references/evidence-semantics.md"}
 
 
-def test_global_skill_reinstall_removes_legacy_openai_yaml(isolated_home: Path) -> None:
-    """Upgrading a pre-existing managed install drops files no longer owned by the agent."""
+def test_global_skill_preserves_edited_legacy_openai_yaml(isolated_home: Path) -> None:
+    """A marker alone cannot authorize removing user data."""
     target = resolve_global_skill_path("claude-code")
     target.mkdir(parents=True)
     (target / "SKILL.md").write_text(
@@ -234,11 +235,11 @@ def test_global_skill_reinstall_removes_legacy_openai_yaml(isolated_home: Path) 
     legacy.parent.mkdir(parents=True)
     legacy.write_text("interface: {}\n", encoding="utf-8")
 
-    result = install_global_skill("claude-code")
-
-    assert result.status == "updated"
-    assert not legacy.exists()
-    assert not legacy.parent.exists()
+    with pytest.raises(FileExistsError, match="modified managed"):
+        install_global_skill("claude-code")
+    assert remove_global_skill("claude-code").status == "modified"
+    assert install_global_skill("claude-code", force=True).status == "updated"
+    assert legacy.read_text(encoding="utf-8") == "interface: {}\n"
     assert (target / "SKILL.md").exists()
 
 
@@ -512,3 +513,56 @@ def test_global_mcp_uninstall_does_not_remove_project_pinned_entry(
 
     assert exit_code == 0
     assert result.path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("agent", ["codex", "kiro", "cline"])
+def test_global_cli_does_not_force_instruction_conflicts(
+    agent: str,
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    isolated_home.mkdir(exist_ok=True)
+    monkeypatch.chdir(isolated_home)
+    monkeypatch.setattr(cli_main, "missing_grammars", lambda: ())
+    path = resolve_global_instruction_path(agent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if agent == "codex":
+        install_global_instruction(agent)
+        content = path.read_bytes() + b"\nmy notes\n\n## After\n"
+    else:
+        content = b"user rules\n"
+    path.write_bytes(content)
+    args = ["install", agent, "--offline", "--no-hook"]
+    for extra in (["--dry-run"], []):
+        assert cli_main.main([*args, *extra]) == 2
+        assert [f for f in isolated_home.rglob("*") if f.is_file()] == [path]
+        assert path.read_bytes() == content
+    if agent != "codex":
+        assert cli_main.main([*args, "--force", "--dry-run"]) == 0
+        assert path.read_bytes() == content
+        assert cli_main.main([*args, "--force"]) == 0
+        content = path.read_bytes() + b"\nmy notes\n"
+        path.write_bytes(content)
+    assert remove_global_instruction(agent).status == "modified"
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize("kind", ["linked-directory", "hardlink"])
+def test_skill_checks_links_before_preview_write_or_removal(
+    isolated_home: Path,
+    kind: str,
+) -> None:
+    root = install_global_skill("codex").path
+    reference = root / "references/evidence-semantics.md"
+    original = reference.read_bytes()
+    if kind == "linked-directory":
+        outside = reference.parent.rename(isolated_home / "outside")
+        reference.parent.symlink_to(outside, target_is_directory=True)
+    else:
+        (isolated_home / "other.md").hardlink_to(reference)
+    for preview in (True, False):
+        with pytest.raises(FileExistsError):
+            install_global_skill("codex", dry_run=preview, force=True)
+        assert remove_global_skill("codex", dry_run=preview).status == "modified"
+        assert reference.read_bytes() == original
+        assert (root / MANAGED_SKILL_MANIFEST).is_file()

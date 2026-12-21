@@ -1,6 +1,7 @@
 """Tests for MCP config install and uninstall helpers."""
 
 import json
+import sys
 import tomllib
 from pathlib import Path
 
@@ -134,6 +135,70 @@ def test_toml_install_uses_managed_block_and_uninstall_strips_it(
 
     assert uninstall.action == "removed"
     assert target.read_text(encoding="utf-8") == '[profile]\nname = "default"\n'
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX virtual environment layout")
+@pytest.mark.parametrize("saved_name", ["python", "python3"])
+def test_managed_python_alias_in_same_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_name: str
+) -> None:
+    env = tmp_path / "tool"
+    saved = env / "bin" / saved_name
+    saved.parent.mkdir(parents=True)
+    saved.touch(mode=0o755)
+    current = saved.with_name("python3" if saved_name == "python" else "python")
+    current.symlink_to(saved)
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setattr(sys, "executable", str(current))
+    target = install_mcp_server("codex", tmp_path, python_executable=str(saved)).path
+    original = b'model = "local"\n' + target.read_bytes()
+    target.write_bytes(original)
+    stamp = target.stat().st_mtime_ns
+
+    for dry_run in (True, False):
+        assert install_mcp_server("codex", tmp_path, dry_run=dry_run).action == "unchanged"
+        assert target.read_bytes() == original
+        assert target.stat().st_mtime_ns == stamp
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX virtual environment layout")
+@pytest.mark.parametrize(
+    "change",
+    ["environment", "binary", "missing", "override", "args", "root", "settings", "unmanaged"],
+)
+def test_managed_python_alias_does_not_hide_conflicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    env = tmp_path / "tool"
+    current = env / "bin" / "python3"
+    current.parent.mkdir(parents=True)
+    current.touch(mode=0o755)
+    saved = current.with_name("python")
+    if change == "environment":
+        saved = tmp_path / "other" / "bin" / "python"
+        saved.parent.mkdir(parents=True)
+    if change == "binary":
+        saved.touch(mode=0o755)
+    elif change != "missing":
+        saved.symlink_to(current)
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setattr(sys, "executable", str(current))
+    target = install_mcp_server("codex", tmp_path, python_executable=str(saved)).path
+    content = target.read_text(encoding="utf-8")
+    if change == "args":
+        content = content.replace('"serve"', '"other"')
+    elif change == "root":
+        content = content.replace(json.dumps(str(tmp_path)), json.dumps(str(tmp_path / "other")))
+    elif change == "settings":
+        content += '\nenv = { USER_SETTING = "keep" }\n'
+    elif change == "unmanaged":
+        content = "\n".join(line for line in content.splitlines() if not line.startswith("#"))
+    target.write_text(content, encoding="utf-8")
+    override = str(current) if change == "override" else None
+    for dry_run in (True, False):
+        with pytest.raises(FileExistsError):
+            install_mcp_server("codex", tmp_path, python_executable=override, dry_run=dry_run)
+        assert target.read_text(encoding="utf-8") == content
 
 
 def test_toml_dry_run_writes_nothing(tmp_path: Path) -> None:

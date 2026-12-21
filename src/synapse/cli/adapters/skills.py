@@ -23,6 +23,14 @@ MANAGED_SKILL_RELATIVE_PATHS: tuple[str, ...] = (
 MANAGED_SKILL_MANIFEST = ".synapse-managed.json"
 MANAGED_SKILL_MANIFEST_SCHEMA_VERSION = 1
 LEGACY_MANAGED_SKILL_MARKER = "<!-- SYNAPSE MANAGED SKILL -->"
+# The last marker-only release had no on-disk manifest.
+_LEGACY_050_HASHES = {
+    "SKILL.md": "192e437676a275d020575aecb419acf841533f93b1203020568cb02620a860e5",
+    "agents/openai.yaml": "5109b77ff0aae631a93d4f2b04447666fe19f0c79d66a19bc1d59686009fae13",
+    "references/evidence-semantics.md": (
+        "fce33bc115fac44fb6ebbb7c680162afa63ecd3ee6c0a81784f4c040096edc80"
+    ),
+}
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
@@ -50,6 +58,14 @@ def _render_manifest(files: dict[str, str]) -> str:
 
 def _read_manifest(target: Path) -> _ManagedSkillManifest | None:
     path = _manifest_path(target)
+    if not path.exists() and not path.is_symlink() and _has_legacy_marker(target):
+        return _ManagedSkillManifest(
+            {
+                name: digest
+                for name, digest in _LEGACY_050_HASHES.items()
+                if (target / name).exists() or (target / name).is_symlink()
+            }
+        )
     if not path.is_file() or path.is_symlink():
         return None
     try:
@@ -121,6 +137,12 @@ def _validate_skill_destinations(target: Path, relatives: tuple[str, ...]) -> No
                 msg = f"Managed skill path crosses a symbolic-link directory: {parent}"
                 raise FileExistsError(msg)
         destination = target / relative
+        if (
+            destination.is_file()
+            and not destination.is_symlink()
+            and destination.stat().st_nlink > 1
+        ):
+            raise FileExistsError(f"Managed skill file has multiple links: {destination}")
         if destination.exists() and destination.is_dir():
             msg = f"Managed skill file path is a directory: {destination}"
             raise FileExistsError(msg)
@@ -179,15 +201,18 @@ def install_skill(
     desired_hashes = _desired_hashes(desired)
     target_exists = target.exists()
     manifest_file = _manifest_path(target)
-    manifest_exists = manifest_file.exists() or manifest_file.is_symlink()
-    manifest = _read_manifest(target) if manifest_exists else None
-    legacy_managed = not manifest_exists and _has_legacy_marker(target)
+    manifest = _read_manifest(target)
 
+    stale = set(manifest.files) - set(desired) if manifest is not None else set()
+    _validate_skill_destinations(target, (*desired, *stale, MANAGED_SKILL_MANIFEST))
     if manifest is not None:
         files_unchanged = _files_match_manifest(target, manifest)
         if not files_unchanged and not force:
             msg = f"{target} contains modified managed skill files; use --force."
             raise FileExistsError(msg)
+        if not files_unchanged:
+            # Force may replace desired files, but cannot prove ownership of obsolete ones.
+            stale.clear()
         new_path_collisions = [
             relative
             for relative in set(desired) - set(manifest.files)
@@ -199,20 +224,13 @@ def install_skill(
             raise FileExistsError(msg)
         if files_unchanged and manifest.files == desired_hashes:
             return SkillInstallResult(target, "unchanged")
-    elif target_exists and not legacy_managed and not force:
+    elif target_exists and not force:
         msg = f"{target} already contains an unmanaged skill; use --force."
         raise FileExistsError(msg)
 
     if dry_run:
         return SkillInstallResult(target, "would-update" if target_exists else "would-create")
 
-    _validate_skill_destinations(target, tuple(desired))
-    if manifest is not None:
-        stale = set(manifest.files) - set(desired)
-    elif legacy_managed:
-        stale = set(MANAGED_SKILL_RELATIVE_PATHS) - set(desired)
-    else:
-        stale = set()
     for relative in sorted(stale, reverse=True):
         destination = target / relative
         destination.unlink(missing_ok=True)
@@ -237,20 +255,19 @@ def remove_skill(target: Path, *, dry_run: bool = False) -> SkillInstallResult:
         return SkillInstallResult(target, "unmanaged")
 
     manifest_file = _manifest_path(target)
-    manifest_exists = manifest_file.exists() or manifest_file.is_symlink()
-    manifest = _read_manifest(target) if manifest_exists else None
-    legacy_managed = not manifest_exists and _has_legacy_marker(target)
-    if manifest_exists and manifest is None:
+    manifest = _read_manifest(target)
+    if manifest is None:
         return SkillInstallResult(target, "unmanaged")
-    if manifest is not None and not _files_match_manifest(target, manifest):
+    try:
+        _validate_skill_destinations(target, tuple(manifest.files))
+    except FileExistsError:
         return SkillInstallResult(target, "modified")
-    if manifest is None and not legacy_managed:
-        return SkillInstallResult(target, "unmanaged")
+    if not _files_match_manifest(target, manifest):
+        return SkillInstallResult(target, "modified")
     if dry_run:
         return SkillInstallResult(target, "would-remove")
 
-    managed_paths = manifest.files if manifest is not None else MANAGED_SKILL_RELATIVE_PATHS
-    for relative in sorted(managed_paths, reverse=True):
+    for relative in sorted(manifest.files, reverse=True):
         destination = target / relative
         destination.unlink(missing_ok=True)
         _prune_empty_skill_dirs(destination, target)
