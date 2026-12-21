@@ -17,7 +17,7 @@ from synapse.core.watch import SemanticWorkspace
 from synapse.mcp.profiles import ToolProfile
 from synapse.mcp.server import register_tools
 from synapse.mcp.workspace import PluginWorkspace
-from tests.core.navigation.test_backend_path import ready, setup_project
+from tests.core.navigation.test_backend_path import assert_path_source, ready, setup_project
 
 
 def path(server: FastMCP, root: Path, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -152,6 +152,6 @@ def test_superseded_path_drops_source_over_mcp(
         (tmp_path / "build").write_text("next")
         ready(host)
         fresh = path(server, tmp_path, request.symbols)
-        assert fresh["status"] == "found" and fresh["src"]
+        assert_path_source(fresh)
         current = host.current()
         assert current and fresh["coverage"]["generation"] == current.generation

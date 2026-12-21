@@ -296,7 +296,7 @@ def test_unverified_sections_survive_install_and_uninstall(tmp_path: Path, text:
 def test_instruction_links_are_never_followed(tmp_path: Path, kind: str) -> None:
     source = tmp_path / "user"
     if kind != "broken":
-        source.write_text(project_snippet("codex"), encoding="utf-8")
+        source.write_bytes(project_snippet("codex").encode())
     target = tmp_path / "AGENTS.md"
     if kind == "hardlink":
         target.hardlink_to(source)
