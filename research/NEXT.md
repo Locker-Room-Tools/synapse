@@ -4,7 +4,7 @@ The previous series ended with cycle 80 and [v0.8.0](https://github.com/Locker-R
 at `99a123c`. Keep that tag as the comparison baseline. Use release-local
 cycle numbers for 0.9. Cycles 1 and 2 retain the original identifiers
 81 and 82 in files and replay commands. [Cycle 3](navigation/DIFF-0.9-03.md)
-was originally planned as 83. Next is **0.9 cycle 120**.
+was originally planned as 83. Next is **0.9 cycle 121**.
 
 **Decision made.** Implement the [semantic backend architecture](../docs/architecture.md#semantic-backend-architecture).
 Delegate language semantics to existing analyzers. Keep the 0.8.0
@@ -39,19 +39,27 @@ Use the worktree interpreter to test changes. A client running the
 installed release cannot exercise uninstalled changes. Give Synapse
 the actual worktree root when navigating from a different session.
 
+## 0.9 cycle 121 · Public release
+
+1. Check [PR #76](https://github.com/Locker-Room-Tools/synapse/pull/76)
+   for reviews, changes to main and successful checks on the final
+   revision. Resolve outstanding feedback. Confirm the release date
+   in the changelog and repeat affected checks after any edits.
+2. Follow the [release checklist](../.agents/skills/release/SKILL.md).
+   Once authorized, merge by rebase. Verify the resulting main tree,
+   CI, package version, notes, sdist and wheel digest against the plugin
+   pin before tagging. Reconcile any difference before publication.
+3. Publishing the `v0.9.0` tag starts the release workflow. After it
+   completes, verify PyPI, the GitHub release and the website. Install
+   the plugins from both public catalogs using fresh profiles without
+   local wheel constraints. Verify both tools before announcing them.
+
 ## 0.9 cycle 120 · Release pull request
 
-1. Start on `release/0.9.0` with the [integrated candidate](navigation/NATIVE-0.9-119.md).
-   Compare the base with current main and review the full diff, including
-   the research files. If main moved, repeat the affected checks. Any
-   change to the wheel requires another pin and plugin version review.
-2. Open the release PR when authorized. Check Ubuntu on Python 3.12–3.14,
-   Windows shards, dependency audit, packaging, both native clients on
-   Ubuntu and Windows, and the website on the revision under review.
-   Resolve failures and review feedback before merging.
-3. Keep the tag and publication separate. Follow the [release checklist](../.agents/skills/release/SKILL.md)
-   on the reviewed main commit. Compare the published wheel with the pin
-   and test both public catalogs before announcing the plugin.
+[Hosted checks](navigation/NATIVE-0.9-120.md) exposed two Windows test
+assumptions, a premature MCP disconnect in the Ubuntu launcher check
+and a missing Windows cache directory. Both native clients listed both
+tools on Ubuntu and Windows after the test fixes.
 
 ## 0.9 cycle 119 · Release integration
 

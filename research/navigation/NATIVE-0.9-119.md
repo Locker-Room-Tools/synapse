@@ -60,7 +60,7 @@ headings. GitHub links to new files will resolve on main after merge.
 
 ## Release decision
 
-Proceed to the [release PR](../NEXT.md#09-cycle-120--release-pull-request).
+Proceed to the [release PR](NATIVE-0.9-120.md).
 The local results leave the Ubuntu matrix, Windows shards, native
 plugin checks, dependency audit, packaging and Pages jobs on the reviewed
 commit open. Recheck the pin if any wheel input changes. The repository
