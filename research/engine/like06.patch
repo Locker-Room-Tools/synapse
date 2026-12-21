@@ -1,0 +1,41 @@
+diff --git a/src/synapse/core/index/reads.py b/src/synapse/core/index/reads.py
+index 8c1d2da..3b8f1dd 100644
+--- a/src/synapse/core/index/reads.py
++++ b/src/synapse/core/index/reads.py
+@@ -35,10 +35,8 @@ MAX_TOP_SYMBOLS_LIMIT = 50
+ DEFAULT_MAX_BODY_LINES = 200
+ MAX_CANDIDATE_IDS = 8
+ NAMESPACE_SUMMARY_LIMIT = 20
+-_NAME_MATCHES = (
+-    "symbols.name LIKE ? ESCAPE '\\'",
+-    "COALESCE(symbols.qualified_name, '') LIKE ? ESCAPE '\\'",
+-)
++_PLAIN_NAME_MATCHES = ("symbols.name LIKE ?", "COALESCE(symbols.qualified_name, '') LIKE ?")
++_NAME_MATCHES = tuple(f"{match} ESCAPE '\\'" for match in _PLAIN_NAME_MATCHES)
+
+
+ def normalize_pagination(limit: int, offset: int) -> tuple[int, int]:
+@@ -521,14 +519,17 @@ class ReadProjections:
+         """Count a bounded term set and its scoped population in one scan."""
+         unique = dict.fromkeys(terms)
+         filters, params = self._symbol_filters(path_scope=path_scope, declarations_only=True)
+-        predicate = " OR ".join(_NAME_MATCHES)
+-        counts = ", ".join(
+-            ["COUNT(*)", *[f"COUNT(CASE WHEN {predicate} THEN 1 END)"] * len(unique)]
+-        )
+-        patterns = [f"%{_escape_like(term)}%" for term in unique]
++        counts = ["COUNT(*)"]
++        patterns = []
++        for term in unique:
++            escaped = _escape_like(term)
++            # Avoid SQLite's per-row escape handling for ordinary literal terms.
++            matches = _PLAIN_NAME_MATCHES if escaped == term else _NAME_MATCHES
++            counts.append(f"COUNT(CASE WHEN {' OR '.join(matches)} THEN 1 END)")
++            patterns.append(f"%{escaped}%")
+         with self._connection() as connection:
+             population, *totals = connection.execute(
+-                f"SELECT {counts} FROM symbols WHERE {filters.removeprefix(' AND ')}",
++                f"SELECT {', '.join(counts)} FROM symbols WHERE {filters.removeprefix(' AND ')}",
+                 [v for pattern in patterns for v in (pattern, pattern)] + params,
+             ).fetchone()
+         pages = {}

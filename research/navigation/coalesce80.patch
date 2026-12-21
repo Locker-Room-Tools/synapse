@@ -1,0 +1,73 @@
+--- a/core/watch/semantic.py
++++ b/core/watch/semantic.py
+@@ -9,2 +9,3 @@
+ from threading import Event, Lock, Thread
++from time import monotonic
+ from uuid import uuid4
+@@ -46,2 +47,5 @@
+         self._pending: Future[None] | None = None
++        self._retry_deadline = 0.0
++        self._stable_at = 0.0
++        self._waiting: Snapshot | None = None
+         self._running = False
+@@ -59,2 +63,10 @@
+     def _withdraw(self) -> None:
++        if (
++            self._provider == "Roslyn"
++            and self._requested is not None
++            and self._published is None
++            and self.error is None
++        ):
++            self._retry_deadline = monotonic() + 2.0
++            self._waiting = None
+         self._cancel.set()
+@@ -137,2 +149,18 @@
+
++    def _retry_delay(self, snapshot: Snapshot) -> float:
++        if not self._retry_deadline:
++            return 0.0
++        now = monotonic()
++        # Unscheduled snapshots receive fresh generation IDs on every sweep.
++        candidate = replace(snapshot, generation="")
++        if candidate != self._waiting:
++            self._waiting = candidate
++            self._stable_at = now + 0.35
++        delay = min(self._stable_at, self._retry_deadline) - now
++        if delay > 0:
++            return delay
++        self._retry_deadline = 0.0
++        self._waiting = None
++        return 0.0
++
+     def _monitor(self, stop: Event, events: bool) -> None:
+@@ -143,2 +171,3 @@
+                 while not stop.is_set():
++                    timeout = 0.2
+                     with self._lock:
+@@ -147,10 +176,14 @@
+                             snapshot, sources = checked
+-                            self._requested = snapshot
+-                            self.error = None
+-                            self._cancel = Event()
+-                            self._pending = pool.submit(
+-                                self._analyze, snapshot, sources, self._cancel
+-                            )
++                            delay = self._retry_delay(snapshot)
++                            if delay:
++                                timeout = min(timeout, delay)
++                            else:
++                                self._requested = snapshot
++                                self.error = None
++                                self._cancel = Event()
++                                self._pending = pool.submit(
++                                    self._analyze, snapshot, sources, self._cancel
++                                )
+                     previous = backend.name
+-                    backend.wait(stop, 0.2)
++                    backend.wait(stop, timeout)
+                     if backend.name != previous:
+@@ -166,2 +199,4 @@
+                 raise RuntimeError("Semantic monitor already running")
++            self._retry_deadline = 0.0
++            self._waiting = None
+             self._running = True

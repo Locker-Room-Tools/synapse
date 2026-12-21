@@ -1,0 +1,23 @@
+--- a/core/watch/project.py
++++ b/core/watch/project.py
+@@ -24,2 +24,3 @@
+ from synapse.core.watch.semantic import Batch, SemanticWorkspace
++from synapse.core.watch.slots86 import read_slot
+ from synapse.core.watch.typescript import (
+@@ -384,12 +385,9 @@
+-        mode = pointer.lstat().st_mode
++        info = pointer.lstat()
+     except FileNotFoundError:
+         return None
+-    if not stat.S_ISREG(mode):
++    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+         raise ValueError("Invalid tool pointer")
+-    with pointer.open("rb") as stream:
+-        name = stream.read(3)
+-    if name not in (b"v1", b"v2"):
+-        raise ValueError("Invalid tool selection")
+-    bundle = store / name.decode("ascii")
++    name = read_slot(pointer, extended=store.name == "go")
++    bundle = store / name
+     if bundle.resolve(strict=True) != bundle or not bundle.is_dir():
+         raise ValueError("Invalid tool bundle")

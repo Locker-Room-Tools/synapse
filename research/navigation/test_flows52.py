@@ -1,6 +1,12 @@
 """Compiler controls for the flow replay."""
 
-from research.navigation.flows52 import Graph, tasks, verified
+from research.navigation.flows52 import Graph, matched_handles, tasks, verified
+
+
+def test_orientation_wire_shapes() -> None:
+    assert matched_handles('{"matches":[{"h":"a"}]}') == {"a"}
+    assert matched_handles('{"match_fields":["n","h"],"matches":[["f","a"]]}') == {"a"}
+    assert not matched_handles("{}")
 
 
 def test_only_indirect_cross_file_pairs_and_every_hop_must_match() -> None:

@@ -1,0 +1,28 @@
+--- a/core/watch/project.py
++++ b/core/watch/project.py
+@@ -45,2 +45,20 @@
+ def _manifest(root: Path) -> str | None:
++    if "REPLAY_ENTRIES" in os.environ:
++        names = json.loads(os.environ["REPLAY_ENTRIES"])
++        if not isinstance(names, list) or len(names) != 1 or not isinstance(names[0], str):
++            return None
++        entry = Path(names[0])
++        if (
++            entry.is_absolute()
++            or ".." in entry.parts
++            or entry.as_posix() != names[0]
++            or entry.suffix != ".csproj"
++        ):
++            return None
++        path = root
++        for part in entry.parts:
++            path /= part
++            if path.is_symlink():
++                return None
++        return names[0] if path.is_file() else None
+     entries = [
+@@ -263,3 +281,3 @@
+ def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspace | None:
+-    assets = "obj/project.assets.json"
++    assets = (Path(project).parent / "obj/project.assets.json").as_posix()
+     path = root / assets

@@ -73,6 +73,12 @@ def verified(reply: dict[str, Any], graph: Graph, ids: dict[str, Node], pair: Pa
     )
 
 
+def matched_handles(raw: str) -> set[str]:
+    page = json.loads(raw)
+    column = page.get("match_fields", ["h"]).index("h")
+    return {m[column] if isinstance(m, list) else m["h"] for m in page.get("matches", [])}
+
+
 def replay(
     root: Path,
     graph: Graph,
@@ -106,7 +112,7 @@ def replay(
             names = tuple(symbols[n][0] for n in pair)
             handles = tuple(symbols[n][1] for n in pair)
             replies.append(orient_workspace(index, OrientRequest(names), workspace_root=root))
-            shown = {m["h"] for m in json.loads(replies[-1]).get("matches", [])}
+            shown = matched_handles(replies[-1])
             for n in pair:
                 name, handle = symbols[n]
                 if handle not in shown:
@@ -115,7 +121,7 @@ def replay(
                             index, OrientRequest((name,), path_scope=n[0]), workspace_root=root
                         )
                     )
-                    shown.update(m["h"] for m in json.loads(replies[-1]).get("matches", []))
+                    shown.update(matched_handles(replies[-1]))
             if diagnostics:
                 details["hidden"] = [i for i, h in enumerate(handles) if h not in shown]
             if shown.issuperset(handles):

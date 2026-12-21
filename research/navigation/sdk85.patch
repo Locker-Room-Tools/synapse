@@ -1,0 +1,68 @@
+--- a/core/watch/project.py
++++ b/core/watch/project.py
+@@ -22,2 +22,3 @@
+ )
++from synapse.core.watch.sdk85 import bound_info
+ from synapse.core.watch.semantic import Batch, SemanticWorkspace
+@@ -147,3 +148,7 @@
+-def _go_workspace(root: Path, helper: Path) -> SemanticWorkspace | None:
+-    info = json.loads(_probe(helper, "--info", cwd=helper.parent))
++def _go_workspace(root: Path, helper: Path, *, managed: bool = False) -> SemanticWorkspace | None:
++    sdk = None
++    if managed:
++        sdk, info = bound_info(root, helper)
++    else:
++        info = json.loads(_probe(helper, "--info", cwd=helper.parent))
+     if (
+@@ -163,3 +168,3 @@
+         inputs=lambda: (build, _inputs(root, "go.mod")),
+-        produce=GoProducer(helper, describe=True).export,
++        produce=GoProducer(helper, describe=True, sdk=sdk).export,
+     )
+@@ -428,3 +433,3 @@
+         if family == "go":
+-            return _go_workspace(root, helper)
++            return _go_workspace(root, helper, managed=bundle is not None)
+         if family == "python":
+--- a/core/semantics/go.py
++++ b/core/semantics/go.py
+@@ -3,2 +3,3 @@
+ import json
++import os
+ from collections.abc import Mapping
+@@ -18,4 +19,5 @@
+     helper: Path
+     describe: bool = False
+-
++    sdk: Path | None = None
++
+     def __call__(
+@@ -43,5 +45,6 @@
+             raise ValueError("Stale Go inputs")
++        env = dict(os.environ, GOROOT=str(self.sdk)) if self.sdk is not None else None
+         if self.describe:
+             query = json.dumps(dict(Root=str(snapshot.root), Build=build)).encode()
+-            raw = run_helper("Go", [self.helper], query, cancel, "--describe")
++            raw = run_helper("Go", [self.helper], query, cancel, "--describe", env=env)
+             if raw is None or cancel.is_set():
+@@ -75,3 +78,3 @@
+         ).encode()
+-        response = run_helper("Go", [self.helper], request, cancel)
++        response = run_helper("Go", [self.helper], request, cancel, env=env)
+         if response is None:
+--- a/core/semantics/process.py
++++ b/core/semantics/process.py
+@@ -15,3 +15,8 @@
+ def run_helper(
+-    name: str, command: list[Path], request: bytes, cancel: Event, *args: str
++    name: str,
++    command: list[Path],
++    request: bytes,
++    cancel: Event,
++    *args: str,
++    env: dict[str, str] | None = None,
+ ) -> bytes | None:
+@@ -23,2 +28,3 @@
+         cwd=command[-1].parent,
++        env=env,
+         start_new_session=os.name == "posix",

@@ -77,9 +77,13 @@ def profile(calls: list[Call]) -> dict[str, object]:
     profiled = profiler.runcall(replay)
     assert profiled == expected
     inclusive = {}
+    sqlite_ms = 0.0
     for entry in profiler.getstats():
         code = entry.code
-        if not isinstance(code, str) and "/synapse/" in code.co_filename:
+        if isinstance(code, str):
+            if "sqlite3." in code:
+                sqlite_ms += entry.inlinetime * 1000
+        elif "/synapse/" in code.co_filename:
             inclusive[code.co_qualname] = round(entry.totaltime * 1000, 3)
     return {
         "median_pass_ms": median(totals),
@@ -87,6 +91,8 @@ def profile(calls: list[Call]) -> dict[str, object]:
             k: timings(v) | {"mean_pass_ms": sum(v) / passes / 1e6} for k, v in samples.items()
         },
         "sql": sql,
+        "sqlite_self_ms": round(sqlite_ms, 3),
+        "serialize_inclusive_ms": inclusive["serialize"],
         "profile_inclusive_ms": dict(Counter(inclusive).most_common(25)),
         "unresolved_ms": inclusive.get("ReadProjections.unresolved_references_by_name", 0),
     }
