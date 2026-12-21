@@ -27,8 +27,11 @@ Restart Codex, open a repository, and ask:
 
 > Where is authentication handled, and what calls it? Include source locations.
 
-Synapse builds the index on the first request. For Claude Code, Cursor, Gemini,
-Copilot, and other agents, see the [supported agents](docs/installation.md#supported-agents).
+Synapse builds the index on the first request. Codex and Claude Code users can
+also [install a plugin](docs/installation.md#codex-and-claude-code-plugins)
+with just uv. On first connection it sets up a shared Synapse runtime and
+parsers. For Cursor, Gemini, Copilot, OpenCode and other clients, see the
+[supported agents](docs/installation.md#supported-agents).
 
 ## Explore the docs
 

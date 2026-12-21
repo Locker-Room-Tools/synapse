@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+uv="$HOME/.local/bin/uv"
+if [ ! -x "$uv" ]; then
+    uv=$(command -v uv) || { echo 'Install uv and reconnect Synapse.' >&2; exit 1; }
+fi
+case "$uv" in /*) ;; *) echo 'Synapse needs an absolute uv path.' >&2; exit 1 ;; esac
+exec "$uv" --no-config run --no-project --isolated --no-env-file --managed-python --python 3.12 python -I -S "$(dirname "$0")/bootstrap.py"

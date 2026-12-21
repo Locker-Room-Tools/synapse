@@ -118,6 +118,26 @@ jobs:
           -vv --full-trace --cov=synapse --cov-report= --cov-fail-under=0
           ${{ matrix.tests }}
 
+  plugin-smoke:
+    name: Plugin install and upgrade (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Install plugin clients
+        run: >-
+          npm install --global --no-audit --no-fund
+          "@openai/codex@0.177.4" "@anthropic-ai/claude-code@2.1.337"
+      - name: Check launcher, offline reuse and client discovery
+        timeout-minutes: 15
+        run: uv run --no-project --python 3.12 -m research.navigation.clients111
+
   packaging-smoke:
     name: Packaging smoke (installed wheel)
     runs-on: ubuntu-latest

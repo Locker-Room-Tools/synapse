@@ -1,0 +1,12 @@
+{
+  "name": "locker-room-tools",
+  "metadata": { "description": "Local development tools from Locker Room Tools." },
+  "owner": { "name": "Locker Room Tools" },
+  "plugins": [
+    {
+      "name": "synapse",
+      "source": "./plugins/synapse",
+      "description": "Navigate local code with Synapse MCP and the code context skill."
+    }
+  ]
+}

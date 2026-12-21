@@ -1,0 +1,12 @@
+{
+  "name": "locker-room-tools",
+  "interface": { "displayName": "Locker Room Tools" },
+  "plugins": [
+    {
+      "name": "synapse",
+      "source": { "source": "local", "path": "./plugins/synapse" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -28,12 +28,21 @@ are narrow and worth stating explicitly:
   public release metadata from PyPI without sending workspace information.
   Background mode allows the CLI to start an isolated update helper on MCP
   launch. It runs outside the server and can only report a version. Upgrading
-  with uv requires interactive confirmation.
+  with uv through the direct CLI requires interactive confirmation.
+- **Plugin setup.** Installing a trusted plugin authorizes its launcher to
+  prepare a shared environment under `~/.local/share/synapse/plugin-runtimes`.
+  Before serving requests, uv may download managed Python, the SHA-256
+  pinned Synapse wheel and wheel dependencies. Missing grammars may also
+  be downloaded. The launcher checks a local file digest on reuse. This
+  detects changes to an environment under normal user control. An actor
+  able to replace both the files and their receipt can bypass this check.
+  The pin covers the Synapse wheel. Python, dependencies and grammars
+  rely on their respective installers and upstream sources.
 - **Cleanup.** Global background cleanup requires opt-in. It can remove inactive
   SQLite indexes across workspaces. It never deletes working files.
 - **Local data.** The SQLite index, watch state, and logs live under the workspace data
-  directory and the user config directory. Nothing is written outside the workspace and
-  those directories.
+  directory and the user config directory. Managed Python, parser caches
+  and plugin environments have separate user-level storage.
 - **Untrusted input.** Indexed source files, `.synapse/config.json`, and MCP tool arguments
   are all untrusted input. Path traversal, writes outside the workspace, and code execution
   from parsing a file are in scope.

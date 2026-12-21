@@ -70,6 +70,13 @@ jobs:
           )
           sys.exit(0 if len(scm) >= 100 and adapters and skills else 1)
           EOF
+      - name: Check the plugin wheel pin for stable releases
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            digest="$(sha256sum dist/*.whl | cut -d' ' -f1)"
+            echo "locker-room-tools-synapse-mcp==$version --hash=sha256:$digest" | diff -u plugins/synapse/requirements.txt -
+          fi
       - name: Install wheel into a fresh venv and index a real project
         run: |
           uv venv /tmp/smoke-venv

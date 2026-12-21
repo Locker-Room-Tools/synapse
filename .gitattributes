@@ -1,0 +1,2 @@
+plugins/synapse/launch text eol=lf
+plugins/synapse/launch.cmd text eol=crlf

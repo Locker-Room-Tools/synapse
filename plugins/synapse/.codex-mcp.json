@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "./launch",
+      "cwd": ".",
+      "env_vars": ["SYNAPSE_TRUSTED_WORKSPACE"],
+      "startup_timeout_sec": 270
+    }
+  }
+}
