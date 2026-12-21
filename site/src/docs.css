@@ -86,7 +86,10 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
   --ec-frm-trmTtbBg: var(--surface);
   --ec-frm-trmTtbBrdBtmCol: var(--rule);
 }
-.sl-markdown-content .expressive-code .copy button { opacity: 1; }
+.expressive-code .frame .header { min-height: 2.6rem; padding-inline-end: 3rem; }
+.expressive-code .frame .copy { inset-block-start: 1px; z-index: 2; }
+.expressive-code .frame .copy button { opacity: 1; background: transparent; }
+.expressive-code .frame:not(.is-terminal, .has-title) pre { padding-top: 1.8rem; }
 .expressive-code .frame.is-terminal .header::before {
   content: 'Terminal';
   mask: none;
