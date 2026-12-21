@@ -4,13 +4,16 @@ description: Install Synapse MCP, connect a supported coding agent, configure ig
 ---
 # Installation and Lifecycle
 
-Synapse is installed once per user and initializes repositories lazily. The normal flow does
-not add configuration or instruction files to repositories.
+Choose the [plugin](#codex-and-claude-code-plugins) for Codex or Claude
+Code, or [install the CLI](#global-install) to configure any supported
+agent. Use one connection per client. Synapse indexes each repository
+on its first request. [Upgrading from 0.8.0](#upgrading-from-080) covers
+existing installations and shared watchers.
 
 ## Requirements
 
-- Python 3.12 or newer
-- `uv` for managed tool installation
+- `uv` for managed CLI and plugin installations. For plugins, put it on the client’s PATH or in `~/.local/bin`.
+- Python 3.12 or newer for the CLI. Plugins use uv to obtain managed Python 3.12.
 - One of the supported agents listed in [Supported agents](#supported-agents)
 
 ## Global install
@@ -108,7 +111,7 @@ search to that directory. If expected files are missing, check the
 root in the tool arguments. A missing or relative path returns an error.
 
 Structural navigation needs no trust grant. For experimental verified
-paths, first read [trusted project requirements](#trusted-projects-in-the-09-development-build).
+paths, first read [trusted project requirements](#verified-paths-in-trusted-projects).
 The plugin forwards `SYNAPSE_TRUSTED_WORKSPACE` from the process that
 launches Codex. Set it for that process only, to the canonical absolute
 root of one project whose build tools you allow to run. Restart Codex
@@ -179,7 +182,7 @@ for details.
 
 Restart the clients to load the updated runtime. Structural
 navigation still uses two tools. Verified paths depend on local tools,
-project trust and build inputs. See [trusted projects](#trusted-projects-in-the-09-development-build)
+project trust and build inputs. See [trusted projects](#verified-paths-in-trusted-projects)
 for the supported configurations and limits.
 
 ## Worktrees, branch switches and index cleanup
@@ -487,7 +490,7 @@ refresh tool descriptions cached in a running client.
 The `server_instructions` check in `synapse doctor` and project setup
 reports the navigation capabilities advertised by that fresh server.
 Structural navigation is a healthy result. In an eligible
-[trusted project](#trusted-projects-in-the-09-development-build), the
+[trusted project](#verified-paths-in-trusted-projects), the
 server can also advertise verified call paths. Doctor checks orientation
 and leaves paths untested. A path can remain unavailable even after a
 successful build, for example with a [linked C# source](../research/navigation/NATIVE-0.9-95.md).
@@ -879,11 +882,15 @@ at your checkout is exactly the misleading case above: a snapshot built from the
 path rather than a live link. The same block is returned by `synapse_ensure_workspace`
 and `synapse_workspace_stats`, so an agent can check it without shell access.
 
-Synapse never modifies your Python environment on its own; run the reinstall yourself.
+Run the CLI reinstall yourself. Plugin updates use a separate managed environment.
 
-### Trusted projects in the 0.9 development build
+<span id="trusted-projects-in-the-09-development-build"></span>
 
-Ordinary installations need no changes. For the development experiment,
+### Verified paths in trusted projects
+
+Synapse 0.9 provides experimental call verification for Go, Rust, C#,
+TypeScript (including TSX) and Python. Structural navigation works
+without any extra tools or trust grants. To enable verification,
 the launching host can set `SYNAPSE_TRUSTED_WORKSPACE` to the canonical
 absolute path of one trusted project for that server process. Only grant
 trust where running local project tools is acceptable. Keep the tool
@@ -1002,7 +1009,7 @@ interpreter environment.
 #### Optional tool directories
 
 Hosts that stage tools outside the checkout can switch installations
-independently in the 0.9 development build. Existing setups can keep
+independently for each language. Existing setups can keep
 the fixed paths. The optional layout is relative to the Synapse data
 directory. The examples use `v1`. Each family can use its own slot.
 
@@ -1055,7 +1062,9 @@ activate the portable helper until those servers have been upgraded.
 [Check a real call](../research/navigation/NATIVE-0.9-92.md#installed-results)
 after staging. Doctor reports what the server advertises.
 
-#### Offline Go helper for the development build
+<span id="offline-go-helper-for-the-development-build"></span>
+
+#### Offline Go helper
 
 The Python wheel leaves Go verification optional. An installation host
 can stage an approved `synapse-go` executable for its OS, architecture
@@ -1103,7 +1112,9 @@ Leave the current selection intact on failure. Restart the server and
 check a call in a trusted fixture. The workspace grant stays separate
 from installation.
 
-#### Offline Roslyn helper for the development build
+<span id="offline-roslyn-helper-for-the-development-build"></span>
+
+#### Offline Roslyn helper
 
 The simplest tested setup uses an approved copy of the complete
 `RoslynProject` Release directory and a compatible .NET SDK on PATH.
@@ -1145,7 +1156,9 @@ The version probe can succeed even when the MSBuild host DLL is
 missing. Leave the working selection intact on failure. Keep the
 grant for the test fixture separate from any project grant.
 
-#### Offline Rust tools for the development build
+<span id="offline-rust-tools-for-the-development-build"></span>
+
+#### Offline Rust tools
 
 Stage rust-analyzer and both decoder packages in the same
 [tool directory](#optional-tool-directories). The [offline
@@ -1187,7 +1200,9 @@ unchanged source while an existing session still reports
 `unavailable`. Check [standard library dependencies](../research/navigation/NATIVE-0.9-43.md#offline-check)
 separately when calls are missing.
 
-#### Offline TypeScript and Python tools for the development build
+<span id="offline-typescript-and-python-tools-for-the-development-build"></span>
+
+#### Offline TypeScript and Python tools
 
 The [offline trial](../research/navigation/NATIVE-0.9-100.md) used one
 Node.js 26.13.0 installation on PATH for both tools. Obtain the approved

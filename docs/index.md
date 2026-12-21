@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Connect Synapse to Codex or another MCP client and trace your first call.
+description: Install Synapse with a Codex or Claude Code plugin or the CLI, then trace a call in your repository.
 ---
 # Quick start
 
@@ -11,9 +11,15 @@ inspect the source, and trace calls across files.
 
 ## Install Synapse
 
+Choose **one connection per client**. The [Codex and Claude Code plugins](installation.md#codex-and-claude-code-plugins)
+use uv to set up Synapse on first connection. Choose the CLI for other
+clients, managed instructions or shell hooks. If the client already runs
+Synapse, [upgrade your installation](installation.md#upgrading-from-080)
+or [switch to a plugin](installation.md#codex-and-claude-code-plugins) before adding another connection.
+
 <div id="guide-install">
 
-With Python 3.12+ and uv installed, run the following command.
+For a direct CLI installation, use uv with Python 3.12 or later.
 
 ```sh
 uv tool install locker-room-tools-synapse-mcp
@@ -33,9 +39,11 @@ Append folders such as `dist/` or `coverage/` to `.synapseignore` in your reposi
 
 ## Connect your agent
 
-Setup registers a user-level MCP server and can download parsers. Add
-`--dry-run` to preview changes first. For other clients, use a
-[supported agent ID](installation.md#supported-agents).
+<div id="cli-setup">
+
+For a new CLI connection, register Synapse with your client. This can
+download parsers. Add `--dry-run` to preview changes first. For other
+clients, use a [supported agent ID](installation.md#supported-agents).
 
 <div id="guide-client">
 
@@ -47,10 +55,15 @@ Check the connection with `synapse doctor --path . --agent codex`.
 
 </div>
 
+</div>
+
+Restart your agent in the repository. If you chose a plugin, it registers
+the server automatically. Allow time for the first download and check that your
+client lists `synapse_orient` and `synapse_inspect`. Client prefixes can vary.
+
 ## Try your first query
 
-Restart your agent and open a repository. Pick a function in your project and
-ask a question like this one.
+Pick a function in your project and ask a question like this one.
 
 > Who calls `authenticate()`? Show me the calling function and the source line.
 
@@ -66,9 +79,15 @@ MCP, so its data handling policy still applies.
 <details>
 <summary>Troubleshooting</summary>
 
-If your shell cannot find Synapse, run `uv tool update-shell` and restart the terminal.
-For a missing tool, confirm the agent ID, check the existing MCP entry with
-`--dry-run` and restart the agent. Review ignore rules if a file is missing.
+**Plugin.** If the skill appears before the tools, wait for the server to
+connect and retry in the same conversation. Check [plugin recovery](installation.md#plugin-updates-and-recovery)
+if the tools still do not appear.
+
+**CLI.** If your shell cannot find Synapse, run `uv tool update-shell`
+and restart the terminal. Check the agent ID and preview registration
+with `synapse install <agent> --dry-run`.
+
+If a file is missing, check the workspace root and ignore rules.
 
 </details>
 

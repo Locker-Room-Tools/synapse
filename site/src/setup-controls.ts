@@ -11,6 +11,8 @@ for (const setup of document.querySelectorAll<HTMLElement>('[data-setup]')) {
   function select(id: string) {
     for (const button of buttons) button.ariaPressed = String(button.value === id);
     for (const panel of panels) panel.hidden = panel.dataset.option !== id;
+    const cli = document.getElementById('cli-setup');
+    if (group === 'install' && cli) cli.hidden = id.startsWith('plugin-');
     if (guide) guide.search = new URLSearchParams({ [group]: id }).toString();
   }
   for (const button of buttons) button.addEventListener('click', () => select(button.value));

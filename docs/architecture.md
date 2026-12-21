@@ -13,10 +13,10 @@ exposes concise structural answers through MCP.
 
 ## Semantic backend architecture
 
-**Accepted for 0.9 development.** Synapse delegates language semantics to
-existing local analyzers. The current 0.8.0 structural engine remains
-available during migration. The sections below describe the running
-engine unless they explicitly describe the migration.
+Synapse 0.9 uses local language tools to verify call paths in
+[trusted projects](installation.md#verified-paths-in-trusted-projects).
+Verification is experimental. The structural index remains available
+without extra tools. Both paths use the same two default MCP tools.
 
 | Responsibility | Owner |
 | --- | --- |
@@ -26,10 +26,10 @@ engine unless they explicitly describe the migration.
 | Snapshot validation, stable handles, graph admission, traversal, ranking, coverage and budgets | Synapse core |
 | Task interpretation, search strategy and conclusions | Agent |
 
-Integration starts with rust-analyzer batch references via SCIP and
-Roslyn queries at selected C# uses. The same contract accepts either
-capability independently. A compiler API, index format or LSP connection
-stays inside the adapter. Python hosts the integration in 0.9.
+Python hosts adapters for rust-analyzer, Go, Roslyn, TypeScript and
+Pyright. Each adapter manages its own compiler API, index format or
+language server connection. Synapse validates the resulting evidence
+before adding a call to a path.
 
 ### From a backend result to a navigation answer
 
@@ -119,8 +119,7 @@ library imports, cached modules and an editable replacement within the
 workspace. External calls count as unavailable sites. Only targets in the
 main module can enter a path. Missing or incompatible dependencies withhold
 the generation. The caller must invalidate external toolchain and cache
-changes. The packaged experiment fixes the external environment for
-the lifetime of a trusted session.
+changes. Restart the trusted session after changing the external environment.
 
 ### Direct Roslyn point queries
 
@@ -445,7 +444,7 @@ The monitor captures local Go files, manifests and checksums. The worker
 requests a fresh description with no extra tags, checks the selected
 target, then requires the export to match that description. A module edit
 can change the generation without changing a single source file. Each
-trusted server owns its worker through stdio shutdown. This experiment
+trusted server owns its worker through stdio shutdown. The worker
 assumes stable external tools and caches.
 
 For Cargo the host checks the analyzer's SCIP support, decoder imports
@@ -1578,9 +1577,8 @@ publication do not extend the watcher's idle lifetime.
 
 ## Indexing flow
 
-The planned Phase 1 flow is crawl → hash → parse → map to symbols → upsert. File hashes
-enable re-indexing changed files only. Merkle-style workspace summaries may later avoid
-walking unchanged subtrees.
+Synapse crawls the workspace, hashes files, parses changed sources and maps the results
+to symbols before updating the index.
 
 ## Query flow
 
@@ -1589,13 +1587,13 @@ structural data. Tools return data structures instead of prose.
 
 ## Incremental indexing strategy
 
-Phase 1 stores file-level hashes in SQLite and reparses changed files. Later work can add
+Synapse stores file-level hashes in SQLite and reparses changed files. Later work can add
 Merkle tree summaries for directories and richer dependency invalidation.
 
 ## Roadmap
 
 - **0.8.0 baseline** uses Python, tree-sitter, SQLite, MCP tools and the CLI.
-- **0.9 development** integrates [existing language backends](#semantic-backend-architecture)
+- **0.9.0** integrates [existing language backends](#semantic-backend-architecture)
   behind the current navigation surface. The host language and process
   model can evolve independently of the backend contract.
 

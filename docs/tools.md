@@ -235,7 +235,7 @@ on a miss. Neither leg is returned alone. A repeated symbol yields
 `same-symbol`. `unknown-symbol` lists the missing roles in `missing`
 (`start`, `via`, `end`). `over-budget` withholds the entire chain.
 
-In the [trusted project experiment](installation.md#trusted-projects-in-the-09-development-build),
+For [experimental verification in trusted projects](installation.md#verified-paths-in-trusted-projects),
 `coverage.scope` distinguishes `verified-backend-calls` for the selected
 build from `indexed-exact-scoped-calls` for structural paths. A verified
 path uses one generation throughout. `unavailable` means there is no
