@@ -111,7 +111,7 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
 .sl-markdown-content :is(th,td) { padding: .65rem .85rem; border-color: var(--rule); }
 
 .sl-markdown-content:has(> #quick-start) { counter-reset: step; }
-.sl-markdown-content:has(> #quick-start) h2::before {
+.sl-markdown-content:has(> #quick-start) h2:not(#next-steps)::before {
   counter-increment: step;
   content: counter(step);
   display: inline-grid;
@@ -127,17 +127,6 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
   background: var(--sl-color-accent-low);
 }
 .sl-markdown-content h3 code { color: var(--accent); background: transparent; padding: 0; }
-.clients { display: flex; gap: 1.1rem; border-bottom: 1px solid var(--rule); }
-.clients button {
-  margin: 0;
-  border: 0;
-  background: none;
-  padding: .7rem 0;
-  font: 560 .85rem Inter, sans-serif;
-  color: var(--sub);
-  cursor: pointer;
-}
-.clients button[aria-pressed="true"] { color: var(--accent); box-shadow: 0 2px var(--accent); }
 .sl-markdown-content > p + ul:has(a[href="#synapse_orient"]) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
@@ -156,3 +145,7 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
   display: block;
   font-weight: 600;
 }
+
+.setup-summary { border-top: 1px solid var(--rule); padding-top: 1.1rem; margin-top: 1.5rem; font-size: .88rem; }
+.setup-summary dt { color: var(--sub); margin-top: .6rem; font-size: .8rem; }
+.setup-summary dd { margin: 0; font-weight: 560; }

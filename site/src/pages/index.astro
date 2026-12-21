@@ -1,5 +1,6 @@
 ---
 import ProductLayout from '../ProductLayout.astro';
+import QuickInstall from '../QuickInstall.astro';
 import Journal from '../Journal.astro';
 import Wordmark from '../wordmark.svg';
 import Examples from '../Examples.astro';
@@ -21,8 +22,8 @@ const docs = base + 'docs/';
       <h1 id="headline" aria-label="Synapse"><Wordmark /></h1>
       <p>Give your AI agent a local map of your code. Find definitions and trace calls across files.</p>
       <div class="actions">
-        <a class="primary" href={docs}>Get started <span>→</span></a>
-        <a href={docs + 'tools/'}>MCP tools <span>→</span></a>
+        <a class="primary" href={docs}>Quick start <span>→</span></a>
+        <QuickInstall />
       </div>
     </div>
     <div class="land">
@@ -38,6 +39,7 @@ const docs = base + 'docs/';
       <h2>Who calls authenticate()?</h2>
       <p>Follow a request from the profile route to the session store. Switch between the definition, its caller, and the function it calls.</p>
       <a href={docs + 'tools/#following-a-call-path'}>Trace a call path <span>→</span></a>
+      <a href={docs + 'tools/'}>MCP tools <span>→</span></a>
     </div>
     <Examples />
   </section>
