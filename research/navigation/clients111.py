@@ -1,32 +1,14 @@
 """Exercise the actual marketplace commands in disposable, unauthenticated CLI profiles."""
 
-import json
 import os
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
 
 from plugins.synapse.bootstrap import PLUGIN
-from research.navigation.plugin110 import smoke
-
-TOOLS = ["synapse_inspect", "synapse_orient"]
-
-
-def send(process: subprocess.Popen[str], **message: object) -> None:
-    assert process.stdin
-    print(json.dumps(message), file=process.stdin, flush=True)
-
-
-def receive(process: subprocess.Popen[str], key: str, value: object) -> dict[str, Any]:
-    assert process.stdout
-    for line in process.stdout:
-        message: dict[str, Any] = json.loads(line)
-        if message.get(key) == value:
-            return message
-    raise RuntimeError(f"Client exited before {key}={value}")
+from research.navigation.plugin110 import TOOLS, profile_env, receive, send, smoke
 
 
 def codex(process: subprocess.Popen[str]) -> None:
@@ -73,8 +55,7 @@ def clients(work: Path) -> None:
         if k in os.environ
     }
     env.update(
-        HOME=str(home),
-        USERPROFILE=str(home),
+        **profile_env(home),
         CODEX_HOME=str(home / ".codex"),
         CLAUDE_CONFIG_DIR=str(home / ".claude"),
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",

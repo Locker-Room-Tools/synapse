@@ -7,10 +7,40 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from threading import Timer
+from typing import Any
 
 from plugins.synapse.bootstrap import PLUGIN, minimum
 
 BASELINE = "5328467f2f7d8c6bf334f9b213fdc1f7cccab58d2046aa4d5e3786081c34a143"
+
+
+TOOLS = ["synapse_inspect", "synapse_orient"]
+
+
+def send(process: subprocess.Popen[str], **message: object) -> None:
+    assert process.stdin
+    print(json.dumps(message), file=process.stdin, flush=True)
+
+
+def receive(process: subprocess.Popen[str], key: str, value: object) -> dict[str, Any]:
+    assert process.stdout
+    for line in process.stdout:
+        message: dict[str, Any] = json.loads(line)
+        if message.get(key) == value:
+            return message
+    raise RuntimeError(f"Client exited before {key}={value}")
+
+
+def profile_env(home: Path) -> dict[str, str]:
+    env = dict(HOME=str(home), USERPROFILE=str(home))
+    if os.name == "nt":
+        local = home / "AppData" / "Local"
+        local.mkdir(parents=True, exist_ok=True)
+        env.update(
+            LOCALAPPDATA=str(local), TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=str(local / "grammars")
+        )
+    return env
 
 
 def build(work: Path) -> Path:
@@ -34,24 +64,32 @@ def launch(bundle: Path, cwd: Path, env: dict[str, str]) -> None:
     init = dict(
         protocolVersion="2025-06-18", capabilities={}, clientInfo=dict(name="ci", version="1")
     )
-    messages: list[dict[str, object]] = [
-        dict(id=1, method="initialize", params=init),
-        dict(method="notifications/initialized"),
-        dict(id=2, method="tools/list"),
-    ]
-    reply = subprocess.run(
+    with subprocess.Popen(
         [str(command)],
         cwd=cwd,
         env=env,
-        input="".join(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n" for msg in messages),
         text=True,
+        encoding="utf-8",
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        timeout=270,
-        check=True,
-    )
-    results = {m["id"]: m["result"] for m in map(json.loads, reply.stdout.splitlines())}
-    assert results[1]["serverInfo"]["name"] == "synapse"
-    assert sorted(t["name"] for t in results[2]["tools"]) == ["synapse_inspect", "synapse_orient"]
+    ) as process:
+        deadline = Timer(270, process.kill)
+        deadline.start()
+        try:
+            send(process, jsonrpc="2.0", id=1, method="initialize", params=init)
+            server = receive(process, "id", 1)["result"]["serverInfo"]
+            assert server["name"] == "synapse"
+            send(process, jsonrpc="2.0", method="notifications/initialized")
+            send(process, jsonrpc="2.0", id=2, method="tools/list")
+            tools = receive(process, "id", 2)["result"]["tools"]
+            assert sorted(t["name"] for t in tools) == TOOLS
+            assert process.stdin
+            process.stdin.close()
+            assert process.wait() == 0
+        finally:
+            deadline.cancel()
+            if process.poll() is None:
+                process.kill()
 
 
 def smoke(work: Path) -> None:
@@ -61,7 +99,7 @@ def smoke(work: Path) -> None:
     project.mkdir()
     home = work / "profile"
     home.mkdir(exist_ok=True)
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+    env = dict(os.environ, **profile_env(home))
     env["UV_PYTHON_INSTALL_DIR"] = subprocess.check_output(
         ["uv", "python", "dir"], text=True
     ).strip()
