@@ -14,6 +14,22 @@ test('the overview leads to Quick start and the documentation is searchable', ()
   assert.ok(existsSync('dist/pagefind/pagefind.js'));
 });
 
+test('Quick Install and the guide share commands and keep a plain installation link', () => {
+  const overview = html('index.html');
+  const docs = html('docs/index.html');
+  assert.match(overview, /<dialog id="quick-install"/);
+  assert.ok(overview.includes('href="' + base + 'docs/installation/"'));
+  for (const id of ['fresh','upgrade']) {
+    const command = new RegExp('id="install-' + id + '"[\\s\\S]*?<code[^>]*>([\\s\\S]+?)</code>');
+    const example = overview.match(command)?.[1];
+    assert.ok(example, id);
+    assert.equal(docs.match(command)?.[1], example);
+  }
+  for (const [, id] of docs.matchAll(/data-guide="([^"]+)"/g)) assert.ok(docs.includes('id="' + id + '"'));
+  assert.ok(docs.includes('data-guide="guide-install"'));
+  assert.match(docs, /Troubleshooting/);
+});
+
 test('the product menu follows the reader across the site', () => {
   for (const route of ['', 'docs/', 'changelog/']) {
     const menu = html(route + 'index.html').match(/<nav id="products"[\s\S]*?<\/nav>/)?.[0];

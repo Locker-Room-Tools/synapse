@@ -1,14 +1,25 @@
 ---
+import Setup from './Setup.astro';
 import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
 
 const group = Astro.locals.starlightRoute.sidebar.find(item =>
   item.type === 'group' && item.entries.some(link => link.type === 'link' && link.isCurrent)
 );
 ---
-{group && <p class="section" data-pagefind-ignore>{group.label}</p>}
+{group && <p class="section" data-pagefind-ignore>
+  {group.label}
+  {Astro.locals.starlightRoute.entry.id === 'docs' && <a href={import.meta.env.BASE_URL}>← Back to overview</a>}
+</p>}
 <PageTitle />
-{Astro.locals.starlightRoute.entry.id === 'docs' && <script src="./clients.ts"></script>}
+{Astro.locals.starlightRoute.entry.id === 'docs' && <>
+  <script src="./setup-controls.ts"></script>
+  <template data-guide="guide-install"><Setup group="install" /></template>
+  <template data-guide="guide-ignore"><Setup group="ignore" /></template>
+  <template data-guide="guide-client"><Setup group="client" /></template>
+</>}
 
 <style>
-  .section { font-size: .84rem; font-weight: 600; color: var(--accent); }
+  .section a { font-weight: 510; text-decoration: none; }
+  .section a:hover { text-decoration: underline; }
+  .section { display: flex; gap: .5rem; justify-content: space-between; flex-wrap: wrap; font-size: .84rem; font-weight: 600; color: var(--accent); }
 </style>
