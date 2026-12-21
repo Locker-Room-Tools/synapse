@@ -6,6 +6,7 @@ The [MIT license](LICENSE) covers Synapse code. The following LRT Pixel Edition 
 
 | Artwork | Files |
 | --- | --- |
+| Product switcher | [Full-color symbols](site/public/products/) |
 | Documentation logo and favicon | [SVG](site/public/assets/synapse-logo.svg) · [App icon](assets/brand/synapse-icon-app.svg) |
 | Star Observatory and Scout | [Day](site/public/star-observatory-light.png) · [Night](site/public/star-observatory-dark.png) |
 | Website lettering | [LRT](site/src/lrt.svg) · [Synapse](site/src/wordmark.svg) |

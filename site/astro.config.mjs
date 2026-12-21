@@ -42,8 +42,14 @@ export default defineConfig({
       description: 'Explore the design and evaluation of Synapse, a local code index for AI agents.',
       favicon: '/assets/synapse-logo.svg',
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
-      customCss: ['./src/theme.css'],
+      customCss: ['./src/theme.css', './src/docs.css'],
+      pagefind: {
+        ranking: { metaWeights: { title: 12 }, termSimilarity: 15 },
+      },
       components: {
+        Header: './src/DocsHeader.astro',
+        PageTitle: './src/DocsTitle.astro',
+        MobileMenuFooter: './src/DocsFooter.astro',
         Head: './src/Head.astro',
         SiteTitle: './src/Brand.astro',
         ThemeProvider: './src/ThemeProvider.astro',
