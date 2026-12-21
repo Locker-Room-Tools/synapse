@@ -80,6 +80,9 @@ def test_duplicate_compiler_site(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="Duplicate compiler site"):
         extract({"src.rs": b"fn f() { f() }"}, hir, thir)
+    ambiguous: set[tuple[str, int, int]] = set()
+    result = extract({"src.rs": b"fn f() { f() }"}, hir, thir, ambiguous=ambiguous)
+    assert ambiguous == {("src.rs", 1, 10)} and not result.calls
 
 
 def test_compile_errors_are_fatal(tmp_path: Path) -> None:

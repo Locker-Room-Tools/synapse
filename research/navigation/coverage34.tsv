@@ -1,0 +1,147 @@
+language	case	caller	target	sites
+go	compiler	dce.go:32:NewDCESecurity	version1.go:19:NewUUID	33:15
+go	compiler	dce.go:46:NewDCEPerson	dce.go:32:NewDCESecurity	47:9
+go	compiler	dce.go:54:NewDCEGroup	dce.go:32:NewDCESecurity	55:9
+go	compiler	hash.go:49:NewMD5	hash.go:33:NewHash	50:9
+go	compiler	hash.go:57:NewSHA1	hash.go:33:NewHash	58:9
+go	compiler	marshal.go:10:MarshalText	uuid.go:259:encodeHex	12:2
+go	compiler	marshal.go:17:UnmarshalText	uuid.go:120:ParseBytes	18:13
+go	compiler	node.go:33:SetNodeInterface	node.go:39:setNodeInterface	36:9
+go	compiler	node.go:39:setNodeInterface	node_net.go:19:getHardwareInterface	40:17
+go	compiler	node.go:39:setNodeInterface	util.go:12:randomBits	52:3
+go	compiler	node.go:60:NodeID	node.go:39:setNodeInterface	64:3
+go	compiler	null.go:35:Scan	sql.go:15:Scan	41:17
+go	compiler	null.go:52:Value	sql.go:57:Value	57:17
+go	compiler	null.go:80:MarshalText	marshal.go:10:MarshalText	82:18
+go	compiler	null.go:89:UnmarshalText	uuid.go:120:ParseBytes	90:13
+go	compiler	sql.go:15:Scan	uuid.go:68:Parse	27:13
+go	compiler	sql.go:57:Value	uuid.go:244:String	58:14
+go	compiler	time.go:45:GetTime	time.go:51:getTime	48:9
+go	compiler	time.go:51:getTime	time.go:97:setClockSequence	56:3
+go	compiler	time.go:76:ClockSequence	time.go:82:clockSequence	79:9
+go	compiler	time.go:82:clockSequence	time.go:97:setClockSequence	84:3
+go	compiler	time.go:91:SetClockSequence	time.go:97:setClockSequence	94:2
+go	compiler	time.go:97:setClockSequence	util.go:12:randomBits	100:3
+go	compiler	time.go:112:Time	uuid.go:286:Version	114:14
+go	compiler	uuid.go:68:Parse	util.go:39:xtob	89:18 110:12
+go	compiler	uuid.go:120:ParseBytes	util.go:39:xtob	134:20 155:12
+go	compiler	uuid.go:166:MustParse	uuid.go:68:Parse	167:15
+go	compiler	uuid.go:176:FromBytes	marshal.go:32:UnmarshalBinary	177:13
+go	compiler	uuid.go:195:Validate	util.go:39:xtob	217:13 233:16
+go	compiler	uuid.go:244:String	uuid.go:259:encodeHex	246:2
+go	compiler	uuid.go:252:URN	uuid.go:259:encodeHex	255:2
+go	compiler	uuid.go:359:Strings	uuid.go:244:String	362:22
+go	compiler	version1.go:19:NewUUID	node.go:39:setNodeInterface	38:3
+go	compiler	version1.go:19:NewUUID	time.go:45:GetTime	21:19
+go	compiler	version4.go:13:New	uuid.go:182:Must	14:9
+go	compiler	version4.go:13:New	version4.go:39:NewRandom	14:14
+go	compiler	version4.go:21:NewString	uuid.go:182:Must	22:9
+go	compiler	version4.go:21:NewString	uuid.go:244:String	22:27
+go	compiler	version4.go:21:NewString	version4.go:39:NewRandom	22:14
+go	compiler	version4.go:39:NewRandom	version4.go:47:NewRandomFromReader	41:10
+go	compiler	version4.go:39:NewRandom	version4.go:58:newRandomFromPool	43:9
+go	compiler	version6.go:21:NewV6	node.go:39:setNodeInterface	50:3
+go	compiler	version6.go:21:NewV6	time.go:45:GetTime	23:19
+go	compiler	version7.go:23:NewV7	version4.go:39:NewRandom	24:15
+go	compiler	version7.go:23:NewV7	version7.go:48:makeV7	28:2
+go	compiler	version7.go:35:NewV7FromReader	version4.go:47:NewRandomFromReader	36:15
+go	compiler	version7.go:35:NewV7FromReader	version7.go:48:makeV7	41:2
+go	compiler	version7.go:48:makeV7	version7.go:88:getV7Time	64:10
+go	external	hash.go:49:NewMD5	version4.go:13:New	-
+go	external	hash.go:57:NewSHA1	version4.go:13:New	-
+rust	compiler	src/error.rs:56:conflict	src/escape.rs:163:unescaped	64:19
+rust	compiler	src/error.rs:56:conflict	src/escape.rs:59:append	76:19 82:19
+rust	compiler	src/error.rs:56:conflict	src/escape.rs:68:truncate	72:15
+rust	compiler	src/error.rs:56:conflict	src/escape.rs:83:unescaped	64:49
+rust	compiler	src/error.rs:56:conflict	src/escape.rs:88:into_unescaped	67:47 95:43
+rust	compiler	src/error.rs:56:conflict	src/tree.rs:721:denormalize_params	65:13 91:9
+rust	compiler	src/params.rs:106:iter	src/params.rs:173:new	107:21
+rust	compiler	src/params.rs:119:push	src/params.rs:121:drain_to_vec	132:51
+rust	compiler	src/params.rs:162:fmt	src/params.rs:106:iter	163:37
+rust	compiler	src/router.rs:128:remove	src/tree.rs:203:remove	129:19
+rust	compiler	src/router.rs:39:insert	src/tree.rs:54:insert	40:19
+rust	compiler	src/router.rs:58:at	src/tree.rs:476:at	59:25
+rust	compiler	src/router.rs:85:at_mut	src/tree.rs:476:at	89:25
+rust	compiler	src/tree.rs:203:remove	src/escape.rs:15:new	204:37
+rust	compiler	src/tree.rs:203:remove	src/escape.rs:83:unescaped	206:35 209:37 227:45 234:55 246:55 260:72
+rust	compiler	src/tree.rs:203:remove	src/tree.rs:276:remove_child	235:44 247:44 261:44
+rust	compiler	src/tree.rs:203:remove	src/tree.rs:670:normalize_params	205:34
+rust	compiler	src/tree.rs:350:insert_route	src/escape.rs:118:to_owned	364:45 378:73 384:36 401:69 408:60
+rust	compiler	src/tree.rs:350:insert_route	src/escape.rs:145:slice_off	379:37 402:33 419:33
+rust	compiler	src/tree.rs:350:insert_route	src/escape.rs:154:slice_until	378:45 401:41 408:32
+rust	compiler	src/tree.rs:350:insert_route	src/tree.rs:315:add_child	391:33 412:33 425:37
+rust	compiler	src/tree.rs:350:insert_route	src/tree.rs:752:find_wildcard	359:34
+rust	compiler	src/tree.rs:476:at	src/params.rs:119:push	583:36 599:32 629:28
+rust	compiler	src/tree.rs:476:at	src/params.rs:144:for_each_key_mut	497:32 586:36 625:28
+rust	compiler	src/tree.rs:476:at	src/params.rs:66:new	483:34
+rust	compiler	src/tree.rs:476:at	src/params.rs:73:len	539:44
+rust	compiler	src/tree.rs:54:insert	src/error.rs:56:conflict	112:45 179:49 185:45
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:118:to_owned	85:79 104:22
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:136:is_escaped	141:66 155:52
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:145:slice_off	85:54 124:35
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:154:slice_until	103:22
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:15:new	55:37
+rust	compiler	src/tree.rs:54:insert	src/escape.rs:74:as_ref	57:35 85:45 102:22
+rust	compiler	src/tree.rs:54:insert	src/tree.rs:315:add_child	159:41
+rust	compiler	src/tree.rs:54:insert	src/tree.rs:330:update_child_priority	146:33 160:33
+rust	compiler	src/tree.rs:54:insert	src/tree.rs:350:insert_route	63:29 163:52 193:32
+rust	compiler	src/tree.rs:54:insert	src/tree.rs:670:normalize_params	56:34
+rust	compiler	src/tree.rs:670:normalize_params	src/escape.rs:145:slice_off	681:62
+rust	compiler	src/tree.rs:670:normalize_params	src/escape.rs:39:splice	703:28
+rust	compiler	src/tree.rs:670:normalize_params	src/escape.rs:74:as_ref	681:53
+rust	compiler	src/tree.rs:670:normalize_params	src/tree.rs:752:find_wildcard	681:34
+rust	compiler	src/tree.rs:721:denormalize_params	src/escape.rs:145:slice_off	727:63
+rust	compiler	src/tree.rs:721:denormalize_params	src/escape.rs:39:splice	744:23
+rust	compiler	src/tree.rs:721:denormalize_params	src/escape.rs:74:as_ref	727:54
+rust	compiler	src/tree.rs:721:denormalize_params	src/tree.rs:752:find_wildcard	727:34
+rust	compiler	src/tree.rs:752:find_wildcard	src/escape.rs:136:is_escaped	755:31 760:30 774:29
+rust	receiver	src/tree.rs:752:find_wildcard	src/escape.rs:34:is_escaped	-
+rust	sibling	src/tree.rs:670:normalize_params	src/tree.rs:721:denormalize_params	-
+csharp	ordinary	Parsing/MessageTemplateParser.cs:41:Parse	Parsing/MessageTemplateParser.cs:48:Tokenize	45:37
+csharp	ordinary	Parsing/MessageTemplateParser.cs:48:Tokenize	Parsing/MessageTemplateParser.cs:262:ParseTextToken	60:22
+csharp	ordinary	Parsing/MessageTemplateParser.cs:48:Tokenize	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	68:22
+csharp	ordinary	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	Parsing/MessageTemplateParser.cs:167:TrySplitTagContent	96:14
+csharp	ordinary	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	Parsing/MessageTemplateParser.cs:244:TryGetDestructuringHint	101:41
+csharp	ordinary	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	Parsing/MessageTemplateParser.cs:217:TryContinuePropertyName	124:22
+csharp	ordinary	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	Parsing/MessageTemplateParser.cs:260:IsValidInFormat	139:22
+csharp	constructor	Parsing/MessageTemplateParser.cs:77:ParsePropertyToken	Parsing/TextToken.cs:27:TextToken	86:24 94:24 97:24 106:24 115:32 125:32 130:28 140:32 148:28 151:28
+csharp	overload	Events/LogEvent.cs:124:RenderMessage	Events/MessageTemplate.cs:147:Render	126:25
+csharp	overload	Events/LogEvent.cs:134:RenderMessage	Events/MessageTemplate.cs:129:Render	136:32
+csharp	overload	Events/MessageTemplate.cs:129:Render	Events/MessageTemplate.cs:147:Render	132:9
+csharp	cross	Events/MessageTemplate.cs:147:Render	Rendering/MessageTemplateRenderer.cs:22:Render	152:33
+csharp	ordinary	Rendering/MessageTemplateRenderer.cs:22:Render	Rendering/MessageTemplateRenderer.cs:52:RenderTextToken	42:17
+csharp	ordinary	Rendering/MessageTemplateRenderer.cs:22:Render	Rendering/MessageTemplateRenderer.cs:57:RenderPropertyToken	47:17
+csharp	wrong-overload	Events/LogEvent.cs:124:RenderMessage	Events/MessageTemplate.cs:129:Render	-
+csharp	sibling	Parsing/MessageTemplateParser.cs:244:TryGetDestructuringHint	Parsing/MessageTemplateParser.cs:262:ParseTextToken	-
+typescript	cross	sourcemap-codec.ts:30:decode	vlq.ts:16:decodeInteger	50:31 55:36 56:34 57:36 60:36
+typescript	cross	sourcemap-codec.ts:30:decode	vlq.ts:31:decodeSign	50:20 55:25 56:23 57:25 60:25
+typescript	ordinary	sourcemap-codec.ts:30:decode	sourcemap-codec.ts:81:sort	73:18
+typescript	cross	sourcemap-codec.ts:30:decode	vlq.ts:48:hasMoreVlq	54:11 59:13
+typescript	overload	sourcemap-codec.ts:91:encode	vlq.ts:35:encodeInteger	109:7 113:7 114:7 115:7 121:7
+typescript	overload	sourcemap-codec.ts:91:encode	vlq.ts:44:encodeSign	109:29 113:29 114:29 115:29 121:29
+typescript	member	sourcemap-codec.ts:91:encode	strings.ts:29:write	100:23 107:25
+typescript	member	sourcemap-codec.ts:91:encode	strings.ts:38:flush	126:17
+typescript	member	vlq.ts:16:decodeInteger	strings.ts:52:next	22:22
+typescript	member	vlq.ts:35:encodeInteger	strings.ts:29:write	40:13
+typescript	member	vlq.ts:48:hasMoreVlq	strings.ts:56:peek	50:17
+typescript	ordinary	scopes.ts:88:encodeOriginalScopes	scopes.ts:98:_encodeOriginalScopes	92:9
+typescript	cross	scopes.ts:98:_encodeOriginalScopes	vlq.ts:35:encodeInteger	111:3 113:3 114:3 117:3 118:27 121:5 134:3 136:3
+typescript	cross	scopes.ts:98:_encodeOriginalScopes	vlq.ts:44:encodeSign	111:25 113:25 114:25 117:25 118:49 121:27 134:25 136:25
+typescript	callback	sourcemap-codec.ts:81:sort	sourcemap-codec.ts:85:sortComparator	-
+typescript	sibling	vlq.ts:16:decodeInteger	strings.ts:56:peek	-
+python	cross	core.py:58:_is_script	intranges.py:40:intranges_contain	59:12
+python	ordinary	intranges.py:40:intranges_contain	intranges.py:32:_encode_range	42:14
+python	ordinary	intranges.py:40:intranges_contain	intranges.py:36:_decode_range	47:23 52:19
+python	ordinary	core.py:510:encode	core.py:377:alabel	569:13
+python	ordinary	core.py:582:decode	core.py:411:ulabel	636:17
+python	ordinary	core.py:322:check_label	core.py:207:check_nfc	352:5
+python	ordinary	core.py:322:check_label	core.py:189:check_hyphen_ok	353:5
+python	ordinary	core.py:322:check_label	core.py:174:check_initial_combiner	354:5
+python	ordinary	core.py:377:alabel	core.py:322:check_label	402:5
+python	ordinary	core.py:273:valid_contexto	core.py:58:_is_script	297:20 302:20 309:16 309:46 309:76
+python	method-owner	codec.py:18:encode	core.py:510:encode	25:16
+python	method-owner	codec.py:27:decode	core.py:582:decode	34:16
+python	method-owner	codec.py:49:_buffer_encode	core.py:377:alabel	71:27
+python	method-owner	codec.py:92:_buffer_decode	core.py:411:ulabel	117:27
+python	sibling	codec.py:18:encode	core.py:582:decode	-
+python	sibling	intranges.py:11:intranges_from_list	intranges.py:36:_decode_range	-

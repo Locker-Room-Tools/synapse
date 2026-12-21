@@ -1,0 +1,132 @@
+--- a/core/navigation/call_path.py
++++ b/core/navigation/call_path.py
+@@ -318,6 +318,20 @@
+         }
+     elif start.id == end.id or (via is not None and via.id in (start.id, end.id)):
+         result = {"status": "same-symbol"}
++    elif (
++        calls is not None
++        and calls.selected is not None
++        and (
++            outside := [
++                role
++                for role, node in (("start", start), ("via", via), ("end", end))
++                if node is not None and node.file_path not in calls.selected
++            ]
++        )
++    ):
++        coverage["outside_build"] = outside
++        result = {"status": "unavailable"}
++        enriched["payload_complete"] = False
+     elif path := _route(reads, start, via, end, coverage, calls, bodies):
+         nodes = [start, *(node for node, _ in path)]
+         hops: list[dict[str, object]] = [
+--- a/core/semantics/calls.py
++++ b/core/semantics/calls.py
+@@ -19,10 +19,14 @@
+     outgoing: Entries
+     incoming: Entries
+     excluded: tuple[tuple[str, int], ...]
++    selected: frozenset[str] | None = None
+
+     @classmethod
+     def collect(
+-        cls, snapshot: Snapshot, batch: Mapping[Position, tuple[Evidence, ...]]
++        cls,
++        snapshot: Snapshot,
++        batch: Mapping[Position, tuple[Evidence, ...]],
++        selected: frozenset[str] | None = None,
+     ) -> "CallBatch":
+         outgoing = []
+         incoming = []
+@@ -43,7 +47,9 @@
+         # Bind to structural IDs only inside the reader's pinned transaction.
+         outgoing.sort(key=itemgetter(0))
+         incoming.sort(key=itemgetter(0))
+-        return cls(snapshot, tuple(outgoing), tuple(incoming), tuple(sorted(excluded.items())))
++        return cls(
++            snapshot, tuple(outgoing), tuple(incoming), tuple(sorted(excluded.items())), selected
++        )
+
+     def candidates(self, node: Symbol, reverse: bool, limit: int) -> tuple[Evidence, ...] | None:
+         entries = self.incoming if reverse else self.outgoing
+--- a/core/semantics/go.py
++++ b/core/semantics/go.py
+@@ -21,8 +21,13 @@
+     def __call__(
+         self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event
+     ) -> dict[tuple[str, int], tuple[Evidence, ...]]:
++        return self.export(snapshot, sources, cancel)[0]
++
++    def export(
++        self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event
++    ) -> tuple[dict[tuple[str, int], tuple[Evidence, ...]], frozenset[str]]:
+         if cancel.is_set():
+-            return {}
++            return {}, frozenset()
+         if not self.helper.is_absolute():
+             raise ValueError("Go requires an absolute helper path")
+         build = json.loads(snapshot.build)
+@@ -39,7 +44,7 @@
+             query = json.dumps(dict(Root=str(snapshot.root), Build=build)).encode()
+             raw = run_helper("Go", [self.helper], query, cancel, "--describe")
+             if raw is None or cancel.is_set():
+-                return {}
++                return {}, frozenset()
+             description = json.loads(raw)
+             if not isinstance(description, dict) or any(
+                 description.get(k) != v for k, v in build.items()
+@@ -69,7 +74,7 @@
+         ).encode()
+         response = run_helper("Go", [self.helper], request, cancel)
+         if response is None:
+-            return {}
++            return {}, frozenset()
+         result = json.loads(response)
+         if (
+             not isinstance(result, dict)
+@@ -124,4 +129,4 @@
+             ):
+                 raise ValueError("Mismatched Go site")
+             batch[key] = (Evidence(snapshot, site, role, row["Symbol"], (target,), owner),)
+-        return batch
++        return batch, frozenset(active)
+--- a/core/watch/project.py
++++ b/core/watch/project.py
+@@ -153,7 +153,7 @@
+         version=info["Compiler"],
+         path_languages=("go",),
+         inputs=lambda: (build, _inputs(root, "go.mod")),
+-        produce=GoProducer(helper, describe=True),
++        produce=GoProducer(helper, describe=True).export,
+     )
+
+
+--- a/core/watch/semantic.py
++++ b/core/watch/semantic.py
+@@ -13,7 +13,9 @@
+ from synapse.core.watch.backend import watch_backend
+
+ type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
+-type Producer = Callable[[Snapshot, Mapping[str, bytes], Event], Batch]
++type Producer = Callable[
++    [Snapshot, Mapping[str, bytes], Event], Batch | tuple[Batch, frozenset[str]]
++]
+
+
+ class SemanticWorkspace:
+@@ -114,8 +116,12 @@
+
+     def _analyze(self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> None:
+         try:
+-            batch = dict(self._produce(snapshot, sources, cancel))
+-            calls = CallBatch.collect(snapshot, batch)
++            result = self._produce(snapshot, sources, cancel)
++            if cancel.is_set():
++                return
++            facts, selected = result if isinstance(result, tuple) else (result, None)
++            batch = dict(facts)
++            calls = CallBatch.collect(snapshot, batch, selected)
+         except Exception as exc:
+             with self._lock:
+                 if self._requested is snapshot:

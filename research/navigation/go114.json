@@ -1,0 +1,84 @@
+{
+  "go": {
+    "CGO_ENABLED": "0",
+    "GOARCH": "arm64",
+    "GOFLAGS": "",
+    "GOOS": "darwin",
+    "GOVERSION": "go1.26.2"
+  },
+  "checker": "57387c10fe598ca65661db1b44a5445f593eb632408e2b321e17304cc8081426",
+  "lru": {
+    "pin": "github.com/hashicorp/golang-lru/v2@v2.0.7",
+    "tree": "2a5df883454e9afbc970c5b651d8aa11cf2e14332d60360c67a06238573eff2c",
+    "labels": "7cf39186143a8a7cb59369b5818d3d8484ceb4df1560d441542d0c5288e09832",
+    "active": [
+      "internal/list.go",
+      "simplelru/lru.go",
+      "simplelru/lru_interface.go",
+      "2q.go",
+      "doc.go",
+      "lru.go",
+      "expirable/expirable_lru.go"
+    ],
+    "order": "0fdf589931c6b2c228a7187109d22be9caad3e4f29016704516a2f625155e7d1",
+    "counts": {
+      "positive": 85,
+      "interface": 8,
+      "external": 1,
+      "method": 8
+    }
+  },
+  "fs": {
+    "pin": "github.com/fsnotify/fsnotify@v1.10.1",
+    "tree": "ad94dfae642f44aa74afe8a7f7268b0c2ec5b41904207be1e3061985fbc99e53",
+    "labels": "0c3eee7eb2c4dee280453673956649469cce70514b06967fc38947aa0fbd3f61",
+    "active": [
+      "internal/darwin.go",
+      "internal/debug_darwin.go",
+      "internal/debug_kqueue.go",
+      "internal/internal.go",
+      "internal/unix2.go",
+      "backend_kqueue.go",
+      "fsnotify.go",
+      "shared.go",
+      "system_darwin.go",
+      "cmd/fsnotify/closewrite.go",
+      "cmd/fsnotify/dedup.go",
+      "cmd/fsnotify/file.go",
+      "cmd/fsnotify/main.go",
+      "cmd/fsnotify/watch.go",
+      "internal/ztest/diff.go"
+    ],
+    "order": "1432e87a32a483190b92ea5972ffddf6cf73482142898a3c7d3c57a470693be3",
+    "counts": {
+      "positive": 81,
+      "interface": 3,
+      "external": 5,
+      "method": 4
+    }
+  },
+  "human": {
+    "pin": "github.com/dustin/go-humanize@v1.0.1",
+    "tree": "cfbdbec363243a787c5fb811ba75a2e85cf64f5c0f04ec2dab28859b095781da",
+    "labels": "7523da703afc9b4d824fdd8b524c552296ae341649f59622b5354b5ad219380f",
+    "active": [
+      "big.go",
+      "bigbytes.go",
+      "bytes.go",
+      "comma.go",
+      "commaf.go",
+      "ftoa.go",
+      "humanize.go",
+      "number.go",
+      "ordinals.go",
+      "si.go",
+      "times.go",
+      "english/words.go"
+    ],
+    "order": "9f9290c5e74101a8723746758ffc3cfbb12bb61fc749da16571bd5a75337754a",
+    "counts": {
+      "positive": 7,
+      "external": 3
+    }
+  }
+}
