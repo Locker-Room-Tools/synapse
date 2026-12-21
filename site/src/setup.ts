@@ -1,18 +1,29 @@
 import guide from '../../docs/index.md?raw';
+import { stable } from './releases';
 
 const install = guide.match(/^uv tool install .+$/m)?.[0];
 if (!install) throw new Error('Quick start is missing the uv command');
 
 export const groups = {
   install: {
-    label: 'Package',
+    label: 'Installation',
     options: [
-      { id: 'fresh', name: 'Fresh install', file: 'Terminal', code: install,
+      { id: 'fresh', name: 'Install CLI', file: 'Terminal', code: install,
         hint: 'Requires uv and Python 3.12 or later. Connect your agent after installation.',
         check: 'Run synapse --version in a new terminal. If the command is missing, run uv tool update-shell and reopen the terminal.' },
-      { id: 'upgrade', name: 'Upgrade', file: 'Terminal', code: install.replace('install ', 'install --upgrade ') + '\nsynapse grammars install',
-        hint: 'For existing uv installations. Refresh each configured agent after the upgrade.',
+      { id: 'upgrade', name: 'Upgrade CLI', file: 'Terminal', code: install.replace('install ', 'upgrade ') + '\nsynapse grammars install',
+        hint: 'For uv tool installations. On macOS and Linux, stop old watch sessions for each active project before restarting clients.',
         check: 'Run synapse --version and compare the result with the release you expected.' },
+      ...(stable.some(r => r.tag === 'v0.9.0') ? [
+        { id: 'plugin-codex', name: 'Codex plugin', file: 'Terminal',
+          code: 'codex plugin marketplace add Locker-Room-Tools/synapse\ncodex plugin add synapse@locker-room-tools',
+          hint: 'Requires uv. Restart Codex in your project. Skip CLI registration for this client.',
+          check: 'Run codex mcp list and look for the Synapse server.' },
+        { id: 'plugin-claude', name: 'Claude Code plugin', file: 'Terminal',
+          code: 'claude plugin marketplace add Locker-Room-Tools/synapse\nclaude plugin install synapse@locker-room-tools',
+          hint: 'Requires uv. Restart Claude Code in your project. Skip CLI registration for this client.',
+          check: 'Run claude plugin details synapse@locker-room-tools to verify installation.' },
+      ] : []),
     ],
   },
   ignore: {

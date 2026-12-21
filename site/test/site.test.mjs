@@ -19,14 +19,25 @@ test('Quick Install and the guide share commands and keep a plain installation l
   const docs = html('docs/index.html');
   assert.match(overview, /<dialog id="quick-install"/);
   assert.ok(overview.includes('href="' + base + 'docs/installation/"'));
-  for (const id of ['fresh','upgrade']) {
+  const ids = ['fresh', 'upgrade'];
+  const pluginsPublished = existsSync('dist/changelog/release/v0.9.0/index.html');
+  const installation = readFileSync('../docs/installation.md', 'utf8');
+  for (const id of ['plugin-codex', 'plugin-claude']) {
+    for (const page of [overview, docs]) {
+      assert.equal(page.includes('id="install-' + id + '"'), pluginsPublished);
+    }
+    if (pluginsPublished) ids.push(id);
+  }
+  for (const id of ids) {
     const command = new RegExp('id="install-' + id + '"[\\s\\S]*?<code[^>]*>([\\s\\S]+?)</code>');
     const example = overview.match(command)?.[1];
     assert.ok(example, id);
+    if (id.startsWith('plugin-')) assert.ok(installation.includes(example), id);
     assert.equal(docs.match(command)?.[1], example);
   }
   for (const [, id] of docs.matchAll(/data-guide="([^"]+)"/g)) assert.ok(docs.includes('id="' + id + '"'));
   assert.ok(docs.includes('data-guide="guide-install"'));
+  assert.ok(docs.includes('id="cli-setup"'));
   assert.match(docs, /Troubleshooting/);
 });
 
