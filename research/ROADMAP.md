@@ -230,12 +230,20 @@ of backend changes. Change one variable per comparison.
 | 117 · SQLite readers during repair | [Recovered transient readers](navigation/NATIVE-0.9-117.md) and removed a two-minute wait after failed publication. |
 | 118 · Multi-project upgrade | [Verified recovery with two projects](navigation/NATIVE-0.9-118.md) and identified the remaining public release gates. |
 | 119 · Release integration | [Integrated main and pinned the rebuilt wheel](navigation/NATIVE-0.9-119.md). Fixed guide links on the website. |
-| 120 · Release pull request | [Review the integrated diff and run platform CI](NEXT.md#09-cycle-120--release-pull-request). |
+| 120 · Release pull request | [Verified native plugin discovery on Ubuntu and Windows](navigation/NATIVE-0.9-120.md) in PR #76. |
+| 121 · Public release | [Review, merge and validate the public artifacts](NEXT.md#09-cycle-121--public-release). |
 | 0.9.x · More plugin clients | Assess OpenCode first, then other clients with native plugin delivery. Keep existing CLI adapters available. |
 | Following · Semantic backends | [Review coverage and rollout](NEXT.md#following--other-languages) before retiring legacy rules. |
 | Queued · Graph and recovery | [Keep Go recovery checks](NEXT.md#queued--why-paths-fail-in-go) separate from task-level cost claims. Keep F for verified duplication and validate stopping separately on held-out contexts. |
 | Next · Recovery | Track 6 separates missing graph edges from navigation mistakes. Test D only where observed failures remain after wording changes. Test E against the strongest single change and A on held-out tasks. |
 | Continuing work | Tracks 3–4 retain offline Git review, writer isolation, Windows cleanup and test recall. Track 8 keeps branch reconciliation and dirty-worktree parity. The pinned 50–100 task evaluation suite, cold indexing and cross-turn context work continue separately. |
+
+## 0.9 cycle 120 · Release pull request
+
+[PR #76](navigation/NATIVE-0.9-120.md) exercises the installed wheel and
+both plugin clients on hosted runners. The launcher check keeps stdin
+open until the MCP response arrives. Windows tests verify explicit
+source rejection while retaining path evidence.
 
 ## 0.9 cycle 119 · Release integration
 
