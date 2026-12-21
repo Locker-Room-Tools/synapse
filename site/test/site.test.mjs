@@ -14,6 +14,31 @@ test('the overview leads to Quick start and the documentation is searchable', ()
   assert.ok(existsSync('dist/pagefind/pagefind.js'));
 });
 
+test('the product menu follows the reader across the site', () => {
+  for (const route of ['', 'docs/', 'changelog/']) {
+    const menu = html(route + 'index.html').match(/<nav id="products"[\s\S]*?<\/nav>/)?.[0];
+    assert.ok(menu, route);
+    assert.ok(menu.includes('href="' + base + '" aria-current="true"'));
+    for (const product of ['synod', 'synapse', 'rdt']) {
+      const url = 'https://' + product + '.lockertools.org/';
+      if (product !== 'synapse') assert.ok(menu.includes('href="' + url + '"'));
+    }
+    assert.ok(menu.includes('https://lockertools.org/products/'));
+  }
+});
+
+test('exact search results lead to published pages and anchors', () => {
+  const data = html('docs/index.html').match(/data-matches="([^"]+)"/)[1];
+  const matches = new Map(JSON.parse(data.replaceAll('&quot;', '"')));
+  assert.equal(matches.get('quick start'), 'docs/');
+  assert.equal(matches.get('synapse_inspect'), 'docs/tools/#synapse_inspect');
+  for (const [query, url] of matches) {
+    const [page, anchor] = url.split('#');
+    const content = html(page + 'index.html');
+    if (anchor) assert.ok(content.includes('id="' + anchor + '"'), query + ' → ' + url);
+  }
+});
+
 test('the overview, changelog and guides share the Character cover with page-specific metadata', () => {
   const cover = readFileSync('../assets/brand/synapse-social-dark.png');
   for (const file of readdirSync('dist', { recursive: true })) {

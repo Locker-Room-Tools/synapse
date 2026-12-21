@@ -1,5 +1,6 @@
 ---
 import Lrt from './lrt.svg';
+import ProductSwitcher from './ProductSwitcher.astro';
 const base = import.meta.env.BASE_URL;
 ---
 <div class="brand">
@@ -7,6 +8,7 @@ const base = import.meta.env.BASE_URL;
     <Lrt width="57" height="21" aria-hidden="true" />
   </a>
   <a href={base}><img src={base + 'assets/synapse-logo.svg'} width="29" height="29" alt="" />Synapse</a>
+  <ProductSwitcher current="synapse" />
 </div>
 
 <style>
@@ -16,7 +18,7 @@ const base = import.meta.env.BASE_URL;
     gap: 9px;
     color: var(--ink);
     text-decoration: none;
-    font: 580 18px/1.2 Unbounded, sans-serif;
+    font: 580 16px/1.2 Unbounded, sans-serif;
   }
   a:hover { color: var(--accent); }
   a + a::before { content: ''; width: 1px; height: 26px; background: var(--rule); margin: 0 9px 0 18px; }

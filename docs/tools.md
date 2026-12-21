@@ -7,6 +7,9 @@ description: Explore the Synapse MCP tool reference, including repository orient
 Synapse exposes deterministic structural data from a local AST index. Agents should use these
 tools before broad text search or reading whole files.
 
+- [`synapse_orient`](#synapse_orient) finds matching symbols.
+- [`synapse_inspect`](#synapse_inspect) reads source and traces calls.
+
 ## Tool profiles
 
 The advertised tool surface is selected at server start: `synapse serve --profile default`
