@@ -209,7 +209,7 @@ Check `coverage.source_omitted`, per-hop `source_rejected` and
 budget pressure. A missing guard can lie outside the returned window.
 For more context, inspect the **caller** handle with the use line.
 
-This search follows only references whose recorded usage proves a call in
+The default search follows only references whose recorded usage proves a call in
 the indexed language and whose resolution is `exact` or `scoped`. It
 excludes neutral references, name-based guesses and unresolved targets.
 The chain supplies structural evidence. It cannot prove runtime execution.
@@ -234,6 +234,68 @@ For three selectors, `coverage.failed_leg` identifies `start-via` or `via-end`
 on a miss. Neither leg is returned alone. A repeated symbol yields
 `same-symbol`. `unknown-symbol` lists the missing roles in `missing`
 (`start`, `via`, `end`). `over-budget` withholds the entire chain.
+
+In the [trusted project experiment](installation.md#trusted-projects-in-the-09-development-build),
+`coverage.scope` distinguishes `verified-backend-calls` for the selected
+build from `indexed-exact-scoped-calls` for structural paths. A verified
+path uses one generation throughout. `unavailable` means there is no
+usable graph yet or analysis failed. This includes background input
+discovery in larger trusted TypeScript projects. `stale` means the inputs changed
+during the request. Both leave reachability unknown. Other inspection
+modes still read the structural index.
+
+In trusted Go modules and in trusted C# or TypeScript projects
+with the corresponding updated helper,
+`outside-build` means the current build excludes at least one requested
+file. `coverage.outside_build` lists the affected roles in request
+order (`start`, `via`, `end`). For example, a caller in
+a nested module can be indexed but outside the outer build. Stop polling
+that generation. Inspect the source structurally or use a separately
+trusted session for the owning module. A build change can bring the file
+into scope. A selected file with no established route still yields
+`not-found`. C# checks documents across the loaded project graph. An
+inactive `#if` branch in an included document does not put that file
+outside the build. TypeScript checks the full program. A TS or TSX
+file matched by `exclude` can still belong to the program through
+an import.
+
+In a trusted TypeScript project, verified paths can cross between
+`.ts` and `.tsx`. For example, `<Card value={read()} onClick={save} />`
+contains one explicit call to `read`. The tag and the callback value
+alone establish no call to `Card` or `save`.
+
+For Rust, `coverage.excluded_sites.declaration` counts calls where
+the analyzer identifies a trait method, including one with a default
+body. A possible implementation counts under `candidate`. Both counts
+cover the analyzed batch. Neither proves which body runs.
+Rust paths leave file membership unknown. For example, a file loaded
+through `include!` can contribute executable code even when the analyzer
+omits its document. A `not-found` result cannot rule out that call.
+
+In a supported Python project, a verified path can follow `encode(data)`
+inside `Codec.encode` to an imported function. Calls through a receiver
+such as `self.encode(data)` remain outside this check.
+For imported names, the [Python check](../research/navigation/NATIVE-0.9-49.md)
+requires Pyright to connect the call to its implementation through
+captured source modules. An external re-export or a module selected
+through a stub can leave a gap even when both endpoints are local.
+If Pyright confirms a possible write such as `bridge.forward = slower`
+to the imported binding, Synapse withholds that hop even if the
+assignment is conditional. It does not choose a fallback. Paths remain
+static evidence. Dynamic changes such as `setattr` can escape this check.
+A Python module that loses an import to another module of the same
+name can still have verified internal calls. An error in any analyzed
+file can make all verified Python paths unavailable until the error
+is fixed. Structural inspection remains available.
+
+For an explicit C# call such as `new Token(value)`, use the constructor
+handle as the destination of a verified path. A matching hop reports
+`use="object-creation"`. The enclosing type has a separate handle.
+
+For two C# signatures sharing a block after `#endif`, a verified
+path can name the active signature while the hop points to a line
+outside that signature's indexed range. Use `focus="source"` on
+the path to read the verified call site in the shared body.
 
 #### Finding TypeScript service implementations
 
