@@ -8,6 +8,7 @@ The [MIT license](LICENSE) covers Synapse code. The following LRT Pixel Edition 
 | --- | --- |
 | Product switcher | [Full-color symbols](site/public/products/) |
 | Documentation logo and favicon | [SVG](site/public/assets/synapse-logo.svg) · [App icon](assets/brand/synapse-icon-app.svg) |
+| Codex and Claude Code plugin icon | [PNG](plugins/synapse/assets/icon.png) |
 | Star Observatory and Scout | [Day](site/public/star-observatory-light.png) · [Night](site/public/star-observatory-dark.png) |
 | Website lettering | [LRT](site/src/lrt.svg) · [Synapse](site/src/wordmark.svg) |
 | README header | [Light](assets/brand/synapse-lockup.svg) · [Dark](assets/brand/synapse-lockup-dark.svg) |

@@ -27,6 +27,10 @@ def test_marketplaces_share_one_portable_server() -> None:
     other = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
     assert first["name"] == second["name"] == manifest["name"] == other["name"] == "synapse"
     assert manifest["version"] == other["version"]
+    assert manifest["interface"]["logo"] == other["icon"] == "./assets/icon.png"
+    icon = PLUGIN / other["icon"]
+    assert icon.resolve().is_relative_to(PLUGIN.resolve())
+    assert icon.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert manifest["skills"] == "./skills/"
     assert manifest["mcpServers"] == "./.codex-mcp.json"
     assert "mcpServers" not in other  # Claude Code discovers .mcp.json automatically.
