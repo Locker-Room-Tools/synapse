@@ -54,7 +54,9 @@ def test_server_scope_and_provider_lifetime(
     assert anyio.run(plain.list_tools) == anyio.run(server.list_tools)
     with pytest.raises(ValueError, match="Cannot change"):
         register_tools(server, ToolProfile.DEFAULT, workspace=second)
-    assert path(server, tmp_path, keys)["status"] == "unavailable"
+    unavailable = path(server, tmp_path, keys)
+    assert unavailable["status"] == "unavailable"
+    assert unavailable["coverage"]["reason"] == "pending"
     with host.watch(events=False):
         ready(host)
         assert path(plain, tmp_path, keys)["status"] == "found"

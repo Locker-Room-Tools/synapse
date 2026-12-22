@@ -7,12 +7,13 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.MSBuild;
 
+const string protocol = "synapse-roslyn/2";
 var provider = typeof(CSharpCompilation).Assembly.FullName;
 if (args is ["--info"])
 {
     if (!MSBuildLocator.QueryVisualStudioInstances().Any())
         throw new InvalidOperationException("No local SDK");
-    Console.WriteLine(JsonSerializer.Serialize(new { protocol = "synapse-roslyn/1", provider }));
+    Console.WriteLine(JsonSerializer.Serialize(new { protocol, provider }));
     return;
 }
 if (args is ["--version"])
@@ -42,6 +43,27 @@ string? LocalPath(string path)
         ? null : name;
 }
 string Relative(string path) => LocalPath(path) ?? throw new InvalidDataException("Input outside workspace");
+
+// Only a single literal path with ordinary relative components is in scope.
+static bool Unverified(string? condition, string directory, string importDirectory)
+{
+    if (condition is null || !condition.Contains("Exists", StringComparison.OrdinalIgnoreCase))
+        return false;
+    var match = System.Text.RegularExpressions.Regex.Match(condition,
+        @"\A\s*!?\s*(?i:Exists)\s*\(\s*'(?<local>\$\(MSBuildThisFileDirectory\))?(?<path>([a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)'\s*\)\s*\z",
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+    if (!match.Success)
+        return true;
+    if (match.Groups["local"].Success)
+        directory = importDirectory;
+    foreach (var component in match.Groups["path"].Value.Split('/'))
+    {
+        directory = Path.Combine(directory, component);
+        if (new FileInfo(directory).LinkTarget is not null)
+            return true;
+    }
+    return false;
+}
 
 MSBuildLocator.RegisterDefaults();
 try
@@ -120,9 +142,17 @@ async Task<object> EvaluateAsync()
                 if (!links.SequenceEqual(restoredLinks))
                     return new { gap = "project references changed since restore" };
             }
+            if (managed && evaluated.Imports.Select(i => i.ImportedProject).Append(evaluated.Xml)
+                .Where(xml => LocalPath(xml.FullPath) is not null)
+                .Any(xml => xml.AllChildren.Any(element =>
+                    Unverified(element.Condition, Path.GetDirectoryName(item.FilePath!)!, xml.DirectoryPath))))
+                return new { gap = "unsupported-inputs" };
             foreach (var import in evaluated.Imports)
                 if (LocalPath(import.ImportedProject.FullPath) is { } local)
                     files.Add(local);
+                else if (managed && LocalPath(import.ImportingElement.ContainingProject.FullPath) is not null &&
+                         import.ImportingElement.ContainingProject.Imports.Contains(import.ImportingElement))
+                    return new { gap = "unsupported-inputs" };
         }
         catch (Microsoft.Build.Exceptions.InvalidProjectFileException)
         {
@@ -160,7 +190,9 @@ async Task<object> EvaluateAsync()
     if (workspace.Diagnostics.Any())
         return new { gap = "workspace diagnostics" };
 
-    var build = new { project, configuration, framework, projects, files, documents };
+    object build = managed
+        ? new { project, configuration, framework, projects, files, documents, protocol }
+        : new { project, configuration, framework, projects, files, documents };
     if (describe)
         return build;
 

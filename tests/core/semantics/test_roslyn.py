@@ -20,6 +20,7 @@ from synapse.core.semantics import (
     RoslynCalls,
     RoslynPoint,
     Snapshot,
+    UnsupportedInputs,
     bind,
 )
 from synapse.core.watch import SemanticWorkspace
@@ -392,6 +393,17 @@ def test_managed_calls_recheck_selected_build_and_inventory(
     selected = selection | dict(
         files=[project, *SOURCES, "Options.props"], projects=[{"name": project}]
     )
+    legacy = dict(selected)
+    selected["protocol"] = "synapse-roslyn/2"
+    for responses in ([{"gap": "unsupported-inputs"}], [selected, {"gap": "unsupported-inputs"}]):
+        with (
+            patch(
+                "synapse.core.semantics.roslyn.run_helper",
+                side_effect=list(map(json.dumps, responses)),
+            ),
+            pytest.raises(UnsupportedInputs),
+        ):
+            query(snap, sources, Event())
     reply = dict(provider="fixture", build=selected, calls=[])
     with patch(
         "synapse.core.semantics.roslyn.run_helper",
@@ -424,6 +436,7 @@ def test_managed_calls_recheck_selected_build_and_inventory(
             query.export(snap, sources, Event())
     omitted = described | {"documents": ["Decl.cs"]}
     for desc, result in (
+        (legacy, reply | {"build": legacy}),
         (described, reply),
         (described, reply | {"build": omitted}),
         (described, {"gap": "CS0103"}),

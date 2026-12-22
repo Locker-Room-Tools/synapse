@@ -337,7 +337,9 @@ Coverage identifies the provider, version, generation, exclusions and
 limits. Each hop identifies its byte column and backend origin. A miss
 leaves reachability unknown. An unpublished generation returns
 `unavailable`. A changed generation discards the entire response,
-including excerpts, and returns `stale`. Ordinary inspection remains
+including excerpts, and returns `stale`. A search that finds no route
+and encounters a stale binding also returns `stale`. The structural
+index can lag a newly published generation. Ordinary inspection remains
 independently available.
 
 ### MCP path integration
@@ -485,19 +487,30 @@ uses the union of workspace documents from the entry project and
 its loaded references. The helper includes the same document list in
 the description and the call export. Local imports can have a `.cs`
 suffix, so the broader hash inventory alone cannot prove membership.
-An older helper leaves membership unknown.
+Managed selection requires `synapse-roslyn/2` at startup and in the
+evaluated build on both loads. Earlier helpers leave the session structural.
 An evaluated local input outside the captured set withholds the batch.
 
 An MSBuild [existence condition](../research/navigation/NATIVE-0.9-78.md)
 can change the document list while every captured byte stays the same.
 The C# monitor sorts the existing directory walk and hashes each relative
-directory path and its file names. This local digest participates in the
+directory path, file names and symbolic link names. The digest participates in the
 snapshot check before publication and reads. The Roslyn adapter removes
 it before requesting the build description. The helper receives the
 same build keys and file hashes as before. No additional file contents
 are read. The check skips `.git` subtrees, can invalidate on unrelated
 additions and cannot detect changes to the contents of an untracked file
 whose name stays the same.
+
+For local project XML and local imports the helper checks simple literal
+relative `Exists` conditions, including an optional
+`$(MSBuildThisFileDirectory)` prefix. Linked components, unsupported
+conditions and explicit external imports from local XML withhold the
+batch.
+It does not track arbitrary MSBuild property functions or SDK internals.
+A typed failure supplies `unsupported-inputs` in path coverage. Other
+failures supply `analysis-failed` and an outstanding refresh supplies
+`pending`. Raw provider messages stay out of path responses.
 
 The [inherited settings replay](../research/navigation/NATIVE-0.9-75.md)
 showed that a parent MSBuild file can switch an overload while the

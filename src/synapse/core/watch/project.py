@@ -86,7 +86,10 @@ def _inputs(
             # MSBuild Exists() can use files outside the content capture list.
             dirs.sort()
             names.sort()
-            observe_names(json.dumps((folder.relative_to(root).as_posix(), names)).encode())
+            # Replacing a regular flag with a link can leave the filename unchanged.
+            with os.scandir(folder) as entries:
+                links = sorted(entry.name for entry in entries if entry.is_symlink())
+            observe_names(json.dumps((folder.relative_to(root).as_posix(), names, links)).encode())
         if rust and folder == root and "target" in dirs:
             dirs.remove("target")
         dependency = typescript and "node_modules" in folder.relative_to(root).parts
@@ -357,7 +360,7 @@ def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspa
     info = json.loads(_probe(dotnet, str(helper), "--info", cwd=helper.parent))
     if (
         not isinstance(info, dict)
-        or info.get("protocol") != "synapse-roslyn/1"
+        or info.get("protocol") != RoslynCalls.protocol
         or not isinstance(info.get("provider"), str)
         or not info["provider"]
     ):

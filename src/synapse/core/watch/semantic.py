@@ -7,9 +7,10 @@ from dataclasses import replace
 from os.path import samestat
 from pathlib import Path
 from threading import Event, Lock, Thread
+from typing import Literal
 from uuid import uuid4
 
-from synapse.core.semantics import CallBatch, Evidence, Snapshot
+from synapse.core.semantics import CallBatch, Evidence, Snapshot, UnsupportedInputs
 from synapse.core.watch.backend import watch_backend
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
@@ -46,6 +47,7 @@ class SemanticWorkspace:
         self._pending: Future[None] | None = None
         self._running = False
         self.error: str | None = None
+        self.failure_reason: Literal["pending", "unsupported-inputs", "analysis-failed"] = "pending"
 
     @property
     def root(self) -> Path:
@@ -57,6 +59,7 @@ class SemanticWorkspace:
         return self._path_languages
 
     def _withdraw(self) -> None:
+        self.failure_reason = "pending"
         self._cancel.set()
         if self._pending is not None:
             self._pending.cancel()
@@ -88,6 +91,7 @@ class SemanticWorkspace:
         except Exception as exc:
             self._withdraw()
             self.error = str(exc)
+            self.failure_reason = "analysis-failed"
             return None
         if active is not None and observed != active:
             self._withdraw()
@@ -126,6 +130,11 @@ class SemanticWorkspace:
             with self._lock:
                 if self._requested is snapshot:
                     self.error = str(exc)
+                    self.failure_reason = (
+                        "unsupported-inputs"
+                        if isinstance(exc, UnsupportedInputs)
+                        else "analysis-failed"
+                    )
             return
         with self._lock:
             if self._requested is not snapshot:
@@ -147,6 +156,7 @@ class SemanticWorkspace:
                             snapshot, sources = checked
                             self._requested = snapshot
                             self.error = None
+                            self.failure_reason = "pending"
                             self._cancel = Event()
                             self._pending = pool.submit(
                                 self._analyze, snapshot, sources, self._cancel

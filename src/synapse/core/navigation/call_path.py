@@ -249,11 +249,14 @@ def _route(
     return path
 
 
-def _missing_path(status: str, budget: int) -> str:
+def _missing_path(status: str, budget: int, reason: str | None = None) -> str:
     def missing(meta: dict[str, object]) -> dict[str, object]:
+        coverage: dict[str, object] = {"scope": "verified-backend-calls", "exhaustive": False}
+        if reason:
+            coverage["reason"] = reason
         return {
             "status": status,
-            "coverage": {"scope": "verified-backend-calls", "exhaustive": False},
+            "coverage": coverage,
             "payload_complete": False,
             "budget": meta,
         }
@@ -296,7 +299,7 @@ def inspect_call_path(
             return _missing_path("unavailable", token_budget)
     calls = workspace.calls() if workspace is not None else None
     if workspace is not None and calls is None:
-        return _missing_path("unavailable", token_budget)
+        return _missing_path("unavailable", token_budget, workspace.failure_reason)
     coverage: dict[str, object] = {
         "scope": "indexed-exact-scoped-calls",
         "exhaustive": False,
@@ -383,6 +386,8 @@ def inspect_call_path(
                 return True
 
             steps.append(DropStep("source", drop_source))
+    elif coverage.get("stale"):
+        return _missing_path("stale", token_budget)
     else:
         result = {"status": "not-found"}
 

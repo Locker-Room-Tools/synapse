@@ -475,6 +475,8 @@ def test_csharp_startup_requires_a_single_restored_project_and_matching_helper(
         probe.return_value = b'{"protocol":"old","provider":"fixture"}'
         assert project_workspace(root) is None
         probe.return_value = b'{"protocol":"synapse-roslyn/1","provider":"fixture"}'
+        assert project_workspace(root) is None
+        probe.return_value = b'{"protocol":"synapse-roslyn/2","provider":"fixture"}'
         host = project_workspace(root)
         assert host and host.path_languages == ("csharp",) and host.root == root
         probe.assert_called_with(dotnet, str(helper), "--info", cwd=helper.parent)
@@ -485,6 +487,12 @@ def test_csharp_startup_requires_a_single_restored_project_and_matching_helper(
         assert initial != enabled and sources == captured
         flag.write_bytes(b"ignored")
         assert host._inputs() == (enabled, sources)
+        if os.name == "posix":
+            flag.unlink()
+            flag.symlink_to(tmp_path / "outside")
+            assert host._inputs()[0] != enabled
+            flag.unlink()
+            flag.touch()
         flag.rename(root / flag.name)
         assert host._inputs()[0] not in (initial, enabled)
         (root / flag.name).unlink()

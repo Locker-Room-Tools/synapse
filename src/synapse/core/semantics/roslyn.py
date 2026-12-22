@@ -12,6 +12,10 @@ from synapse.core.semantics.process import run_helper
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 
 
+class UnsupportedInputs(ValueError):
+    """The provider cannot track every required build input."""
+
+
 @dataclass(frozen=True, slots=True)
 class RoslynPoint:
     """One invocation name at a UTF-8 byte offset, for an explicit SemanticWorkspace."""
@@ -30,6 +34,7 @@ class RoslynPoint:
 class RoslynCalls:
     """Collect ordinary invocation sites across one explicitly selected project graph."""
 
+    protocol = "synapse-roslyn/2"
     dotnet: Path
     helper: Path
     project: str
@@ -43,6 +48,11 @@ class RoslynCalls:
     ) -> tuple[Batch, frozenset[str] | None]:
         """Keep document membership unknown for helpers reporting only build inputs."""
         return _query(self, snapshot, sources, cancel)
+
+
+def _check_gap(reply: object) -> None:
+    if isinstance(reply, dict) and reply.get("gap") == "unsupported-inputs":
+        raise UnsupportedInputs("Untracked project inputs")
 
 
 def _query(
@@ -106,8 +116,10 @@ def _query(
             if raw is None or cancel.is_set():
                 return {}, None
             description = json.loads(raw)
+            _check_gap(description)
             if (
                 not isinstance(description, dict)
+                or description.get("protocol") != query.protocol
                 or "gap" in description
                 or any(description.get(k) != v for k, v in build.items())
             ):
@@ -160,6 +172,7 @@ def _query(
     if response is None:
         return {}, None
     result = json.loads(response)
+    _check_gap(result)
     if not isinstance(result, dict):
         raise ValueError("Mismatched Roslyn response")
     if query.project is not None and ("gap" in result or result.get("build") != build):
