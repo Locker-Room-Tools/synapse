@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
+Synapse now withdraws verified C# paths when it cannot track the build
+inputs that select an overload. Structural navigation remains available.
+
 ### Fixed
 
 - **Breaking:** Verified C# paths require the matching Roslyn project
@@ -18,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entries, inspection reports `stale` so clients can retry after refresh.
 - Unavailable backend paths can report `pending`, `unsupported-inputs`
   or `analysis-failed` in `coverage.reason` without exposing diagnostics.
-- The Codex and Claude Code plugins now include the Synapse Pixel icon in version 0.9.8.
+- The Codex and Claude Code plugins now pin Synapse 0.9.1 in plugin
+  version 0.9.9 and retain the Pixel icon added in 0.9.8.
 
 ## [0.9.0] - 2026-12-22
 
