@@ -316,3 +316,19 @@ def test_changed_during_traversal(
             inspect_backend_path(index, req, workspace_root=tmp_path, workspace=host)
         )
         assert_path_source(fresh)
+
+
+def test_backend_published_before_structural_refresh(tmp_path: Path) -> None:
+    index, host, req = setup_project(tmp_path)
+    (tmp_path / FILE).write_bytes(RAW + b"// edited\n")
+    with host.watch(events=False):
+        ready(host)
+        generation = host.current()
+        page = json.loads(inspect_backend_path(index, req, workspace_root=tmp_path, workspace=host))
+        assert page["status"] == "stale" and not page["payload_complete"]
+        assert not {"src", "nodes", "hops"}.intersection(page)
+        assert not index_workspace(tmp_path).failed_files
+        fresh = json.loads(
+            inspect_backend_path(index, req, workspace_root=tmp_path, workspace=host)
+        )
+        assert fresh["status"] == "found" and host.current() == generation

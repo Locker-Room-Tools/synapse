@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking:** Verified C# paths require the matching Roslyn project
+  helper with protocol `synapse-roslyn/2`. Update the complete helper
+  directory and restart the server. Older helpers leave navigation
+  structural. Synapse now withholds paths for untracked explicit imports
+  and unsupported MSBuild existence checks that could leave stale paths
+  after a build input changed.
+- When a backend path search finds no route and encounters stale index
+  entries, inspection reports `stale` so clients can retry after refresh.
+- Unavailable backend paths can report `pending`, `unsupported-inputs`
+  or `analysis-failed` in `coverage.reason` without exposing diagnostics.
 - The Codex and Claude Code plugins now include the Synapse Pixel icon in version 0.9.8.
 
 ## [0.9.0] - 2026-12-22

@@ -939,13 +939,16 @@ and restore it, restart that session to enable verified paths. An
 already active C# session can recover after a matching single-target
 restore without restarting.
 
-For the C# trial, update the host's Roslyn helper and restart the
-server to enable [shared method bodies](../research/navigation/NATIVE-0.9-46.md).
-The [cycle 68 helper](../research/navigation/NATIVE-0.9-68.md) also
-reports which source files the loaded projects include. Earlier
-helpers can still serve ordinary paths. Helpers predating cycle 46
-lack the block coordinates needed for a call outside its indexed
-signature.
+Verified C# paths require the [Roslyn project helper](#offline-roslyn-helper)
+with protocol `synapse-roslyn/2`. Run `dotnet RoslynProject.dll --info`
+in the helper directory to check it. Upgrade the complete helper directory
+and restart the server. A protocol 1 helper leaves the session structural.
+
+An explicit import outside the workspace or an unsupported MSBuild
+`Exists` condition can make verified paths unavailable for the project.
+If `coverage.reason` is `unsupported-inputs`, use compact inspection.
+Retrying the same inputs cannot restore verification. A supported local
+project can recover in the same session when the inputs change.
 
 For the Rust trial, check that the host has matching `rust-src` and
 can resolve the standard library's locked dependencies offline in the

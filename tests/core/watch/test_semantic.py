@@ -9,7 +9,7 @@ from time import monotonic, sleep
 
 import pytest
 
-from synapse.core.semantics import Evidence, Location, Snapshot
+from synapse.core.semantics import Evidence, Location, Snapshot, UnsupportedInputs
 from synapse.core.watch import SemanticWorkspace
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
@@ -110,6 +110,20 @@ def test_changed_during_analysis_is_rejected_before_next_sweep(tmp_path: Path) -
     host = project(root, race)
     with host.watch(events=False):
         assert latest(host).hashes != first[0].hashes
+
+
+def test_failure_reason_uses_exception_type(tmp_path: Path) -> None:
+    failures = iter([ValueError("unsupported-inputs"), UnsupportedInputs("private project path")])
+
+    def fail(snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> Batch:
+        raise next(failures)
+
+    host = project(tmp_path / "project", fail)
+    with host.watch(events=False):
+        wait_until(lambda: host.failure_reason == "analysis-failed")
+        host.invalidate()
+        wait_until(lambda: host.failure_reason == "unsupported-inputs")
+        assert host.calls() is None
 
 
 def test_backend_error_and_mismatched_response(tmp_path: Path) -> None:

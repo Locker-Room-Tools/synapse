@@ -13,7 +13,7 @@ from synapse.core.semantics.evidence import (
 )
 from synapse.core.semantics.go import GoProducer
 from synapse.core.semantics.pyright import PyrightCalls
-from synapse.core.semantics.roslyn import RoslynCalls, RoslynPoint
+from synapse.core.semantics.roslyn import RoslynCalls, RoslynPoint, UnsupportedInputs
 from synapse.core.semantics.rust import RustProducer
 from synapse.core.semantics.rust_calls import rust_call
 from synapse.core.semantics.rust_scip import load_rust_scip, rust_location
@@ -34,6 +34,7 @@ __all__ = [
     "RustProducer",
     "Snapshot",
     "TypeScriptCalls",
+    "UnsupportedInputs",
     "bind",
     "load_rust_scip",
     "rust_call",
