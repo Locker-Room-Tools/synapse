@@ -18,6 +18,8 @@ test('Quick Install and the guide share commands and keep a plain installation l
   const overview = html('index.html');
   const docs = html('docs/index.html');
   assert.match(overview, /<dialog id="quick-install"/);
+  assert.match(overview, /All install methods →/);
+  assert.match(overview, /Continue setup →/);
   assert.ok(overview.includes('href="' + base + 'docs/installation/"'));
   const ids = ['fresh', 'upgrade'];
   const pluginsPublished = existsSync('dist/changelog/release/v0.9.0/index.html');
