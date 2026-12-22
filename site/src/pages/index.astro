@@ -86,7 +86,7 @@ const docs = base + 'docs/';
     min-height: 100%;
     aspect-ratio: 11 / 8;
     image-rendering: pixelated;
-    clip-path: polygon(10% 0,100% 0,100% 100%,0 100%,0 80%,5% 80%,5% 62%,2% 62%,2% 44%,7% 44%,7% 30%,4% 30%,4% 16%,10% 16%);
+    clip-path: polygon(9% 0,100% 0,100% 100%,0 100%,0 72%,4% 72%,4% 34%,9% 34%);
   }
   .land img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
   :global([data-theme="light"]) .dark,
@@ -102,12 +102,12 @@ const docs = base + 'docs/';
   section p { font-size: clamp(1rem, 1.7vw, 1.125rem); color: var(--sub); margin: 16px 0 7px; }
   @media (min-width: 1412px) {
     .land {
-      clip-path: polygon(10% 0,95% 0,95% 13%,99% 13%,99% 32%,94% 32%,94% 60%,100% 60%,100% 90%,97% 90%,97% 100%,0 100%,0 80%,5% 80%,5% 62%,2% 62%,2% 44%,7% 44%,7% 30%,4% 30%,4% 16%,10% 16%);
+      clip-path: polygon(9% 0,96% 0,96% 34%,100% 34%,100% 100%,0 100%,0 72%,4% 72%,4% 34%,9% 34%);
     }
   }
   @media (max-width: 48rem) {
     .world, section { grid-template-columns: 1fr; }
-    .land { clip-path: none; width: 100%; }
+    .land { clip-path: polygon(0 5%,22% 5%,22% 2%,61% 2%,61% 4%,79% 4%,79% 0,100% 0,100% 100%,0 100%); width: 100%; }
     .pitch { padding-inline: var(--pad); }
     .pitch p { max-width: 42ch; font-size: 1.2rem; }
     h1 svg { width: min(86%, 310px); }

@@ -5,6 +5,7 @@ export const repo = 'https://github.com/Locker-Room-Tools/synapse';
 
 // Editorial headlines for the original archive. New versions use the release notes directly.
 const highlights: Record<string, { title: string; summary?: string }> = {
+  'v0.9.0': { title: 'Agent plugins and verified call paths' },
   'v0.8.0': { title: 'Trace calls across your codebase', summary: 'Follow a call path, jump to a line of source and inspect several symbols in one request. Automatic watchers now share a process on macOS and Linux.' },
   'v0.8.0rc5': { title: 'Compact inspection for two symbols' },
   'v0.8.0rc4': { title: 'Faster inspection of large files' },

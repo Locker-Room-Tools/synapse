@@ -48,8 +48,7 @@ const Art = artwork['./art/' + latest.tag + '.astro'];
   .read:hover { box-shadow: 0 0 0 3px var(--sl-color-accent-low); }
   .art {
     display: grid; place-items: center; align-self: stretch; border-radius: 12px;
-    background: radial-gradient(color-mix(in srgb, var(--accent) 17%, transparent) 1px, transparent 1.2px) center / 14px 14px,
-      color-mix(in srgb, var(--accent) 8%, var(--base));
+    background: color-mix(in srgb, var(--accent) 8%, var(--base));
   }
   .art :global(svg) { width: min(96%, 400px); height: auto; display: block; }
   .older { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; }
