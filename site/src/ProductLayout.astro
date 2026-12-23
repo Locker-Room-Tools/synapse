@@ -1,93 +1,17 @@
 ---
-import SocialImage from './SocialImage.astro';
+import Layout from '@locker-room-tools/web-kit/ProductLayout.astro';
 import Brand from './Brand.astro';
-import ThemeButton from './ThemeButton.astro';
-import ThemeProvider from './ThemeProvider.astro';
-import { changelog, repo } from './releases';
+import SocialImage from './SocialImage.astro';
+import { repo } from './releases';
 import './theme.css';
 
 interface Props { title: string; description: string; overview?: boolean }
-const { title, description, overview = false } = Astro.props;
-const base = import.meta.env.BASE_URL;
-const docs = base + 'docs/';
-const canonical = new URL(Astro.url.pathname, Astro.site);
 ---
-<!doctype html>
-<html lang="en" data-theme="dark">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
-    <meta property="og:type" content={overview ? 'website' : 'article'} />
-    <meta property="og:site_name" content="Synapse" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical.href} />
+<Layout {...Astro.props} name="Synapse" icon={import.meta.env.BASE_URL + 'assets/synapse-logo.svg'} {repo}>
+  <Brand slot="brand" />
+  <Fragment slot="head">
     <SocialImage />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href={base + 'assets/synapse-logo.svg'} />
-    <ThemeProvider />
     <slot name="head" />
-  </head>
-  <body>
-    <header>
-      <Brand />
-      <nav aria-label="Main">
-        <a href={base} aria-current={overview ? 'page' : undefined}>Overview</a>
-        <a href={changelog} aria-current={overview ? undefined : 'page'}>Changelog</a>
-        <a href={docs}>Docs</a>
-        <a href={repo}>GitHub ↗</a>
-        <ThemeButton />
-      </nav>
-    </header>
-    <main><slot /></main>
-    <footer>
-      <a href="https://lockertools.org/">© Locker Room Tools</a>
-      <a href={repo + '/releases'}>Releases ↗</a>
-    </footer>
-  </body>
-</html>
-
-<style>
-  * { box-sizing: border-box; }
-  body {
-    --pad: max(5vw, (100vw - 1200px) / 2);
-    background: var(--base);
-    color: var(--ink);
-    font: 440 1rem/1.5 Inter, system-ui, sans-serif;
-    letter-spacing: -.018em;
-    margin: 0;
-  }
-  header, nav, footer, a { display: flex; align-items: center; }
-  header, footer { padding-inline: var(--pad); justify-content: space-between; }
-  header { min-height: 74px; border-bottom: 1px solid var(--rule); }
-  nav { gap: clamp(12px, 2vw, 28px); }
-  a {
-    width: fit-content;
-    min-height: 44px;
-    gap: 8px;
-    text-decoration: none;
-    color: inherit;
-    font-weight: 600;
-    font-size: .94rem;
-  }
-  a:hover, a[aria-current] { color: var(--accent); }
-  footer a:hover { text-decoration: underline; }
-  footer { padding-block: 12px; border-top: 1px solid var(--rule); color: var(--sub); }
-  footer a { font-size: .84rem; font-weight: 500; }
-  @media (max-width: 48rem) {
-    nav a:first-child { display: none; }
-    header { min-height: 62px; }
-  }
-  @media (max-width: 40rem) {
-    nav a:last-of-type { display: none; }
-  }
-  @media (max-width: 33rem) {
-    header { flex-wrap: wrap; }
-    nav { width: 100%; justify-content: space-between; }
-    nav a:first-child { display: flex; }
-    nav a { font-size: .86rem; }
-  }
-</style>
+  </Fragment>
+  <slot />
+</Layout>

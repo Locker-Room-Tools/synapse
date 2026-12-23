@@ -1,7 +1,7 @@
 ---
 import ProductLayout from '../../ProductLayout.astro';
-import ReleaseMeta from '../../ReleaseMeta.astro';
-import { changelog, notesUrl, pagePath, pageSize, pageUrl, releases, type Release } from '../../releases';
+import Timeline from '@locker-room-tools/web-kit/Timeline.astro';
+import { changelog, notesUrl, pagePath, pageSize, pageUrl, releases, stable, type Release } from '../../releases';
 
 export function getStaticPaths() {
   const modes = releases.some(r => r.prerelease) ? [false, true] : [false];
@@ -24,61 +24,7 @@ const { items, all, start, count, newer, older } = Astro.props;
 const title = 'Changelog' + (all ? ' including pre-releases' : '') + (start ? ' · ' + (start + 1) + '–' + (start + items.length) : '') + ' · Synapse';
 ---
 <ProductLayout {title} description="New features, fixes and upgrade notes for Synapse.">
-  <div class="timeline">
-    <div class="heading">
-      <h1>Changelog</h1>
-      {releases.some(r => r.prerelease) && (
-        <a class="filter" href={all ? changelog : changelog + 'all/'}>
-          <span aria-hidden="true">{all ? '☑' : '☐'}</span>
-          {all ? 'Show stable only' : 'Include pre-releases'}
-        </a>
-      )}
-    </div>
-    <ol>
-      {items.map(item => (
-        <li>
-          <time datetime={item.date}>{item.when}</time>
-          <div class="entry">
-            <ReleaseMeta release={item} hideDate />
-            <h2>{item.title}</h2>
-            <p>{item.summary}</p>
-            <a href={notesUrl(item.tag)} aria-label={'Release notes for ' + item.tag}>Release notes →</a>
-          </div>
-        </li>
-      ))}
-    </ol>
-    <nav aria-label="Changelog pages">
-      <span>{start + 1}–{start + items.length} of {count} releases</span>
-      {newer && <a rel="prev" href={newer}>← Newer</a>}
-      {older && <a rel="next" href={older}>Older →</a>}
-    </nav>
-  </div>
+  <Timeline {items} {notesUrl} {start} {count} {newer} {older} {all}
+    latestTag={stable[0]?.tag}
+    filterHref={releases.some(r => r.prerelease) ? (all ? changelog : changelog + 'all/') : undefined} />
 </ProductLayout>
-<style>
-  .timeline { max-width: 57rem; margin-inline: auto; padding: clamp(32px, 5vw, 72px) 5vw 2rem; }
-  .heading, nav { display: flex; align-items: center; gap: .4rem 1.25rem; flex-wrap: wrap; }
-  .heading { justify-content: space-between; margin-bottom: 2.25rem; }
-  h1 { font-size: clamp(2.15rem, 5vw, 3.25rem); letter-spacing: -.06em; margin: 0; line-height: 1.15; }
-  .filter { color: var(--sub); font-weight: 500; gap: .5rem; }
-  .filter span { color: var(--accent); font-size: 1.35rem; }
-  ol { margin: 0; padding: 0; list-style: none; }
-  li { position: relative; display: grid; grid-template-columns: 8rem minmax(0, 1fr); }
-  time, nav span { color: var(--sub); font-size: .9rem; padding-top: 2px; }
-  .entry { position: relative; padding: 0 0 2rem 2rem; overflow-wrap: anywhere; }
-  .entry::before, .entry::after { content: ''; position: absolute; top: .4rem; }
-  li:not(:last-child) .entry::before { width: 2px; height: 100%; background: var(--rule); left: -1px; }
-  .entry::after { left: -6px; border: 2px solid var(--sub); border-radius: 2px; width: 8px; height: 8px; background: var(--base); box-shadow: 0 0 0 5px var(--base); }
-  li:first-child .entry::after { border-color: var(--accent); background: var(--accent); }
-  h2 { margin: .75rem 0 .4rem; font-size: 1.35rem; line-height: 1.25; }
-  p { color: var(--sub); margin: 0; line-height: 1.6; }
-  a { display: inline-flex; min-height: 44px; align-items: center; font-size: .94rem; font-weight: 620; text-decoration: none; color: var(--accent); }
-  a:hover { text-decoration: underline; }
-  nav { border-top: 1px solid var(--rule); padding-top: 1rem; }
-  nav span { margin-right: auto; }
-  @media (max-width: 36rem) {
-    li { display: block; margin-left: 6px; }
-    time { position: absolute; left: 1.4rem; top: 0; }
-    .entry { padding: 2rem 0 1.25rem 1.4rem; }
-    nav { gap: .2rem .7rem; }
-  }
-</style>

@@ -1,3 +1,5 @@
+@import '@locker-room-tools/web-kit/theme.css';
+
 @font-face {
   font-family: Inter;
   src: url('./fonts/inter.woff2') format('woff2');
@@ -12,47 +14,8 @@
 }
 
 :root {
-  color-scheme: dark;
-  --base: #131418;
-  --ink: #fafafc;
-  --sub: #bbbcc8;
-  --surface: #1e2027;
-  --rule: #303138;
   --accent: #80caff;
-  --sl-font: Inter, system-ui, sans-serif;
-  --sl-color-bg: var(--base);
-  --sl-color-bg-nav: var(--base);
-  --sl-color-bg-sidebar: var(--base);
-  --sl-color-white: var(--ink);
-  --sl-color-text: color-mix(in srgb, var(--ink) 80%, var(--sub));
-  --sl-color-text-accent: var(--accent);
-  --sl-color-bg-accent: var(--accent);
-  --sl-color-text-invert: var(--base);
-  --sl-color-accent-high: var(--accent);
-  --sl-color-accent: var(--accent);
-  --sl-color-accent-low: color-mix(in srgb, var(--accent) 15%, var(--base));
-  --sl-color-hairline-shade: var(--rule);
-  --sl-color-hairline: var(--rule);
-  --sl-color-hairline-light: var(--rule);
 }
 :root[data-theme='light'] {
-  color-scheme: light;
-  --base: #fff;
-  --ink: #13131b;
-  --sub: #4c4e5e;
-  --surface: #f5f6fa;
-  --rule: #e1e2e8;
   --accent: #074aca;
-}
-h1, h2, h3 { letter-spacing: -.04em; }
-.sidebar-content a[aria-current='page'] {
-  background: var(--sl-color-accent-low);
-  color: var(--accent);
-  font-weight: 650;
-}
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.starlight-aside--tip {
-  --sl-color-asides-text-accent: var(--accent);
-  --sl-color-asides-border: var(--accent);
-  background: var(--surface);
 }

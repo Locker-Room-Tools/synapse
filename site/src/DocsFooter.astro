@@ -1,21 +1,5 @@
 ---
+import Footer from '@locker-room-tools/web-kit/DocsFooter.astro';
 import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
-const base = import.meta.env.BASE_URL;
 ---
-<nav aria-label="Product">
-  <a href={base}>Overview</a>
-  <a href={base + 'changelog/'}>Changelog</a>
-  <SocialIcons />
-</nav>
-
-<style>
-  nav {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding-block: 1rem;
-    border-top: 1px solid var(--rule);
-    font-size: .9rem;
-  }
-  a { color: var(--ink); }
-</style>
+<Footer><SocialIcons /></Footer>
