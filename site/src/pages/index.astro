@@ -1,7 +1,10 @@
 ---
 import ProductLayout from '../ProductLayout.astro';
-import QuickInstall from '../QuickInstall.astro';
-import Journal from '../Journal.astro';
+import WorldsHero from '@locker-room-tools/web-kit/WorldsHero.astro';
+import QuickInstall from '@locker-room-tools/web-kit/QuickInstall.astro';
+import Journal from '@locker-room-tools/web-kit/Journal.astro';
+import Setup from '../Setup.astro';
+import { changelog, notesUrl, stable } from '../releases';
 import Wordmark from '../wordmark.svg';
 import Examples from '../Examples.astro';
 
@@ -9,31 +12,24 @@ const base = import.meta.env.BASE_URL;
 const title = 'Synapse · Local code context for AI agents';
 const description = 'Find definitions, trace callers, and inspect source with Synapse, a local code index for AI agents over MCP.';
 const docs = base + 'docs/';
+const art = import.meta.glob<() => astroHTML.JSX.Element>('../art/*.astro', { eager: true, import: 'default' });
 ---
 <ProductLayout {title} {description} overview>
-    <script is:inline slot="head">
-      // Preserve bookmarks into the former documentation home.
-      if (['#get-started-with-codex', '#documentation'].includes(location.hash)) {
-        location.replace('./docs/' + location.search + location.hash);
-      }
-    </script>
-  <div class="world">
-    <div class="pitch">
-      <h1 id="headline" aria-label="Synapse"><Wordmark /></h1>
-      <p>Give your AI agent a local map of your code. Find definitions and trace calls across files.</p>
-      <div class="actions">
-        <a class="primary" href={docs}>Quick start <span>→</span></a>
-        <QuickInstall />
-      </div>
-    </div>
-    <div class="land">
-      {['light', 'dark'].map(theme => (
-        <img class={theme} src={base + 'star-observatory-' + theme + '.png'} width="704" height="512"
-          alt="Scout at the Star Observatory" />
-      ))}
-    </div>
-  </div>
-  <Journal />
+  <script is:inline slot="head">
+    // Preserve bookmarks into the former documentation home.
+    if (['#get-started-with-codex', '#documentation'].includes(location.hash)) {
+      location.replace('./docs/' + location.search + location.hash);
+    }
+  </script>
+  <WorldsHero name="Synapse" guide={docs} pitch="Give your AI agent a local map of your code. Find definitions and trace calls across files."
+    light={base + 'star-observatory-light.png'} dark={base + 'star-observatory-dark.png'} alt="Scout at the Star Observatory">
+    <Wordmark slot="wordmark" />
+    <QuickInstall product="Synapse" icon={base + 'assets/synapse-logo.svg'} installation={docs + 'installation/'} guide={docs}>
+      <Setup promo />
+    </QuickInstall>
+    <script src="../setup-controls.ts"></script>
+  </WorldsHero>
+  <Journal releases={stable} {notesUrl} {changelog} artwork={art['../art/' + stable[0]?.tag + '.astro']} />
   <section>
     <div>
       <h2>Who calls authenticate()?</h2>
@@ -47,50 +43,20 @@ const docs = base + 'docs/';
 
 <style>
   * { box-sizing: border-box; }
-  .actions, a { display: flex; align-items: center; }
-  .actions { gap: clamp(12px, 2vw, 28px); }
-  a {
+  section a {
+    display: flex;
+    align-items: center;
     width: fit-content;
     min-height: 44px;
     gap: 8px;
     text-decoration: none;
-    color: inherit;
+    color: var(--accent);
     font-weight: 600;
     font-size: .94rem;
   }
-  a:hover, section a { color: var(--accent); }
   section a:hover { text-decoration: underline; }
   a span { font-size: 1.25rem; }
-  .world {
-    display: grid;
-    grid-template-columns: 49% 51%;
-    background: light-dark(#e9f4ff, #0b152d);
-  }
-  .pitch { padding: clamp(36px, 5vw, 76px) 0 clamp(36px, 5vw, 76px) var(--pad); align-self: center; }
-  h1, h2 { margin: 0; }
-  h1 svg { display: block; width: min(94%, 408px); height: auto; }
-  .pitch p {
-    font-size: clamp(1.05rem, 2.1vw, 1.5rem);
-    font-weight: 510;
-    line-height: 1.4;
-    letter-spacing: -.035em;
-    max-width: 31ch;
-    margin-block: clamp(20px, 2.5vw, 30px);
-  }
-  .actions { flex-wrap: wrap; row-gap: 4px; }
-  .primary { background: var(--accent); color: var(--base); border-radius: 9px; padding: 2px 19px; }
-  .primary:hover { color: var(--base); box-shadow: 0 0 0 3px var(--sl-color-accent-low); }
-  .land {
-    position: relative;
-    width: min(100%, 720px);
-    min-height: 100%;
-    aspect-ratio: 11 / 8;
-    image-rendering: pixelated;
-    clip-path: polygon(9% 0,100% 0,100% 100%,0 100%,0 72%,4% 72%,4% 34%,9% 34%);
-  }
-  .land img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
-  :global([data-theme="light"]) .dark,
-  :global([data-theme="dark"]) .light { display: none; }
+  :global(:root) { --world-background: light-dark(#e9f4ff, #0b152d); --word-width: 408px; --mobile-word-width: 86%; --mobile-word-max: 310px; }
   section {
     display: grid;
     grid-template-columns: 43% minmax(0, 1fr);
@@ -98,23 +64,7 @@ const docs = base + 'docs/';
     align-items: center;
     padding: clamp(36px, 5vw, 76px) var(--pad);
   }
-  h2 { font-size: clamp(1.9rem, 3.8vw, 2.75rem); line-height: 1.06; letter-spacing: -.055em; text-wrap: balance; overflow-wrap: anywhere; }
+  h2 { margin: 0; font-size: clamp(1.9rem, 3.8vw, 2.75rem); line-height: 1.06; letter-spacing: -.055em; text-wrap: balance; overflow-wrap: anywhere; }
   section p { font-size: clamp(1rem, 1.7vw, 1.125rem); color: var(--sub); margin: 16px 0 7px; }
-  @media (min-width: 1412px) {
-    .land {
-      clip-path: polygon(9% 0,96% 0,96% 34%,100% 34%,100% 100%,0 100%,0 72%,4% 72%,4% 34%,9% 34%);
-    }
-  }
-  @media (max-width: 48rem) {
-    .world, section { grid-template-columns: 1fr; }
-    .land { clip-path: polygon(0 5%,22% 5%,22% 2%,61% 2%,61% 4%,79% 4%,79% 0,100% 0,100% 100%,0 100%); width: 100%; }
-    .pitch { padding-inline: var(--pad); }
-    .pitch p { max-width: 42ch; font-size: 1.2rem; }
-    h1 svg { width: min(86%, 310px); }
-    section { gap: 22px; }
-  }
-  @media (max-width: 27rem) {
-    .actions a { font-size: .875rem; gap: 5px; }
-    .primary { padding-inline: 14px; }
-  }
+  @media (max-width: 48rem) { section { grid-template-columns: 1fr; gap: 22px; } }
 </style>

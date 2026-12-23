@@ -8,32 +8,6 @@
   --sl-text-h3: 1.15rem;
   --sl-line-height: 1.68;
 }
-@media (min-width: 50rem) {
-  .docs-header button[data-open-modal] {
-    width: clamp(9rem, 16vw, 15rem);
-    background: var(--surface);
-    border-color: var(--rule);
-    height: 2.25rem;
-  }
-}
-@media (max-width: 25rem) {
-  :root { --sl-nav-gap: .3rem; --sl-nav-pad-x: .65rem; }
-  .docs-header .theme { width: 34px; }
-}
-@media (max-width: 22rem) {
-  .docs-header .brand svg[width="57"] { width: 31px; }
-  .docs-header .brand a { font-size: .82rem; gap: .25rem; }
-}
-#starlight__search .direct-match:not([hidden]) {
-  display: block;
-  padding: .8rem 1rem;
-  margin-top: .75rem;
-  border-radius: .5rem;
-  background: var(--sl-color-accent-low);
-  color: var(--accent);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .sidebar-content .top-level { padding-top: .65rem; }
 .sidebar-content .top-level > li + li { margin-top: 1.5rem; }
 .sidebar-content .large { font-size: .9rem; }

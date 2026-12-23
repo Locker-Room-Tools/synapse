@@ -1,7 +1,7 @@
 ---
 import ProductLayout from '../../../ProductLayout.astro';
-import ReleaseMeta from '../../../ReleaseMeta.astro';
-import { notesUrl, pageSize, pageUrl, releases, repo, type Release } from '../../../releases';
+import ReleaseMeta from '@locker-room-tools/web-kit/ReleaseMeta.astro';
+import { notesUrl, pageSize, pageUrl, releases, repo, stable, type Release } from '../../../releases';
 
 export function getStaticPaths() {
   return releases.map(item => ({ params: { tag: item.tag }, props: { item } }));
@@ -18,7 +18,7 @@ const source = item.archive ? repo + '/blob/main/CHANGELOG.md' : repo + '/releas
   <article>
     <a href={back}>← Changelog</a>
     <h1>{item.title}</h1>
-    <ReleaseMeta release={item} />
+    <ReleaseMeta release={item} latestTag={stable[0]?.tag} />
     <a href={source}>{item.archive ? 'View changelog' : 'GitHub release'} ↗</a>
     <div class="notes" set:html={item.html} />
     <nav aria-label="Release navigation">

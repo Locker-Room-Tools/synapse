@@ -1,31 +1,7 @@
 ---
+import Brand from '@locker-room-tools/web-kit/Brand.astro';
 import Lrt from './lrt.svg';
-import ProductSwitcher from './ProductSwitcher.astro';
-const base = import.meta.env.BASE_URL;
 ---
-<div class="brand">
-  <a href="https://lockertools.org/" aria-label="Locker Room Tools home">
-    <Lrt width="57" height="21" aria-hidden="true" />
-  </a>
-  <a href={base}><img src={base + 'assets/synapse-logo.svg'} width="29" height="29" alt="" />Synapse</a>
-  <ProductSwitcher current="synapse" />
-</div>
-
-<style>
-  .brand, a { display: flex; align-items: center; }
-  a {
-    min-height: 44px;
-    gap: 9px;
-    color: var(--ink);
-    text-decoration: none;
-    font: 580 16px/1.2 Unbounded, sans-serif;
-  }
-  a:hover { color: var(--accent); }
-  a + a::before { content: ''; width: 1px; height: 26px; background: var(--rule); margin: 0 9px 0 18px; }
-  @media (max-width: 35rem) {
-    a { font-size: 15px; gap: 6px; }
-    a + a::before { margin: 0 4px 0 10px; }
-    img { width: 24px; height: 24px; }
-    svg { width: 43px; }
-  }
-</style>
+<Brand current="synapse" name="Synapse" icon={import.meta.env.BASE_URL + 'assets/synapse-logo.svg'}>
+  <Lrt width="57" height="21" aria-hidden="true" />
+</Brand>

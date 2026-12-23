@@ -85,6 +85,8 @@ Use `npm run preview` after a build to try Pagefind search. Changes confined
 to the site, documentation, or brand assets skip the Python matrix. Pages
 publishes the tested site from `main`.
 
+Shared layouts, setup controls and release views come from [LRT Web Kit](https://github.com/Locker-Room-Tools/web-kit). Keep artwork, commands and release data in this repository. When upgrading, pin the exact published version in `site/` and commit both package files.
+
 ## Adding a language
 
 Languages are data, not code. There is no per-language branching in the parser.

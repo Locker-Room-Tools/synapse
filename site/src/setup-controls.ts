@@ -1,40 +1,14 @@
+import { bindSetup } from '@locker-room-tools/web-kit/setup';
 for (const template of document.querySelectorAll<HTMLTemplateElement>('template[data-guide]')) {
   document.getElementById(template.dataset.guide!)?.replaceChildren(template.content);
 }
-const params = new URLSearchParams(location.search);
-const guide = document.querySelector<HTMLAnchorElement>('#quick-install .guide');
 for (const setup of document.querySelectorAll<HTMLElement>('[data-setup]')) {
-  const group = setup.dataset.setup!;
-  const controls = setup.querySelector<HTMLElement>('[role="group"]')!;
-  const buttons = Array.from(controls.querySelectorAll('button'));
-  const panels = setup.querySelectorAll<HTMLElement>('[data-option]');
-  function select(id: string) {
-    for (const button of buttons) button.ariaPressed = String(button.value === id);
-    for (const panel of panels) panel.hidden = panel.dataset.option !== id;
-    const cli = document.getElementById('cli-setup');
-    if (group === 'install' && cli) cli.hidden = id.startsWith('plugin-');
-    if (guide) guide.search = new URLSearchParams({ [group]: id }).toString();
-  }
-  for (const button of buttons) button.addEventListener('click', () => select(button.value));
-  const requested = params.get(group);
-  select(buttons.find(button => button.value === requested)?.value ?? buttons[0].value);
-  controls.hidden = false;
-  for (const panel of panels) {
-    const copy = panel.querySelector<HTMLButtonElement>('.copy')!;
-    const code = panel.querySelector('code')!;
-    const status = copy.querySelector('span')!;
-    copy.hidden = false;
-    copy.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(code.textContent ?? '');
-        status.textContent = 'Copied';
-      } catch {
-        window.getSelection()?.selectAllChildren(code);
-        status.textContent = 'Selected';
-      }
-      setTimeout(() => { status.textContent = 'Copy'; }, 1800);
-    });
-  }
+  bindSetup(setup, {
+    onSelect(id) {
+      const cli = document.getElementById('cli-setup');
+      if (setup.dataset.setup === 'install' && cli) cli.hidden = id.startsWith('plugin-');
+    },
+  });
 }
 
 const sidebar = document.querySelector('.right-sidebar-panel .sl-container');

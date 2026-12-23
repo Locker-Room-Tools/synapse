@@ -52,8 +52,8 @@ export default defineConfig({
         MobileMenuFooter: './src/DocsFooter.astro',
         Head: './src/Head.astro',
         SiteTitle: './src/Brand.astro',
-        ThemeProvider: './src/ThemeProvider.astro',
-        ThemeSelect: './src/ThemeButton.astro',
+        ThemeProvider: '@locker-room-tools/web-kit/ThemeProvider.astro',
+        ThemeSelect: '@locker-room-tools/web-kit/ThemeButton.astro',
       },
       sidebar: [
         { label: 'Getting started', items: ['docs', 'docs/installation'] },

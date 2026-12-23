@@ -1,75 +1,12 @@
 ---
-import SiteTitle from './Brand.astro';
+import Header from '@locker-room-tools/web-kit/DocsHeader.astro';
 import Search from '@astrojs/starlight/components/Search.astro';
 import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
-import ThemeSelect from './ThemeButton.astro';
+import Brand from './Brand.astro';
 import { matches } from './search';
-
-const base = import.meta.env.BASE_URL;
 ---
-<div class="docs-header">
-  <SiteTitle />
-  <nav aria-label="Main" class="sl-hidden md:sl-flex">
-    <a href={base}>Overview</a>
-    <a href={base + 'docs/'} aria-current={Astro.locals.starlightRoute.hasSidebar ? 'true' : undefined}>Docs</a>
-    <a href={base + 'changelog/'}>Changelog</a>
-  </nav>
-  <div class="actions print:hidden" data-matches={JSON.stringify(matches)}>
-    <Search />
-    <div class="sl-hidden md:sl-flex"><SocialIcons /></div>
-    <ThemeSelect />
-  </div>
-</div>
-
-<script>
-  const search = document.querySelector('site-search')!;
-  const matches = new Map<string, string>(JSON.parse(search.parentElement!.dataset.matches!));
-  const link = document.createElement('a');
-  link.className = 'direct-match';
-  link.hidden = true;
-
-  // Pagefind creates the form lazily and limits how many sections it shows per page.
-  search.addEventListener('input', ({ target }) => {
-    if (!(target instanceof HTMLInputElement)) return;
-    const query = target.value.trim().toLowerCase().replace(/\s+/g, ' ');
-    const path = matches.get(query);
-    link.hidden = !path;
-    if (!path) return;
-    link.href = import.meta.env.BASE_URL + path;
-    link.textContent = 'Exact match · ' + query + ' →';
-    search.querySelector('.pagefind-ui__drawer')?.before(link);
-  });
-  search.addEventListener('click', ({ target }) => {
-    if (target instanceof Element && target.closest('.pagefind-ui__search-clear')) link.hidden = true;
-  });
-  search.addEventListener('keydown', (event) => {
-    if (event instanceof KeyboardEvent && event.key === 'Enter' && !event.isComposing &&
-        event.target instanceof HTMLInputElement && link.isConnected && !link.hidden) {
-      event.preventDefault();
-      link.click();
-    }
-  });
-</script>
-
-<style>
-  .docs-header, .actions { display: flex; align-items: center; height: 100%; }
-  .actions { margin-left: auto; gap: 1rem; }
-  nav { height: calc(var(--sl-nav-height) - 1px); gap: 1.4rem; margin-left: 2rem; }
-  a {
-    display: grid;
-    align-items: center;
-    font-size: .875rem;
-    font-weight: 550;
-    text-decoration: none;
-    color: var(--sub);
-  }
-  a[aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--accent); }
-  a:hover { color: var(--accent); }
-  @media (max-width: 62rem) {
-    nav { gap: .875rem; margin-left: .75rem; }
-    .actions { gap: .5rem; }
-  }
-  @media (max-width: 24rem) {
-    .actions { gap: 0; }
-  }
-</style>
+<Header {matches} active={Astro.locals.starlightRoute.hasSidebar}>
+  <Brand slot="brand" />
+  <Search slot="search" />
+  <SocialIcons slot="social" />
+</Header>

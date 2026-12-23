@@ -1,53 +1,9 @@
 ---
+import Setup from '@locker-room-tools/web-kit/Setup.astro';
 import { groups } from './setup';
 
 interface Props { promo?: boolean; group?: keyof typeof groups }
 const { promo = false, group = 'install' } = Astro.props;
 const { label, options } = groups[group];
 ---
-<div class="setup not-content" data-setup={group}>
-  <div role="group" aria-label={label} hidden>
-    {options.map(({ id, name }) => (
-      <button value={id} aria-controls={group + '-' + id}>{name}</button>
-    ))}
-  </div>
-  <div aria-live="polite">
-    {options.map(({ id, name, file, code, hint, check }) => (
-      <div id={group + '-' + id} data-option={id}>
-        <strong class="fallback">{name}</strong>
-        <div class="command">
-          <div class="caption">
-            <span>{file}</span>
-            <button class="copy" hidden>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <rect x="8" y="8" width="13" height="13" rx="2" /><path d="M15 5V4q0-1-2-1H5q-2 0-2 2v8q0 2 2 2h1" />
-              </svg>
-              <span aria-live="polite">Copy</span>
-            </button>
-          </div>
-          <pre><code>{code}</code></pre>
-        </div>
-        <p>{hint}</p>
-        {!promo && <details><summary>Check</summary>{check}</details>}
-      </div>
-    ))}
-  </div>
-</div>
-
-<style>
-  .setup { margin-top: .6rem; font: 450 .9rem/1.5 Inter, sans-serif; color: var(--ink); }
-  [hidden], .setup:has([role="group"]:not([hidden])) .fallback { display: none; }
-  [role="group"] { display: flex; flex-wrap: wrap; gap: 0 1.05rem; border-bottom: 1px solid var(--rule); margin-bottom: .7rem; }
-  button, summary { cursor: pointer; color: var(--sub); font: 560 .85rem/1.5 Inter, sans-serif; }
-  button { background: transparent; padding: 0; border: none; min-height: 44px; }
-  button[aria-pressed="true"] { box-shadow: 0 2px var(--accent); color: var(--accent); }
-  button:hover, summary { color: var(--accent); }
-  .command { border: 1px solid var(--rule); background: var(--surface); border-radius: .65rem; }
-  .caption, .copy { display: flex; align-items: center; color: var(--sub); gap: .4rem; font-size: .8rem; }
-  .caption { justify-content: space-between; padding-inline: .9rem; min-height: 44px; border-bottom: 1px solid var(--rule); }
-  pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: .9rem; }
-  code { font: 480 .83rem/1.65 ui-monospace, monospace; color: var(--ink); }
-  p, details { color: var(--sub); margin: .55rem 0 0; font-size: .86rem; }
-  .copy:hover { color: var(--accent); }
-  summary { width: fit-content; padding: .25rem 0; }
-</style>
+<Setup {group} {promo} {label} {options} />
