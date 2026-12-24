@@ -6,7 +6,7 @@ export const collections = {
   docs: defineCollection({
     loader: glob({
       base: '../docs',
-      pattern: ['*.md', 'research/*.md'],
+      pattern: '**/*.md',
       generateId: ({ entry }) => entry === 'index.md' ? 'docs' : 'docs/' + entry.replace(/\.md$/, ''),
     }),
     schema: docsSchema(),
