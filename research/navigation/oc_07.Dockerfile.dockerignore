@@ -1,0 +1,8 @@
+**
+!LICENSE
+!plugins/opencode/*
+!plugins/synapse/bootstrap.py
+!plugins/synapse/requirements.txt
+!src/synapse/skills/synapse-code-context/**
+!research/navigation/oc_0[2-7].py
+!research/navigation/opencode_09x_09.py

@@ -1,0 +1,21 @@
+{
+  "name": "synapse-opencode",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Local Synapse MCP and code navigation skill for OpenCode",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js",
+    "engine.py",
+    "bootstrap.py",
+    "requirements.txt",
+    "skills/synapse-code-context"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Locker-Room-Tools/synapse.git",
+    "directory": "plugins/opencode"
+  }
+}
