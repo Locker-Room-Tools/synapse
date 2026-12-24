@@ -460,10 +460,14 @@ def _handle_setup(args: Namespace) -> int:
 
 
 def _handle_serve(args: Namespace) -> int:
+    approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
+    if approved is not None and approved != ("go.mod", "tsconfig.json"):
+        raise ValueError("use --approve-manifest once each for go.mod and tsconfig.json")
     run(
         workspace_path=args.workspace,
         profile=ToolProfile(args.profile),
         available_update=updates.startup_notice(),
+        approved_manifests=approved,
     )
     return 0
 
@@ -769,6 +773,12 @@ def build_parser() -> ArgumentParser:
         choices=tuple(profile.value for profile in ToolProfile),
         default=ToolProfile.DEFAULT.value,
         help="Tool surface: 'default' (minimal coding-agent set) or 'full' (all tools)",
+    )
+    serve_parser.add_argument(
+        "--approve-manifest",
+        action="append",
+        metavar="NAME",
+        help="Repeat once each for go.mod and tsconfig.json on the exact SYNAPSE_TRUSTED_WORKSPACE",
     )
     serve_parser.set_defaults(func=_handle_serve)
 
