@@ -13,7 +13,7 @@ from mcp.types import TextContent
 
 from synapse.core.index import ReadProjections, symbol_handle
 from synapse.core.models import Relation
-from synapse.core.watch import SemanticWorkspace
+from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.mcp.profiles import ToolProfile
 from synapse.mcp.server import register_tools
 from synapse.mcp.workspace import PluginWorkspace
@@ -157,3 +157,52 @@ def test_superseded_path_drops_source_over_mcp(
         assert_path_source(fresh)
         current = host.current()
         assert current and fresh["coverage"]["generation"] == current.generation
+
+
+def test_blocked_claims_do_not_fall_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("synapse.mcp.tools._navigation_workspace", Path)
+    (tmp_path / "main.go").write_text("package p\nfunc Entry() { Leaf() }\nfunc Leaf() {}\n")
+    (tmp_path / "other.py").write_text("def one(): two()\ndef two(): pass\n")
+    index, host, req = setup_project(tmp_path)
+    with index.read_session() as reads:
+        ids = {
+            s.name: symbol_handle(s.id)
+            for file in ("main.go", "other.py")
+            for s in reads.list_symbols_for_file(file)
+        }
+    group = PathOwners(host.root, {"rust": host, "go": None})
+    server, plain = FastMCP("group"), FastMCP("plain")
+    register_tools(server, ToolProfile.DEFAULT, workspace=group)
+    register_tools(plain, ToolProfile.DEFAULT)
+    assert anyio.run(plain.list_tools) == anyio.run(server.list_tools)
+    with group.watch(events=False):
+        ready(host)
+        assert path(server, tmp_path, req.symbols)["status"] == "found"
+        other = ids["one"], ids["two"]
+        assert path(server, tmp_path, other) == path(plain, tmp_path, other)
+        for keys in (
+            (ids["Entry"], ids["Leaf"]),
+            (ids["Entry"], ids["two"]),
+            (req.symbols[0], ids["one"], req.symbols[-1]),
+        ):
+            gap = path(server, tmp_path, keys)
+            assert gap["status"] == "unavailable" and not {"src", "nodes", "hops"}.intersection(gap)
+
+
+def test_plugin_selects_approved_pair_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    pair = ("go.mod", "tsconfig.json")
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    selected: list[tuple[Path, tuple[str, ...]]] = []
+
+    def select_pair(path: Path, manifests: tuple[str, ...]) -> PathOwners:
+        selected.append((path, manifests))
+        return PathOwners(path, {"go": None, "typescript": None, "tsx": None})
+
+    monkeypatch.setattr("synapse.mcp.workspace.approved_workspace", select_pair)
+    with ExitStack() as lifetime, ThreadPoolExecutor(max_workers=4) as pool:
+        plugin = PluginWorkspace(lifetime, approved_manifests=pair)
+        assert plugin.select(root.parent) is None and not selected
+        groups = list(pool.map(plugin.select, [root] * 8))
+        assert groups[0] and all(group is groups[0] for group in groups)
+        assert selected == [(root, pair)]

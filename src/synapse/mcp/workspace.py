@@ -5,28 +5,35 @@ from contextlib import ExitStack
 from pathlib import Path
 from threading import Lock
 
-from synapse.core.watch import SemanticWorkspace, project_workspace
+from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
 from synapse.core.workspace import detect_workspace_root, require_workspace_path
 
 _workspace_root: Path | None = None
 
 
 class PluginWorkspace:
-    """Start one host-authorized monitor only when this server visits its root."""
+    """Select host-authorized monitors once, on the first visit to the granted root."""
 
-    def __init__(self, lifetime: ExitStack) -> None:
+    def __init__(
+        self, lifetime: ExitStack, *, approved_manifests: tuple[str, ...] | None = None
+    ) -> None:
         self._lifetime = lifetime
+        self._approved = approved_manifests
         self._grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
         self._lock = Lock()
         self._selected = False
-        self._workspace: SemanticWorkspace | None = None
+        self._workspace: SemanticWorkspace | PathOwners | None = None
 
-    def select(self, root: Path) -> SemanticWorkspace | None:
+    def select(self, root: Path) -> SemanticWorkspace | PathOwners | None:
         if self._grant != str(root):
             return None
         with self._lock:
             if not self._selected:
-                workspace = project_workspace(root)
+                workspace = (
+                    project_workspace(root)
+                    if self._approved is None
+                    else approved_workspace(root, self._approved)
+                )
                 if workspace is not None:
                     self._lifetime.enter_context(workspace.watch())
                 self._workspace = workspace
