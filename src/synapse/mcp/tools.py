@@ -32,7 +32,7 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.provenance import runtime_provenance
-from synapse.core.watch import SemanticWorkspace
+from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import watch_status_payload
 from synapse.core.workspace import db_path, require_workspace_path
 from synapse.mcp.profiles import ToolProfile, tool
@@ -176,7 +176,7 @@ _Coordinate = Annotated[
 
 @dataclass(frozen=True, slots=True)
 class NavigationTools:
-    workspace: SemanticWorkspace | PluginWorkspace | None = None
+    workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None
 
     def synapse_orient(
         self,

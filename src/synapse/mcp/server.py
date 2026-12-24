@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
-from synapse.core.watch import SemanticWorkspace, project_workspace
+from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
 from synapse.core.watch.supervisor import WatchAlreadyRunning
@@ -25,7 +25,7 @@ mcp = FastMCP("synapse", instructions=SERVER_INSTRUCTIONS)
 # Keyed by the live server, never by id(): a dead server's entry must die with it,
 # or a new server allocated at a recycled address inherits its registration state.
 _registered: WeakKeyDictionary[
-    FastMCP, tuple[set[str], SemanticWorkspace | PluginWorkspace | None]
+    FastMCP, tuple[set[str], SemanticWorkspace | PathOwners | PluginWorkspace | None]
 ] = WeakKeyDictionary()
 
 
@@ -33,7 +33,7 @@ def register_tools(
     server: FastMCP,
     profile: ToolProfile,
     *,
-    workspace: SemanticWorkspace | PluginWorkspace | None = None,
+    workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None,
 ) -> None:
     """Bind the caller's workspace on first registration. Its lifetime stays with the caller."""
     from synapse.mcp.tools import NavigationTools, synapse_inspect, synapse_orient
@@ -69,8 +69,12 @@ def run(
     profile: ToolProfile = ToolProfile.DEFAULT,
     *,
     available_update: Version | None = None,
+    approved_manifests: tuple[str, ...] | None = None,
 ) -> None:
-    """Run Synapse over stdio, allowing lazy initialization of new workspaces."""
+    """Run Synapse over stdio, allowing lazy initialization of new workspaces.
+
+    Only the embedding host can approve ("go.mod", "tsconfig.json") for its trusted root.
+    """
     if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
         # The client launched inside its plugin cache, outside the user's project.
         instructions = "Pass the absolute project root as workspace_path on every call.\n"
@@ -81,7 +85,11 @@ def run(
         )
         server = FastMCP("synapse", instructions=instructions)
         with ExitStack() as lifetime:
-            register_tools(server, profile, workspace=PluginWorkspace(lifetime))
+            register_tools(
+                server,
+                profile,
+                workspace=PluginWorkspace(lifetime, approved_manifests=approved_manifests),
+            )
             server.run(transport="stdio")
         return
     workspace_root = configure_workspace(workspace_path)
@@ -89,7 +97,11 @@ def run(
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    workspace = project_workspace(workspace_root)
+    workspace = (
+        project_workspace(workspace_root)
+        if approved_manifests is None
+        else approved_workspace(workspace_root, approved_manifests)
+    )
     instructions = VERIFIED_PATH_INSTRUCTIONS if workspace is not None else SERVER_INSTRUCTIONS
     if available_update is not None:
         notice = (
