@@ -371,7 +371,11 @@ to one canonical workspace path through `SYNAPSE_TRUSTED_WORKSPACE`.
 Only the configured root is eligible. A different root supplied to a
 tool cannot extend that grant. The [core selector](../src/synapse/core/watch/project.py)
 recognizes a single root manifest for Go, Rust, C#, TypeScript or Python. A root with
-multiple recognized manifests stays structural. The host provisions tools outside the
+multiple recognized manifests stays structural by default. A host can
+[approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server)
+under the same exact root grant. Each provider has its own monitor.
+Paths spanning owners are unavailable, and unclaimed languages stay
+structural. The host provisions tools outside the
 checkout. Each startup probe has a two-second timeout. Missing tools
 or failed probes leave the ordinary server intact. Neither installation
 nor navigation downloads project dependencies.

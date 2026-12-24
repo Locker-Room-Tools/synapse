@@ -57,7 +57,7 @@ export default defineConfig({
       },
       sidebar: [
         { label: 'Getting started', items: ['docs', 'docs/installation'] },
-        { label: 'Reference', items: ['docs/tools', 'docs/architecture'] },
+        { label: 'Reference', items: ['docs/tools', 'docs/language-support', 'docs/architecture', 'docs/provider-lifecycle', 'docs/provider-troubleshooting', 'docs/provider-onboarding', 'docs/extensions', 'docs/adrs/README'] },
         { label: 'Research', collapsed: true, items: [
           'docs/research/inspection', 'docs/research/lazy-lookup', 'docs/research/large-lookup',
           'docs/research/python-imports', 'docs/research/registrations',
