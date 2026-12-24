@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from synapse.core.semantics import TypeScriptCalls
-from synapse.core.watch import project_workspace
+from synapse.core.watch import approved_workspace, project_workspace
 from synapse.core.watch.typescript import MAX_BYTES, Project, TypeScriptWorkspace, opened
 from synapse.core.workspace import data_root
 
@@ -62,6 +62,42 @@ def test_large_selector_requires_capability(root: Path, monkeypatch: pytest.Monk
         assert isinstance(host, TypeScriptWorkspace)
         assert host.path_languages == ("typescript", "tsx")
         assert probe.call_args.args[-1] == "--discover-info"
+
+
+def test_paired_discovery_survives_missing_go_helper(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    (root / "go.mod").write_text("module local")
+    helper = data_root() / "typescript/calls.cjs"
+    compiler = helper.parent / "node_modules/typescript/lib/typescript.js"
+    compiler.parent.mkdir(parents=True)
+    helper.touch()
+    compiler.touch()
+
+    def discover(
+        base: Path, tree: Mapping[str, bool], read: Callable[[str], str], cancel: Event
+    ) -> bytes:
+        read("tsconfig.json")
+        read("main.ts")
+        return b'{"version":"6.0.3","calls":[],"programFiles":["main.ts"]}'
+
+    with (
+        patch("synapse.core.watch.project.which", return_value=sys.executable),
+        patch(
+            "synapse.core.watch.project._probe", return_value=b"synapse-typescript/discover/1 6.0.3"
+        ),
+        patch.object(TypeScriptCalls, "discover", side_effect=discover),
+    ):
+        group = approved_workspace(root, ("tsconfig.json", "go.mod"))
+        assert group and group.owners["go"] is None
+        host = group.owners["typescript"]
+        assert isinstance(host, TypeScriptWorkspace) and group.owners["tsx"] is host
+        with group.watch(events=False):
+            wait(lambda: bool(host.current()))
+            (root / "tsconfig.json").unlink()
+            assert host.current() is None
+        assert host.calls() is None
 
 
 def test_tsx_counts_towards_capture_limit(root: Path) -> None:

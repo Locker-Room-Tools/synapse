@@ -2,7 +2,6 @@
 
 from collections.abc import Collection
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from synapse.core.index import ReadProjections, is_symbol_handle, symbol_handle
 from synapse.core.languages import is_call_usage
@@ -11,9 +10,7 @@ from synapse.core.navigation.budget import DropStep, enforce_budget
 from synapse.core.navigation.path_source import path_excerpts
 from synapse.core.navigation.traversal import edge_sort_key, edge_trust
 from synapse.core.semantics import CallBatch, bind
-
-if TYPE_CHECKING:
-    from synapse.core.watch import SemanticWorkspace
+from synapse.core.watch import PathOwners, SemanticWorkspace
 
 MAX_HOPS = 5
 MAX_NODES = 64
@@ -284,19 +281,24 @@ def inspect_call_path(
     *,
     via_key: str | None = None,
     source_root: Path | None = None,
-    workspace: "SemanticWorkspace | None" = None,
+    workspace: SemanticWorkspace | PathOwners | None = None,
     scoped: bool = False,
 ) -> str:
     """Return one witnessed chain, never a partial chain or a claim of absence."""
     start = _resolve(reads, start_key)
     via = _resolve(reads, via_key) if via_key is not None else None
     end = _resolve(reads, end_key)
-    if scoped and workspace is not None:
+    if workspace is not None and (scoped or isinstance(workspace, PathOwners)):
         languages = {s.language for s in (start, via, end) if s is not None}
         if languages.isdisjoint(workspace.path_languages):
             workspace = None
         elif not languages.issubset(workspace.path_languages):
             return _missing_path("unavailable", token_budget)
+        elif isinstance(workspace, PathOwners):
+            claims = {workspace.owners[lang] for lang in languages}
+            if len(claims) != 1 or None in claims:
+                return _missing_path("unavailable", token_budget)
+            (workspace,) = claims
     calls = workspace.calls() if workspace is not None else None
     if workspace is not None and calls is None:
         return _missing_path("unavailable", token_budget, workspace.failure_reason)

@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
-from dataclasses import replace
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, replace
 from os.path import samestat
 from pathlib import Path
 from threading import Event, Lock, Thread
+from types import MappingProxyType
 from typing import Literal
 from uuid import uuid4
 
@@ -170,19 +171,60 @@ class SemanticWorkspace:
 
     @contextmanager
     def watch(self, *, events: bool = True) -> Iterator[None]:
-        """Run one producer at a time. Superseded jobs receive cooperative cancellation."""
+        with _watch_all((self,), events):
+            yield
+
+    @contextmanager
+    def _run(self, stop: Event, events: bool) -> Iterator[None]:
         with self._lock:
             if self._running:
                 raise RuntimeError("Semantic monitor already running")
             self._running = True
-        stop = Event()
-        thread = Thread(target=self._monitor, args=(stop, events))
-        thread.start()
         try:
+            thread = Thread(target=self._monitor, args=(stop, events))
+            thread.start()
+            try:
+                yield
+            finally:
+                thread.join()
+        finally:
+            with self._lock:
+                self._running = False
+
+
+@contextmanager
+def _watch_all(monitors: tuple[SemanticWorkspace, ...], events: bool) -> Iterator[None]:
+    # Stop scheduling and cancel every producer before joining any monitor.
+    stop = Event()
+    with ExitStack() as running, ExitStack() as cancellation:
+        try:
+            for host in monitors:
+                running.enter_context(host._run(stop, events))
+                cancellation.callback(host.invalidate)
             yield
         finally:
             stop.set()
-            self.invalidate()
-            thread.join()
-            with self._lock:
-                self._running = False
+
+
+@dataclass(frozen=True, slots=True)
+class PathOwners:
+    """A missing monitor reserves its languages even when tool selection failed."""
+
+    root: Path
+    owners: Mapping[str, SemanticWorkspace | None]
+
+    def __post_init__(self) -> None:
+        for language, host in self.owners.items():
+            if host is not None and (host.root != self.root or language not in host.path_languages):
+                raise ValueError("Invalid path owner")
+        object.__setattr__(self, "owners", MappingProxyType(dict(self.owners)))
+
+    @property
+    def path_languages(self) -> tuple[str, ...]:
+        return tuple(self.owners)
+
+    @contextmanager
+    def watch(self, *, events: bool = True) -> Iterator[None]:
+        monitors = tuple(dict.fromkeys(host for host in self.owners.values() if host is not None))
+        with _watch_all(monitors, events):
+            yield
