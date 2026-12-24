@@ -20,7 +20,7 @@ from synapse.core.semantics import (
     Snapshot,
     TypeScriptCalls,
 )
-from synapse.core.watch.semantic import Batch, SemanticWorkspace
+from synapse.core.watch.semantic import Batch, PathOwners, SemanticWorkspace
 from synapse.core.watch.typescript import (
     TS_INPUTS,
     TS_LANGUAGES,
@@ -43,19 +43,25 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def _manifest(root: Path) -> str | None:
+def _manifest(root: Path, *, only: str | None = None) -> str | None:
     entries = [
         path
         for path in root.iterdir()
-        if (path.name in _MANIFEST_FAMILIES or path.suffix == ".csproj") and path.is_file()
+        if (only is None or path.name == only)
+        and (path.name in _MANIFEST_FAMILIES or path.suffix == ".csproj")
+        and path.is_file()
     ]
     return entries[0].name if len(entries) == 1 and not entries[0].is_symlink() else None
 
 
 def _inputs(
-    root: Path, manifest: str, *, observe_names: Callable[[bytes], None] | None = None
+    root: Path,
+    manifest: str,
+    *,
+    paired: bool = False,
+    observe_names: Callable[[bytes], None] | None = None,
 ) -> dict[str, bytes]:
-    if _manifest(root) != manifest:
+    if _manifest(root, only=manifest if paired else None) != manifest:
         raise ValueError("Missing or ambiguous project manifest")
     rust = manifest == "Cargo.toml"
     typescript = manifest == "tsconfig.json"
@@ -189,7 +195,9 @@ def _go_sdk(root: Path, bundle: Path) -> Path | None:
     return sdk
 
 
-def _go_workspace(root: Path, helper: Path, *, sdk: Path | None = None) -> SemanticWorkspace | None:
+def _go_workspace(
+    root: Path, helper: Path, *, paired: bool = False, sdk: Path | None = None
+) -> SemanticWorkspace | None:
     env = {"GOROOT": str(sdk)} if sdk is not None else {}
     info = json.loads(_probe(helper, "--info", cwd=helper.parent, env=env))
     if (
@@ -235,7 +243,7 @@ def _go_workspace(root: Path, helper: Path, *, sdk: Path | None = None) -> Seman
         provider="go/packages",
         version=info["Compiler"],
         path_languages=("go",),
-        inputs=lambda: (build, _inputs(root, "go.mod")),
+        inputs=lambda: (build, _inputs(root, "go.mod", paired=paired)),
         produce=GoProducer(helper, describe=True, sdk=sdk).export,
     )
 
@@ -382,7 +390,9 @@ def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspa
     )
 
 
-def _typescript_workspace(root: Path, helper: Path, compiler: Path) -> SemanticWorkspace | None:
+def _typescript_workspace(
+    root: Path, helper: Path, compiler: Path, *, paired: bool = False
+) -> SemanticWorkspace | None:
     if compiler.resolve(strict=True) != compiler or not compiler.is_file():
         return None
     node = _host_tool(root, "node").resolve()
@@ -390,7 +400,7 @@ def _typescript_workspace(root: Path, helper: Path, compiler: Path) -> SemanticW
     manifest = "tsconfig.json"
     if os.name == "posix":
         try:
-            large = Project.scan(root).exceeds_capture_limit()
+            large = Project.scan(root, paired=paired).exceeds_capture_limit()
         except EntryLimit:
             # A small capture with many unrelated entries still uses the original path.
             large = False
@@ -398,8 +408,8 @@ def _typescript_workspace(root: Path, helper: Path, compiler: Path) -> SemanticW
             info = _probe(node, str(helper), str(compiler), "--discover-info", cwd=helper.parent)
             if info != f"synapse-typescript/discover/1 {query.VERSION}".encode():
                 return None
-            return TypeScriptWorkspace(root, query)
-    texts = {name: raw.decode() for name, raw in _inputs(root, manifest).items()}
+            return TypeScriptWorkspace(root, query, paired=paired)
+    texts = {name: raw.decode() for name, raw in _inputs(root, manifest, paired=paired).items()}
     info = _probe(
         node,
         str(helper),
@@ -415,7 +425,7 @@ def _typescript_workspace(root: Path, helper: Path, compiler: Path) -> SemanticW
         provider="TypeScript",
         version=query.VERSION,
         path_languages=TS_LANGUAGES,
-        inputs=lambda: (manifest, _inputs(root, manifest)),
+        inputs=lambda: (manifest, _inputs(root, manifest, paired=paired)),
         produce=query.export,
     )
 
@@ -474,6 +484,43 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
         manifest = _manifest(root)
         if manifest is None:
             return None
+        return _provider(root, manifest)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def approved_workspace(root: Path, manifests: tuple[str, ...]) -> PathOwners | None:
+    """Only the embedding host can approve this pair on its exact trusted root."""
+    scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
+    if (
+        os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+        or not root.is_absolute()
+        or manifests not in (tuple(scopes), tuple(reversed(scopes)))
+    ):
+        return None
+    owners: dict[str, SemanticWorkspace | None] = {
+        language: None for languages in scopes.values() for language in languages
+    }
+    try:
+        if root.resolve(strict=True) != root or not root.is_dir():
+            return None
+        identity = root.stat()
+        if set(scopes["go.mod"]).isdisjoint(scopes["tsconfig.json"]):
+            for name, languages in scopes.items():
+                if not os.path.samestat(identity, root.stat()):
+                    return None
+                if _manifest(root, only=name) is None:
+                    continue
+                host = _provider(root, name, paired=True)
+                if host is not None and os.path.samestat(identity, host._identity):
+                    owners.update(dict.fromkeys(languages, host))
+        return PathOwners(root, owners)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWorkspace | None:
+    try:
         data = data_root()
         family = "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
         bundle = _active_bundle(root, data / "managed" / family)
@@ -502,7 +549,7 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
             return None
         if family == "go":
             sdk = _go_sdk(root, bundle) if bundle is not None else None
-            return _go_workspace(root, helper, sdk=sdk)
+            return _go_workspace(root, helper, sdk=sdk, paired=paired)
         if family == "python":
             return _python_workspace(root, helper)
         if family == "typescript":
@@ -519,7 +566,7 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
                     or info.get("version") != TypeScriptCalls.VERSION
                 ):
                     return None
-            return _typescript_workspace(root, helper, package / "lib/typescript.js")
+            return _typescript_workspace(root, helper, package / "lib/typescript.js", paired=paired)
         if family == "csharp":
             return _csharp_workspace(root, manifest, helper)
         return _rust_workspace(root, helper, (bundle or data) / "scip", managed=bundle is not None)

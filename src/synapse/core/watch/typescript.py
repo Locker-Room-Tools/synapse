@@ -65,7 +65,7 @@ class Project:
         )
 
     @classmethod
-    def scan(cls, root: Path) -> "Project":
+    def scan(cls, root: Path, *, paired: bool = False) -> "Project":
         names: dict[str, bool] = {}
         stamps: dict[str, Stamp] = {}
         pending = [root]
@@ -101,7 +101,11 @@ class Project:
                         dependency = True
                     elif unsupported_source(name):
                         raise ValueError("Unsupported TypeScript source")
-        if manifests != {MANIFEST} or (dependency and "package.json" not in stamps):
+        if (
+            MANIFEST not in manifests
+            or (not paired and len(manifests) != 1)
+            or (dependency and "package.json" not in stamps)
+        ):
             raise ValueError("Missing or ambiguous TypeScript project boundary")
         if sum(stamps[n][2] for n in (MANIFEST, "package.json") if n in stamps) > MAX_BYTES:
             raise ValueError("TypeScript configuration exceeds capture limit")
@@ -170,7 +174,7 @@ class _Job:
 class TypeScriptWorkspace(SemanticWorkspace):
     """Reuse the semantic monitor's publication checks after background discovery."""
 
-    def __init__(self, root: Path, query: TypeScriptCalls) -> None:
+    def __init__(self, root: Path, query: TypeScriptCalls, *, paired: bool = False) -> None:
         super().__init__(
             root,
             provider="TypeScript",
@@ -179,6 +183,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
             inputs=self._capture,
             produce=self._decode,
         )
+        self._paired = paired
         self._query = query
         self._job: _Job | None = None
         self._pool: ThreadPoolExecutor
@@ -206,7 +211,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
         # Only the monitor checks an unpublished generation. A stale query
         # withdraws the old job and leaves scheduling to the next monitor pass.
         try:
-            current = Project.scan(self.root)
+            current = Project.scan(self.root, paired=self._paired)
             job = self._job
             if job is None:
                 cancel = Event()

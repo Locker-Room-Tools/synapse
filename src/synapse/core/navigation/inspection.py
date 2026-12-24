@@ -49,7 +49,7 @@ from synapse.core.navigation.traversal import one_hop
 from synapse.core.semantics import Binding, Evidence, Snapshot, bind
 
 if TYPE_CHECKING:
-    from synapse.core.watch import SemanticWorkspace
+    from synapse.core.watch import PathOwners, SemanticWorkspace
 
 InspectMode = Literal["default", "path", "snippet", "di", "compact"]
 InspectFocus = Literal["default", "source", "callers", "callees", "impact", "structure"]
@@ -657,7 +657,7 @@ def _inspect_path(
     request: InspectRequest,
     root: Path,
     budget: int,
-    workspace: "SemanticWorkspace | None" = None,
+    workspace: "SemanticWorkspace | PathOwners | None" = None,
     *,
     scoped: bool = False,
 ) -> str:
@@ -723,7 +723,7 @@ def inspect_symbols(
     request: InspectRequest,
     *,
     workspace_root: Path,
-    workspace: "SemanticWorkspace | None" = None,
+    workspace: "SemanticWorkspace | PathOwners | None" = None,
 ) -> str:
     """Inspect 1-8 selected symbols in one read snapshot.
 
