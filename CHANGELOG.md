@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-24
+
+One Synapse server can now verify calls in both Go and TypeScript
+under the same trusted root. Each path still belongs to one build.
+
+### Added
+
+- Set `SYNAPSE_TRUSTED_WORKSPACE` to the canonical root and pass
+  `--approve-manifest go.mod --approve-manifest tsconfig.json` to
+  `synapse serve` to enable both providers. Without explicit approval,
+  roots with multiple recognized manifests stay structural.
+- Each provider tracks its own build. If one fails, the other can still
+  verify calls. Paths crossing builds return `unavailable`. The two MCP
+  tools and their arguments are unchanged.
+- Added a language support matrix, provider setup and troubleshooting
+  guides, and architecture decision records.
+
+### Changed
+
+- Codex and Claude Code plugins 0.9.10 pin the Synapse 0.9.2 wheel.
+
 ## [0.9.1] - 2026-12-23
 
 Synapse now withdraws verified C# paths when it cannot track the build
