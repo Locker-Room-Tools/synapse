@@ -34,8 +34,10 @@ RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/b
  && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
     --default-index https://pypi.org/simple --python /tmp/user/cli -r /opt/pin.txt
 COPY --from=pack /out/previous.txt /opt/previous.txt
-RUN uv --no-config --no-python-downloads pip install --no-build --no-deps --target /tmp/user/previous \
-    --default-index https://pypi.org/simple -r /opt/previous.txt
+# Offline resolution also needs dependency metadata for the rollback wheel.
+RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python /tmp/user/previous \
+ && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
+    --default-index https://pypi.org/simple --python /tmp/user/previous -r /opt/previous.txt
 WORKDIR /check
 COPY --from=pack /out/synapse-opencode-0.2.0.tgz ./
 COPY --from=pack /work/research/navigation/ research/navigation/
