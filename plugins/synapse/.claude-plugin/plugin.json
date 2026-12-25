@@ -1,6 +1,6 @@
 {
   "name": "synapse",
-  "version": "0.9.11",
+  "version": "0.9.12",
   "icon": "./assets/icon.png",
   "description": "Navigate local source, references and call paths. Uses uv to install Synapse and parsers on first launch.",
   "author": { "name": "Locker Room Tools" },
