@@ -24,9 +24,11 @@ def _file(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _decode(snapshot: Snapshot, sources: Mapping[str, bytes], raw: bytes) -> Batch:
+def _decode(
+    snapshot: Snapshot, sources: Mapping[str, bytes], raw: bytes, protocol: str = _PROTOCOL
+) -> Batch:
     lines = raw.decode().splitlines()
-    if not lines or lines[0] != f"{_PROTOCOL}\t{snapshot.version}":
+    if not lines or lines[0] != f"{protocol}\t{snapshot.version}":
         raise ValueError("Unexpected javac helper or JDK")
     if len(lines) == 2 and lines[1].startswith("error\t"):
         raise ValueError(lines[1])
@@ -102,6 +104,10 @@ class JavacCalls:
         if not isinstance(self.classpath, tuple) or len(set(self.classpath)) != len(self.classpath):
             raise ValueError("Expected an ordered tuple of unique Java dependencies")
 
+    @property
+    def _protocol(self) -> str:
+        return "synapse-javac/2" if self.gradle and self.gradle.release is not None else _PROTOCOL
+
     def _capture(
         self, folder: Path | None = None, *, before: str | None = None
     ) -> tuple[str, list[str]]:
@@ -118,7 +124,9 @@ class JavacCalls:
                 copy = folder / f"{i}.jar"
                 copy.write_bytes(data)
                 copies.append(str(copy))
-        build = json.dumps([_PROTOCOL, sha256(self.helper).hexdigest(), self.sources, identity])
+        build = json.dumps(
+            [self._protocol, sha256(self.helper).hexdigest(), self.sources, identity]
+        )
         if self.gradle:
             revision = self.gradle.revision()
             if before is not None and before != revision:
@@ -153,6 +161,8 @@ class JavacCalls:
     def _run(self, folder: Path, cancel: Event, *args: str) -> bytes | None:
         _trusted(self.root, self.java)
         (folder / "SynapseJavac.class").write_bytes(self.helper)
+        if self.gradle and self.gradle.release is not None:
+            args = ("--release", str(self.gradle.release), *args)
         return run_helper(
             "javac",
             [self.java],
@@ -169,7 +179,7 @@ class JavacCalls:
         with TemporaryDirectory() as tmp:
             raw = self._run(Path(tmp), Event())
         protocol, _, version = (raw or b"").decode().strip().partition("\t")
-        if protocol != _PROTOCOL or not version or not version.isprintable():
+        if protocol != self._protocol or not version or not version.isprintable():
             raise ValueError("Unsupported javac helper")
         return version
 
@@ -200,4 +210,4 @@ class JavacCalls:
             raw = self._run(folder, cancel, *(jars or [""]), *paths)
         if raw is None:
             return {}, frozenset()
-        return _decode(snapshot, sources, raw), frozenset(sources)
+        return _decode(snapshot, sources, raw, self._protocol), frozenset(sources)

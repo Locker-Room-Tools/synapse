@@ -191,5 +191,13 @@ class Rates {
         _install(right, versions[1])
         restored = verified(5)
         assert restored.build == initial.build and restored.generation != initial.generation
+        duplicate = work / "duplicate.jar"
+        duplicate.write_bytes(versions[1])
+        with ZipFile(duplicate, "a") as jar, pytest.warns(UserWarning, match="Duplicate"):
+            jar.writestr("Input.class", jar.read("Input.class"))
+        _install(right, duplicate.read_bytes())
+        failed()
+        _install(right, versions[1])
+        assert verified(5).generation != restored.generation
         _install(right, b"not a zip")
         failed()

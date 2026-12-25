@@ -58,20 +58,123 @@ monitor = kotlin_workspace(
 )
 ```
 
-All Java classes must come from the same approved origin JAR. Kotlin files
+By default one approved origin JAR owns all Java targets. Kotlin files
 compile together. The multi-file protocol checks the full compiler path
-of each private source copy. Rebuild and approve the new plugin before
-adding Kotlin callers. The single-caller protocol is unchanged. A missing
-input, stale approval or shadowed target withdraws the whole generation.
+of each private source copy. A missing input, stale approval or shadowed
+target withdraws the whole generation.
+
+The v0.9.3 plugin supports multiple independently compilable Java files
+in one archive. For unmarked plugins the host keeps that protocol, with
+one source and a private output directory per javac invocation. A Java
+reference to another target can therefore fail compilation. Single-source
+arguments are unchanged.
+
+For joint Java compilation, Java dependencies or a second archive, run
+the build script above and approve the new JAR digest. This also applies
+to unmarked development builds after v0.9.3. The host checks the approved
+copy for `META-INF/synapse-kotlin-declarations` (version 2) before launch.
+It rejects unknown versions and unsupported options without probing the
+compiler or retrying failed compilation with different arguments.
+
+## Two target archives
+
+To assign some extra sources to a second JAR, include its canonical path,
+trusted SHA-256 and a nonempty tuple of unique names from `extra_sources`.
+The primary `source` and all remaining extra sources belong to `origin`.
+
+```python
+monitor = kotlin_workspace(
+    ...,
+    classpath=(support_jar, refunds_jar, rates_jar),
+    origin=rates_jar,
+    archive_sha256=approved_rates_digest,
+    extra_sources=(("src/Refund.java", approved_refund_digest),),
+    secondary_origin=(refunds_jar, approved_refunds_digest, ("src/Refund.java",)),
+    java_dependencies=((support_jar, support_digest),),
+)
+```
+
+Both archives must appear exactly once. In this mode every other JAR
+requires a dependency approval in classpath order. Use just the two
+archives when there are no dependencies. Target class entries must be
+disjoint from each other and from dependencies, even for identical bytes.
+Each generated class must match its designated JAR and Kotlin must
+select that exact entry.
+
+By default both sets of Java sources compile together. For two separate
+builds where the refunds JAR depends on the rates JAR, add
+`secondary_depends_on_primary=True` to the example above. The primary
+task sees only its own sources and approved external dependencies. After
+its classes match the approved rates JAR, a second javac task compiles
+only the refund sources. By default it keeps Kotlin classpath order with the
+refund JAR removed. Both tasks use separate output directories and an
+empty source search path. A reverse dependency fails the first task.
+Changing the build mode or any approval requires a new monitor.
+
+## Separate Java settings
+
+For one-way builds, rebuild and pin the helper and optionally supply
+`java_builds` in primary, secondary order. This example adds a library
+used only to compile refunds.
+
+```python
+from synapse.core.semantics import KotlinJavaBuild
+
+monitor = kotlin_workspace(
+    ...,
+    classpath=(support_jar, tax_jar, refunds_jar, rates_jar),
+    origin=rates_jar,
+    archive_sha256=approved_rates_digest,
+    extra_sources=(("src/Refund.java", approved_refund_digest),),
+    secondary_origin=(refunds_jar, approved_refunds_digest, ("src/Refund.java",)),
+    secondary_depends_on_primary=True,
+    java_dependencies=((support_jar, support_digest), (tax_jar, tax_digest)),
+    java_builds=(
+        KotlinJavaBuild((support_jar,), release=17),
+        KotlinJavaBuild((tax_jar, rates_jar), release=21, parameters=True),
+    ),
+)
+```
+
+Each task selects its own ordered subset of approved dependencies.
+Only the secondary task includes the primary archive, exactly once.
+Neither task can include its own archive or duplicate entries. The
+positive integer release goes to javac as `--release`. The chosen JDK
+must support it. The boolean enables `-parameters` when true. Recreate
+the monitor after any change. Omitting `java_builds` retains the JDK
+defaults for release and parameter metadata.
+
+## External Java dependencies
+
+By default javac sees just the JDK and approved sources. To add
+dependencies, rebuild and pin the helper and supply an ordered tuple of
+canonical paths and trusted SHA-256 digests. For example, the following
+arguments approve both a direct dependency and its parent class library.
+
+```python
+monitor = kotlin_workspace(
+    ...,
+    classpath=(bridge_jar, parent_jar, rates_jar),
+    origin=rates_jar,
+    java_dependencies=((bridge_jar, bridge_digest), (parent_jar, parent_digest)),
+)
+```
+
+With this option approve every non-target classpath entry in order.
+Supply the entire dependency closure explicitly.
+Both compilers use the same private dependency copies. Only Kotlin
+receives the complete classpath. Duplicate classes across dependencies follow
+compiler order. A dependency sharing a class entry with a target rejects
+the build. Any changed dependency, even a shadowed one, invalidates the
+generation. A new approval requires a new monitor.
 
 ## Evidence limits
 
-- Each Java source must compile independently against the JDK with
-  annotation processing disabled and no debug information. It must
-  declare one class. Its methods must be static, nongeneric, return int
-  and take one java.lang.String or java.lang.Integer. Unsupported
-  signatures reject the build. The generated class must match the
-  approved archive entry byte for byte.
+- Each javac task disables annotation processing and debug information.
+  Each Java source must declare one top-level class. Its methods
+  must be static, nongeneric, return int and take one java.lang.String
+  or java.lang.Integer. Unsupported signatures reject the build. The
+  generated class must match the approved archive entry byte for byte.
 - The IR visitor examines direct calls in plain top-level functions
   with spaces or tabs between `fun` and the name. It skips nested bodies
   and does not descend into arguments of calls. Coverage is partial.

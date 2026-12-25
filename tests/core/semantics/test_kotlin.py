@@ -13,8 +13,15 @@ import pytest
 
 from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
-from synapse.core.semantics import Evidence, KotlinCalls, Snapshot, UnsupportedInputs, bind
-from synapse.core.semantics.kotlin import _decode
+from synapse.core.semantics import (
+    Evidence,
+    KotlinCalls,
+    KotlinJavaBuild,
+    Snapshot,
+    UnsupportedInputs,
+    bind,
+)
+from synapse.core.semantics.kotlin import _declarations, _decode
 from synapse.core.watch import kotlin_workspace
 from synapse.core.workspace import db_file_path
 
@@ -25,6 +32,13 @@ CLASS = "a" * 64
 DECL = ["Rates", f"price\tkotlin.String\t{JAVA.index('price')}"]
 POS = KT.index("price") + 1
 ROW = f"quote\t0\t{len(KT) + 1}\t{POS}\t{len(KT) + 1}\tRates.price\tkotlin.String\t{ENTRY}\t{CLASS}"
+
+
+def write_plugin(path: Path, protocol: bytes | None) -> None:
+    with ZipFile(path, "w") as archive:
+        archive.writestr("KotlinDeclarations.class", b"helper")
+        if protocol is not None:
+            archive.writestr("META-INF/synapse-kotlin-declarations", protocol)
 
 
 @pytest.fixture
@@ -39,7 +53,7 @@ def query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KotlinCalls:
     (home / "lib").mkdir(parents=True)
     (home / "build.txt").write_text("test")
     plugin = base / "plugin.jar"
-    plugin.write_bytes(b"approved")
+    write_plugin(plugin, b"2\n")
     jar = base / "rates.jar"
     with ZipFile(jar, "w") as archive:
         archive.writestr("Rates.class", b"class")
@@ -231,7 +245,7 @@ def test_multifile_ir_is_keyed_by_full_path_and_qualified_class(query: KotlinCal
         sources[file] = KT.encode()
         source = f"{other}/Rates.java"
         sources[source] = JAVA.encode()
-        entry = f"/tmp/0.jar!/{other}/Rates.class"
+        entry = f"/tmp/{other}.jar!/{other}/Rates.class"
         classes[source] = ([other + ".Rates", DECL[1]], entry, CLASS)
         row = ROW.replace("Rates.price", other + ".Rates.price").replace(ENTRY, entry)
         sections.append(f"file\t{path}\n{row}")
@@ -256,6 +270,7 @@ def test_multifile_ir_is_keyed_by_full_path_and_qualified_class(query: KotlinCal
         body + "\n" + sections[0],
         body.replace("/private/east/Parcel.kt", "Parcel.kt"),
         body.replace("west/Rates.class", "east/Rates.class"),
+        body.replace("west.jar", "east.jar"),
         body.replace("west.Rates.price", "east.Rates.price"),
         body.split("\n", 1)[1],
     ):
@@ -290,3 +305,334 @@ def test_extra_file_approval_and_limits(query: KotlinCalls) -> None:
         with pytest.raises(FileNotFoundError):
             query.inputs()
         run.assert_not_called()
+
+
+def test_joint_declarations_require_one_full_path_per_source() -> None:
+    staged = {f"/private/{p}/Rates.java": f"{p}/Rates.java" for p in ("east", "west")}
+    east, west = [f"class\t/private/{p}/Rates.java\t{p}.Rates\n{DECL[1]}" for p in ("east", "west")]
+    text = f"{west}\n{east}"
+    assert _declarations(staged, text.encode()) == {
+        "east/Rates.java": ["east.Rates", DECL[1]],
+        "west/Rates.java": ["west.Rates", DECL[1]],
+    }
+    for broken in (
+        west,
+        f"{west}\n{west}",
+        text.replace("/private/east/Rates.java", "Rates.java"),
+        text.replace("east.Rates", "../Rates"),
+        text.replace("east.Rates", ".Rates"),
+        "\n".join(DECL),
+        f"{DECL[1]}\n{text}",
+    ):
+        with pytest.raises(UnsupportedInputs):
+            _declarations(staged, broken.encode())
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_second_binary_checked_before_kotlin(query: KotlinCalls, joint: bool) -> None:
+    if not joint:
+        write_plugin(query.plugin, None)
+        query = replace(query, plugin_sha256=sha256(query.plugin.read_bytes()).hexdigest())
+    other = query.root / "Other.java"
+    other.write_text("class Other {}")
+    with ZipFile(query.origin, "a") as jar:
+        jar.writestr("Other.class", b"wrong")
+    query = replace(
+        query,
+        extra_sources=((other.name, sha256(other.read_bytes()).hexdigest()),),
+        archive_sha256=sha256(query.origin.read_bytes()).hexdigest(),
+    )
+    snap, data = capture(query)
+
+    def javac(*args: object, **kwargs: object) -> bytes:
+        if not joint:
+            assert len(args) == 9 and args[6] == "KotlinDeclarations"
+            source, output = Path(str(args[-2])), Path(str(args[-1]))
+            if source.name == "Rates.java":
+                (output / "Rates.class").write_bytes(b"class")
+                return "\n".join(DECL).encode()
+            assert source.name == "Other.java" and not (output / "Rates.class").exists()
+            (output / "Other.class").write_bytes(b"other")
+            return b"Other"
+        first, second, out = map(str, args[-3:])
+        assert Path(first).name == "Rates.java" and Path(second).name == "Other.java"
+        (Path(out) / "Rates.class").write_bytes(b"class")
+        (Path(out) / "Other.class").write_bytes(b"other")
+        return f"class\t{first}\tRates\n{DECL[1]}\nclass\t{second}\tOther".encode()
+
+    with patch("synapse.core.semantics.kotlin.run_helper", side_effect=javac) as run:
+        with pytest.raises(UnsupportedInputs, match="Java class differs"):
+            query.export(snap, data, Event())
+        assert run.call_count == (1 if joint else 2)
+
+
+def test_protocol_change_requires_a_fresh_approval_and_snapshot(query: KotlinCalls) -> None:
+    previous = capture(query)
+    write_plugin(query.plugin, None)
+    legacy = replace(query, plugin_sha256=sha256(query.plugin.read_bytes()).hexdigest())
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with pytest.raises(UnsupportedInputs, match="Unapproved plugin"):
+            query.export(*previous, Event())
+        with pytest.raises(ValueError, match="changed"):
+            legacy.export(*previous, Event())
+        run.assert_not_called()
+
+
+@pytest.mark.parametrize("protocol", [b"", b"3\n", b"2\nextra"])
+def test_unknown_protocol_never_runs(query: KotlinCalls, protocol: bytes) -> None:
+    write_plugin(query.plugin, protocol)
+    query = replace(query, plugin_sha256=sha256(query.plugin.read_bytes()).hexdigest())
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with pytest.raises(UnsupportedInputs, match="protocol"):
+            query.export(*capture(query), Event())
+        run.assert_not_called()
+
+
+def test_invalid_helper_never_runs(query: KotlinCalls) -> None:
+    def rejected(reason: str) -> None:
+        approved = replace(query, plugin_sha256=sha256(query.plugin.read_bytes()).hexdigest())
+        with pytest.raises(UnsupportedInputs, match=reason):
+            approved.export(*capture(approved), Event())
+
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with ZipFile(query.plugin, "a") as jar, pytest.warns(UserWarning, match="Duplicate"):
+            jar.writestr("META-INF/synapse-kotlin-declarations", b"2\n")
+        rejected("protocol")
+        with ZipFile(query.plugin, "w") as jar:
+            jar.writestr("other.class", b"other")
+        rejected("Expected one")
+        query.plugin.write_bytes(b"invalid")
+        rejected("Invalid Kotlin helper")
+        run.assert_not_called()
+
+
+def test_joint_failure_never_retries_as_legacy(two_archives: KotlinCalls) -> None:
+    with patch(
+        "synapse.core.semantics.kotlin.run_helper", side_effect=RuntimeError("javac")
+    ) as run:
+        with pytest.raises(RuntimeError, match="javac"):
+            two_archives.export(*capture(two_archives), Event())
+        run.assert_called_once()
+
+
+def test_legacy_rejects_extended_inputs_before_launch(two_archives: KotlinCalls) -> None:
+    write_plugin(two_archives.plugin, None)
+    legacy = replace(
+        two_archives, plugin_sha256=sha256(two_archives.plugin.read_bytes()).hexdigest()
+    )
+    left, origin, other, right = legacy.classpath
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        for query in (
+            replace(legacy, classpath=(left, origin, right), secondary_origin=None),
+            replace(legacy, classpath=(origin, other), java_dependencies=()),
+        ):
+            with pytest.raises(UnsupportedInputs, match="Rebuild and approve"):
+                query.export(*capture(query), Event())
+        run.assert_not_called()
+
+
+def test_java_dependencies_require_the_complete_ordered_classpath(query: KotlinCalls) -> None:
+    a, b = (query.root.parent / f"{name}.jar" for name in ("a", "b"))
+    for jar in (a, b):
+        with ZipFile(jar, "w") as archive:
+            archive.writestr("lib/Leaf.class", jar.name.encode())
+    pins = tuple((path, sha256(path.read_bytes()).hexdigest()) for path in (a, b))
+    legacy = replace(query, classpath=(a, query.origin, b))
+    approved = replace(legacy, java_dependencies=pins)
+    assert legacy.inputs()[0] != approved.inputs()[0]
+    swapped = replace(approved, classpath=(b, query.origin, a), java_dependencies=pins[::-1])
+    assert swapped.inputs()[0] != approved.inputs()[0]
+    for bad in (pins[:1], pins[::-1], pins + pins, ((query.origin, query.archive_sha256),)):
+        with pytest.raises(ValueError, match="classpath order"):
+            replace(legacy, java_dependencies=bad).inputs()
+
+    def helper(*args: object, **kwargs: object) -> None:
+        assert args[6] == "KotlinDeclarations"
+        assert args[9] == "--"
+        paths = [Path(str(p)) for p in args[7:9]]
+        assert [p.read_bytes() for p in paths] == [a.read_bytes(), b.read_bytes()]
+        assert all(p.parent == Path(str(args[-1])).parent for p in paths)
+
+    snap, data = capture(approved)
+    with patch("synapse.core.semantics.kotlin.run_helper", side_effect=helper) as run:
+        assert approved.export(snap, data, Event()) == {}
+        run.assert_called_once()
+    b.write_bytes(a.read_bytes())
+    assert approved.inputs()[0] != snap.build
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with pytest.raises(UnsupportedInputs, match="Unapproved Java dependency"):
+            approved.export(*capture(approved), Event())
+        run.assert_not_called()
+
+
+@pytest.mark.parametrize("entry", ["Rates.class", "META-INF/MANIFEST.MF", "lib/Leaf.java"])
+def test_approved_dependency_cannot_shadow_origin_or_extend_inputs(
+    query: KotlinCalls, entry: str
+) -> None:
+    path = query.root.parent / "other.jar"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(entry, b"class")
+    approved = replace(
+        query,
+        classpath=(path, query.origin),
+        java_dependencies=((path, sha256(path.read_bytes()).hexdigest()),),
+    )
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with pytest.raises(UnsupportedInputs, match="overlaps|class-only"):
+            approved.export(*capture(approved), Event())
+        run.assert_not_called()
+
+
+def test_secondary_origin_owns_only_declared_extra_sources(query: KotlinCalls) -> None:
+    other = query.root.parent / "other.jar"
+    with ZipFile(other, "w") as archive:
+        archive.writestr("Other.class", b"other")
+    pin = sha256(other.read_bytes()).hexdigest()
+    extra = ("Other.java", "More.java")
+    for name in extra:
+        (query.root / name).write_text(JAVA)
+    query = replace(
+        query,
+        classpath=(other, query.origin),
+        extra_sources=tuple((name, query.source_sha256) for name in extra),
+        secondary_origin=(other, pin, extra),
+    )
+    build, _ = query.inputs()
+    assert replace(query, secondary_origin=(other, pin, extra[:1])).inputs()[0] != build
+    for path, names in (
+        (query.origin, extra),
+        (other.with_suffix(".missing"), extra),
+        (other, ()),
+        (other, (query.source,)),
+        (other, ("Unknown.java",)),
+        (other, extra + extra),
+    ):
+        with pytest.raises(ValueError, match="second archive"):
+            replace(query, secondary_origin=(path, pin, names)).inputs()
+    with pytest.raises(ValueError, match="classpath order"):
+        replace(query, java_dependencies=((other, pin),)).inputs()
+    with pytest.raises(ValueError, match="classpath order"):
+        replace(query, classpath=(*query.classpath, other.with_suffix(".extra"))).inputs()
+
+    other.write_bytes(query.origin.read_bytes())
+    with patch("synapse.core.semantics.kotlin.run_helper") as run:
+        with pytest.raises(UnsupportedInputs, match="Unapproved Java archive"):
+            query.export(*capture(query), Event())
+        duplicate = replace(query, secondary_origin=(other, query.archive_sha256, extra))
+        with pytest.raises(UnsupportedInputs, match="Duplicate class across"):
+            duplicate.export(*capture(duplicate), Event())
+        run.assert_not_called()
+
+
+@pytest.fixture
+def two_archives(query: KotlinCalls) -> KotlinCalls:
+    other = query.root / "Other.java"
+    other.write_text("class Other {}")
+    left, right, secondary = (query.root.parent / f"{n}.jar" for n in ("A", "B", "Other"))
+    for jar in (left, right, secondary):
+        with ZipFile(jar, "w") as archive:
+            archive.writestr(f"{jar.stem}.class", jar.stem.encode())
+    return replace(
+        query,
+        classpath=(left, query.origin, secondary, right),
+        java_dependencies=tuple((p, sha256(p.read_bytes()).hexdigest()) for p in (left, right)),
+        extra_sources=((other.name, sha256(other.read_bytes()).hexdigest()),),
+        secondary_origin=(secondary, sha256(secondary.read_bytes()).hexdigest(), (other.name,)),
+    )
+
+
+def test_one_way_build_isolates_sources_and_preserves_dependency_order(
+    query: KotlinCalls, two_archives: KotlinCalls
+) -> None:
+    with pytest.raises(ValueError, match="two target archives"):
+        replace(query, secondary_depends_on_primary=True).inputs()
+    joint = two_archives
+    left, _, _, right = joint.classpath
+    other = query.root / "Other.java"
+    split = replace(joint, secondary_depends_on_primary=True)
+    snap, data = capture(split)
+    assert snap.build != joint.inputs()[0]
+    outputs: list[Path] = []
+
+    def javac(*args: object, **kwargs: object) -> bytes | None:
+        assert args[6] == "KotlinDeclarations" and args[-3] == "--"
+        source, out = map(Path, map(str, args[-2:]))
+        jars = [Path(str(p)).read_bytes() for p in args[7:-3]]
+        if not outputs:
+            assert source.name == query.source
+            assert jars == [left.read_bytes(), right.read_bytes()]
+            outputs.append(out)
+            (out / "Rates.class").write_bytes(b"class")
+            return "\n".join(DECL).encode()
+        assert source.name == other.name and out != outputs[0]
+        assert jars == [left.read_bytes(), query.origin.read_bytes(), right.read_bytes()]
+        return None
+
+    with patch("synapse.core.semantics.kotlin.run_helper", side_effect=javac) as run:
+        assert split.export(snap, data, Event()) == {}
+        assert run.call_count == 2
+
+    def wrong_primary(*args: object, **kwargs: object) -> bytes:
+        (Path(str(args[-1])) / "Rates.class").write_bytes(b"substitute")
+        return "\n".join(DECL).encode()
+
+    with patch("synapse.core.semantics.kotlin.run_helper", side_effect=wrong_primary) as run:
+        with pytest.raises(UnsupportedInputs, match="Java class differs"):
+            split.export(snap, data, Event())
+        run.assert_called_once()
+
+
+def test_task_settings_are_pinned_to_the_build(two_archives: KotlinCalls) -> None:
+    left, origin, _, right = two_archives.classpath
+    a = KotlinJavaBuild((right, left), 17)
+    b = KotlinJavaBuild((origin, right), 21, True)
+    split = replace(two_archives, secondary_depends_on_primary=True)
+    query = replace(split, java_builds=(a, b))
+    snap, data = capture(query)
+    assert snap.build != split.inputs()[0]
+    for tasks in (
+        (replace(a, release=21), b),
+        (a, replace(b, parameters=False)),
+        (replace(a, classpath=(left, right)), b),
+        (a, replace(b, classpath=(origin,))),
+    ):
+        changed = replace(query, java_builds=tasks)
+        assert changed.inputs()[0] != snap.build
+        with pytest.raises(ValueError, match="inputs changed"):
+            changed.export(snap, data, Event())
+
+    def javac(*args: object, **kwargs: object) -> bytes | None:
+        sep = args.index("--")
+        jars = [Path(str(p)).read_bytes() for p in args[7:sep]]
+        if Path(str(args[-2])).name == query.source:
+            assert jars == [right.read_bytes(), left.read_bytes()]
+            assert args[sep + 1 : -2] == ("--release", "17")
+            (Path(str(args[-1])) / "Rates.class").write_bytes(b"class")
+            return "\n".join(DECL).encode()
+        assert jars == [origin.read_bytes(), right.read_bytes()]
+        assert args[sep + 1 : -2] == ("--release", "21", "-parameters")
+        return None
+
+    with patch("synapse.core.semantics.kotlin.run_helper", side_effect=javac) as run:
+        assert query.export(snap, data, Event()) == {}
+        assert run.call_count == 2
+
+
+def test_task_settings_cannot_expand_approvals(two_archives: KotlinCalls) -> None:
+    left, origin, secondary, right = two_archives.classpath
+    a = KotlinJavaBuild((), 17)
+    b = KotlinJavaBuild((origin,), 21)
+    with pytest.raises(ValueError, match="one-way"):
+        replace(two_archives, java_builds=(a, b)).inputs()
+    for tasks in (
+        (replace(a, release=True), b),
+        (replace(a, release=0), b),
+        (replace(a, classpath=(left, left)), b),
+        (replace(a, classpath=(origin,)), b),
+        (replace(a, classpath=(secondary,)), b),
+        (a, replace(b, classpath=(origin, secondary))),
+        (a, replace(b, classpath=(right,))),
+        (a, replace(b, classpath=(origin, left.with_name("unapproved.jar")))),
+    ):
+        with pytest.raises(ValueError, match="task settings"):
+            replace(two_archives, secondary_depends_on_primary=True, java_builds=tasks).inputs()

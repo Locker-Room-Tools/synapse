@@ -11,5 +11,6 @@ lib="$KOTLIN_HOME/lib"
   -d "$1/classes" "$src/SynapseKotlin.kt"
 "$JDK_BIN/javac" -proc:none -d "$1/classes" "$src/KotlinDeclarations.java"
 mkdir -p "$1/classes/META-INF/services"
+echo 2 > "$1/classes/META-INF/synapse-kotlin-declarations"
 echo SynapseKotlin > "$1/classes/META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
 "$JDK_BIN/jar" cf "$1/synapse-kotlin.jar" -C "$1/classes" .
