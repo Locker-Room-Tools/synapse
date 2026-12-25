@@ -22,7 +22,7 @@ from synapse.cli.installer import config_has_mcp_server, resolve_config_path
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import repair_running_watch
-from synapse.core.watch import current_writer_provenance, watch_status_payload
+from synapse.core.watch import current_writer_provenance, project_manifests, watch_status_payload
 from synapse.core.workspace import db_path, normalize_workspace_path
 from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, tool_names_for_profile
@@ -57,6 +57,7 @@ async def _probe_mcp(
     params = StdioServerParameters(
         command=sys.executable,
         args=[
+            "-P",
             "-m",
             "synapse",
             "serve",
@@ -65,7 +66,6 @@ async def _probe_mcp(
             "--profile",
             profile.value,
         ],
-        cwd=str(workspace_root),
         env=dict(os.environ, _SYNAPSE_PROBE="1"),
     )
     with anyio.fail_after(20):
@@ -210,6 +210,26 @@ def _check_watch(workspace_root: Path) -> DoctorCheck:
     )
 
 
+def _structural_hint(root: Path) -> str:
+    """Explain the fresh probe without starting another analyzer."""
+    grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+    if not grant:
+        return "SYNAPSE_TRUSTED_WORKSPACE is unset or empty. Structural navigation is the default."
+    if Path(grant) != root:
+        return "SYNAPSE_TRUSTED_WORKSPACE does not match this canonical root."
+    try:
+        candidates = project_manifests(root)
+        if not candidates:
+            return "No supported project manifest at the workspace root."
+        if len(candidates) > 1:
+            return "Multiple manifests. Doctor starts a separate server without --approve-manifest."
+        if candidates[0].is_symlink():
+            return "The root manifest is a symlink and cannot select an analyzer."
+    except OSError:
+        return "Could not check the root manifests."
+    return "No analyzer selected. Check local tools and supported project inputs."
+
+
 def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
     try:
         tool_names, payload_chars, instructions = anyio.run(_probe_mcp, workspace_root)
@@ -251,6 +271,9 @@ def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
                 )
             else:
                 message = "Fresh server advertises structural navigation."
+                checks.append(
+                    DoctorCheck("path_verification", "ok", _structural_hint(workspace_root))
+                )
         checks.append(DoctorCheck("server_instructions", "ok", message))
     else:
         checks.append(DoctorCheck("server_instructions", "warn", "server instructions missing"))

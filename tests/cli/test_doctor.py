@@ -1,4 +1,4 @@
-"""Tests for doctor checks (fast paths; the MCP probe is stubbed)."""
+"""Doctor reporting and probe isolation."""
 
 import json
 import os
@@ -21,9 +21,9 @@ from synapse.cli.doctor import (
 from synapse.core import lifecycle
 from synapse.core.index import INDEX_WRITER_CONTRACT_VERSION, SymbolIndex
 from synapse.core.indexing import index_workspace
-from synapse.core.watch import WatchStatus, watch_status_payload
+from synapse.core.watch import WatchStatus, wait_for_watch_to_stop, watch_status_payload
 from synapse.core.watch.state import default_watch_status, write_watch_status
-from synapse.core.watch.supervisor import WatchLock
+from synapse.core.watch.supervisor import WatchLock, request_watch_stop
 from synapse.core.workspace import db_path
 from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile
@@ -310,6 +310,9 @@ def test_doctor_reports_advertised_navigation(
     checks = json.loads(report_to_json(report))["checks"]
     assert {"name": "server_instructions", "status": "ok", "message": message} in checks
     assert f"[ok] server_instructions: {message}" in format_report(report)
+    assert any(c["name"] == "path_verification" for c in checks) == (
+        message == "Fresh server advertises structural navigation."
+    )
     assert not has_failures(report)
 
 
@@ -374,3 +377,61 @@ def test_doctor_report_serialization_round_trip(
         assert check.name in json_text
         assert check.name in human_text
     assert not has_failures(report)
+
+
+@pytest.mark.parametrize(
+    ("grant", "files", "hint"),
+    [
+        ("none", ("go.mod",), "is unset"),
+        ("other", ("go.mod",), "does not match"),
+        ("root", (), "No supported project manifest"),
+        ("root", ("go.mod", "tsconfig.json"), "separate server without --approve-manifest"),
+        ("root", ("go.mod",), "No analyzer selected"),
+        ("root", ("tsconfig.json",), "No analyzer selected"),
+    ],
+)
+def test_structural_probe_explains_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grant: str, files: tuple[str, ...], hint: str
+) -> None:
+    _stub_probe(monkeypatch, instructions=SERVER_INSTRUCTIONS)
+    for name in files:
+        (tmp_path / name).touch()
+    if grant == "none":
+        monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    else:
+        root = tmp_path if grant == "root" else tmp_path.parent
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    if grant != "root":
+        monkeypatch.setattr(doctor, "project_manifests", lambda _: pytest.fail("untrusted scan"))
+    report = DoctorReport(str(tmp_path), None, doctor._check_mcp_probe(tmp_path))
+    assert hint in format_report(report)
+    assert hint in next(
+        c["message"]
+        for c in json.loads(report_to_json(report))["checks"]
+        if c["name"] == "path_verification"
+    )
+    assert not has_failures(report)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Requires symlinks")
+def test_structural_hint_rejects_linked_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(tmp_path))
+    (tmp_path / "target").touch()
+    (tmp_path / "go.mod").symlink_to(tmp_path / "target")
+    assert "symlink" in doctor._structural_hint(tmp_path)
+
+
+def test_probe_ignores_workspace_python_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    monkeypatch.setenv("PYTHONPATH", ".")
+    (tmp_path / "synapse.py").write_text("raise RuntimeError('workspace module imported')\n")
+    try:
+        checks = doctor._check_mcp_probe(tmp_path)
+        assert any(c.name == "mcp_call" and c.status == "ok" for c in checks), checks
+    finally:
+        request_watch_stop(tmp_path)
+        assert wait_for_watch_to_stop(tmp_path)

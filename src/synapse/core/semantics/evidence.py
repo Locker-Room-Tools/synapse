@@ -8,6 +8,7 @@ from typing import Literal
 from tree_sitter import Parser
 
 from synapse.core.index import ReadProjections, hash_source, symbol_handle
+from synapse.core.indexing import captures_owner_name
 from synapse.core.languages import (
     GrammarNotInstalledError,
     get_installed_language,
@@ -219,7 +220,7 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
         line = source.count(b"\n", 0, offset) + 1
         column = offset - source.rfind(b"\n", 0, offset)
         if fact.role == "call" and fact.owner is not None:
-            owner = _declaration(reads, fact.owner, source)
+            owner = _declaration(reads, fact.owner, source, call_owner=True)
             if isinstance(owner, Binding):
                 return owner
             row = reads.reference_at(fact.site.file, line, column)
@@ -257,7 +258,9 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
     )
 
 
-def _declaration(reads: ReadProjections, target: Location, raw: bytes) -> Symbol | Binding:
+def _declaration(
+    reads: ReadProjections, target: Location, raw: bytes, *, call_owner: bool = False
+) -> Symbol | Binding:
     if not 0 <= target.start < target.end <= len(raw):
         return Binding(gap="invalid")
 
@@ -281,7 +284,6 @@ def _declaration(reads: ReadProjections, target: Location, raw: bytes) -> Symbol
     if (
         node is None
         or node.parent is None
-        or node.parent.child_by_field_name("name") != node
         or (node.start_byte, node.end_byte) != (target.start, target.end)
     ):
         return Binding(gap="invalid")
@@ -290,4 +292,16 @@ def _declaration(reads: ReadProjections, target: Location, raw: bytes) -> Symbol
     exact = [s for s in matches if (s.start_byte, s.end_byte) == span]
     if not exact:
         return Binding(gap="invalid")
-    return exact[0] if len(exact) == 1 else Binding(gap="ambiguous")
+    if len(exact) != 1:
+        return Binding(gap="ambiguous")
+    field = node.parent.child_by_field_name("name")
+    if field == node:
+        return exact[0]
+    if (
+        call_owner
+        and field is None
+        and len(matches) == 1
+        and captures_owner_name(tree, exact[0], node)
+    ):
+        return exact[0]
+    return Binding(gap="invalid")
