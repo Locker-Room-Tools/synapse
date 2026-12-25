@@ -51,8 +51,11 @@ For a larger set, pass optional tuples to the same factory. For example,
 to add a second caller and target, include these arguments.
 
 ```python
-extra_callers=("src/Returns.kt",),
-extra_sources=(("src/Refund.java", approved_refund_digest),),
+monitor = kotlin_workspace(
+    ...,
+    extra_callers=("src/Returns.kt",),
+    extra_sources=(("src/Refund.java", approved_refund_digest),),
+)
 ```
 
 All Java classes must come from the same approved origin JAR. Kotlin files

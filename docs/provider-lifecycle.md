@@ -1,11 +1,11 @@
 ---
 title: Semantic provider lifecycle
-description: Diagnose project selection, background verification, stale paths and shutdown in Synapse 0.9.2.
+description: Diagnose project selection, background verification, stale paths and shutdown in Synapse 0.9.3.
 ---
 # Semantic provider lifecycle
 
 A working `synapse_orient` confirms neither project selection nor readiness
-of a verified path. In Synapse 0.9.2, check `coverage.scope` on
+of a verified path. In Synapse 0.9.3, check `coverage.scope` on
 `synapse_inspect(mode="path", symbols=[start, end])` using two handles
 from the project. An optional middle handle also affects provider selection.
 
@@ -108,5 +108,5 @@ is [cooperative](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/co
 so a running producer can delay shutdown. To revoke trust, remove the
 host grant and restart the server.
 
-The [language matrix](language-support.md) lists the five shipped provider
+The [language matrix](language-support.md) lists the five CLI provider
 families. See [provider onboarding](provider-onboarding.md) for admission checks.
