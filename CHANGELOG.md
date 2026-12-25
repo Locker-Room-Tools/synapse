@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-25
+
+Synapse now explains why verification is unavailable. Embedding hosts
+can also opt into experimental Java and Kotlin call verification.
+The default MCP tools and project selection stay unchanged.
+
+### Added
+
+- `synapse doctor` explains why its session uses structural navigation.
+  With both Go and TypeScript approved, the server reports unavailable
+  analyzers on stderr without changing MCP responses.
+- Hosts can supply a trusted javac monitor with ordered class-only JARs
+  or approve one Gradle JavaCompile export. Synapse never runs Gradle.
+  Build the Java helper from this release.
+- The Kotlin monitor checks calls from up to eight Kotlin files to
+  supported static methods in up to eight independently reproducible
+  Java classes in one approved JAR. Both JVM monitors require explicit
+  setup by the embedding host.
+
+### Fixed
+
+- A verified call can now identify a function without a grammar name
+  field when the index query matches its declaration and name exactly.
+  Kotlin accepts multiple spaces or tabs after `fun`.
+- The doctor probe no longer adds the workspace to Python's import path
+  through its working directory.
+
+### Changed
+
+- Codex and Claude Code plugins 0.9.11 pin the Synapse 0.9.3 wheel.
+
 ## [0.9.2] - 2026-12-24
 
 One Synapse server can now verify calls in both Go and TypeScript

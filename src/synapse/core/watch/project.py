@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from shutil import which
@@ -43,14 +44,19 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def _manifest(root: Path, *, only: str | None = None) -> str | None:
-    entries = [
+def project_manifests(root: Path, *, only: str | None = None) -> list[Path]:
+    """List root candidates, including symlinks, without probing providers."""
+    return [
         path
         for path in root.iterdir()
         if (only is None or path.name == only)
         and (path.name in _MANIFEST_FAMILIES or path.suffix == ".csproj")
         and path.is_file()
     ]
+
+
+def _manifest(root: Path, *, only: str | None = None) -> str | None:
+    entries = project_manifests(root, only=only)
     return entries[0].name if len(entries) == 1 and not entries[0].is_symlink() else None
 
 
@@ -489,32 +495,63 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
         return None
 
 
-def approved_workspace(root: Path, manifests: tuple[str, ...]) -> PathOwners | None:
-    """Only the embedding host can approve this pair on its exact trusted root."""
+def approved_workspace(
+    root: Path,
+    manifests: tuple[str, ...],
+    *,
+    monitors: tuple[SemanticWorkspace, ...] = (),
+) -> PathOwners | None:
+    """Reserve explicitly approved scopes before probing tools on one trusted root."""
     scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
     if (
         os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
         or not root.is_absolute()
-        or manifests not in (tuple(scopes), tuple(reversed(scopes)))
+        or not isinstance(manifests, tuple)
+        or (not monitors and len(manifests) != len(scopes))
     ):
         return None
-    owners: dict[str, SemanticWorkspace | None] = {
-        language: None for languages in scopes.values() for language in languages
-    }
     try:
         if root.resolve(strict=True) != root or not root.is_dir():
             return None
         identity = root.stat()
-        if set(scopes["go.mod"]).isdisjoint(scopes["tsconfig.json"]):
-            for name, languages in scopes.items():
-                if not os.path.samestat(identity, root.stat()):
+
+        def still_trusted() -> bool:
+            return os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(root) and os.path.samestat(
+                identity, root.stat()
+            )
+
+        claims: list[tuple[tuple[str, ...], str | SemanticWorkspace]] = [
+            (languages, name) for name, languages in scopes.items() if name in manifests
+        ]
+        if len(claims) != len(manifests):  # Unknown or repeated manifest.
+            return None
+        for monitor in monitors:
+            if (
+                monitor.root != root
+                or not os.path.samestat(identity, monitor._identity)
+                or not monitor.path_languages
+                or not all(monitor.path_languages)
+            ):
+                return None
+            claims.append((monitor.path_languages, monitor))
+
+        counts = Counter(language for languages, _ in claims for language in languages)
+        owners: dict[str, SemanticWorkspace | None] = dict.fromkeys(counts)
+        for languages, candidate in claims:
+            if any(counts[language] > 1 for language in languages):
+                continue
+            if isinstance(candidate, str):
+                if not still_trusted():
                     return None
-                if _manifest(root, only=name) is None:
+                if _manifest(root, only=candidate) is None:
                     continue
-                host = _provider(root, name, paired=True)
-                if host is not None and os.path.samestat(identity, host._identity):
-                    owners.update(dict.fromkeys(languages, host))
-        return PathOwners(root, owners)
+                host = _provider(root, candidate, paired=True)
+                if host is None or not os.path.samestat(identity, host._identity):
+                    continue
+            else:
+                host = candidate
+            owners.update(dict.fromkeys(languages, host))
+        return PathOwners(root, owners) if still_trusted() else None
     except (OSError, RuntimeError, ValueError):
         return None
 

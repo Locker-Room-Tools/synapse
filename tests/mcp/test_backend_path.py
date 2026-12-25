@@ -195,7 +195,10 @@ def test_plugin_selects_approved_pair_once(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     selected: list[tuple[Path, tuple[str, ...]]] = []
 
-    def select_pair(path: Path, manifests: tuple[str, ...]) -> PathOwners:
+    def select_pair(
+        path: Path, manifests: tuple[str, ...], *, monitors: tuple[SemanticWorkspace, ...]
+    ) -> PathOwners:
+        assert not monitors
         selected.append((path, manifests))
         return PathOwners(path, {"go": None, "typescript": None, "tsx": None})
 
@@ -206,3 +209,21 @@ def test_plugin_selects_approved_pair_once(tmp_path: Path, monkeypatch: pytest.M
         groups = list(pool.map(plugin.select, [root] * 8))
         assert groups[0] and all(group is groups[0] for group in groups)
         assert selected == [(root, pair)]
+
+
+def test_plugin_starts_only_supplied_monitors_on_granted_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    _, host, _ = setup_project(root)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    with ExitStack() as lifetime:
+        plugin = PluginWorkspace(
+            lifetime, approved_monitors=(host,), approved_manifests=("tsconfig.json",)
+        )
+        assert plugin.select(root.parent) is None and not host._running
+        group = plugin.select(root)
+        assert isinstance(group, PathOwners) and group is plugin.select(root)
+        assert group.owners == {"typescript": None, "tsx": None, "rust": host}
+        ready(host)
+    assert host.current() is None and not host._running

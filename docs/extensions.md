@@ -1,11 +1,11 @@
 ---
 title: Extending Synapse
-description: Choose the right source files and tests for a language query, a semantic provider or an agent adapter in Synapse 0.9.2.
+description: Choose the right source files and tests for a language query, a semantic provider or an agent adapter in Synapse 0.9.3.
 ---
 # Extending Synapse
 
 Choose the change by the result you need. These are source changes in
-Synapse 0.9.2. The server has no runtime registration API for them.
+Synapse 0.9.3. The server has no runtime registration API for them.
 
 | What is missing? | Start here | What stays unchanged |
 | --- | --- | --- |
