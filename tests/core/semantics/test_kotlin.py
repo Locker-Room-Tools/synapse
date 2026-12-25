@@ -33,7 +33,7 @@ def query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KotlinCalls:
     root = base / "src"
     root.mkdir()
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
-    (root / "Parcel.kt").write_text(KT)
+    (root / "Parcel.kt").write_bytes(KT.encode())
     (root / "Rates.java").write_text(JAVA)
     home = base / "kotlin"
     (home / "lib").mkdir(parents=True)
@@ -69,7 +69,7 @@ def capture(query: KotlinCalls) -> tuple[Snapshot, dict[str, bytes]]:
 def test_owner_separator(query: KotlinCalls, separator: str) -> None:
     prefix = "// 📦\n"
     text = prefix + KT.replace("fun ", "fun" + separator)
-    (query.root / query.caller).write_text(text)
+    (query.root / query.caller).write_bytes(text.encode())
     snap, sources = capture(query)
     begin = len(prefix.encode("utf-16-le")) // 2
     end = len(text.encode("utf-16-le")) // 2
@@ -154,7 +154,7 @@ def test_no_compiler_on_stale_or_unapproved_inputs(
         ):
             with pytest.raises(UnsupportedInputs):
                 bad.export(snap, sources, Event())
-        (query.root / query.caller).write_text(KT + " ")
+        (query.root / query.caller).write_bytes((KT + " ").encode())
         with pytest.raises(ValueError, match="changed"):
             query.export(snap, sources, Event())
         for grant in ("", str(query.root.parent)):

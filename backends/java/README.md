@@ -101,7 +101,7 @@ The UTF-8 JSON object has six required fields.
 | `completed` | Array of successful task paths including the selected task exactly once |
 | `data` | One [JavaCompile record](../../src/synapse/core/semantics/gradle.py) for that exact task |
 | `scripts` | Object mapping `settings.gradle` and `build.gradle` to SHA-256 of their bytes |
-| `inventory` | Sorted root-relative names of all Java files under `src`, including excluded files |
+| `inventory` | Sorted root-relative names using `/` separators of all Java files under `src`, including excluded files |
 
 The host must capture one stable build and verify that the export is
 complete. Only clean single-project tasks with explicit
