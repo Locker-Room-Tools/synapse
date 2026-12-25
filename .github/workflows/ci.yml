@@ -146,8 +146,26 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
-      - name: Build wheel
+      - name: Build sdist and wheel
         run: uv build
+      - name: Check Python source archive
+        run: |
+          python3 - <<'EOF'
+          import tarfile
+          from pathlib import Path
+
+          (archive,) = Path("dist").glob("*.tar.gz")
+          with tarfile.open(archive) as sdist:
+              paths = {name.split("/", 1)[1] for name in sdist.getnames() if "/" in name}
+          forbidden = sorted(
+              p for p in paths
+              if p.startswith(("research/", "plugins/opencode/"))
+              or (p.startswith(".github/workflows/") and "opencode" in p.lower())
+          )
+          missing = {"pyproject.toml", "README.md", "LICENSE", "src/synapse/__init__.py"} - paths
+          if forbidden or missing:
+              raise SystemExit(f"Unexpected files: {forbidden[:10]}, missing inputs: {sorted(missing)}")
+          EOF
       - name: Wheel must contain query and adapter data
         run: |
           python3 - <<'EOF'

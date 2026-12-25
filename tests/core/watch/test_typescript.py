@@ -160,7 +160,7 @@ def test_parent_link_swapped_after_scan(root: Path) -> None:
 
 
 def test_superseded_job_cannot_publish(root: Path) -> None:
-    started, cancelled, release = Event(), Event(), Event()
+    started, cancelled, restarted, release = Event(), Event(), Event(), Event()
 
     def delayed(
         base: Path, tree: Mapping[str, bool], read: Callable[[str], str], cancel: Event
@@ -171,15 +171,18 @@ def test_superseded_job_cannot_publish(root: Path) -> None:
             assert cancel.wait(5)
             cancelled.set()
         else:
+            restarted.set()
             assert release.wait(5)
         return b'{"version":"6.0.3","calls":[],"programFiles":["main.ts"]}'
 
     host = TypeScriptWorkspace(root, TypeScriptCalls(root, root, root))
     with patch.object(TypeScriptCalls, "discover", side_effect=delayed), host.watch(events=False):
         assert started.wait(5)
+        assert host.calls() is None and host.error is None and host.failure_reason == "pending"
         (root / "main.ts").write_text("second")
-        assert cancelled.wait(5)
+        assert cancelled.wait(5) and restarted.wait(5)
         assert not host.calls() and not host.current()
+        assert host.error is None and host.failure_reason == "pending"
         release.set()
         wait(lambda: bool(host.current()))
         calls = host.calls()
@@ -223,6 +226,7 @@ def test_retry_limit_then_repair(root: Path, fault: type[Exception], attempts: i
         host.watch(events=False),
     ):
         wait(lambda: host.error == "TypeScript discovery failed")
+        assert host.failure_reason == "analysis-failed"
         for _ in range(5):
             assert host.calls() is None
             sleep(0.06)

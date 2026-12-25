@@ -46,12 +46,12 @@ def grammar_fingerprint(languages: list[str]) -> str:
             paths = list(Path(tree_sitter_c_sharp.__file__).parent.glob("_binding.*"))
         else:
             directory = Path(cache_dir())
-            paths = [
-                p
-                for p in directory.iterdir()
-                if p.stem.removeprefix("lib")
-                in (f"tree_sitter_{name}", f"tree_sitter_{name}_orchard")
-            ]
+            stems = {f"tree_sitter_{name}", f"tree_sitter_{name}_orchard"}
+            if name == "vb":
+                stems.add("tree_sitter_vb_dotnet")
+            elif name == "nushell":
+                stems.add("tree_sitter_nu")
+            paths = [p for p in directory.iterdir() if p.stem.removeprefix("lib") in stems]
         binaries = [p for p in paths if p.suffix in (".so", ".dylib", ".dll", ".pyd")]
         if len(binaries) != 1:
             raise ValueError("Cannot identify the installed grammar")
