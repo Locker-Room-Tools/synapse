@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event
 
 from synapse.core.semantics import Snapshot, TypeScriptCalls
-from synapse.core.watch.semantic import Batch, SemanticWorkspace
+from synapse.core.watch.semantic import Batch, InputsPending, SemanticWorkspace
 
 MANIFEST = "tsconfig.json"
 TS_INPUTS = (*TypeScriptCalls.SOURCE_SUFFIXES, ".json")
@@ -234,7 +234,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
             raise
         if job and job.future.done() and job.future.exception() is not None:
             raise ValueError("TypeScript discovery failed") from job.future.exception()
-        raise ValueError("TypeScript discovery pending")
+        raise InputsPending
 
     def _decode(
         self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event
