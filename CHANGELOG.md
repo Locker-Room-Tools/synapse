@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-26
+
+### Added
+
+- The experimental Kotlin monitor can verify calls to interdependent
+  Java classes across up to two approved JARs. Hosts can supply ordered
+  dependencies and separate compiler settings for each build.
+- The Java monitor accepts an explicit Gradle release level matching
+  the trusted JDK, source and target. This also enables verification
+  with [restricted multi-release JARs](backends/java/README.md#approved-gradle-archives).
+
+### Changed
+
+- Gradle monitors spend less time walking the source tree on repeat
+  checks while retaining content and freshness checks.
+- **Breaking:** Gradle exports with duplicate class entries in a single
+  JAR are rejected. The rebuilt Java helper also rejects these entries
+  for direct inputs. The previous helper can still accept them.
+- Updating the Python package leaves external helpers unchanged.
+  [Rebuild and approve the Java helper](backends/java/README.md#upgrading-from-v094)
+  for direct duplicate checks or explicit release levels. Rebuild and
+  approve the [Kotlin helper](backends/kotlin/README.md) for joint compilation
+  or two target JARs. Recreate the monitors after upgrading.
+- The Codex and Claude Code plugins advance to 0.9.13 and pin Synapse 0.9.5.
+
+### Fixed
+
+- Generated release notes stay outside the source archive so local
+  and release builds contain the same files.
+
 ## [0.9.4] - 2026-12-26
 
 ### Fixed

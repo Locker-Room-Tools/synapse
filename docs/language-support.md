@@ -1,10 +1,10 @@
 ---
 title: Language support
-description: Check which languages Synapse 0.9.3 can index, where it recognizes calls, and which trusted builds can verify a path.
+description: Check which languages Synapse 0.9.5 can index, where it recognizes calls, and which trusted builds can verify a path.
 ---
 # Language support
 
-Synapse 0.9.3 recognizes **68 languages and syntax variants**. Eight identify
+Synapse 0.9.5 recognizes **68 languages and syntax variants**. Eight identify
 call sites structurally. The CLI can select five verifier families in a
 trusted build. For example, JavaScript supports structural calls, but the
 TypeScript verifier accepts only TypeScript and TSX.
