@@ -23,8 +23,8 @@ COPY LICENSE ./
 COPY plugins/synapse/bootstrap.py plugins/synapse/requirements.txt plugins/synapse/
 COPY plugins/opencode/ plugins/opencode/
 COPY src/synapse/skills/synapse-code-context/ src/synapse/skills/synapse-code-context/
-COPY research/navigation/oc_0[2-6].py research/navigation/opencode_09x_09.py research/navigation/
-RUN --network=none python -c 'from pathlib import Path; from research.navigation.oc_04 import release, oc_06; out = Path("/out"); release(out); oc_06.reject_bad_packages(out / "fixture")'
+COPY research/navigation/oc_0[2-7].py research/navigation/opencode_09x_09.py research/navigation/
+RUN --network=none python -c 'from pathlib import Path; from research.navigation.oc_07 import stage; stage(Path("/out"))'
 
 FROM tools
 ENV HOME=/tmp/user UV_CACHE_DIR=/tmp/user/uv
@@ -33,8 +33,12 @@ COPY plugins/synapse/requirements.txt /opt/pin.txt
 RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python /tmp/user/cli \
  && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
     --default-index https://pypi.org/simple --python /tmp/user/cli -r /opt/pin.txt
+COPY --from=pack /out/previous.txt /opt/previous.txt
+RUN uv --no-config --no-python-downloads pip install --no-build --no-deps --target /tmp/user/previous \
+    --default-index https://pypi.org/simple -r /opt/previous.txt
 WORKDIR /check
 COPY --from=pack /out/synapse-opencode-0.2.0.tgz ./
 COPY --from=pack /work/research/navigation/ research/navigation/
-COPY research/navigation/oc_07.py research/navigation/
+COPY --from=pack /out/current/synapse-opencode-0.2.0.tgz current.tgz
+COPY --from=pack /out/previous/synapse-opencode-0.2.0.tgz previous.tgz
 CMD ["python", "-B", "-m", "research.navigation.oc_07"]

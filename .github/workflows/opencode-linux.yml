@@ -24,9 +24,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare tools and pinned wheels, verify the private archive
+      - name: Prepare tools and pinned wheels, verify private and staged archives
         run: docker build -f research/navigation/oc_07.Dockerfile -t synapse-oc07:local .
-      - name: Install and navigate offline
+      - name: Install, upgrade, roll back and navigate offline
         run: >-
           docker run --rm --init --network=none --cap-drop=ALL
           --security-opt=no-new-privileges synapse-oc07:local

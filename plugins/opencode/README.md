@@ -1,13 +1,15 @@
 # Synapse for OpenCode
 
-This private package supplies a local MCP registration and the
-`synapse-code-context` skill. It contains no engine, grammars, npm
-dependencies or automatic installation hooks. Tested on macOS with OpenCode
-2.3.0, Node.js 26.13.0, npm 11.20.0 and Synapse 0.9.2.
+`synapse-opencode` connects OpenCode to a local Synapse MCP server and
+adds the `synapse-code-context` skill for code navigation. The package
+contains no engine, grammars, npm dependencies or installation hooks.
+Tested on macOS with Synapse 0.9.2 and 0.9.3, OpenCode 2.3.0,
+Node.js 26.13.0 and npm 11.20.0.
 
 ## Install from a trusted archive
 
-No source checkout or npm registry is required. Install Node.js with npm.
+Use a verified `synapse-opencode-<version>.tgz` with Node.js and npm.
+You can install it offline without a source checkout or registry access.
 Keep your existing Synapse CLI on PATH or explicitly install a managed
 engine after adding the package. Verify the archive SHA-256 against a
 trusted release record before installation. The engine requires Python
@@ -35,9 +37,11 @@ mkdir -p "$config/plugins" &&
   (set -C; echo 'export { default } from "../synapse-local/node_modules/synapse-opencode/index.js";' > "$loader")
 ```
 
-Restart OpenCode and verify one Synapse connection and one skill. The
-plugin uses the project directory. It yields to an existing `synapse`
-entry or any local entry with the exact command `["synapse", "serve"]`,
+If you have no CLI, complete the managed setup below before restarting
+OpenCode. Then check for one Synapse connection and one
+`synapse-code-context` skill. The plugin uses the project directory.
+It yields to an existing `synapse` entry or any local entry with the
+exact command `["synapse", "serve"]`,
 including disabled entries. Wrappers, absolute paths and extra arguments
 under another name may create duplicates. Keep the CLI alone in those
 cases. An existing skill with the same ID takes precedence independently.
@@ -74,11 +78,15 @@ environments stay separate.
 
 ## Update, roll back or remove
 
-Stop OpenCode before changing files. Run
+Stop OpenCode before changing files. Keep the original `archive` and set
+`new_archive` to the absolute path of the verified replacement. Run
 `install_synapse_archive "$new_archive"` to update or
 `install_synapse_archive "$archive"` to restore the previous tarball.
-Keep both files. If the pin changes, repeat explicit setup before
-restarting. Rollback reselects the earlier pin. To delete a managed
+For a managed engine, repeat explicit setup after changing the archive
+and before restarting. Check that the reported version matches the
+replacement pin. If verification fails, restore the previous archive
+and run its setup with `--offline` to verify the retained runtime.
+Rollback reselects the earlier pin. To delete a managed
 runtime run `python3 -IBS "$engine" remove` while the matching package
 is installed. Other pins are retained. Packages with the same pin share
 one runtime. Restart after each change. To remove only this local
@@ -96,7 +104,8 @@ and user settings are independent.
 ## Build and rehearse from the repository
 
 Set a new semantic version in `plugins/opencode/package.json` for each
-new artifact. Keep `private: true`. From the checkout root run
+new release. Keep `private: true` in the repository manifest. From the
+checkout root run
 
 ```sh
 python3 plugins/opencode/pack.py .ai/packages
@@ -109,14 +118,12 @@ tarball. Direct `npm pack` in the source directory omits required files.
 Record the archive SHA-256 and retain the previous version. Nothing is
 published.
 
-For the isolated macOS rehearsal use Python 3.12+, Git, OpenCode, Node.js, npm, an offline
-uv cache with the build dependencies, PyPI wheels for the shared pin
+For the isolated macOS rehearsal use Python 3.12+, Git, OpenCode,
+Node.js, npm and uv. Use a fresh output directory and cache the build
+dependencies, PyPI wheels for the shared pin
 (`plugins/synapse/requirements.txt`) and the 0.9.0 rollback fixture,
-their dependencies, and a fresh output directory. The
-replay checks the public manifest in a temporary directory with offline
-`npm pack --dry-run`. All retained archives remain private. Public release
-requires separate review of the package name, ownership, trusted engine
-pin and archive digest. No public install is available from this test.
+and their dependencies before going offline. The replay checks the
+staged manifest with `npm pack --dry-run` and exercises the local build.
 
 ```sh
 python3 -m research.navigation.oc_04 .ai/oc05 --oc-05
@@ -134,8 +141,8 @@ python3 -m research.navigation.oc_04 .ai/oc06 --oc-06-pypi
 ```
 
 The check validates the reported engine version against the shared pin
-and rejects a mismatched version. It stages a disposable public manifest
-for offline npm dry runs. It keeps the source and retained tarballs private.
+and rejects a mismatched version. It uses a disposable manifest
+for offline npm dry runs.
 It also checks offline reinstallation, CLI coexistence, rollback and removal.
 Offline setup requires a populated uv cache. The engine wheel is pinned,
 but dependency versions can change between cold installations.
@@ -162,6 +169,8 @@ Before any public release, recheck the exact name with
 An anonymous 404 does not reserve the name. Confirm maintainer rights,
 authentication and the approved release workflow. Review the release
 commit, repository URL, MIT license, package version, engine pin and
-file inventory. This package stays private. Any separately approved
-public manifest changes the archive digest and requires a fresh dry run,
-integrity check and install test on the final artifact.
+file inventory. The repository manifest prevents accidental publication.
+Prepare the distribution manifest only in isolated staging. Repack twice
+and compare the bytes. Verify the SHA-256 and npm integrity value of the
+final archive and test installation, upgrade, rollback and removal with
+that archive. Repeat these checks after any change, including README edits.
