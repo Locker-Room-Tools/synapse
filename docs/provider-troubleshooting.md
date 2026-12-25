@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting verified paths
-description: Diagnose a structural-only session, missing tools and unavailable or stale paths in Synapse 0.9.2.
+description: Diagnose a structural-only session, missing tools and unavailable or stale paths in Synapse 0.9.3.
 ---
 # Troubleshooting verified paths
 
@@ -122,7 +122,6 @@ with `coverage.provider = TypeScript`. In the same generation,
 `start → excluded` should return `outside-build` with
 `coverage.outside_build = ["end"]` on a membership-aware helper.
 
-Synapse 0.9.2 ships experimental verification for the five families
-above. The [language matrix](language-support.md) separates research
-providers. Multi-provider routing and benchmark retry policies are
-outside this release.
+The CLI selects the five families above. Java and Kotlin require
+[explicit JVM monitors](language-support.md#explicit-jvm-monitors)
+configured by an embedding host.
