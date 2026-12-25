@@ -160,6 +160,8 @@ jobs:
           forbidden = sorted(
               p for p in paths
               if p.startswith(("research/", "plugins/opencode/"))
+              or p.startswith(("site/node_modules/", "site/.astro/", "site/dist/"))
+              or p == "site/.releases.json"
               or (p.startswith(".github/workflows/") and "opencode" in p.lower())
           )
           missing = {"pyproject.toml", "README.md", "LICENSE", "src/synapse/__init__.py"} - paths

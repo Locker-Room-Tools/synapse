@@ -33,8 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Generated release notes stay outside the source archive so local
-  and release builds contain the same files.
+- Source archives exclude generated release notes, local site dependencies,
+  caches and build output.
 
 ## [0.9.4] - 2026-12-26
 
