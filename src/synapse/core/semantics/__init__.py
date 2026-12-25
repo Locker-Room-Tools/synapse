@@ -12,6 +12,8 @@ from synapse.core.semantics.evidence import (
     bind,
 )
 from synapse.core.semantics.go import GoProducer
+from synapse.core.semantics.java import JavacCalls
+from synapse.core.semantics.kotlin import KotlinCalls
 from synapse.core.semantics.pyright import PyrightCalls
 from synapse.core.semantics.roslyn import RoslynCalls, RoslynPoint, UnsupportedInputs
 from synapse.core.semantics.rust import RustProducer
@@ -26,6 +28,8 @@ __all__ = [
     "Evidence",
     "Gap",
     "GoProducer",
+    "JavacCalls",
+    "KotlinCalls",
     "Location",
     "PyrightCalls",
     "Role",

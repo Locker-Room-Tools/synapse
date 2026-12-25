@@ -1,6 +1,7 @@
 """FastMCP server skeleton for Synapse."""
 
 import os
+import sys
 from contextlib import ExitStack, nullcontext, suppress
 from inspect import getdoc
 from pathlib import Path
@@ -70,10 +71,11 @@ def run(
     *,
     available_update: Version | None = None,
     approved_manifests: tuple[str, ...] | None = None,
+    approved_monitors: tuple[SemanticWorkspace, ...] = (),
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces.
 
-    Only the embedding host can approve ("go.mod", "tsconfig.json") for its trusted root.
+    The host supplies unstarted monitors and explicitly names any companion manifests.
     """
     if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
         # The client launched inside its plugin cache, outside the user's project.
@@ -88,7 +90,11 @@ def run(
             register_tools(
                 server,
                 profile,
-                workspace=PluginWorkspace(lifetime, approved_manifests=approved_manifests),
+                workspace=PluginWorkspace(
+                    lifetime,
+                    approved_manifests=approved_manifests,
+                    approved_monitors=approved_monitors,
+                ),
             )
             server.run(transport="stdio")
         return
@@ -99,9 +105,25 @@ def run(
             ensure_watch_daemon(workspace_root)
     workspace = (
         project_workspace(workspace_root)
-        if approved_manifests is None
-        else approved_workspace(workspace_root, approved_manifests)
+        if approved_manifests is None and not approved_monitors
+        else approved_workspace(
+            workspace_root, approved_manifests or (), monitors=approved_monitors
+        )
     )
+    if approved_manifests:
+        if workspace is None:
+            print(
+                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE and root.",
+                file=sys.stderr,
+            )
+        elif isinstance(workspace, PathOwners):
+            missing = sorted(lang for lang, owner in workspace.owners.items() if owner is None)
+            if missing:
+                print(
+                    f"Verified paths unavailable for {', '.join(missing)} in this server. "
+                    "Check approved manifests, local tools and project inputs.",
+                    file=sys.stderr,
+                )
     instructions = VERIFIED_PATH_INSTRUCTIONS if workspace is not None else SERVER_INSTRUCTIONS
     if available_update is not None:
         notice = (

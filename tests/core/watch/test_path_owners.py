@@ -116,3 +116,74 @@ def test_cancel_every_owner_before_join(root: Path) -> None:
         with pytest.raises(RuntimeError, match="already running"), group.watch(events=False):
             pytest.fail("partial startup")
         assert not go._running and ts._running
+
+
+def _monitor(root: Path, *languages: str) -> SemanticWorkspace:
+    return SemanticWorkspace(
+        root,
+        provider="fixture",
+        version="1",
+        path_languages=languages,
+        inputs=lambda: ("build", {"file": b""}),
+        produce=lambda snapshot, sources, cancel: {},
+    )
+
+
+def test_host_monitors_require_the_same_trusted_root(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    java = _monitor(root, "java")
+    with patch("synapse.core.watch.project._provider") as probe:
+        for host in (_monitor(root.parent, "java"), _monitor(root)):
+            assert approved_workspace(root, PAIR, monitors=(host,)) is None
+        assert approved_workspace(root, ("pom.xml",), monitors=(java,)) is None
+        assert approved_workspace(root, ("go.mod", "go.mod"), monitors=(java,)) is None
+        monkeypatch.delenv(TRUST)
+        assert approved_workspace(root, PAIR, monitors=(java,)) is None
+        monkeypatch.setenv(TRUST, str(root))
+        root.rename(root.parent / "old")
+        root.mkdir()
+        assert approved_workspace(root, PAIR, monitors=(java,)) is None
+        probe.assert_not_called()
+
+
+def test_withdrawn_grant_during_probe_rejects_all_owners(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def withdraw(*args: object, **kwargs: object) -> None:
+        monkeypatch.delenv(TRUST)
+
+    with patch("synapse.core.watch.project._provider", side_effect=withdraw) as probe:
+        assert approved_workspace(root, PAIR, monitors=(_monitor(root, "java"),)) is None
+        probe.assert_called_once()
+
+
+def test_explicit_monitor_does_not_discover_unapproved_manifests(root: Path) -> None:
+    java = _monitor(root, "java")
+    ts = _monitor(root, "typescript", "tsx")
+    with patch("synapse.core.watch.project._provider", return_value=ts) as probe:
+        single = approved_workspace(root, (), monitors=(java,))
+        assert single and single.owners == {"java": java}
+        group = approved_workspace(root, ("tsconfig.json",), monitors=(java,))
+        assert group and group.owners == {"java": java, "typescript": ts, "tsx": ts}
+        probe.assert_called_once_with(root, "tsconfig.json", paired=True)
+    with java.watch(events=False):
+        with pytest.raises(RuntimeError, match="already running"), group.watch(events=False):
+            pytest.fail("partial startup")
+        assert not ts._running and java._running
+
+
+def test_overlap_blocks_whole_claim_before_probe_but_keeps_other_owners(root: Path) -> None:
+    java = _monitor(root, "java")
+    conflict = _monitor(root, "tsx", "other")
+    with patch("synapse.core.watch.project._provider") as probe:
+        group = approved_workspace(root, ("tsconfig.json",), monitors=(java, conflict))
+        assert group and group.owners == {
+            "typescript": None,
+            "tsx": None,
+            "other": None,
+            "java": java,
+        }
+        duplicate = approved_workspace(root, (), monitors=(java, _monitor(root, "java")))
+        assert duplicate and duplicate.owners == {"java": None}
+        probe.assert_not_called()

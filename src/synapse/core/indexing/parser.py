@@ -465,6 +465,28 @@ def _compiled_query(language: Language, query_text: str) -> Query:
     return Query(language, query_text)
 
 
+def captures_owner_name(tree: Tree, symbol: Symbol, name: Node) -> bool:
+    """Verify one fieldless callable name with the indexer's scoped declaration query."""
+    parent = name.parent
+    if (
+        parent is None
+        or parent.has_error
+        or symbol.kind not in (SymbolKind.FUNCTION, SymbolKind.METHOD)
+    ):
+        return False
+    cursor = QueryCursor(_compiled_query(tree.language, load_query(symbol.language, "symbols")))
+    cursor.set_byte_range(name.start_byte, name.end_byte)
+    pairs = [
+        (key, nodes, group.get("name"))
+        for _, group in cursor.matches(tree.root_node, _symbol_query_predicate)
+        for key, nodes in group.items()
+        if key.startswith("definition.") and parent in nodes
+    ]
+    return not cursor.did_exceed_match_limit and pairs == [
+        (f"definition.{symbol.kind.value}", [parent], [name])
+    ]
+
+
 type _Matches = list[tuple[int, dict[str, list[Node]]]]
 
 

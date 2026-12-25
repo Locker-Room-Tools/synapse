@@ -203,3 +203,19 @@ def test_update_reminder_is_limited_to_one_server(
     server.run(tmp_path)
     assert "synapse update --skip 1.2" in instructions[0]
     assert "synapse update" not in instructions[1]
+
+
+def test_approved_pair_without_helpers_reports_both_scopes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    (root / "go.mod").touch()
+    (root / "tsconfig.json").touch()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    monkeypatch.setenv("_SYNAPSE_PROBE", "1")
+    monkeypatch.setattr(FastMCP, "run", lambda *args, **kwargs: None)
+    server.run(root, approved_manifests=("go.mod", "tsconfig.json"))
+    output = capsys.readouterr()
+    assert "Verified paths unavailable for go, tsx, typescript" in output.err
+    assert not output.out
