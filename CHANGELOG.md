@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-26
+
+### Fixed
+
+- TypeScript project discovery now reports `pending` during initial analysis
+  and retries. Actual analysis failures still report `analysis-failed`.
+- Synapse recognizes installed grammar binaries with alternate names,
+  including Nushell's `nu`, so it can reuse them during indexing.
+
+### Changed
+
+- Source distributions exclude research files, the private OpenCode plugin
+  and its workflows.
+- The Codex and Claude plugins advance to 0.9.12 and pin Synapse 0.9.4.
+
 ## [0.9.3] - 2026-12-25
 
 Synapse now explains why verification is unavailable. Embedding hosts
