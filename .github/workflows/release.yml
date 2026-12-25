@@ -51,8 +51,8 @@ jobs:
             found && /^## \[/ { exit }
             found { print }
             END { if (!found) exit 1 }
-          ' CHANGELOG.md > release-notes.md
-          grep -q '[^[:space:]]' release-notes.md
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
       - name: Build sdist and wheel
         run: uv build
       - name: Wheel must contain query and adapter data
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-notes
-          path: release-notes.md
+          path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
 
   publish:
