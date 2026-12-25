@@ -92,7 +92,7 @@ def _inventory(root: Path) -> list[str]:
             if path.is_symlink():
                 raise ValueError("Linked Gradle input")
             if name.endswith(".java"):
-                names.append(str(path.relative_to(root)))
+                names.append(path.relative_to(root).as_posix())
     return sorted(names)
 
 
@@ -159,7 +159,7 @@ class GradleExport:
         ):
             raise ValueError("Incomplete JavaCompile outputs")
         sources, jars = _paths(data["sources"]), _paths(data["classpath"])
-        names = tuple(str(p.relative_to(root)) for p in sources)
+        names = tuple(p.relative_to(root).as_posix() for p in sources)
         if (
             not names
             or any(p.name == "module-info.java" for p in sources)

@@ -107,7 +107,7 @@ def test_failed_incomplete_or_wrong_version(tmp_path: Path, reply: str) -> None:
 def test_linked_files_are_not_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path.resolve()
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
-    (root / "A.java").write_text(SOURCE)
+    (root / "A.java").write_bytes(SOURCE.encode())
     try:
         (root / "link.java").symlink_to(root / "A.java")
         (root / "lib.jar").write_bytes(b"jar")
