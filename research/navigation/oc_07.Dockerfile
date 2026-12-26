@@ -33,14 +33,17 @@ COPY plugins/synapse/requirements.txt /opt/pin.txt
 RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python /tmp/user/cli \
  && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
     --default-index https://pypi.org/simple --python /tmp/user/cli -r /opt/pin.txt
-COPY --from=pack /out/previous.txt /opt/previous.txt
-# Offline resolution also needs dependency metadata for the rollback wheel.
-RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python /tmp/user/previous \
- && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
-    --default-index https://pypi.org/simple --python /tmp/user/previous -r /opt/previous.txt
+COPY --from=pack /out/0.9.*.txt /opt/
+# Resolve each rollback wheel in a separate environment before going offline.
+RUN set -eu; for pin in /opt/0.9.*.txt; do \
+    env="/tmp/user/$(basename "$pin" .txt)"; \
+    uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python "$env"; \
+    uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
+        --default-index https://pypi.org/simple --python "$env" -r "$pin"; \
+    done
 WORKDIR /check
 COPY --from=pack /out/synapse-opencode-0.2.0.tgz ./
 COPY --from=pack /work/research/navigation/ research/navigation/
-COPY --from=pack /out/current/synapse-opencode-0.2.0.tgz current.tgz
-COPY --from=pack /out/previous/synapse-opencode-0.2.0.tgz previous.tgz
+COPY --from=pack /out/0.9.3/synapse-opencode-0.2.0.tgz 0.9.3.tgz
+COPY --from=pack /out/0.9.4/synapse-opencode-0.2.0.tgz 0.9.4.tgz
 CMD ["python", "-B", "-m", "research.navigation.oc_07"]

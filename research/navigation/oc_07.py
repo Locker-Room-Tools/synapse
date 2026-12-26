@@ -1,4 +1,4 @@
-"""Verify private and staged OpenCode archives in the isolated Linux CI container."""
+"""Verify private OpenCode archives in the isolated Linux CI container."""
 
 import base64
 import hashlib
@@ -18,12 +18,16 @@ from research.navigation.oc_02 import check_servers
 from research.navigation.oc_04 import Standalone
 from research.navigation.opencode_09x_09 import FixtureResponses
 
-# Published rollback fixture from v0.9.2.
-PREVIOUS = (
-    "locker-room-tools-synapse-mcp==0.9.2 --hash=sha256:"
-    "91eee9198032f0f491bdbfa70e2bbc12649bad3898e13178497b7c2970670d1b\n"
-)
 ARCHIVE = "synapse-opencode-0.2.0.tgz"
+# Published rollback pins from the corresponding release tags.
+ROLLBACK = {
+    "0.9.3": "66742f8c7a1b26dd55ed2c697e7404fc08e308fda02db880a3f972658a128ad1",
+    "0.9.4": "73b701b01bce4a470e9712181635c7af4e96a3de784caabc3760d4507cc2e21a",
+}
+
+
+def previous_pin(version: str) -> bytes:
+    return f"locker-room-tools-synapse-mcp=={version} --hash=sha256:{ROLLBACK[version]}\n".encode()
 
 
 def stage(out: Path) -> None:
@@ -32,14 +36,14 @@ def stage(out: Path) -> None:
     with tarfile.open(private) as tar:
         tar.extractall(out, filter="data")
     package = out / "package"
-    spec = package / "package.json"
-    manifest = json.loads(spec.read_bytes())
-    assert manifest.pop("private") is True
-    spec.write_text(json.dumps(manifest, indent=2) + "\n")
-    (out / "previous.txt").write_text(PREVIOUS)
-    for name in ("current", "repeat-current", "previous"):
-        if name == "previous":
-            (package / "requirements.txt").write_text(PREVIOUS)
+    manifest = json.loads((package / "package.json").read_bytes())
+    assert manifest["private"] is True
+    current = (package / "requirements.txt").read_bytes()
+    for name in ROLLBACK:
+        pin = previous_pin(name)
+        assert pin != current
+        (out / f"{name}.txt").write_bytes(pin)
+        (package / "requirements.txt").write_bytes(pin)
         dest = out / name
         dest.mkdir()
         (report,) = json.loads(
@@ -66,12 +70,9 @@ def stage(out: Path) -> None:
                 assert member.isfile() and stream
                 assert stream.read() == (out / member.name).read_bytes()
         print(name, hashlib.sha256(data).hexdigest(), sri)
-    assert (out / "current" / ARCHIVE).read_bytes() == (
-        out / "repeat-current" / ARCHIVE
-    ).read_bytes()
 
 
-def check(run: Standalone, upgrade: bool) -> None:
+def check(run: Standalone, rollback: str | None) -> None:
     root = run.path / "root"
     root.mkdir()
     run.sandbox = []  # Docker provides isolation, including a loopback-only network.
@@ -91,10 +92,10 @@ def check(run: Standalone, upgrade: bool) -> None:
     parent = Path(run.env["HOME"]) / ".local/share/synapse/opencode"
     receipts: dict[Path, int] = {}
     handle = ""
-    phases = ("initial", "upgrade", "rollback") if upgrade else ("managed",)
+    phases = ("initial", "upgrade", "rollback") if rollback else ("managed",)
     for phase in phases:
         old = phase in ("initial", "rollback")
-        archive = Path("previous.tgz" if old else "current.tgz") if upgrade else Path(ARCHIVE)
+        archive = Path(f"{rollback}.tgz") if old else Path(ARCHIVE)
         run.env["archive"] = str(archive.resolve())
         update = setup + 'install_synapse_archive "$archive"'
         run.run(root, "/bin/sh", "-ec", update if receipts else install)
@@ -106,14 +107,13 @@ def check(run: Standalone, upgrade: bool) -> None:
         manifest = json.loads((package / "package.json").read_bytes())
         assert manifest["name"] == "synapse-opencode" and manifest["version"] == "0.2.0"
         assert manifest["license"] == "MIT"
-        if upgrade:
-            assert "private" not in manifest
-        else:
-            assert manifest["private"] is True
+        assert manifest["private"] is True
         assert manifest["repository"]["directory"] == "plugins/opencode"
         assert not manifest.get("scripts") and not manifest.get("dependencies")
         pin = (package / "requirements.txt").read_bytes()
-        assert pin == (PREVIOUS.encode() if old else Path("/opt/pin.txt").read_bytes())
+        assert pin == (
+            previous_pin(rollback) if old and rollback else Path("/opt/pin.txt").read_bytes()
+        )
         target = parent / hashlib.sha256(pin).hexdigest()
         assert target.exists() == (phase == "rollback")
         result = run.run(root, *command, "install", "--offline")
@@ -151,7 +151,7 @@ def check(run: Standalone, upgrade: bool) -> None:
     else:
         raise AssertionError("Modified runtime accepted")
     marker.unlink()
-    if not upgrade:
+    if not rollback:
         run.env["PATH"] = f"{Path.home()}/cli/bin:{run.env['PATH']}"
         check_servers(run, root, "linux", handle, 1)
     run.run(root, *command, "remove")
@@ -171,17 +171,20 @@ def main() -> None:
     }
     if not __debug__ or os.getuid() == 0 or active != {"lo"}:
         raise SystemExit("Run the unprivileged OC-07 image with --network=none")
+    print(ARCHIVE, hashlib.sha256(Path(ARCHIVE).read_bytes()).hexdigest(), flush=True)
     with (
         tempfile.TemporaryDirectory() as tmp,
         ThreadingHTTPServer(("127.0.0.1", 0), FixtureResponses) as provider,
     ):
         threading.Thread(target=provider.serve_forever, daemon=True).start()
         try:
-            for profile in ("private", "distribution"):
+            for rollback in (None, *ROLLBACK):
                 run = Standalone(
-                    Path(tmp) / profile, "/usr/local/bin/opencode", provider.server_port
+                    Path(tmp) / (rollback or "private"),
+                    "/usr/local/bin/opencode",
+                    provider.server_port,
                 )
-                check(run, profile == "distribution")
+                check(run, rollback)
         finally:
             provider.shutdown()
 
