@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-26
+
+### Added
+
+- Python hosts embedding Synapse can use `inspect_java_call_target` to
+  resolve a fixed call inside a Java method from its caller handle and
+  one-based UTF-8 byte position. The host supplies a current, explicitly
+  trusted javac snapshot. The lookup returns bounded source or an explicit
+  gap without starting an analyzer. CLI and MCP behavior is unchanged.
+
+### Changed
+
+- Language registration now declares each ID once. All 68 language and
+  syntax entries retain their existing settings.
+- The Codex and Claude Code plugins advance to 0.9.14 and pin Synapse 0.9.6.
+
 ## [0.9.5] - 2026-12-26
 
 ### Added
@@ -15,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependencies and separate compiler settings for each build.
 - The Java monitor accepts an explicit Gradle release level matching
   the trusted JDK, source and target. This also enables verification
-  with [restricted multi-release JARs](backends/java/README.md#approved-gradle-archives).
+  with [restricted multi-release JARs](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/java/README.md#approved-gradle-archives).
 
 ### Changed
 
@@ -25,9 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JAR are rejected. The rebuilt Java helper also rejects these entries
   for direct inputs. The previous helper can still accept them.
 - Updating the Python package leaves external helpers unchanged.
-  [Rebuild and approve the Java helper](backends/java/README.md#upgrading-from-v094)
+  [Rebuild and approve the Java helper](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/java/README.md#upgrading-from-v094)
   for direct duplicate checks or explicit release levels. Rebuild and
-  approve the [Kotlin helper](backends/kotlin/README.md) for joint compilation
+  approve the [Kotlin helper](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/kotlin/README.md) for joint compilation
   or two target JARs. Recreate the monitors after upgrading.
 - The Codex and Claude Code plugins advance to 0.9.13 and pin Synapse 0.9.5.
 

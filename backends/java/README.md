@@ -37,6 +37,49 @@ monitor to change the source list, classpath order or membership, helper
 or JDK. Recompile helpers that predate multiple JAR support before using
 an ordered classpath. Keep the host JDK stable throughout the session.
 
+## Go to a fixed call target from an embedding host
+
+Synapse 0.9.6 adds an opt-in lookup for Python hosts. It reads a published
+snapshot, returns at most five lines within 1,024 JSON bytes
+and adds no CLI option or MCP tool.
+
+Suppose an editor already has the enclosing method handle and a cursor
+on the first byte of a called name. Use the existing read-only index
+and approved Java monitor for the same root. Capture the published
+snapshot with the request while the monitor is running. If it is absent,
+report that verification is unavailable. Keep that snapshot through the
+lookup so a later publication cannot silently answer an earlier request.
+
+```python
+import json
+from synapse.core.navigation import inspect_java_call_target
+
+request = workspace.current()
+if request is not None:
+    result = json.loads(inspect_java_call_target(index, workspace, request, caller, line, column))
+    if "gap" in result:
+        print("No verified destination", result["gap"])
+    else:
+        print(result["h"], result["file"], result["line"], result["source"])
+        if result["truncated"]:
+            print("Partial declaration source")
+```
+
+Both coordinates are one-based. Convert the prefix before the invoked
+identifier on its line to UTF-8 bytes and add one to its byte length.
+For example, consider `Fees.pick(b)` with overloads for `int` and `Byte`. With
+`byte b`, Java widens to `int` before considering boxing to `Byte`.
+Use the byte column of the `p` in `pick`. The lookup returns the `int` overload.
+
+The 0.9.5 path reader needs a proposed destination. A host that tries
+the boxed overload first checks two paths, then inspects the chosen
+method for source. A position lookup accepts no proposed target and
+returns bounded source in the same response. It still needs the exact
+position and a current publication. A gap supplies only a reason and
+proves no absence. Do not retry at a neighboring byte or reuse a previous
+target after an edit. The lookup excludes constructors, virtual dispatch, deferred
+calls and initializers outside methods.
+
 ## Upgrading from v0.9.4
 
 Updating the Python package leaves the external helper unchanged. Both
