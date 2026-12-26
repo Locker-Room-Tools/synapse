@@ -1,0 +1,32 @@
+name: OpenCode Linux
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/opencode-linux.yml'
+      - 'plugins/opencode/**'
+      - 'plugins/synapse/bootstrap.py'
+      - 'plugins/synapse/requirements.txt'
+      - 'src/synapse/skills/synapse-code-context/**'
+      - 'research/navigation/oc_0*'
+      - 'research/navigation/opencode_09x_09.py'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare tools and pinned wheels, verify private archives
+        run: docker build -f research/navigation/oc_07.Dockerfile -t synapse-oc07:local .
+      - name: Install, upgrade, roll back and navigate offline
+        run: >-
+          docker run --rm --init --network=none --cap-drop=ALL
+          --security-opt=no-new-privileges synapse-oc07:local
