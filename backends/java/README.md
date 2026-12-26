@@ -34,8 +34,37 @@ The caller owns `with workspace.watch():` around its serving lifetime.
 Pass the workspace to the existing path reader or caller-owned tool
 registration. Reads may be unavailable while javac runs. Recreate the
 monitor to change the source list, classpath order or membership, helper
-or JDK. Recompile the helper before using multiple JARs. Keep the host JDK
-installation stable throughout the session.
+or JDK. Recompile helpers that predate multiple JAR support before using
+an ordered classpath. Keep the host JDK stable throughout the session.
+
+## Upgrading from v0.9.4
+
+Updating the Python package leaves the external helper unchanged. Both
+the v0.9.4 and current helpers report `synapse-javac/1` for ordinary
+inputs. That handshake alone cannot confirm duplicate-entry checks.
+
+| Host input | Protocol | Duplicate class entry within one JAR |
+| --- | --- | --- |
+| Direct `javac_workspace`, including `dependency=jar` | 1 | The v0.9.4 helper can accept it. Rebuild to reject it during analysis. |
+| `gradle_workspace` with `options.release: null` | 1 | The updated host rejects it before starting either helper. |
+| `gradle_workspace` with a matching integer release | 2 | The updated host rejects it before launch. Valid exports require the rebuilt helper for `--release`. |
+
+Even byte-identical duplicate entries are rejected by the current helper,
+including in a shadowed JAR. The same class name in **different** JARs
+remains valid and classpath order determines precedence.
+
+For clean class-only inputs on protocol 1, an approved v0.9.4 helper
+remains usable. To enforce the new checks on direct builds or enable
+protocol 2, compile the current source as shown above and approve the new
+class file through the host's trusted process. Stop the old monitor and
+create a new one with that helper. The monitor holds the helper bytes
+captured at construction. Replacing the file alone cannot upgrade it.
+
+An unchanged approved Gradle export can keep its digest after a helper
+upgrade. If a JAR needs correction, obtain a clean build from its trusted
+producer. For Gradle, revoke the old export before changing inputs,
+then capture and approve the new export before recreating the monitor. Changing
+the release setting also requires a fresh export and approval.
 
 ## Input and evidence limits
 
@@ -105,14 +134,45 @@ The UTF-8 JSON object has six required fields.
 
 The host must capture one stable build and verify that the export is
 complete. Only clean single-project tasks with explicit
-filtered sources under `src`, unique ordered class-only JARs, and four
+filtered sources under `src`, unique ordered JARs as described below, and four
 declared build outputs are supported. These outputs include the class,
 generated source and header directories and the previous compilation
 data file. Use the same JDK for source and target, UTF-8, `-proc:none`,
 and the [supported options](../../src/synapse/core/semantics/gradle.py).
-Release overrides, compiler argument providers, annotation processors,
-module inference, directory dependencies, incremental or forked tasks
-and extra flags are rejected.
+The required `options.release` field may be null or an integer equal to
+the trusted JDK feature version. For example, with JDK 25 set Gradle's
+`compileJava.options.release.set(25)` to request `--release 25`. Rebuild
+the helper first. The host requires the release-aware handshake and
+passes the exact value to javac. Null keeps the original protocol and
+omits the flag. Older helpers remain usable for that case.
+
+Other release levels, raw release flags in compiler arguments, compiler
+argument providers, annotation processors, module inference, directory
+dependencies, incremental or forked tasks and extra flags are rejected.
+
+### Approved Gradle archives
+
+Use class-only JARs by default. With an explicit matching release and
+a rebuilt helper, a Gradle export may also use a multi-release JAR under
+these constraints.
+
+- Keep the original, pinned archive bytes and order. The JDK selects
+  versioned classes. Repacking or flattening can change its choice.
+- Use one canonical `META-INF/MANIFEST.MF` of at most 8192 bytes with
+  `Manifest-Version: 1.0` and `Multi-Release: true`. Only one main
+  section with printable ASCII attributes, CRLF lines and a final blank
+  line is supported. Folded lines, repeated keys and any `Class-Path`
+  attribute fail validation, even if it names an approved dependency.
+- Besides directories and ordinary classes, only versioned classes under
+  `META-INF/versions/N/` (decimal N from 9) and the versioned descriptor
+  `META-INF/versions/9/module-info.class` are supported. The descriptor
+  stays on the classpath. Module inference remains disabled.
+- Duplicate entry names, ambiguous paths, additional resources, signature
+  files and unmarked version directories containing classes are rejected.
+  The plain `javac_workspace` interface still excludes manifests.
+
+The rebuilt helper rechecks private archive copies before setting the compiler
+classpath.
 
 Keep the inventory small. Reads enumerate `src` and recheck the record,
 scripts, source bytes and JARs. The host must revoke selection for changes

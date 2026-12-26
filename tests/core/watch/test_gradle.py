@@ -117,6 +117,11 @@ def monitor(record: dict[str, Any], digest: str | None = None) -> SemanticWorksp
     ("field", "value"),
     [
         ("release", 11),
+        ("release", 26),
+        ("release", 25.0),
+        ("release", "25"),
+        ("release", True),
+        ("args", ["-proc:none", "--release", "25"]),
         ("args", ["-proc:none", "-parameters"]),
         ("processors", ["processor"]),
         ("fork", True),
@@ -315,3 +320,175 @@ def test_revoke_during_analysis(record: dict[str, Any]) -> None:
             replace_export(export, raw)
             assert host.calls() is None or host.current() != active
         assert host.current() is None
+
+
+def test_nested_inventory_includes_excluded_java(record: dict[str, Any]) -> None:
+    root = Path(record["root"])
+    folder = root / "src/other/nested"
+    folder.mkdir(parents=True)
+    (folder / "Empty.txt").touch()
+    (folder / "Extra.java").touch()
+    with patch(RUN, return_value=HEADER) as run:
+        with pytest.raises(ValueError, match="inventory changed"):
+            monitor(record)
+        run.assert_not_called()
+        record["inventory"].append("src/other/nested/Extra.java")
+        assert monitor(record).root == root
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink permissions")
+@pytest.mark.parametrize("directory", [False, True])
+def test_inventory_rejects_unselected_links(record: dict[str, Any], directory: bool) -> None:
+    root = Path(record["root"])
+    target = root / "build.gradle" if not directory else root / "src"
+    (root / "src/ignored").symlink_to(target, target_is_directory=directory)
+    with patch(RUN) as run, pytest.raises(ValueError, match="Linked Gradle input"):
+        monitor(record)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("release", [None, 25])
+def test_release_handshake_and_analysis(record: dict[str, Any], release: int | None) -> None:
+    record["data"]["options"]["release"] = release
+    expected = () if release is None else ("--release", "25")
+    header = HEADER if release is None else HEADER.replace(b"/1", b"/2")
+
+    def helper(*args: object, **kwargs: object) -> bytes:
+        tail = args[args.index("SynapseJavac") + 1 :]
+        if tail == expected:
+            return header
+        assert tail[:-2] == expected
+        assert str(tail[-2]).endswith(".jar") and str(tail[-1]).endswith("App.java")
+        return header + b"done\n"
+
+    with patch(RUN, side_effect=helper):
+        host = monitor(record)
+        with host.watch(events=False):
+            deadline = monotonic() + 5
+            while host.calls() is None:
+                assert not host.error and monotonic() < deadline, host.error
+                sleep(0.01)
+
+
+def test_release_requires_matching_helper(record: dict[str, Any]) -> None:
+    record["data"]["options"]["release"] = 25
+    with (
+        patch(RUN, return_value=HEADER),
+        pytest.raises(ValueError, match="Unsupported javac helper"),
+    ):
+        monitor(record)
+    with (
+        patch(RUN, return_value=b"synapse-javac/2\t24.0.1\n"),
+        pytest.raises(ValueError, match="runtime differs"),
+    ):
+        monitor(record)
+    del record["data"]["options"]["release"]
+    with patch(RUN) as run, pytest.raises(ValueError):
+        monitor(record)
+    run.assert_not_called()
+
+
+def test_release_rejects_downgraded_analysis(record: dict[str, Any]) -> None:
+    record["data"]["options"]["release"] = 25
+
+    def helper(*args: object, **kwargs: object) -> bytes:
+        if args[-2:] == ("--release", "25"):
+            return HEADER.replace(b"/1", b"/2")
+        return HEADER + b"done\n"
+
+    with patch(RUN, side_effect=helper):
+        host = monitor(record)
+        with host.watch(events=False):
+            deadline = monotonic() + 5
+            while not host.error:
+                assert host.calls() is None and monotonic() < deadline
+                sleep(0.01)
+            assert "Unexpected javac helper" in host.error
+            assert host.current() is None
+
+
+_MANIFEST = b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        b"Class-Path: outside.jar\r\n",
+        b"cLaSs-pAtH: out\r\n side.jar\r\n",
+        b"Class-Path: \r\n",
+        b"Multi-Release: true\r\n",
+        b"\r\nName: X.class\r\n",
+        b"Created-By: " + b"x" * 8192 + b"\r\n",
+    ],
+)
+def test_reject_manifest(record: dict[str, Any], extra: bytes) -> None:
+    data = record["data"]
+    data["options"]["release"] = 25
+    dep = Path(data["classpath"][0])
+    with ZipFile(dep, "a") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", _MANIFEST + extra + b"\r\n")
+    data["hashes"][str(dep)] = sha256(dep.read_bytes()).hexdigest()
+    with patch(RUN) as run, pytest.raises(ValueError, match="manifest"):
+        monitor(record)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "Input.class",
+        "META-INF/MANIFEST.MF",
+        "META-INF/versions/25/Input.class",
+        "meta-inf/manifest.mf",
+        "META-INF/versions/08/Input.class",
+        "module-info.class",
+        "META-INF/versions/9/pkg/module-info.class",
+        "META-INF/versions/25/module-info.class",
+        "META-INF/services/example",
+        "pkg/../Input.class",
+        "pkg//Input.class",
+    ],
+)
+def test_reject_archive_entry(record: dict[str, Any], entry: str) -> None:
+    data = record["data"]
+    data["options"]["release"] = 25
+    dep = Path(data["classpath"][0])
+    with ZipFile(dep, "a") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", _MANIFEST + b"\r\n")
+        jar.writestr("META-INF/versions/25/Input.class", b"variant")
+        if entry in jar.namelist():
+            with pytest.warns(UserWarning, match="Duplicate"):
+                jar.writestr(entry, b"duplicate")
+        else:
+            jar.writestr(entry, b"unsupported")
+    data["hashes"][str(dep)] = sha256(dep.read_bytes()).hexdigest()
+    with patch(RUN) as run, pytest.raises(ValueError, match="JAR"):
+        monitor(record)
+    run.assert_not_called()
+
+
+def test_duplicate_class_rejected_before_protocol_one_handshake(record: dict[str, Any]) -> None:
+    data = record["data"]
+    dep = Path(data["classpath"][0])
+    with ZipFile(dep, "a") as jar, pytest.warns(UserWarning, match="Duplicate"):
+        jar.writestr("Input.class", jar.read("Input.class"))
+    data["hashes"][str(dep)] = sha256(dep.read_bytes()).hexdigest()
+    with patch(RUN) as run, pytest.raises(ValueError, match="Duplicate or invalid Gradle JAR path"):
+        monitor(record)
+    run.assert_not_called()
+
+
+def test_multi_release_requires_explicit_level(record: dict[str, Any]) -> None:
+    data = record["data"]
+    dep = Path(data["classpath"][0])
+    with ZipFile(dep, "a") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", _MANIFEST + b"\r\n")
+        jar.writestr("META-INF/versions/9/module-info.class", b"descriptor")
+        jar.writestr("META-INF/versions/25/Input.class", b"variant")
+    data["hashes"][str(dep)] = sha256(dep.read_bytes()).hexdigest()
+    with patch(RUN) as run, pytest.raises(ValueError, match="manifest"):
+        monitor(record)
+    run.assert_not_called()
+    data["options"]["release"] = 25
+    with patch(RUN, return_value=HEADER.replace(b"/1", b"/2")):
+        assert monitor(record).root == Path(record["root"])

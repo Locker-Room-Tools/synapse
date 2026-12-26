@@ -1,10 +1,10 @@
 ---
 title: Language support
-description: Check which languages Synapse 0.9.3 can index, where it recognizes calls, and which trusted builds can verify a path.
+description: Check which languages Synapse 0.9.5 can index, where it recognizes calls, and which trusted builds can verify a path.
 ---
 # Language support
 
-Synapse 0.9.3 recognizes **68 languages and syntax variants**. Eight identify
+Synapse 0.9.5 recognizes **68 languages and syntax variants**. Eight identify
 call sites structurally. The CLI can select five verifier families in a
 trusted build. For example, JavaScript supports structural calls, but the
 TypeScript verifier accepts only TypeScript and TSX.
@@ -41,7 +41,7 @@ In the [Rust location test](https://github.com/Locker-Room-Tools/synapse/blob/ma
 Synapse opens the declaration with `unverified-site` and leaves the path
 unchanged. A call also needs a [matching indexed site and owner](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_rust_scip.py#L102-L135).
 
-## Verified paths in 0.9.3
+## Verified paths in 0.9.5
 
 Verification ships as an experimental option. The host must
 [trust the exact project root and supply local tools](installation.md#verified-paths-in-trusted-projects).
@@ -73,10 +73,12 @@ Each needs a trusted root, local tools and independently approved inputs.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.
-  Synapse does not run Gradle.
+  Synapse does not run Gradle. Rebuild and approve the Java helper for
+  explicit release levels or duplicate class checks on direct inputs.
 - [Kotlin](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md)
   verifies direct calls from up to eight Kotlin files to supported static
-  methods in up to eight Java classes in one approved JAR. The Kotlin
+  methods in up to eight Java classes across up to two approved JARs.
+  Joint compilation requires a rebuilt, approved Kotlin helper. The Kotlin
   monitor owns both languages. Use it separately from the Java monitor.
 
 PHP and Swift retain structural navigation only.

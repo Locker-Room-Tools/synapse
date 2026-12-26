@@ -20,6 +20,10 @@ type Producer = Callable[
 ]
 
 
+class InputsPending(Exception):
+    """Background input discovery has not finished yet."""
+
+
 class SemanticWorkspace:
     """One explicitly selected backend and project. Only the monitor schedules work."""
 
@@ -89,6 +93,10 @@ class SemanticWorkspace:
                 build=build,
                 generation=active.generation if active else uuid4().hex,
             )
+        except InputsPending:
+            self._withdraw()
+            self.error = None
+            return None
         except Exception as exc:
             self._withdraw()
             self.error = str(exc)

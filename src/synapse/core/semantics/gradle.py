@@ -1,9 +1,12 @@
 """Admission of a host-pinned, completed Gradle JavaCompile export."""
 
 import json
+import os
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from stat import S_ISLNK
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
@@ -33,11 +36,11 @@ def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return values
 
 
-def _options(level: int) -> dict[str, object]:
+def _options(level: int, release: int | None) -> dict[str, object]:
     return dict(
         source=str(level),
         target=str(level),
-        release=None,
+        release=release,
         encoding="UTF-8",
         args=["-proc:none"],
         providers=0,
@@ -78,6 +81,51 @@ def _read(path: Path, digest: str) -> bytes:
     return raw
 
 
+def _check_archive(archive: ZipFile, release: int | None) -> None:
+    names: set[str] = set()
+    manifest = "META-INF/MANIFEST.MF"
+    for entry in archive.infolist():
+        name = entry.filename
+        if (
+            name in names
+            or name != entry.orig_filename
+            or "\\" in name
+            or any(part in ("", ".", "..") for part in name.removesuffix("/").split("/"))
+        ):
+            raise ValueError("Duplicate or invalid Gradle JAR path")
+        names.add(name)
+    multi = manifest in names
+    if multi:
+        if release is None or archive.getinfo(manifest).file_size > 8192:
+            raise ValueError("Unsupported Gradle JAR manifest")
+        raw = archive.read(manifest)
+        fields: dict[bytes, bytes] = {}
+        for line in raw.removesuffix(b"\r\n\r\n").split(b"\r\n"):
+            key, _, value = line.partition(b": ")
+            if not re.fullmatch(rb"[A-Za-z0-9_-]{1,70}: [ -~]+", line) or key.lower() in fields:
+                raise ValueError("Invalid Gradle JAR manifest")
+            fields[key.lower()] = value
+        if (
+            not raw.endswith(b"\r\n\r\n")
+            or fields.get(b"manifest-version") != b"1.0"
+            or fields.get(b"multi-release") != b"true"
+            or b"class-path" in fields
+        ):
+            raise ValueError("Unsupported Gradle JAR manifest")
+    for name in names:
+        if name.endswith("/") or name == manifest:
+            continue
+        if name.endswith("module-info.class"):
+            if multi and name == "META-INF/versions/9/module-info.class":
+                continue
+        elif name.upper().startswith("META-INF/"):
+            if multi and re.fullmatch(r"META-INF/versions/(?:9|[1-9][0-9]+)/.+[.]class", name):
+                continue
+        elif name.endswith(".class"):
+            continue
+        raise ValueError("Unsupported Gradle JAR entry")
+
+
 def _inventory(root: Path) -> list[str]:
     if (root / "src").is_symlink():
         raise ValueError("Linked Gradle source tree")
@@ -87,12 +135,12 @@ def _inventory(root: Path) -> list[str]:
         raise exc
 
     for folder, dirs, files in (root / "src").walk(on_error=fail):
+        relative = folder.relative_to(root).as_posix()
         for name in files + dirs:
-            path = folder / name
-            if path.is_symlink():
+            if S_ISLNK(os.lstat(os.path.join(folder, name)).st_mode):
                 raise ValueError("Linked Gradle input")
             if name.endswith(".java"):
-                names.append(path.relative_to(root).as_posix())
+                names.append(f"{relative}/{name}")
     return sorted(names)
 
 
@@ -107,6 +155,7 @@ class GradleExport:
     hashes: dict[str, str]
     scripts: dict[str, str]
     inventory: list[str]
+    release: int | None
 
     @classmethod
     def load(cls, root: Path, java: Path, task: str, path: Path, digest: str) -> "GradleExport":
@@ -124,6 +173,7 @@ class GradleExport:
     ) -> "GradleExport":
         data = record["data"]
         level = data["language"]
+        release = data["options"]["release"]
         completed = record["completed"]
         if (
             set(record) != {"format", "root", "completed", "data", "scripts", "inventory"}
@@ -136,6 +186,7 @@ class GradleExport:
             or data["task"] != task
             or data["clean"] is not True
             or type(level) is not int
+            or (release is not None and (type(release) is not int or release != level))
             or data["runtime"].split(".")[0] != str(level)
             or not isinstance(data["vendor"], str)
             or not data["vendor"]
@@ -146,7 +197,7 @@ class GradleExport:
             or not java.with_name("javac").is_file()
             or java.with_name("javac").is_symlink()
             or json.dumps(data["options"], sort_keys=True)
-            != json.dumps(_options(level), sort_keys=True)
+            != json.dumps(_options(level, release), sort_keys=True)
         ):
             raise ValueError("Unsupported or incomplete JavaCompile execution")
         outputs = _paths(data["outputs"])
@@ -176,16 +227,8 @@ class GradleExport:
                 raise ValueError("Expected Gradle JAR")
             try:
                 with ZipFile(jar) as archive:
-                    if any(
-                        not entry.is_dir()
-                        and (
-                            not entry.filename.endswith(".class")
-                            or entry.filename.endswith("module-info.class")
-                        )
-                        for entry in archive.infolist()
-                    ):
-                        raise ValueError("Expected class-only Gradle JAR")
-            except BadZipFile as exc:
+                    _check_archive(archive, release)
+            except (BadZipFile, RuntimeError) as exc:
                 raise ValueError("Invalid Gradle JAR") from exc
         return cls(
             root,
@@ -197,6 +240,7 @@ class GradleExport:
             data["hashes"],
             record["scripts"],
             record["inventory"],
+            release,
         )
 
     def revision(self) -> str:

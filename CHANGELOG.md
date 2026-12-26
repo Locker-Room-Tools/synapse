@@ -6,6 +6,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-26
+
+### Added
+
+- The experimental Kotlin monitor can verify calls to interdependent
+  Java classes across up to two approved JARs. Hosts can supply ordered
+  dependencies and separate compiler settings for each build.
+- The Java monitor accepts an explicit Gradle release level matching
+  the trusted JDK, source and target. This also enables verification
+  with [restricted multi-release JARs](backends/java/README.md#approved-gradle-archives).
+
+### Changed
+
+- Gradle monitors spend less time walking the source tree on repeat
+  checks while retaining content and freshness checks.
+- **Breaking:** Gradle exports with duplicate class entries in a single
+  JAR are rejected. The rebuilt Java helper also rejects these entries
+  for direct inputs. The previous helper can still accept them.
+- Updating the Python package leaves external helpers unchanged.
+  [Rebuild and approve the Java helper](backends/java/README.md#upgrading-from-v094)
+  for direct duplicate checks or explicit release levels. Rebuild and
+  approve the [Kotlin helper](backends/kotlin/README.md) for joint compilation
+  or two target JARs. Recreate the monitors after upgrading.
+- The Codex and Claude Code plugins advance to 0.9.13 and pin Synapse 0.9.5.
+
+### Fixed
+
+- Source archives exclude generated release notes, local site dependencies,
+  caches and build output.
+
+## [0.9.4] - 2026-12-26
+
+### Fixed
+
+- TypeScript project discovery now reports `pending` during initial analysis
+  and retries. Actual analysis failures still report `analysis-failed`.
+- Synapse recognizes installed grammar binaries with alternate names,
+  including Nushell's `nu`, so it can reuse them during indexing.
+
+### Changed
+
+- Source distributions exclude research files, the private OpenCode plugin
+  and its workflows.
+- The Codex and Claude plugins advance to 0.9.12 and pin Synapse 0.9.4.
+
 ## [0.9.3] - 2026-12-25
 
 Synapse now explains why verification is unavailable. Embedding hosts

@@ -1,20 +1,41 @@
-"""Explicit Kotlin caller files and independently reproducible Java classes."""
+"""Explicit Kotlin caller files and jointly compiled Java classes."""
 
 import json
 import os
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
 from synapse.core.semantics.process import run_helper
 from synapse.core.semantics.roslyn import UnsupportedInputs
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
+
+
+def _joint_declarations(plugin: Path) -> bool:
+    marker = "META-INF/synapse-kotlin-declarations"
+    try:
+        with ZipFile(plugin) as jar:
+            names = jar.namelist()
+            if names.count("KotlinDeclarations.class") != 1:
+                raise UnsupportedInputs("Expected one Kotlin declaration helper")
+            if marker not in names:
+                return False
+            if (
+                names.count(marker) == 1
+                and jar.getinfo(marker).file_size == 2
+                and jar.read(marker) == b"2\n"
+            ):
+                return True
+    except BadZipFile as exc:
+        raise UnsupportedInputs("Invalid Kotlin helper JAR") from exc
+    raise UnsupportedInputs("Unsupported Kotlin declaration protocol")
 
 
 def _digest(data: bytes) -> str:
@@ -25,6 +46,31 @@ def _file(path: Path) -> bytes:
     if path.resolve(strict=True) != path or not path.is_file():
         raise ValueError("Expected a canonical regular file")
     return path.read_bytes()
+
+
+def _declarations(staged: Mapping[str, str], raw: bytes) -> dict[str, list[str]]:
+    remaining = dict(staged)
+    result: dict[str, list[str]] = {}
+    rows: list[str] = []
+    for line in raw.decode().splitlines():
+        if len(staged) == 1 and not result:
+            # The original single-source helper emits just the qualified name.
+            path, owner = next(iter(staged)), line
+        elif line.startswith("class\t"):
+            _, path, owner = line.split("\t")
+        elif rows and line.count("\t") == 2:
+            rows.append(line)
+            continue
+        else:
+            raise UnsupportedInputs("Missing Java source identity")
+        source = remaining.pop(path, None)
+        if source is None or "" in owner.split(".") or any(c in owner for c in "/\\\t"):
+            raise UnsupportedInputs("Invalid Java source or class identity")
+        rows = [owner]
+        result[source] = rows
+    if remaining:
+        raise UnsupportedInputs("Incomplete Java source set")
+    return result
 
 
 def _decode(
@@ -101,6 +147,13 @@ def _decode(
 
 
 @dataclass(frozen=True, slots=True)
+class KotlinJavaBuild:
+    classpath: tuple[Path, ...]
+    release: int
+    parameters: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class KotlinCalls:
     root: Path
     java: Path
@@ -115,6 +168,10 @@ class KotlinCalls:
     archive_sha256: str
     extra_callers: tuple[str, ...] = ()
     extra_sources: tuple[tuple[str, str], ...] = ()
+    java_dependencies: tuple[tuple[Path, str], ...] = ()
+    secondary_origin: tuple[Path, str, tuple[str, ...]] | None = None
+    secondary_depends_on_primary: bool = False
+    java_builds: tuple[KotlinJavaBuild, KotlinJavaBuild] | None = None
 
     @property
     def callers(self) -> tuple[str, ...]:
@@ -156,6 +213,55 @@ class KotlinCalls:
             or any(not isinstance(item, tuple) or len(item) != 2 for item in self.extra_sources)
         ):
             raise ValueError("Expected up to eight Kotlin files and eight Java approvals")
+        if not isinstance(self.java_dependencies, tuple) or any(
+            not isinstance(item, tuple) or len(item) != 2 for item in self.java_dependencies
+        ):
+            raise ValueError("Expected immutable Java dependency approvals")
+        if not isinstance(self.secondary_depends_on_primary, bool) or (
+            self.secondary_depends_on_primary and self.secondary_origin is None
+        ):
+            raise ValueError("A one-way build requires two target archives")
+        origins = {self.origin: self.archive_sha256}
+        identity: str | tuple[str, str, str, tuple[str, ...]] = str(self.origin)
+        if self.secondary_origin is not None:
+            if not isinstance(self.secondary_origin, tuple) or len(self.secondary_origin) != 3:
+                raise ValueError("Expected a second archive, digest and source names")
+            other, pin, owned = self.secondary_origin
+            if (
+                other == self.origin
+                or other not in self.classpath
+                or not isinstance(owned, tuple)
+                or not owned
+                or len(set(owned)) != len(owned)
+                or not set(owned).issubset(dict(self.extra_sources))
+            ):
+                raise ValueError("Expected a distinct second archive owning approved extra sources")
+            origins[other] = pin
+            identity = (str(self.origin), str(other), pin, owned)
+        if (self.java_dependencies or self.secondary_origin) and tuple(
+            p for p, _ in self.java_dependencies
+        ) != tuple(p for p in self.classpath if p not in origins):
+            raise ValueError("Expected approvals in classpath order excluding target archives")
+        approved = dict(self.java_dependencies)
+        if self.java_builds is not None:
+            if (
+                not self.secondary_depends_on_primary
+                or not isinstance(self.java_builds, tuple)
+                or len(self.java_builds) != 2
+            ):
+                raise ValueError("Expected primary and secondary settings for a one-way build")
+            for i, task in enumerate(self.java_builds):
+                if (
+                    not isinstance(task, KotlinJavaBuild)
+                    or type(task.release) is not int
+                    or task.release < 1
+                    or not isinstance(task.parameters, bool)
+                    or not isinstance(task.classpath, tuple)
+                    or len(set(task.classpath)) != len(task.classpath)
+                    or (self.origin in task.classpath) != (i == 1)
+                    or any(p != self.origin and p not in approved for p in task.classpath)
+                ):
+                    raise ValueError("Invalid Java task settings or unapproved classpath")
         sources = {}
         for name, suffix in [
             *((p, ".kt") for p in self.callers),
@@ -182,22 +288,52 @@ class KotlinCalls:
             (folder / "plugin.jar").write_bytes(plugin)
         jars = []
         copies = []
+        origin_entries: set[str] = set()
+        dependency_entries: set[str] = set()
         for i, path in enumerate(self.classpath):
             content = _file(path)
             checksum = _digest(content)
             jars.append((str(path), checksum))
             if folder is None:
                 continue
-            if path == self.origin and checksum != self.archive_sha256:
+            if path in origins and checksum != origins[path]:
                 raise UnsupportedInputs("Unapproved Java archive")
+            if path in approved and checksum != approved[path]:
+                raise UnsupportedInputs("Unapproved Java dependency")
             copy = folder / f"{i}.jar"
             copy.write_bytes(content)
             with ZipFile(copy) as archive:
                 names = [e.filename for e in archive.infolist() if not e.is_dir()]
                 if len(names) != len(set(names)) or any(not n.endswith(".class") for n in names):
                     raise UnsupportedInputs("Expected class-only JARs")
+                if path in origins and (approved or self.secondary_origin):
+                    if not origin_entries.isdisjoint(names):
+                        raise UnsupportedInputs("Duplicate class across target archives")
+                    origin_entries.update(names)
+                elif approved:
+                    dependency_entries.update(names)
             copies.append(copy)
-        build = json.dumps([str(self.java), str(self.home), plugin_hash, str(self.origin), jars])
+        if origin_entries & dependency_entries:
+            raise UnsupportedInputs("Java dependency overlaps the target archive")
+        mode: object = ["one-way", identity] if self.secondary_depends_on_primary else identity
+        if self.java_builds:
+            mode = [
+                mode,
+                [
+                    (list(map(str, task.classpath)), task.release, task.parameters)
+                    for task in self.java_builds
+                ],
+            ]
+        build = json.dumps(
+            [
+                str(self.java),
+                str(self.home),
+                plugin_hash,
+                mode,
+                jars,
+                [(str(path), pin) for path, pin in self.java_dependencies],
+            ]
+        )
         return build, sources, copies
 
     def inputs(self) -> tuple[str, dict[str, bytes]]:
@@ -231,6 +367,8 @@ class KotlinCalls:
             callers = {str(stage(name)): name for name in self.callers}
 
             def run(*args: str) -> bytes | None:
+                if cancel.is_set():
+                    return None
                 self._trusted()
                 return run_helper(
                     "kotlinc",
@@ -241,23 +379,57 @@ class KotlinCalls:
                     env={"HOME": str(folder), "PATH": str(self.java.parent)},
                 )
 
-            selected = copies[self.classpath.index(self.origin)]
+            staged_jars = dict(zip(self.classpath, copies, strict=True))
+            owners = {name: self.origin for name, _ in self.approvals}
+            dependencies = [path for path, _ in self.java_dependencies]
+            jobs = [(list(owners), dependencies)]
+            if not _joint_declarations(jar):
+                if dependencies or self.secondary_origin:
+                    raise UnsupportedInputs(
+                        "Rebuild and approve Kotlin helper for Java dependencies or two archives"
+                    )
+                jobs = [([name], []) for name in owners]
+            elif self.secondary_origin:
+                other, _, owned = self.secondary_origin
+                owners.update(dict.fromkeys(owned, other))
+                if self.secondary_depends_on_primary:
+                    primary = [name for name in owners if owners[name] == self.origin]
+                    jobs = [
+                        (primary, dependencies),
+                        (list(owned), [p for p in self.classpath if p != other]),
+                    ]
             classes = {}
-            with ZipFile(selected) as archive:
-                for i, (source, _) in enumerate(self.approvals):
-                    if cancel.is_set():
-                        return {}
-                    out = folder / f"classes{i}"
-                    out.mkdir()
-                    decl = run("-cp", str(jar), "KotlinDeclarations", str(stage(source)), str(out))
-                    if decl is None:
-                        return {}
-                    rows = decl.decode().splitlines()
-                    member = rows[0].replace(".", "/") + ".class"
-                    binary = _file(out / member)
-                    if member not in archive.namelist() or archive.read(member) != binary:
-                        raise UnsupportedInputs("Java class differs from the controlled build")
-                    classes[source] = (rows, f"{selected}!/{member}", _digest(binary))
+            for i, (names, paths) in enumerate(jobs):
+                staged = {str(stage(name)): name for name in names}
+                out = folder / f"classes{i}"
+                out.mkdir()
+                settings = self.java_builds[i] if self.java_builds else None
+                args = [
+                    str(staged_jars[path]) for path in (settings.classpath if settings else paths)
+                ]
+                if args:
+                    args.append("--")
+                if settings:
+                    args.extend(("--release", str(settings.release)))
+                    if settings.parameters:
+                        args.append("-parameters")
+                decl = run("-cp", str(jar), "KotlinDeclarations", *args, *staged, str(out))
+                if decl is None:
+                    return {}
+                with ExitStack() as stack:
+                    archives: dict[Path, ZipFile] = {}
+                    for source, rows in _declarations(staged, decl).items():
+                        if cancel.is_set():
+                            return {}
+                        selected = staged_jars[owners[source]]
+                        if selected not in archives:
+                            archives[selected] = stack.enter_context(ZipFile(selected))
+                        archive = archives[selected]
+                        member = rows[0].replace(".", "/") + ".class"
+                        binary = _file(out / member)
+                        if member not in archive.namelist() or archive.read(member) != binary:
+                            raise UnsupportedInputs("Java class differs from the controlled build")
+                        classes[source] = (rows, f"{selected}!/{member}", _digest(binary))
             lib = self.home / "lib"
             raw = run(
                 "-cp",

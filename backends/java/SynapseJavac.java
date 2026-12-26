@@ -3,7 +3,9 @@ import com.sun.source.util.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.jar.JarFile;
 import javax.lang.model.element.*;
 import javax.tools.*;
@@ -66,27 +68,72 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
         return super.visitMethodInvocation(call, unused);
     }
 
+    private static void checkArchive(Path path, boolean release) throws Exception {
+        try (var jar = new JarFile(path.toFile(), false)) {
+            var names = new HashSet<String>();
+            var entries = jar.entries();
+            while (entries.hasMoreElements()) {
+                var name = entries.nextElement().getName();
+                if (!names.add(name) || name.contains("\\") || name.startsWith("/")
+                        || name.contains("//") || name.matches("(.*/)?[.]{1,2}(/.*)?"))
+                    throw new IllegalArgumentException("Duplicate or invalid JAR path");
+            }
+            var manifest = jar.getJarEntry(JarFile.MANIFEST_NAME);
+            boolean multi = manifest != null;
+            if (multi) {
+                if (!release || manifest.getSize() > 8192)
+                    throw new IllegalArgumentException("Expected a class-only JAR");
+                var attributes = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+                try (var stream = jar.getInputStream(manifest)) {
+                    var text = new String(stream.readNBytes(8193), StandardCharsets.ISO_8859_1);
+                    if (text.length() > 8192 || !text.endsWith("\r\n\r\n"))
+                        throw new IllegalArgumentException("Invalid JAR manifest");
+                    for (var line : text.substring(0, text.length() - 4).split("\r\n", -1)) {
+                        if (!line.matches("[A-Za-z0-9_-]{1,70}: [ -~]+")
+                                || !attributes.add(line.substring(0, line.indexOf(':'))))
+                            throw new IllegalArgumentException("Invalid JAR manifest");
+                    }
+                }
+                var main = jar.getManifest().getMainAttributes();
+                if (main.getValue("Class-Path") != null || !"1.0".equals(main.getValue("Manifest-Version"))
+                        || !"true".equals(main.getValue("Multi-Release")) || !jar.isMultiRelease())
+                    throw new IllegalArgumentException("Unsupported JAR manifest");
+            }
+            for (var name : names) {
+                if (name.endsWith("/") || name.equals(JarFile.MANIFEST_NAME)) continue;
+                if (name.endsWith("module-info.class")) {
+                    if (multi && name.equals("META-INF/versions/9/module-info.class")) continue;
+                } else if (name.regionMatches(true, 0, "META-INF/", 0, 9)) {
+                    if (multi && name.matches("META-INF/versions/(?:9|[1-9][0-9]+)/.+[.]class")) continue;
+                } else if (name.endsWith(".class")) continue;
+                throw new IllegalArgumentException("Expected a class-only JAR");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("A full JDK is required");
         var errors = new DiagnosticCollector<JavaFileObject>();
-        System.out.println("synapse-javac/1\t" + Runtime.version());
-        if (args.length == 0) return;
+        boolean release = args.length > 0 && args[0].equals("--release");
+        if (release && (args.length < 2 || !args[1].equals(Integer.toString(Runtime.version().feature()))))
+            throw new IllegalArgumentException("Expected the current JDK release");
+        var options = release ? List.of("-proc:none", "--release", args[1]) : List.of("-proc:none");
+        System.out.println((release ? "synapse-javac/2\t" : "synapse-javac/1\t") + Runtime.version());
+        int first = release ? 2 : 0;
+        if (args.length == first) return;
         try (var files = compiler.getStandardFileManager(errors, null, StandardCharsets.UTF_8)) {
             // Keep the original empty argument for builds without dependencies.
             var classpath = new ArrayList<Path>();
-            int firstSource = args[0].isEmpty() ? 1 : 0;
+            int firstSource = args[first].isEmpty() ? first + 1 : first;
             while (firstSource < args.length && args[firstSource].endsWith(".jar")) {
                 var jar = Path.of(args[firstSource++]);
-                try (var input = new JarFile(jar.toFile())) {
-                    if (input.stream().anyMatch(e -> !e.isDirectory() && !e.getName().endsWith(".class")))
-                        throw new IllegalArgumentException("Expected a class-only JAR");
-                }
+                checkArchive(jar, release);
                 classpath.add(jar);
             }
             files.setLocationFromPaths(StandardLocation.CLASS_PATH, classpath);
             files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
-            var task = (JavacTask) compiler.getTask(null, files, errors, List.of("-proc:none"), null,
+            var task = (JavacTask) compiler.getTask(null, files, errors, options, null,
                 files.getJavaFileObjectsFromStrings(List.of(args).subList(firstSource, args.length)));
             var units = task.parse();
             task.analyze();
