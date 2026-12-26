@@ -9,8 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
+from synapse.core.index import PENDING_REFRESH_KEY, SymbolIndex
 from synapse.core.indexing import index_workspace, seed_checksum, worktrees
 from synapse.core.watch import WatchWorker
+from synapse.core.watch.reconcile import build_reconcile_batch, reconcile_workspace
 from synapse.core.workspace import data_dir_path, db_file_path
 from tests.core.indexing.test_worktrees import _link, _rows
 
@@ -313,3 +315,20 @@ def test_nested_worktree_inventory_preserves_unchanged_files(main: Path) -> None
     actual = _rows(renamed)
     assert index_workspace(renamed, force=True).indexed_files == 16
     assert _rows(renamed) == actual
+
+
+def test_pending_sweep_is_local_to_the_donor(main: Path) -> None:
+    _edit(main)
+    (main / "still.py").write_text("def still(): return 10\n")
+    batch, _, _ = build_reconcile_batch(main, publish=True)
+    assert batch.refresh_id
+    _verify(main)
+    linked = _linked(main)
+    assert index_workspace(linked).skipped_files == 2
+    assert SymbolIndex(db_file_path(linked), read_only=True).get_meta(PENDING_REFRESH_KEY) is None
+    assert (
+        SymbolIndex(db_file_path(main), read_only=True).get_meta(PENDING_REFRESH_KEY)
+        == batch.refresh_id
+    )
+    reconcile_workspace(main)
+    _verify(main)

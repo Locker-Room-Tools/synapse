@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-27
+
+### Added
+
+- Ordinary and compact `synapse_inspect` replies now report
+  `coverage.relations_index_only = "pending"` while the watcher applies
+  detected changes. All stored relations may change, including empty
+  caller lists. Edits can precede detection. Restart older watchers
+  after upgrading to enable the warning.
+
+### Changed
+
+- The architecture guide explains how to follow a call, interpret
+  coverage and choose between structural and verified navigation.
+- The Codex and Claude Code plugins advance to 0.9.16 and pin Synapse 0.9.8.
+
 ## [0.9.7] - 2026-12-26
 
 ### Added

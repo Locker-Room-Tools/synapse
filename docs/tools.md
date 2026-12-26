@@ -141,6 +141,12 @@ The first call for any code question: ranked, production-first orientation.
 
 One batch inspection of the selected symbols under one read snapshot.
 
+When `coverage.relations_index_only` is `"pending"`, treat all relation
+groups, hypotheses and counts as historical. An empty group cannot rule
+out a new caller. Verify the current source or retry after the watcher
+finishes updating the index. An edit may still be undetected when the
+marker is absent.
+
 - Pass 1–8 compact handles or stable IDs in `symbols`. Start with 2–3 diverse
   anchors and reuse relation handles for follow-ups. The default `workspace_path`
   is `"."`. The optional `line` opens [a source window](#opening-a-known-line)

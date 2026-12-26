@@ -12,6 +12,7 @@ class WatchBatch:
 
     reindex_paths: list[str] = field(default_factory=list)
     remove_paths: list[str] = field(default_factory=list)
+    refresh_id: str | None = None
 
     def empty(self) -> bool:
         """Return whether the batch contains no work."""

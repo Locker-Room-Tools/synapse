@@ -84,6 +84,17 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
 .sl-markdown-content th { background: var(--surface); }
 .sl-markdown-content :is(th,td) { padding: .65rem .85rem; border-color: var(--rule); }
 
+#architecture-flow ol {
+  margin-block: 1.5rem;
+  padding-inline-start: 1.5rem;
+  border-inline-start: 2px solid var(--sl-color-accent-low);
+}
+#architecture-flow li { padding-inline-start: .4rem; margin-inline-start: .5rem; }
+#architecture-flow li + li { margin-top: 1rem; }
+#architecture-flow li::marker { color: var(--accent); font-weight: 700; }
+#architecture-flow strong { display: block; margin-bottom: .15rem; }
+.sl-markdown-content:has(> #synapse-architecture) :not(pre) > code { overflow-wrap: anywhere; }
+
 .sl-markdown-content:has(> #quick-start) { counter-reset: step; }
 .sl-markdown-content:has(> #quick-start) h2:not(#next-steps)::before {
   counter-increment: step;

@@ -131,6 +131,30 @@ test('all guides retain a single title and their old entry points', () => {
   assert.ok(architecture.includes(repo + 'src/synapse/core/semantics/lsp.py'));
 });
 
+test('the architecture guide connects navigation, trust and host-only lookups', () => {
+  assert.ok(html('index.html').includes('href="' + base + 'docs/architecture/"'));
+  const page = html('docs/architecture/index.html');
+  const flow = page.match(/<div id="architecture-flow">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(flow);
+  assert.equal(flow.match(/<li>/g)?.length, 3);
+  for (const tool of ['synapse_orient', 'synapse_inspect']) {
+    assert.ok(flow.includes('href="' + base + 'docs/tools/#' + tool + '"'));
+  }
+  for (const anchor of ['semantic-backend-architecture', 'initial-backend-contract',
+    'admission-and-fallback', 'jvm-lookups-for-python-hosts']) {
+    assert.ok(page.includes('id="' + anchor + '"'), anchor);
+  }
+  const overview = page.slice(page.indexOf('<div id="architecture-flow">'), page.indexOf('id="initial-backend-contract"'));
+  assert.doesNotMatch(overview, /blob\/main\/research\//);
+  for (const name of ['SYNAPSE_TRUSTED_WORKSPACE', 'inspect_java_call_target', 'inspect_kotlin_java_call_target']) {
+    assert.ok(overview.includes(name), name);
+  }
+  const repo = 'https://github.com/Locker-Room-Tools/synapse/blob/main/';
+  for (const [, href] of page.matchAll(/href="([^"]+)"/g)) {
+    if (href.startsWith(repo)) assert.ok(existsSync('../' + href.slice(repo.length).split('#')[0]), href);
+  }
+});
+
 test('both Observatory scenes and all three call views ship on the overview', () => {
   const overview = html('index.html');
   for (const theme of ['light', 'dark']) assert.ok(overview.includes(base + 'star-observatory-' + theme + '.png'));

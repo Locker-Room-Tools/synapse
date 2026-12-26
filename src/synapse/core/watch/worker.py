@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from synapse.core.index import (
+    PENDING_REFRESH_KEY,
     MapBridge,
     ReadProjections,
     SymbolIndex,
@@ -59,6 +60,7 @@ class WatchWorker:
         reindex_paths: Iterable[str],
         remove_paths: Iterable[str],
         batch_id: str | None = None,
+        refresh_id: str | None = None,
         prepared_sources: Mapping[str, tuple[bytes, str]] | None = None,
     ) -> WatchBatchResult:
         """Apply reindex/remove work inside one transaction."""
@@ -78,6 +80,7 @@ class WatchWorker:
             reindex_paths=reindex,
             remove_paths=remove,
             prepared_sources=prepared_sources or {},
+            refresh_id=refresh_id,
         )
         append_journal_complete(self.root, batch_id=actual_batch_id)
         return result
@@ -88,6 +91,7 @@ class WatchWorker:
         reindex_paths: list[str],
         remove_paths: list[str],
         prepared_sources: Mapping[str, tuple[bytes, str]],
+        refresh_id: str | None,
     ) -> WatchBatchResult:
         indexed_files = 0
         skipped_files = 0
@@ -98,6 +102,14 @@ class WatchWorker:
 
         with self.index.transaction() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if refresh_id is not None:
+                # A rollback restores the marker along with the prior relations.
+                cleared = connection.execute(
+                    "DELETE FROM index_meta WHERE key=? AND value=?",
+                    (PENDING_REFRESH_KEY, refresh_id),
+                )
+                if not cleared.rowcount:
+                    raise RuntimeError("Superseded watch sweep")
             python_imports = PythonImportBatch(self.index, connection)
             reads = ReadProjections(connection)
             previous_hashes = reads.content_hashes_by_path(reindex_paths)
