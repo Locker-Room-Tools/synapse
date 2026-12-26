@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-26
+
+### Added
+
+- Python hosts can use `inspect_kotlin_java_call_target` to resolve a direct
+  static Java call from a top-level Kotlin function. Supply a trusted kotlinc
+  snapshot, the caller handle and a one-based UTF-8 byte position. The result
+  contains bounded source or an explicit gap. Class members and dynamic
+  dispatch remain outside this lookup.
+
+### Changed
+
+- Java and Kotlin hosts share the checks for caller identity and stale
+  evidence. The Java API, CLI and MCP tools keep their existing behavior.
+- The Codex and Claude Code plugins advance to 0.9.15 and pin Synapse 0.9.7.
+
 ## [0.9.6] - 2026-12-26
 
 ### Added

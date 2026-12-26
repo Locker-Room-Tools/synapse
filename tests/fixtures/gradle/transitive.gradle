@@ -1,0 +1,17 @@
+// Root script for the disposable multi-project control only.
+subprojects {
+    apply plugin: 'java-library'
+    compileJava {
+        options.release.set(JavaVersion.current().majorVersion.toInteger())
+        options.incremental = false
+        options.compilerArgs.add('-proc:none')
+        options.encoding = 'UTF-8'
+        modularity.inferModulePath = false
+    }
+}
+project(':bridge') {
+    dependencies { api project(':leaf') }
+}
+project(':app') {
+    dependencies { implementation project(':bridge') }
+}

@@ -1,7 +1,7 @@
-"""Read a fixed Java call from an embedding host's published javac generation."""
+"""Read fixed calls to Java methods from published javac or kotlinc evidence."""
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from synapse.core.index import SymbolIndex, hash_source, read_verified_source_window
 from synapse.core.models import SymbolKind
@@ -30,10 +30,39 @@ def inspect_java_call_target(
     caller handle and one-based file line and UTF-8 byte column. Return JSON
     with h, file, line, source and truncated, or only gap. Never start analysis.
     """
+    return _inspect_java_target(index, host, request, caller, line, column, "javac")
+
+
+def inspect_kotlin_java_call_target(
+    index: SymbolIndex,
+    host: "SemanticWorkspace",
+    request: Snapshot,
+    caller: str,
+    line: int,
+    column: int,
+) -> str:
+    """Resolve a fixed Java call in a top-level Kotlin function.
+
+    Supply the trusted workspace's index, live kotlinc host, captured snapshot,
+    caller handle and one-based file line and UTF-8 byte column of the name.
+    Return JSON with h, file, line, source and truncated, or only gap.
+    """
+    return _inspect_java_target(index, host, request, caller, line, column, "kotlinc")
+
+
+def _inspect_java_target(
+    index: SymbolIndex,
+    host: "SemanticWorkspace",
+    request: Snapshot,
+    caller: str,
+    line: int,
+    column: int,
+    provider: Literal["javac", "kotlinc"],
+) -> str:
     root = host.root
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
         return _gap("untrusted")
-    if request.root != root or request.provider != "javac" or host.current() != request:
+    if request.root != root or request.provider != provider or host.current() != request:
         return _gap("stale")
     if type(line) is not int or line < 1:
         return _gap("outside-caller")
@@ -43,7 +72,14 @@ def inspect_java_call_target(
         owner = reads.get_symbols_by_handles([caller]).get(caller)
         if not owner:
             return _gap("unknown-caller")
-        if owner.language != "java" or owner.kind != SymbolKind.METHOD:
+        if provider == "javac":
+            if owner.language != "java" or owner.kind != SymbolKind.METHOD:
+                return _gap("unsupported-site")
+        elif (
+            owner.language != "kotlin"
+            or owner.kind != SymbolKind.FUNCTION
+            or owner.container_id is not None
+        ):
             return _gap("unsupported-site")
         file = owner.file_path
         hashes = dict(request.hashes)
