@@ -49,9 +49,9 @@ which suffixes are advertised and why only some are call-proven.
 
 ## 3. Registry entry
 
-Add one `LanguageSpec(...)` to `LANGUAGES` in `src/synapse/core/languages/registry.py`.
-Minimal shape (most languages): `id`, `tree_sitter_name`, `extensions`, `query_dir`, plus
-`name_separator` if not `"."` (rust uses `"::"`).
+Add `_language("id", ".ext")` to the ordered specs in `src/synapse/core/languages/registry.py`.
+Use `_replace` for exceptions such as a different grammar, query directory or separator.
+Update `test_registry_order_and_identities` for the new entry.
 
 Rules that bite:
 

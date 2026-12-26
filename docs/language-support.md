@@ -1,10 +1,10 @@
 ---
 title: Language support
-description: Check which languages Synapse 0.9.5 can index, where it recognizes calls, and which trusted builds can verify a path.
+description: Check which languages Synapse 0.9.6 can index, where it recognizes calls, and which trusted builds can verify a path.
 ---
 # Language support
 
-Synapse 0.9.5 recognizes **68 languages and syntax variants**. Eight identify
+Synapse 0.9.6 recognizes **68 languages and syntax variants**. Eight identify
 call sites structurally. The CLI can select five verifier families in a
 trusted build. For example, JavaScript supports structural calls, but the
 TypeScript verifier accepts only TypeScript and TSX.
@@ -12,14 +12,14 @@ TypeScript verifier accepts only TypeScript and TSX.
 ## Structural navigation
 
 C# ships with its parser. Run `synapse grammars install` for the other
-grammars. Indexing never downloads them. Check the [file detection tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/languages/test_registry.py#L24-L136)
+grammars. Indexing never downloads them. Check the [file detection tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/languages/test_registry.py#L41-L153)
 for extensions and special cases such as Angular component templates.
 
 | Languages | What can appear in callers and callees | Evidence |
 | --- | --- | --- |
-| C#, JavaScript, TypeScript, TSX | Invocations and object creation | [C# tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_call_semantics.py#L98-L145), [JS and TS tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_call_semantics.py#L294-L336), [TSX registry](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L777-L784) |
-| C, Go, Python, Rust | Invocations only | [C](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L315-L321), [Go](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L494-L501), [Python](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L651-L659), [Rust](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L689-L698) |
-| All other 60 [registry entries](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L277-L818), including C++, Java, Kotlin, PHP, Ruby and Swift | No call kinds. Captured references stay in `refs_in` and `refs_out`. | [Default call kinds](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L126-L135), [reference query test](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/languages/test_queries.py#L56-L59) |
+| C#, JavaScript, TypeScript, TSX | Invocations and object creation | [C# tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_call_semantics.py#L98-L145), [JS and TS tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_call_semantics.py#L294-L336), [TSX registry](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L483-L490) |
+| C, Go, Python, Rust | Invocations only | [C](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L292-L298), [Go](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L377-L384), [Python](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L425-L433), [Rust](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L444-L452) |
+| All other 60 [registry entries](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L277-L506), including C++, Java, Kotlin, PHP, Ruby and Swift | No call kinds. Captured references stay in `refs_in` and `refs_out`. | [Default call kinds](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L126-L136), [reference query test](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/languages/test_queries.py#L56-L59) |
 
 Reference extraction is partial throughout. A call expression can have an
 unknown target. Structural `synapse_inspect(mode="path")` follows only
@@ -41,7 +41,7 @@ In the [Rust location test](https://github.com/Locker-Room-Tools/synapse/blob/ma
 Synapse opens the declaration with `unverified-site` and leaves the path
 unchanged. A call also needs a [matching indexed site and owner](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_rust_scip.py#L102-L135).
 
-## Verified paths in 0.9.5
+## Verified paths in 0.9.6
 
 Verification ships as an experimental option. The host must
 [trust the exact project root and supply local tools](installation.md#verified-paths-in-trusted-projects).
@@ -75,6 +75,8 @@ Each needs a trusted root, local tools and independently approved inputs.
   accepts explicit javac inputs or one completed Gradle JavaCompile export.
   Synapse does not run Gradle. Rebuild and approve the Java helper for
   explicit release levels or duplicate class checks on direct inputs.
+  Python hosts can also [resolve a fixed Java call by position](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md#go-to-a-fixed-call-target-from-an-embedding-host)
+  using a current approved javac snapshot.
 - [Kotlin](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md)
   verifies direct calls from up to eight Kotlin files to supported static
   methods in up to eight Java classes across up to two approved JARs.

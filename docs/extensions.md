@@ -21,8 +21,8 @@ without changing your agent configuration.
 ## Language structure
 
 For an existing language, start with the query that missed the syntax.
-For a new language, add a `LanguageSpec` to `LANGUAGES` in
-[`core/languages/registry.py`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L309-L314).
+For a new language, add a `_language("id", ".ext")` entry to `LANGUAGES` in
+[`core/languages/registry.py`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L277-L291).
 The Bash entry maps `.sh`, `.bash` and `.bats` to the Bash grammar and
 sets `query_dir="bash"`. The grammar installer reads this registry.
 
