@@ -82,5 +82,7 @@ Each needs a trusted root, local tools and independently approved inputs.
   methods in up to eight Java classes across up to two approved JARs.
   Joint compilation requires a rebuilt, approved Kotlin helper. The Kotlin
   monitor owns both languages. Use it separately from the Java monitor.
+  Python hosts can [look up a Java target by position](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md#look-up-a-java-target-from-kotlin)
+  from a top-level Kotlin function using a current approved kotlinc snapshot.
 
 PHP and Swift retain structural navigation only.

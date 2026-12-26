@@ -155,6 +155,14 @@ workspace = gradle_workspace(
 )
 ```
 
+Use this workspace with the [fixed call lookup](#go-to-a-fixed-call-target-from-an-embedding-host)
+inside the same watch session. A matching `options.release` needs no
+extra lookup argument. If the export, a selected source or a JAR
+changes, discard the pending answer. Even after restoring the approved bytes,
+capture a fresh `workspace.current()` for a new request. The old snapshot
+stays stale. The [Gradle regression test](../../tests/core/navigation/test_java_call_target.py)
+checks both overloads against the compiled class and exercises recovery.
+
 Use a private, canonical regular file outside the project. Pin the
 lowercase SHA-256 of the approved file bytes through a separate trusted
 channel. Never take the executable, helper, task, export location or
@@ -194,6 +202,14 @@ argument providers, annotation processors, module inference, directory
 dependencies, incremental or forked tasks and extra flags are rejected.
 
 ### Approved Gradle archives
+
+A dependency can change the selected workspace method even when no
+project source changes. In the [external JAR test](../../tests/core/navigation/test_java_call_target.py),
+`Fees.pick(Input.VALUE)` selects `pick(int)` for a primitive `byte` field
+and `pick(Byte)` for a boxed `Byte` field. Replacing the JAR at the same
+path, size and modification time invalidates the old approval. Restore
+the pinned bytes to recover the original selection, or explicitly rebuild
+and approve a fresh export before using the replacement.
 
 Use class-only JARs by default. With an explicit matching release and
 a rebuilt helper, a Gradle export may also use a multi-release JAR under

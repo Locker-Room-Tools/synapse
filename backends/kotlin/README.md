@@ -168,6 +168,41 @@ compiler order. A dependency sharing a class entry with a target rejects
 the build. Any changed dependency, even a shadowed one, invalidates the
 generation. A new approval requires a new monitor.
 
+## Look up a Java target from Kotlin
+
+An embedding host with an indexed workspace can look up a direct static
+Java call inside a plain top-level Kotlin function. Keep the approved
+monitor running for the whole read. If the host owns its lifetime, use
+`with monitor.watch():` around the serving loop. The MCP server already
+manages monitors passed to `run`.
+
+```python
+import json
+
+from synapse.core.navigation import inspect_kotlin_java_call_target
+
+request = monitor.current()
+if request is not None:
+    result = json.loads(
+        inspect_kotlin_java_call_target(index, monitor, request, caller, line, column)
+    )
+```
+
+Supply the Kotlin function handle and the invoked name's first byte.
+Line and UTF-8 byte column are one-based. Preserve the handle from the
+intended file. Another file may have a valid call at identical coordinates.
+The monitor must publish kotlinc evidence for the exact trusted root.
+Use the separate Java entry point for javac publications.
+
+A success contains `h`, `file`, `line`, `source` and `truncated`. Use the
+handle to distinguish declarations sharing a line. Source covers at most
+five lines from the declaration. The encoded reply fits 1,024 bytes.
+The lookup reads published evidence without starting or waiting for a
+compiler. If the monitor has no current generation or the reply contains
+only `gap`, retain structural navigation. Discard withdrawn requests and
+capture a new generation after recovery. A gap does not prove absence.
+Kotlin member callers are outside this lookup's scope.
+
 ## Evidence limits
 
 - Each javac task disables annotation processing and debug information.
