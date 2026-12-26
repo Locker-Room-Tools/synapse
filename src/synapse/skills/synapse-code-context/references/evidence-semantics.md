@@ -1,9 +1,10 @@
 # Evidence Semantics
 
-Read this reference when coverage, an empty relation group, or a non-exact resolution
-could change the answer.
-
 ## Relation rows
+
+While `coverage.relations_index_only` is `"pending"`, all relation groups,
+hypotheses and counts are historical. Verify current source or retry after
+refresh. Unmarked replies can still precede edit detection.
 
 Read endpoints by `group_fields` (handle, name, file index, declaration line,
 sites, omitted site count). Only the last field drops when zero. Follow only non-null handles. Read nested sites
@@ -37,15 +38,8 @@ languages with `evidence: false`, include their stated limitations in the conclu
 
 ## Coverage and bounds
 
-Both navigation tools bound their responses. Check `payload_complete`, omitted counts,
-and `coverage` before treating a result as complete.
+Check `coverage` and omitted counts. `payload_complete: true` covers only
+the bounded response. An empty or truncated result is not proof of absence.
 
-- An empty or truncated result is not proof of absence.
-- `payload_complete: true` means the bounded payload was emitted completely; it does not
-  mean the repository evidence is exhaustive.
-- A coverage limitation matters only when the omitted or unsupported evidence could
-  change a required fact.
-
-Close a relevant coverage gap with one narrower orientation, a returned relation handle,
-or a targeted shell fallback. Do not request a broader investigation merely because the
-coverage model is non-exhaustive.
+If a gap could change the answer, try one narrower orientation, a returned
+relation handle or a targeted shell fallback.

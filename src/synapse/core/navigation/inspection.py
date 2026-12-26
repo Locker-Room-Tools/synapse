@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, get_args
 
 from synapse.core.index import (
+    PENDING_REFRESH_KEY,
     ReadProjections,
     SourceSlice,
     SymbolIndex,
@@ -783,6 +784,7 @@ def _relation_savings_bound(row: Relation | _Group, payload: dict[str, object]) 
 def _inspect_in_session(
     reads: ReadProjections, request: InspectRequest, workspace_root: Path, token_budget: int
 ) -> str:
+    pending = reads.get_meta(PENDING_REFRESH_KEY) is not None
     compact = request.mode == "compact"
     scope = "compact-one-hop" if compact else "selected-symbol-one-hop"
     evidence = _build_selected(
@@ -912,6 +914,8 @@ def _inspect_in_session(
             "relations_returned": relations_returned,
             "relations_omitted": max(0, relations_total - relations_returned),
         }
+        if pending:
+            coverage["relations_index_only"] = "pending"
         if hypotheses_total:
             coverage["hypotheses_total"] = hypotheses_total
             coverage["hypotheses_omitted"] = max(0, hypotheses_total - hypotheses_returned)
@@ -959,6 +963,8 @@ def _inspect_in_session(
             "scope": scope,
             "requested": len(request.symbols),
         }
+        if pending:
+            minimal_coverage["relations_index_only"] = "pending"
         if continuation_requested:
             minimal_coverage["continuation_requested"] = continuation_requested
             minimal_coverage["continuation_omitted"] = len(continuations)

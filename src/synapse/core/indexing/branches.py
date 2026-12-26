@@ -13,6 +13,7 @@ from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from synapse.core.index import PENDING_REFRESH_KEY, SymbolIndex
 from synapse.core.index.schema import (
     cleanup_database_files,
     prepare_database_for_replacement,
@@ -236,7 +237,10 @@ def _capture(root: Path, ref: str | IdleBranch, languages: list[str]) -> None:
         return
     staged = temporary_database_path(database)
     try:
-        if "sha256" in stamp:
+        # A sweep intent changes database pages without changing the logical graph.
+        if "sha256" in stamp and not SymbolIndex(database, read_only=True).get_meta(
+            PENDING_REFRESH_KEY
+        ):
             worktrees._backup(database, staged, None)
             if worktrees._digest(staged) != stamp["sha256"]:
                 return

@@ -7,8 +7,9 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
-from synapse.core.index import SymbolIndex
+from synapse.core.index import PENDING_REFRESH_KEY, SymbolIndex
 from synapse.core.indexing import hash_source, iter_source_entries
 from synapse.core.indexing.branches import IdleBranch, try_branch_switch
 from synapse.core.watch.debounce import WatchBatch
@@ -36,12 +37,22 @@ def build_reconcile_batch(
     workspace_path: str | Path,
     *,
     stamps: FileStamps | None = None,
+    publish: bool = False,
 ) -> tuple[WatchBatch, int, dict[str, tuple[bytes, str]]]:
     """Crawl the workspace and return changed/deleted paths plus skipped count."""
     root = require_workspace_path(workspace_path)
     index = SymbolIndex(db_path(root))
     with index.read_session() as reads:
         existing_files = reads.all_content_hashes()
+        prior = reads.get_meta(PENDING_REFRESH_KEY) if publish else None
+    refresh_id: str | None = None
+
+    def detected() -> None:
+        nonlocal refresh_id
+        if publish and refresh_id is None:
+            refresh_id = uuid4().hex
+            index.set_meta(PENDING_REFRESH_KEY, refresh_id)
+
     seen_paths: set[str] = set()
     reindex_paths: list[str] = []
     prepared_sources: dict[str, tuple[bytes, str]] = {}
@@ -70,6 +81,7 @@ def build_reconcile_batch(
         if existing_hash == content_hash:
             skipped_files += 1
             continue
+        detected()
         reindex_paths.append(relative_path)
         prepared_sources[relative_path] = (source_bytes, content_hash)
 
@@ -77,8 +89,18 @@ def build_reconcile_batch(
         for missing in stamps.keys() - seen_paths:
             del stamps[missing]
     remove_paths = sorted(set(existing_files) - seen_paths)
+    if remove_paths:
+        detected()
+    if prior and not refresh_id:
+        # A failed sweep may have been reverted while the watcher was stopped.
+        with index.transaction() as connection:
+            connection.execute(
+                "DELETE FROM index_meta WHERE key=? AND value=?", (PENDING_REFRESH_KEY, prior)
+            )
     return (
-        WatchBatch(reindex_paths=sorted(reindex_paths), remove_paths=remove_paths),
+        WatchBatch(
+            reindex_paths=sorted(reindex_paths), remove_paths=remove_paths, refresh_id=refresh_id
+        ),
         skipped_files,
         prepared_sources,
     )
@@ -87,7 +109,7 @@ def build_reconcile_batch(
 def reconcile_workspace(workspace_path: str | Path) -> ReconcileResult:
     """Apply an incremental filesystem-vs-index reconciliation sweep."""
     root = require_workspace_path(workspace_path)
-    return _apply_sweep(root, *build_reconcile_batch(root))
+    return _apply_sweep(root, *build_reconcile_batch(root, publish=True))
 
 
 def _worth_snapshot(root: Path, batch: WatchBatch, prepared: dict[str, tuple[bytes, str]]) -> bool:
@@ -121,7 +143,7 @@ def reconcile_branch_change(root: Path, previous: str | IdleBranch, current: str
     if isinstance(previous, IdleBranch) and previous.matches(current):
         reconcile_workspace(root)
         return False
-    batch, skipped, prepared = build_reconcile_batch(root)
+    batch, skipped, prepared = build_reconcile_batch(root, publish=True)
     if _worth_snapshot(root, batch, prepared):
         del prepared
         if try_branch_switch(root, previous, current):
@@ -148,7 +170,7 @@ class PollingSweep:
         if self.stamps is not None and now >= self.deadline:
             self.stamps.clear()
             self.deadline = now + self.full_interval_s
-        batch, _, prepared = build_reconcile_batch(root, stamps=self.stamps)
+        batch, _, prepared = build_reconcile_batch(root, stamps=self.stamps, publish=True)
         if batch.reindex_paths or batch.remove_paths:
             _apply_batch(root, batch, prepared)
             return True
@@ -162,6 +184,7 @@ def _apply_batch(
         reindex_paths=batch.reindex_paths,
         remove_paths=batch.remove_paths,
         prepared_sources=prepared_sources,
+        refresh_id=batch.refresh_id,
     )
 
 
