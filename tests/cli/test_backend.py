@@ -141,6 +141,9 @@ def test_list_invalid_selection_does_not_fall_back(
         ),
         ("tsx", ("tsconfig.json", 'mode="path"', 'mode="definition"'), "go.mod"),
         ("go", ("go.mod", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
+        ("python", ("pyrightconfig.json", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
+        ("rust", ("Cargo.toml", 'mode="path"', 'mode="definition"'), "go.mod"),
+        ("csharp", ("*.csproj", 'mode="path"', 'mode="definition"'), "Cargo.toml"),
         ("ruby", ("Structural navigation only",), "Semantic backends"),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],
@@ -152,11 +155,14 @@ def test_language_setup(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("rust",))
+    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("lua",))
 
     def check_tool(tool: str) -> bool:
         assert tool in {
             "go": ("go",),
+            "python": ("node",),
+            "rust": ("cargo", "rustc", "node"),
+            "csharp": ("dotnet",),
             "tsx": ("node",),
             "kotlin": ("kotlinc",),
             "php": ("phpantom_lsp",),

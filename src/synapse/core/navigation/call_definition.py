@@ -35,6 +35,9 @@ _LANGUAGES = {
     "kotlinc": ("kotlin",),
     "go/packages": ("go",),
     "TypeScript": ("typescript", "tsx"),
+    "Pyright": ("python",),
+    "Roslyn": ("csharp",),
+    "rust-analyzer": ("rust",),
 }
 
 
