@@ -6,11 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
 ### Added
 
 - Use `--workspace DIR --mcp-config AGENT` with `synapse backend install typescript`
-  to print a matching client configuration after installing a trusted local
-  package. Client settings and workspace trust stay unchanged.
+  to generate a client configuration for TypeScript or checked JavaScript
+  after installing a trusted local package. The installer rejects overlapping
+  project and helper directories before running the compiler. Client settings
+  and workspace trust stay unchanged.
 
 ### Changed
 
