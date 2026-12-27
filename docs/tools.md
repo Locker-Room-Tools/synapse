@@ -347,6 +347,43 @@ reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
 restrictions. Other failures include `unknown-symbol`, `missing-grammar`
 and `over-budget`. Use ordinary inspection to investigate gaps.
 
+#### Opening a saved Java definition
+
+Synapse advertises `mode="definition"` for a [trusted javac monitor](language-support.md#java-cli-setup).
+Pass the containing method handle or stable ID and the first byte of the
+invoked name as a one-based line and UTF-8 byte column. Omit focus.
+For `Fees.pick(n)` in the [Java example](../backends/java/README.md#verify-a-java-call-from-the-cli),
+use the handle for `quote`.
+
+```json
+{"symbols":["<quote>"],"mode":"definition","line":2,"column":35}
+```
+
+A fixed call returns `definition.h`, `file`, `line`, `source`, `truncated`,
+`provider="javac"` and `role="call"` under `definition`. The coverage scope
+is `saved-java-definition`. Retry briefly for `definition_rejected="pending"`.
+Other rejections leave the target unresolved. Use ordinary inspection for
+source if the mode is absent. Use `mode="path"` to check a proposed target.
+
+#### Opening a saved Swift definition
+
+Enable [Swift definitions](language-support.md#swift-saved-file-definitions)
+with `--swift-sourcekit-lsp [PATH]` and an explicit workspace grant.
+If the host advertises `mode="definition"`, pass one containing handle or
+stable ID, the line and the first UTF-8 byte column of the identifier
+(both one-based). Omit focus. Only a host with an explicitly trusted
+isolated package and SourceKit-LSP can enable this
+[Swift pilot](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/swift/README.md).
+
+```json
+{"symbols":["s_5yT8g5c5QpbdGgEr4q2J5w"],"mode":"definition","line":1,"column":28}
+```
+
+Check `definition.h`, `file`, `line`, `source` and `truncated` inside
+`definition`. The scope is `saved-swift-definition`. A rejection returns
+`definition_rejected` instead. Retry ordinary inspection for structural
+source. This lookup cannot see unsaved buffers and establishes no call.
+
 #### Reading a Python call
 
 On POSIX, use the containing symbol and the one-based file line where

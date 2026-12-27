@@ -2,6 +2,19 @@
 
 from synapse.core.index import symbol_handle
 from synapse.core.models import Symbol
+from synapse.core.navigation.budget import INSPECT_DEFAULT_TOKEN_BUDGET, enforce_budget
+
+
+def render_definition(item: dict[str, object], scope: str) -> str:
+    def assemble(meta: dict[str, object]) -> dict[str, object]:
+        return {
+            **({"definition_rejected": item["gap"]} if "gap" in item else {"definition": item}),
+            "coverage": {"scope": scope, "exhaustive": False},
+            "payload_complete": bool(meta["complete"]),
+            "budget": meta,
+        }
+
+    return enforce_budget(assemble, (), assemble, token_budget=INSPECT_DEFAULT_TOKEN_BUDGET)
 
 
 class FileTable:

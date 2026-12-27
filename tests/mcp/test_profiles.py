@@ -170,3 +170,89 @@ def test_inspect_options_on_the_mcp_request_handler(
         assert anyio.run(call, {**snippet, "column": invalid}).isError, repr(invalid)
     assert not anyio.run(call, {**snippet, "column": 6}).isError
     assert columns == [None] * (len(passed) - 1) + [6]
+
+
+def test_inline_java_is_host_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from synapse.mcp import tools
+    from tests.core.navigation.test_inline_java import pair
+
+    root = tmp_path.resolve()
+    _, request, host, _ = pair(root)
+    monkeypatch.setattr(tools, "_navigation_workspace", lambda path: root)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    plain, enabled = FastMCP("plain"), FastMCP("enabled")
+    register_tools(plain, ToolProfile.DEFAULT, workspace=host)
+    register_tools(enabled, ToolProfile.DEFAULT, workspace=host, inline_java=True)
+    with pytest.raises(ValueError, match="first registration"):
+        register_tools(plain, ToolProfile.DEFAULT, workspace=host, inline_java=True)
+
+    async def inspect(server: FastMCP) -> str:
+        blocks = await server.call_tool("synapse_inspect", {"symbols": list(request.symbols)})
+        assert not isinstance(blocks, dict)
+        (block,) = blocks
+        return str(getattr(block, "text", ""))
+
+    tools_by_name = {tool.name: tool for tool in anyio.run(enabled.list_tools)}
+    assert "definition" not in json.dumps(
+        tools_by_name["synapse_inspect"].inputSchema["properties"]["mode"]
+    )
+    assert anyio.run(plain.list_tools) == anyio.run(enabled.list_tools)
+    assert _registered_names(enabled) == DEFAULT_TOOLS
+    raw = anyio.run(inspect, plain)
+    host.calls.assert_not_called()
+    assert "javac_calls" not in json.loads(raw)
+    assert len(json.loads(anyio.run(inspect, enabled))["javac_calls"]) == 2
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE")
+    assert anyio.run(inspect, enabled) == raw
+
+
+def test_java_definition_uses_current_approved_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from mcp.types import TextContent
+
+    from synapse.mcp import tools
+    from tests.core.navigation.test_java_call_target import COLUMN, project, published
+
+    root = tmp_path.resolve()
+    index, caller = project(root)
+    with index.read_session() as reads:
+        stable_id = reads.get_symbols_by_handles([caller])[caller].id
+    host, snapshot, _ = published(root)
+    host.path_languages = ("java",)
+    host.provider = "javac"
+    monkeypatch.setattr(tools, "ensure_navigation_ready", lambda path: path)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    server = FastMCP("java")
+    register_tools(server, ToolProfile.DEFAULT, workspace=host)
+
+    async def lookup() -> dict[str, object]:
+        blocks = await server.call_tool(
+            "synapse_inspect",
+            dict(
+                workspace_path=str(root),
+                symbols=[stable_id],
+                mode="definition",
+                line=2,
+                column=COLUMN,
+            ),
+        )
+        assert not isinstance(blocks, dict)
+        (block,) = blocks
+        assert isinstance(block, TextContent)
+        page: dict[str, object] = json.loads(block.text)
+        return page
+
+    hit = anyio.run(lookup)["definition"]
+    assert isinstance(hit, dict) and hit["file"] == "Fees.java" and hit["line"] == 3
+    host.current.return_value = None
+    host.failure_reason = "pending"
+    assert anyio.run(lookup)["definition_rejected"] == "pending"
+    host.current.side_effect = [snapshot, None]
+    assert anyio.run(lookup)["definition_rejected"] == "stale"
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE")
+    assert anyio.run(lookup)["definition_rejected"] == "untrusted"

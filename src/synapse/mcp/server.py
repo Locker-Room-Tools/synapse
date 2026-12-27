@@ -26,7 +26,13 @@ mcp = FastMCP("synapse", instructions=SERVER_INSTRUCTIONS)
 # Keyed by the live server, never by id(): a dead server's entry must die with it,
 # or a new server allocated at a recycled address inherits its registration state.
 _registered: WeakKeyDictionary[
-    FastMCP, tuple[set[str], SemanticWorkspace | PathOwners | PluginWorkspace | None]
+    FastMCP,
+    tuple[
+        set[str],
+        SemanticWorkspace | PathOwners | PluginWorkspace | None,
+        bool,
+        tuple[Path, Path] | None,
+    ],
 ] = WeakKeyDictionary()
 
 
@@ -35,26 +41,52 @@ def register_tools(
     profile: ToolProfile,
     *,
     workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None,
+    inline_java: bool = False,
+    swift: tuple[Path, Path] | None = None,
 ) -> None:
     """Bind the caller's workspace on first registration. Its lifetime stays with the caller."""
-    from synapse.mcp.tools import NavigationTools, synapse_inspect, synapse_orient
+    from synapse.mcp.tools import (
+        DefinitionInspection,
+        NavigationTools,
+        synapse_inspect,
+        synapse_orient,
+    )
 
     if isinstance(workspace, SemanticWorkspace) and not workspace.path_languages:
         raise ValueError("A path provider requires a language")
-    names, bound = _registered.setdefault(server, (set(), workspace))
+    names, bound, enabled, saved = _registered.setdefault(
+        server, (set(), workspace, inline_java, swift)
+    )
+    if swift is not None and swift != saved:
+        raise ValueError("Configure Swift on first registration")
+    if inline_java and not enabled:
+        raise ValueError("Enable inline Java on first registration")
     if workspace is not None and workspace is not bound:
         raise ValueError("Cannot change a registered server's path provider")
     for spec in specs_for_profile(profile):
         if spec.func.__name__ not in names:
             func = spec.func
-            if func is synapse_inspect and workspace is not None:
-                func = NavigationTools(workspace).synapse_inspect
+            description = getdoc(spec.func)
+            if func is synapse_inspect and (bound is not None or saved is not None):
+                navigation = NavigationTools(bound, inline_java=enabled)
+                func = navigation.synapse_inspect
+                grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+                java = bound.owners.get("java") if isinstance(bound, PathOwners) else bound
+                if saved is not None and grant == str(saved[0]):
+                    func = DefinitionInspection(navigation, *saved).synapse_inspect
+                    description = f"{description}\n\n{getdoc(func)} Swift package only."
+                elif (
+                    isinstance(java, SemanticWorkspace)
+                    and java.path_languages == ("java",)
+                    and java.provider == "javac"
+                    and grant == str(java.root)
+                ):
+                    func = DefinitionInspection(navigation, java.root, java).synapse_inspect
+                    description = f"{description}\n\n{getdoc(func)} Fixed Java method calls only."
             elif func is synapse_orient and isinstance(workspace, PluginWorkspace):
                 func = NavigationTools(workspace).synapse_orient
             # Normalize docstring indentation on Python versions before 3.13.
-            server.tool(description=getdoc(spec.func), structured_output=spec.structured_output)(
-                func
-            )
+            server.tool(description=description, structured_output=spec.structured_output)(func)
             names.add(spec.func.__name__)
 
 
@@ -72,10 +104,12 @@ def run(
     available_update: Version | None = None,
     approved_manifests: tuple[str, ...] | None = None,
     approved_monitors: tuple[SemanticWorkspace, ...] = (),
+    sourcekit_lsp: Path | None = None,
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces.
 
     The host supplies unstarted monitors and explicitly names any companion manifests.
+    A SourceKit-LSP path enables saved Swift lookup only with an explicit, trusted root.
     """
     if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
         # The client launched inside its plugin cache, outside the user's project.
@@ -124,6 +158,13 @@ def run(
                     "Check approved manifests, local tools and project inputs.",
                     file=sys.stderr,
                 )
+    swift = None
+    if (
+        sourcekit_lsp is not None
+        and workspace_path is not None
+        and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
+    ):
+        swift = (workspace_root, sourcekit_lsp)
     instructions = VERIFIED_PATH_INSTRUCTIONS if workspace is not None else SERVER_INSTRUCTIONS
     if available_update is not None:
         notice = (
@@ -134,10 +175,10 @@ def run(
         instructions += f"\n\n{notice}"
     server = (
         mcp
-        if instructions == SERVER_INSTRUCTIONS
+        if instructions == SERVER_INSTRUCTIONS and swift is None
         else FastMCP("synapse", instructions=instructions)
     )
-    register_tools(server, profile, workspace=workspace)
+    register_tools(server, profile, workspace=workspace, swift=swift)
     stop = Event()
     policy = cache_policy()
     if policy and policy.enabled and not os.getenv("_SYNAPSE_PROBE"):

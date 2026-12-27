@@ -3,8 +3,9 @@
 import json
 import os
 import shutil
+import stat
 import sys
-from argparse import ArgumentParser, Namespace
+from argparse import SUPPRESS, ArgumentParser, Namespace
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from synapse.cli.adapters import (
     resolve_global_skill_path,
     resolve_project_skill_path,
 )
+from synapse.cli.backend import install_java, list_backends
+from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
 from synapse.cli.doctor import format_report, has_failures, report_to_json, run_doctor
@@ -55,6 +58,8 @@ from synapse.core.lifecycle import (
     repair_running_watch,
     workspace_status_payload,
 )
+from synapse.core.semantics import SwiftPackage
+from synapse.core.watch import SemanticWorkspace, javac_workspace
 from synapse.core.watch.daemon import (
     WatchDaemonError,
     ensure_watch_daemon,
@@ -459,15 +464,149 @@ def _handle_setup(args: Namespace) -> int:
     return 0
 
 
+def _java_directory_sources(root: Path, name: str) -> tuple[str, ...]:
+    """Freeze one explicitly trusted subtree into the existing javac source list."""
+    relative = Path(name)
+    if (
+        relative.anchor
+        or ".." in relative.parts
+        or not relative.parts
+        or relative.as_posix() != name
+    ):
+        raise ValueError("Expected a workspace-relative Java source directory")
+    sources = []
+    pending = [root / relative]
+    while pending:
+        folder = pending.pop()
+        if folder.resolve(strict=True) != folder or folder.is_junction():
+            raise ValueError("Linked Java directory")
+        for path in folder.iterdir():
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode) or path.is_junction():
+                raise ValueError("Linked Java input")
+            if stat.S_ISDIR(mode):
+                pending.append(path)
+            elif path.suffix == ".java":
+                if not stat.S_ISREG(mode):
+                    raise ValueError("Expected a regular Java file")
+                sources.append(path.relative_to(root).as_posix())
+    if not sources:
+        raise ValueError("Empty Java source directory")
+    return tuple(sorted(sources))
+
+
+def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
+    trusted = os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(root)
+    sourcekit = (binary or find_sourcekit_lsp(root)) if trusted else None
+    if sourcekit is None:
+        hint = (
+            "Pass --swift-sourcekit-lsp PATH to a trusted external executable."
+            if trusted
+            else "Check SYNAPSE_TRUSTED_WORKSPACE and root."
+        )
+        print(f"Structural navigation only. {hint}", file=sys.stderr)
+    else:
+        try:
+            SwiftPackage.capture(root, sourcekit)
+        except (OSError, RuntimeError, ValueError):
+            print(
+                "Structural navigation only. Check the Swift package and the external "
+                "--swift-sourcekit-lsp executable.",
+                file=sys.stderr,
+            )
+            sourcekit = None
+
+    # A generated .synapseignore would invalidate the Swift-only input directory.
+    key = "SYNAPSE_NO_IGNORE_BOOTSTRAP"
+    previous = os.environ.get(key)
+    os.environ[key] = "1"
+    try:
+        run(
+            workspace_path=root,
+            profile=profile,
+            available_update=updates.startup_notice(),
+            approved_manifests=(),
+            sourcekit_lsp=sourcekit,
+        )
+    finally:
+        if previous is None:
+            del os.environ[key]
+        else:
+            os.environ[key] = previous
+    return 0
+
+
 def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
     if approved is not None and approved != ("go.mod", "tsconfig.json"):
         raise ValueError("use --approve-manifest once each for go.mod and tsconfig.json")
+    monitors: tuple[SemanticWorkspace, ...] = ()
+    directories = args.java_source_dir or []
+    selection = args.java_source or directories
+    java = args.java_executable or args.java_helper or selection
+    if hasattr(args, "swift_sourcekit_lsp"):
+        if not args.workspace or java or approved:
+            raise ValueError(
+                "--swift-sourcekit-lsp requires --workspace without Java or --approve-manifest."
+            )
+        return _serve_swift(
+            require_workspace_path(args.workspace),
+            args.swift_sourcekit_lsp,
+            ToolProfile(args.profile),
+        )
+    if java:
+        if len(directories) > 1 or (directories and args.java_source):
+            raise ValueError("Use one --java-source-dir or repeat --java-source, never both.")
+        if approved or not args.workspace or not selection:
+            raise ValueError(
+                "Java requires --workspace and either "
+                "--java-source-dir or --java-source. Omit --approve-manifest."
+            )
+        # An empty approval disables automatic selection even when Java is unavailable.
+        approved = ()
+        root = require_workspace_path(args.workspace)
+        if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+            print(
+                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE and root.",
+                file=sys.stderr,
+            )
+        else:
+            executable = args.java_executable or find_java_executable(root)
+            helper = args.java_helper or find_java_helper(root)
+            if executable is None or helper is None:
+                hints = []
+                if executable is None:
+                    hints.append("Set JAVA_HOME or pass --java-executable PATH.")
+                if helper is None:
+                    hints.append("Run 'synapse backend install java' or pass --java-helper PATH.")
+                print("Structural navigation only.", *hints, file=sys.stderr)
+            else:
+                try:
+                    monitor = javac_workspace(
+                        root,
+                        java=executable,
+                        helper=helper,
+                        sources=(
+                            _java_directory_sources(root, directories[0])
+                            if directories
+                            else tuple(args.java_source)
+                        ),
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    print(
+                        "Structural navigation only. Check Java sources, --java-executable "
+                        "and --java-helper. Rebuild with 'synapse backend install java' "
+                        "if the JDK changed.",
+                        file=sys.stderr,
+                    )
+                else:
+                    monitors = (monitor,)
     run(
         workspace_path=args.workspace,
         profile=ToolProfile(args.profile),
         available_update=updates.startup_notice(),
         approved_manifests=approved,
+        approved_monitors=monitors,
     )
     return 0
 
@@ -737,6 +876,15 @@ def build_parser() -> ArgumentParser:
     setup_parser.add_argument("--force", action="store_true")
     setup_parser.set_defaults(func=_handle_setup)
 
+    backend = subparsers.add_parser("backend", help="Manage local semantic helpers")
+    backend_commands = backend.add_subparsers(required=True)
+    backend_commands.add_parser(
+        "list", help="Show local prerequisites, activation and queries without running tools"
+    ).set_defaults(func=list_backends)
+    install_backend = backend_commands.add_parser("install", help="Build a local helper")
+    install_backend.add_argument("provider", choices=["java"], help="Build with trusted JAVA_HOME")
+    install_backend.set_defaults(func=install_java)
+
     grammars_parser = subparsers.add_parser("grammars", help="Manage tree-sitter grammars")
     grammars_subparsers = grammars_parser.add_subparsers(dest="grammars_command", required=True)
     grammars_install = grammars_subparsers.add_parser(
@@ -779,6 +927,42 @@ def build_parser() -> ArgumentParser:
         action="append",
         metavar="NAME",
         help="Repeat once each for go.mod and tsconfig.json on the exact SYNAPSE_TRUSTED_WORKSPACE",
+    )
+    serve_parser.add_argument(
+        "--swift-sourcekit-lsp",
+        type=Path,
+        metavar="PATH",
+        nargs="?",
+        default=SUPPRESS,
+        help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
+        "outside the package. Requires --workspace "
+        "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    java = serve_parser.add_argument_group(
+        "Explicit Java project",
+        "Requires --workspace and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    java.add_argument(
+        "--java-executable",
+        type=Path,
+        help="External JDK java executable (default: JAVA_HOME/bin/java)",
+    )
+    java.add_argument(
+        "--java-helper",
+        type=Path,
+        help="External SynapseJavac.class (default: synapse backend install java output)",
+    )
+    java.add_argument(
+        "--java-source",
+        action="append",
+        metavar="FILE",
+        help="Repeat for each approved workspace-relative .java file",
+    )
+    java.add_argument(
+        "--java-source-dir",
+        action="append",
+        metavar="DIR",
+        help="Select .java files recursively in one workspace-relative subdirectory at startup",
     )
     serve_parser.set_defaults(func=_handle_serve)
 

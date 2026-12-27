@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field, PositiveInt
 
@@ -28,6 +28,8 @@ from synapse.core.navigation import (
     InspectMode,
     InspectRequest,
     OrientRequest,
+    inspect_java_use,
+    inspect_swift_use,
     inspect_symbols,
     orient_workspace,
 )
@@ -177,6 +179,7 @@ _Coordinate = Annotated[
 @dataclass(frozen=True, slots=True)
 class NavigationTools:
     workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None
+    inline_java: bool = False
 
     def synapse_orient(
         self,
@@ -261,7 +264,52 @@ class NavigationTools:
                 else self.workspace
             )
             return inspect_symbols(index, request, workspace_root=root, workspace=workspace)
+        if self.inline_java and isinstance(self.workspace, SemanticWorkspace):
+            return inspect_symbols(index, request, workspace_root=root, inline_java=self.workspace)
         return inspect_symbols(index, request, workspace_root=root)
+
+
+@dataclass(frozen=True, slots=True)
+class DefinitionInspection:
+    navigation: NavigationTools
+    root: Path
+    backend: Path | SemanticWorkspace
+
+    async def synapse_inspect(
+        self,
+        symbols: list[str],
+        workspace_path: str = ".",
+        line: _Coordinate = None,
+        focus: InspectFocus = "default",
+        mode: InspectMode | Literal["definition"] = "default",
+        column: _Coordinate = None,
+    ) -> str:
+        """mode=definition resolves a saved identifier in the approved workspace.
+        Pass one containing symbol, line and column (1-based UTF-8 bytes), no focus.
+        Check definition or definition_rejected. No editor buffers.
+        """
+        if mode != "definition":
+            return self.navigation.synapse_inspect(
+                symbols, workspace_path, line, focus, mode, column
+            )
+        if (
+            len(symbols) != 1
+            or focus != "default"
+            or line is None
+            or line < 1
+            or column is None
+            or column < 1
+        ):
+            raise ValueError(
+                "Definition lookup requires one symbol, positive line and column, no focus"
+            )
+        if _workspace_root(workspace_path) != self.root:
+            raise ValueError("Definition lookup requires the host-approved workspace")
+        ensure_navigation_ready(self.root)
+        if isinstance(self.backend, SemanticWorkspace):
+            index = SymbolIndex(db_path(self.root), read_only=True)
+            return inspect_java_use(index, self.backend, symbols[0], line, column)
+        return await inspect_swift_use(self.root, self.backend, symbols[0], line, column)
 
 
 synapse_orient = tool(ToolProfile.DEFAULT, structured_output=False)(
