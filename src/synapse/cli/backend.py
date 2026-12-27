@@ -10,6 +10,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
@@ -308,12 +309,32 @@ PROJECT_BACKENDS = (
 )
 
 
-def _workspace_status(directory: Path, provider: str | None) -> None:
+def _workspace_status(directory: Path, provider: str | None, agent: str | None = None) -> None:
     try:
         root = directory.resolve(strict=True)
-        manifests = sorted(project_manifests(root))
+        manifests = sorted(project_manifests(root, include_go_work=agent is not None))
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"Cannot read workspace directory: {directory}") from exc
+
+    selected = [
+        path
+        for path in manifests
+        if provider is None or project_manifest_family(path.name) == provider
+    ]
+    entries = tuple(path.name for path in selected)
+    usable = valid_manifest_selection(entries) and all(
+        _file(path) and not path.name.startswith("-") and path.name.isprintable()
+        for path in selected
+    )
+    if agent:
+        if not entries:
+            raise ValueError("No matching root manifest. Check the workspace and language.")
+        if not usable:
+            raise ValueError(
+                "Expected one regular, unlinked root manifest per selected backend family."
+            )
+        print(render_mcp_config(root, agent_id=agent, manifests=entries), end="")
+        return
 
     grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
     trust = "unset" if not grant else "exact match" if grant == str(root) else "mismatch"
@@ -330,12 +351,9 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
         if len(manifests) > 5:
             names += f", +{len(manifests) - 5} more"
         print(f"Multiple root manifests: {names}. Automatic selection is disabled.")
-        entries = tuple(path.name for path in manifests if _file(path))
-        if (
-            entries
-            and valid_manifest_selection(entries)
-            and all(not name.endswith(".csproj") for name in entries)
-        ):
+        if not entries:
+            print(f"  No root manifest selects {provider}.")
+        elif usable and all(not name.endswith(".csproj") for name in entries):
             print(
                 "  To approve these projects with --workspace DIR: "
                 + " ".join(f"--approve-manifest {name}" for name in entries)
@@ -362,6 +380,12 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
 def list_backends(args: Namespace) -> int:
     """Report passive host observations separately from project activation."""
     name = args.language
+    provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
+    if args.mcp_config:
+        if args.workspace is None:
+            raise ValueError("--mcp-config requires --workspace DIR.")
+        _workspace_status(args.workspace, provider, args.mcp_config)
+        return 0
     languages = LANGUAGES if name is None else {name: LANGUAGES[name]}
     missing = set(missing_grammars()).intersection(
         spec.tree_sitter_name for spec in languages.values()
@@ -380,7 +404,6 @@ def list_backends(args: Namespace) -> int:
         + (", ".join(name for name, spec in languages.items() if spec.call_usage_kinds) or "none")
     )
 
-    provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
     if args.workspace is not None and not args.workspace.is_dir():
         raise ValueError(f"Cannot read workspace directory: {args.workspace}")

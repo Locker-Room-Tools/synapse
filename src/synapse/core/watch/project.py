@@ -53,7 +53,9 @@ def project_manifest_family(manifest: str) -> str:
     return "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
 
 
-def project_manifests(root: Path, *, only: str | None = None) -> list[Path]:
+def project_manifests(
+    root: Path, *, only: str | None = None, include_go_work: bool = False
+) -> list[Path]:
     """List root candidates, including symlinks, without probing providers."""
     candidates = [
         path
@@ -63,7 +65,7 @@ def project_manifests(root: Path, *, only: str | None = None) -> list[Path]:
         and path.is_file()
     ]
     # An opt-in go.work must not disable existing automatic manifest selection.
-    if only is None and len(candidates) > 1:
+    if not include_go_work and only is None and len(candidates) > 1:
         return [path for path in candidates if path.name != "go.work"]
     return candidates
 
