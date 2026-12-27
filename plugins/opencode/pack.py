@@ -16,6 +16,8 @@ SKILL = Path("skills/synapse-code-context")
 
 def pack(destination: Path, *, public: bool = False) -> Path:
     manifest = json.loads((SOURCE / "package.json").read_bytes())
+    if manifest.get("name") != "@locker-room-tools/synapse-opencode":
+        raise SystemExit("Expected the Locker Room Tools npm package")
     if manifest.get("private") is not True:
         raise SystemExit("Local builds require a private package")
     destination.mkdir(parents=True, exist_ok=True)
