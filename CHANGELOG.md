@@ -6,10 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
 ### Added
 
 - Follow a direct TypeScript call into one referenced composite library
-  with an updated TypeScript helper, without building the library first.
+  before or after a build. Reinstall the TypeScript helper and restart
+  the server to use the saved source even when declarations are stale.
 
 ## [0.20.0] - 2026-12-27
 
