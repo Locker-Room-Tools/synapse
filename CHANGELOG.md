@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Quick start now offers a copyable first query and links to verification
+  troubleshooting. The site skips new client registration on CLI upgrades.
+
 ## [0.26.0] - 2026-12-28
 
 ### Added

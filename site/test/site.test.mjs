@@ -45,7 +45,10 @@ test('Quick Install and the guide share commands and keep a plain installation l
   for (const agent of ['codex', 'claude-code', 'opencode']) {
     assert.ok(docs.includes(`synapse doctor --path . --agent ${agent} --scope user`), agent);
   }
+  assert.match(docs, /data-code="Use Synapse to open the definition of Leaf/);
   assert.match(docs, /Troubleshooting/);
+  assert.ok(html('docs/installation/index.html').includes('href="' + base + 'docs/#try-your-first-query"'));
+  assert.ok(docs.includes('href="' + base + 'docs/provider-troubleshooting/"'));
 });
 
 test('the product menu follows the reader across the site', () => {

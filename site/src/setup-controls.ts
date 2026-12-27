@@ -6,7 +6,7 @@ for (const setup of document.querySelectorAll<HTMLElement>('[data-setup]')) {
   bindSetup(setup, {
     onSelect(id) {
       const cli = document.getElementById('cli-setup');
-      if (setup.dataset.setup === 'install' && cli) cli.hidden = id.startsWith('plugin-');
+      if (setup.dataset.setup === 'install' && cli) cli.hidden = id !== 'fresh';
     },
   });
 }
