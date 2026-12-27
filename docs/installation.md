@@ -1161,6 +1161,24 @@ From 0.23.0, use `--workspace` and repeat `--approve-manifest` for the
 projects you trust. Install each backend outside the checkout. Project tools
 can execute build scripts. Keep the exact canonical root grant in the host.
 
+To preview a client configuration from the root manifests (0.24.0 or later),
+run one of these commands with Synapse installed in a persistent environment.
+
+```sh
+synapse backend list --workspace . --mcp-config codex
+synapse backend list go --workspace . --mcp-config claude-code
+synapse backend list --workspace . --mcp-config opencode
+```
+
+The first and third commands include all supported root manifests. The
+second selects only Go. Review the printed entry and merge it into your
+host configuration. It pins the current Python executable and workspace.
+The command writes no settings and grants no trust. Configure
+`SYNAPSE_TRUSTED_WORKSPACE` separately in the host after review.
+The preview checks manifest names and paths only. If the selection is
+empty, linked or ambiguous, choose explicit flags instead. For example,
+select a nested C# project manually.
+
 Choose at most one entry per family. Go accepts `go.mod` or `go.work`,
 Rust accepts `Cargo.toml`, TypeScript and JavaScript share `tsconfig.json`
 or `jsconfig.json`, and Python uses `pyrightconfig.json`. These files must

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview a workspace MCP configuration with `synapse backend list --workspace .
+  --mcp-config AGENT`. A language filter limits manifest suggestions and
+  generated approvals to the selected backend family.
+
 ## [0.23.0] - 2026-12-27
 
 ### Added

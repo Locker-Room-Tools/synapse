@@ -172,8 +172,6 @@ def test_project_definition(
                 timeout=60,
                 cwd=tmp_path,
             )
-            flags = ["--approve-manifest", "tsconfig.json", "--approve-manifest", "Cargo.toml"]
-            flags.extend(["--approve-manifest", "pyrightconfig.json"])
             (root / "tsconfig.json").write_text('{"files":["web.ts"]}')
             web = "export function render() { return label(); }"
             (root / "web.ts").write_text(web + "\nfunction label() { return 7; }\n")
@@ -207,10 +205,32 @@ def test_project_definition(
     if file in ("Api/Mixed.cs", "app/src/lib.rs"):
         (root / "billing.py").write_text("def bill(): return price()\ndef price(): return 7\n")
 
+    command = sys.executable
+    server_args = ["-m", "synapse", "serve", "--workspace", str(root), *flags]
+    if file == "app/src/lib.rs":
+        config = subprocess.check_output(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "synapse",
+                "backend",
+                "list",
+                "--workspace",
+                str(root),
+                "--mcp-config",
+                "claude-code",
+            ],
+            cwd=tmp_path,
+            timeout=30,
+        )
+        entry = json.loads(config)["mcpServers"]["synapse"]
+        command, server_args = entry["command"], entry["args"]
+
     async def replay(missing: str | None = None) -> None:
         params = StdioServerParameters(
-            command=sys.executable,
-            args=["-I", "-m", "synapse", "serve", "--workspace", str(root), *flags],
+            command=command,
+            args=["-I", *server_args],
             env=dict(
                 os.environ,
                 _SYNAPSE_PROBE="1",

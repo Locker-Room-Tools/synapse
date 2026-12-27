@@ -37,9 +37,13 @@ def build_server_entry(
     target: McpTarget,
     workspace_path: str | Path | None,
     python_executable: str | None = None,
+    *,
+    manifests: tuple[str, ...] = (),
 ) -> JsonObject:
     """Build the agent-specific stdio server entry."""
     command, args = server_command(workspace_path, python_executable)
+    for name in manifests:
+        args.extend(["--approve-manifest", name])
     entry: JsonObject = {}
     if target.shape is ContainerShape.LIST and target.name_field:
         entry[target.name_field] = SERVER_NAME
@@ -58,10 +62,11 @@ def render_mcp_config(
     *,
     agent_id: str,
     python_executable: str | None = None,
+    manifests: tuple[str, ...] = (),
 ) -> str:
     """Render a standalone MCP config document for one adapter."""
     target = get_adapter(agent_id).mcp
-    entry = build_server_entry(target, workspace_path, python_executable)
+    entry = build_server_entry(target, workspace_path, python_executable, manifests=manifests)
     if target.fmt is ConfigFormat.TOML:
         return render_toml_entry(target, entry)
     document: JsonObject = {}

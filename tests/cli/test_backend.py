@@ -1,5 +1,7 @@
+import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -295,9 +297,8 @@ def test_workspace_inventory_is_passive(
     (root / "tsconfig.json").touch()
     assert main(args) == 0
     text = capsys.readouterr().out
-    assert (
-        "Multiple" in text and "--approve-manifest go.mod --approve-manifest tsconfig.json" in text
-    )
+    assert "Multiple" in text and "--approve-manifest go.mod" in text
+    assert "--approve-manifest tsconfig.json" not in text
 
 
 def test_rust_typescript_inventory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -306,7 +307,9 @@ def test_rust_typescript_inventory(tmp_path: Path, capsys: pytest.CaptureFixture
     args = ["backend", "list", "rust", "--workspace", str(tmp_path)]
     assert main(args) == 0
     text = capsys.readouterr().out
-    assert "--approve-manifest Cargo.toml --approve-manifest tsconfig.json" in text
+    assert (
+        "--approve-manifest Cargo.toml" in text and "--approve-manifest tsconfig.json" not in text
+    )
     assert "Cargo.lock missing" in text
     (tmp_path / "Cargo.lock").touch()
     assert main(args) == 0
@@ -356,6 +359,8 @@ def test_workspace_rejects_linked_manifest(
         pytest.skip("symlinks unavailable")
     assert main(["backend", "list", "go", "--workspace", str(tmp_path)]) == 0
     assert "Symlink rejected" in capsys.readouterr().out
+    assert main(["backend", "list", "--workspace", str(tmp_path), "--mcp-config", "codex"]) == 2
+    assert not capsys.readouterr().out
 
 
 def test_workspace_rust_lockfile(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -366,3 +371,69 @@ def test_workspace_rust_lockfile(tmp_path: Path, capsys: pytest.CaptureFixture[s
     (tmp_path / "Cargo.lock").touch()
     assert main(args) == 0
     assert "Cargo.lock missing" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "opencode", "codex"])
+def test_manifest_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve() / "two projects"
+    root.mkdir()
+    for name in ("go.work", "tsconfig.json"):
+        (root / name).touch()
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    args = ["--workspace", str(root), "--mcp-config", agent]
+    with (
+        patch("subprocess.Popen", side_effect=AssertionError),
+        patch("socket.socket.connect", side_effect=AssertionError),
+    ):
+        assert main(["backend", "list", *args]) == 0
+    text = capsys.readouterr().out
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in text
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
+    if agent == "codex":
+        argv = tomllib.loads(text)["mcp_servers"]["synapse"]["args"]
+    elif agent == "opencode":
+        argv = json.loads(text)["mcp"]["synapse"]["command"][1:]
+    else:
+        argv = json.loads(text)["mcpServers"]["synapse"]["args"]
+    assert argv == [
+        "-m",
+        "synapse",
+        "serve",
+        "--workspace",
+        str(root),
+        "--approve-manifest",
+        "go.work",
+        "--approve-manifest",
+        "tsconfig.json",
+    ]
+    with (
+        patch("synapse.cli.main.run") as run,
+        patch("synapse.cli.main.updates.startup_notice", return_value=None),
+    ):
+        assert main(argv[2:]) == 0
+        assert run.call_args.kwargs["approved_manifests"] == ("go.work", "tsconfig.json")
+    assert main(["backend", "list", "javascript", *args]) == 0
+    config = capsys.readouterr().out
+    assert "go.work" not in config and "tsconfig.json" in config
+    assert sorted(p.name for p in root.iterdir()) == ["go.work", "tsconfig.json"]
+
+
+def test_manifest_config_rejects_ambiguous_or_missing_inputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["backend", "list", "--mcp-config", "codex"]
+    assert main(args) == 2
+    args.extend(["--workspace", str(tmp_path)])
+    assert main(args) == 2
+    unsafe = tmp_path / "-bad.csproj"
+    unsafe.touch()
+    assert main(args) == 2
+    unsafe.unlink()
+    for name in ("go.mod", "go.work"):
+        (tmp_path / name).touch()
+    assert main(args) == 2
+    assert not capsys.readouterr().out
