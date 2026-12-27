@@ -824,6 +824,12 @@ def test_go_work_requires_explicit_approval_and_updated_helper(
         current = approved_workspace(root, ("go.work",))
         assert current and current.owners["go"] is not None
     assert set(_inputs(root, "go.work", paired=True)) == {"go.work", "go.work.sum", "api/go.mod"}
+    (root / "tsconfig.json").touch()
+    assert _manifest(root) == "tsconfig.json"
+    assert _manifest(root, only="go.work") == "go.work"
+    (root / "tsconfig.json").unlink()
     (root / "go.mod").touch()
+    assert _manifest(root) == "go.mod"
+    assert "go.work" not in _inputs(root, "go.mod")
     with pytest.raises(ValueError):
         _inputs(root, "go.work", paired=True)

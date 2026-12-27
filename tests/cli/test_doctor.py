@@ -391,6 +391,7 @@ def test_doctor_report_serialization_round_trip(
         ("root", (), "No supported project manifest"),
         ("root", ("go.mod", "tsconfig.json"), "separate server without --approve-manifest"),
         ("root", ("go.mod",), "No analyzer selected"),
+        ("root", ("go.work",), "--approve-manifest go.work"),
         ("root", ("tsconfig.json",), "No analyzer selected"),
     ],
 )

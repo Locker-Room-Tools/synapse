@@ -1238,7 +1238,10 @@ after staging. Doctor reports what the server advertises.
 #### Go workspaces
 
 To follow a direct call between sibling modules, rebuild the
-[Go helper](#offline-go-helper) with workspace support. From a trusted
+[Go helper](#offline-go-helper) with workspace support. Check that
+`synapse-go --info` reports `"Workspace":true`. A sibling `go.work`
+does not change automatic selection of an existing root manifest.
+From a trusted
 root containing `go.work` and no root `go.mod`, run:
 
 ```sh

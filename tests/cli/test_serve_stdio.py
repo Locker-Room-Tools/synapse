@@ -553,7 +553,7 @@ def test_go_workspace_over_stdio(tmp_path: Path) -> None:
         pytest.skip("Set SYNAPSE_TEST_GO_HELPER to a workspace-capable Go helper")
     tools = data_root() / "bin"
     tools.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(helper, tools / ("synapse-go.exe" if os.name == "nt" else "synapse-go"))
+    binary = tools / ("synapse-go.exe" if os.name == "nt" else "synapse-go")
     root = tmp_path.resolve() / "project"
     for module in ("api", "rates"):
         (root / module).mkdir(parents=True)
@@ -565,7 +565,7 @@ def test_go_workspace_over_stdio(tmp_path: Path) -> None:
     (root / "api/order.go").write_text('package api\nimport "example.org/rates"\n' + line + "\n")
     (root / "rates/price.go").write_text("package rates\nfunc Price() int { return 7 }\n")
 
-    async def session() -> None:
+    async def session(*, legacy: bool) -> None:
         params = StdioServerParameters(
             command=sys.executable,
             args=[
@@ -595,6 +595,12 @@ def test_go_workspace_over_stdio(tmp_path: Path) -> None:
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             keys = [handles["Total"], handles["Price"]]
+            if legacy:
+                plain = await call("synapse_inspect", symbols=keys[:1])
+                assert "rates.Price()" in plain["symbols"][0]["src"]["text"]
+                path = await call("synapse_inspect", symbols=keys, mode="path")
+                assert path["status"] == "unavailable" and "hops" not in path
+                return
             async with asyncio.timeout(30):
                 while True:
                     path = await call("synapse_inspect", symbols=keys, mode="path")
@@ -623,7 +629,11 @@ def test_go_workspace_over_stdio(tmp_path: Path) -> None:
             assert not (root / "go.work.sum").exists()
 
     try:
-        asyncio.run(session())
+        if old := os.getenv("SYNAPSE_TEST_GO_LEGACY_HELPER"):
+            shutil.copy2(old, binary)
+            asyncio.run(session(legacy=True))
+        shutil.copy2(helper, binary)
+        asyncio.run(session(legacy=False))
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
