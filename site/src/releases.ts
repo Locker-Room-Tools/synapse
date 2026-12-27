@@ -72,7 +72,8 @@ export const releases = sections.flatMap(section => {
   const tag = 'v' + match[1];
   const item = versions.get(tag);
   if (!item && !archive.has(tag)) return [];
-  const markdown = section.slice(match[0].length).replaceAll('](docs/', '](' + repo + '/blob/main/docs/');
+  const markdown = section.slice(match[0].length)
+    .replace(/\]\((docs|plugins)\//g, '](' + repo + '/blob/main/$1/');
   return [release(tag, match[2], item?.prerelease ?? false, markdown, undefined, !item)];
 });
 for (const { tag } of published) {
