@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-27
+
 ### Added
 
 - `synapse backend install typescript --package DIR` installs the bundled
@@ -14,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `synapse backend list LANGUAGE` shows setup and query support for one language.
   The inventory now correctly lists Java definitions as available through MCP.
 - The native OpenCode plugin `@locker-room-tools/synapse-opencode` registers the local Synapse MCP server and code navigation skill. See the [installation guide](plugins/opencode/README.md).
+
+### Changed
+
+- Codex and Claude Code plugins 0.9.18 pin the Synapse 0.10.1 wheel.
 
 ## [0.10.0] - 2026-12-27
 
