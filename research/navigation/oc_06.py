@@ -36,6 +36,10 @@ def reject_bad_packages(fixture: Path) -> None:
     reject("Invalid Synapse plugin release pin")
     pin.write_bytes(original)
     data = json.loads(manifest)
+    data["name"] = "synapse-opencode"
+    spec.write_text(json.dumps(data))
+    reject("Expected the Locker Room Tools npm package")
+    data = json.loads(manifest)
     data["files"].remove("requirements.txt")
     spec.write_text(json.dumps(data))
     reject("Unexpected OpenCode package contents")

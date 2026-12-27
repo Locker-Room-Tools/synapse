@@ -87,6 +87,7 @@ class PackedReplay(Replay):
                 "dist": {"tarball": url + archive.name, "integrity": integrity},
             }
             print(archive.name, integrity, flush=True)
+        (directory / name).parent.mkdir(exist_ok=True)
         (directory / name).write_text(
             json.dumps({"name": name, "dist-tags": {"latest": first}, "versions": versions})
         )

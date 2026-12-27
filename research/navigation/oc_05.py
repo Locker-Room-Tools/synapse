@@ -77,7 +77,7 @@ def setup(run: Replay, root: Path, cold: bool) -> Path:
         capture_output=True,
     )
     assert checkout.returncode and b"installed package" in checkout.stderr
-    package = run.config.parent / "synapse-local/node_modules/synapse-opencode"
+    package = run.config.parent / "synapse-local/node_modules/@locker-room-tools/synapse-opencode"
     script = package / "engine.py"
     pin = package / "requirements.txt"
     current = pin.read_bytes()

@@ -1,6 +1,6 @@
 # Synapse for OpenCode
 
-`synapse-opencode` connects OpenCode to a local Synapse MCP server and
+`@locker-room-tools/synapse-opencode` connects OpenCode to a local Synapse MCP server and
 adds the `synapse-code-context` skill for code navigation. The package
 contains no engine, grammars, npm dependencies or installation hooks.
 Plugin 0.2.2 targets OpenCode 2.3.0 and Synapse 0.10.0. The local
@@ -10,8 +10,7 @@ and npm 11.20.0. The Linux workflow checks installation and offline navigation o
 ## Install from npm
 
 Use OpenCode 2.3.0 with Synapse 0.10.0 on PATH. Check `synapse --version`
-in the environment that starts OpenCode. Once the package is published,
-run `opencode plugin add synapse-opencode@0.2.2` and restart OpenCode.
+in the environment that starts OpenCode. Run `opencode plugin add @locker-room-tools/synapse-opencode@0.2.2` and restart OpenCode.
 Check `/mcp` for one connected Synapse server and `/skills` for
 `synapse-code-context`. Try a known method with `synapse_orient`, then
 open the returned handle with `synapse_inspect`.
@@ -21,6 +20,10 @@ The plugin respects existing Synapse MCP entries. If you already ran
 to switch. Use only one plugin installation method. For an isolated
 managed engine, follow the archive instructions below.
 
+If you installed the former unscoped package, remove its exact entry first
+with `opencode plugin remove synapse-opencode@0.2.2` or remove the matching
+entry from your OpenCode configuration. Keep existing MCP settings.
+
 ## Install from a trusted archive
 
 Use Node.js and npm. Build from a trusted checkout as described below,
@@ -29,7 +32,7 @@ manual OpenCode Linux workflow run on the trusted release commit.
 Verify the workflow source and commit separately. In the unpacked
 directory run `shasum -a 256 -c SHA256SUMS && shasum -a 512 -c SHA512SUMS`
 and check the hashes against the trusted release record. Set
-`archive="$PWD/synapse-opencode-0.2.2.tgz"`. Installation from the archive
+`archive="$PWD/locker-room-tools-synapse-opencode-0.2.2.tgz"`. Installation from the archive
 works offline. Keep Synapse 0.10.0 on PATH (check `synapse --version`) or
 explicitly install a managed engine after adding the package. The engine
 requires Python 3.12 or newer and includes C#.
@@ -53,7 +56,7 @@ install_synapse_archive() {
 mkdir -p "$config/plugins" &&
   mkdir "$prefix" &&
   install_synapse_archive "$archive" &&
-  (set -C; echo 'export { default } from "../synapse-local/node_modules/synapse-opencode/index.js";' > "$loader")
+  (set -C; echo 'export { default } from "../synapse-local/node_modules/@locker-room-tools/synapse-opencode/index.js";' > "$loader")
 ```
 
 If you have no CLI, complete the managed setup below before restarting
@@ -73,7 +76,7 @@ Do not enable both this loader and a registry copy of the plugin.
 
 Skip this step to keep using your CLI. The managed option requires
 Python 3.12+ as `python3` on PATH and uv for setup. Set
-`engine="$prefix/node_modules/synapse-opencode/engine.py"` after installing
+`engine="$prefix/node_modules/@locker-room-tools/synapse-opencode/engine.py"` after installing
 the trusted archive. Run one of these commands with OpenCode stopped.
 
 - `python3 -IBS "$engine" install --offline` uses cached wheels only.
@@ -129,7 +132,7 @@ installation, verify the loader still belongs to this package, then run
 ```sh
 rm "$loader" &&
   npm uninstall --prefix "$prefix" --offline --ignore-scripts --no-save \
-    --no-audit --no-fund --no-update-notifier synapse-opencode
+    --no-audit --no-fund --no-update-notifier @locker-room-tools/synapse-opencode
 ```
 
 Empty directories and npm cache entries may remain. The CLI installation
@@ -143,7 +146,7 @@ checkout root, use a fresh destination and run
 
 ```sh
 python3 plugins/opencode/pack.py --public .ai/opencode-public &&
-  archive="$PWD/.ai/opencode-public/synapse-opencode-0.2.2.tgz" &&
+  archive="$PWD/.ai/opencode-public/locker-room-tools-synapse-opencode-0.2.2.tgz" &&
   (cd .ai/opencode-public &&
     shasum -a 256 *.tgz > SHA256SUMS &&
     shasum -a 512 *.tgz > SHA512SUMS &&
@@ -176,7 +179,7 @@ connect externally. Use a fresh output directory.
 
 ```sh
 python3 -m research.navigation.oc_04 .ai/oc06 --public --oc-06-pypi &&
-  cmp "$archive" .ai/oc06/synapse-opencode-0.2.2.tgz
+  cmp "$archive" .ai/oc06/locker-room-tools-synapse-opencode-0.2.2.tgz
 ```
 
 The check validates the reported engine version against the shared pin
@@ -208,7 +211,7 @@ a workflow artifact. Pull requests run the checks without uploading.
 ## Separate npm publication review
 
 Before any npm release, recheck the exact name with
-`npm view synapse-opencode --registry=https://registry.npmjs.org` and review
+`npm view @locker-room-tools/synapse-opencode --registry=https://registry.npmjs.org` and review
 [npm naming rules](https://docs.npmjs.com/package-name-guidelines/).
 An anonymous 404 does not reserve the name. Confirm maintainer rights,
 authentication and the approved release workflow. Review the release

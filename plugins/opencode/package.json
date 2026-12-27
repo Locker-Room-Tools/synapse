@@ -1,7 +1,8 @@
 {
-  "name": "synapse-opencode",
+  "name": "@locker-room-tools/synapse-opencode",
   "version": "0.2.2",
   "private": true,
+  "publishConfig": { "access": "public" },
   "description": "Local Synapse MCP and code navigation skill for OpenCode",
   "license": "MIT",
   "type": "module",

@@ -91,13 +91,13 @@ def check(run: Standalone, profile: str) -> None:
     run.run(root, "git", "init", "-q")
     run.fixture(root, "Alpha.cs", 42)
     directory = "release" if profile == "private" else "current"
-    (candidate,) = Path(directory).glob("synapse-opencode-*.tgz")
+    (candidate,) = Path(directory).glob("locker-room-tools-synapse-opencode-*.tgz")
     with tarfile.open(candidate) as tar:
         readme = tar.extractfile("package/README.md")
         assert readme
         install, remove, *_ = re.findall(r"```sh\n(.*?)```", readme.read().decode(), re.S)
     setup = install.split("mkdir -p", 1)[0]
-    package = run.config.parent / "synapse-local/node_modules/synapse-opencode"
+    package = run.config.parent / "synapse-local/node_modules/@locker-room-tools/synapse-opencode"
     command = ("python3", "-IBS", str(package / "engine.py"))
     parent = Path(run.env["HOME"]) / ".local/share/synapse/opencode"
     receipts: dict[Path, int] = {}
@@ -115,8 +115,8 @@ def check(run: Standalone, profile: str) -> None:
                 path = package / member.name.removeprefix("package/")
                 assert stream and stream.read() == path.read_bytes(), member.name
         manifest = json.loads((package / "package.json").read_bytes())
-        assert manifest["name"] == "synapse-opencode"
-        assert candidate.name == f"synapse-opencode-{manifest['version']}.tgz"
+        assert manifest["name"] == "@locker-room-tools/synapse-opencode"
+        assert candidate.name == f"locker-room-tools-synapse-opencode-{manifest['version']}.tgz"
         assert manifest["license"] == "MIT"
         if profile != "private":
             assert "private" not in manifest

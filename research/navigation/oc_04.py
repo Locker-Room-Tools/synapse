@@ -101,7 +101,9 @@ class Standalone(Replay):
 
     def check_skill(self, root: Path, revision: int) -> None:
         (skill,) = self.skills(root)
-        package = self.config.parent / "synapse-local/node_modules/synapse-opencode"
+        package = (
+            self.config.parent / "synapse-local/node_modules/@locker-room-tools/synapse-opencode"
+        )
         path = Path(skill["path"]).resolve()
         assert path == package / "skills/synapse-code-context/SKILL.md"
         assert skill["content"] == path.read_text().split("---", 2)[2].strip()
@@ -164,7 +166,9 @@ def rehearse(
     ):
         if phase != "initial":
             run.run(root, "/bin/sh", "-ec", setup + f'install_synapse_archive "${key}"')
-        package = run.config.parent / "synapse-local/node_modules/synapse-opencode"
+        package = (
+            run.config.parent / "synapse-local/node_modules/@locker-room-tools/synapse-opencode"
+        )
         with tarfile.open(run.env[key]) as tar:
             for member in tar:
                 stream = tar.extractfile(member)

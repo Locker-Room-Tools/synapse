@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The native OpenCode plugin registers the local Synapse MCP server and code navigation skill. See the [installation guide](plugins/opencode/README.md).
+- The native OpenCode plugin `@locker-room-tools/synapse-opencode` registers the local Synapse MCP server and code navigation skill. See the [installation guide](plugins/opencode/README.md).
 
 ## [0.10.0] - 2026-12-27
 
