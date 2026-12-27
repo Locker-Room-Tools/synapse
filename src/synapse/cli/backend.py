@@ -1,5 +1,6 @@
-"""Read-only backend inventory and explicit Java helper installation."""
+"""Read-only backend inventory and explicit helper installation."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
+from synapse.core.semantics import TypeScriptCalls
 from synapse.core.watch import project_helper_paths
 from synapse.core.workspace import data_root
 
@@ -65,6 +67,82 @@ def install_java(_args: Namespace) -> int:
     except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Java helper installation failed: {exc}") from exc
     print(dest)
+    return 0
+
+
+def install_typescript(args: Namespace) -> int:
+    source: Path = args.package
+    if not source.is_absolute():
+        raise ValueError("Provide the absolute path of a trusted TypeScript package.")
+    node = shutil.which("node")
+    if not node or not Path(node).is_absolute():
+        raise ValueError("Install Node.js on PATH before installing TypeScript.")
+    data = data_root()
+    store = data / "managed/typescript"
+    try:
+        _, active = project_helper_paths(data, "typescript")
+        source = source.resolve(strict=True)
+        if store.is_relative_to(source):
+            raise ValueError("The package must not contain the tool directory.")
+        if not all(
+            _file(source / f) for f in ("package.json", "lib/typescript.js", "lib/lib.d.ts")
+        ):
+            raise ValueError("Expected a complete TypeScript package with its standard library.")
+        info = json.loads((source / "package.json").read_bytes())
+        if (
+            not isinstance(info, dict)
+            or info.get("name") != "typescript"
+            or info.get("version") != TypeScriptCalls.VERSION
+        ):
+            raise ValueError(f"Expected TypeScript {TypeScriptCalls.VERSION}.")
+        store.mkdir(parents=True, exist_ok=True, mode=0o700)
+        slot = next(
+            (p for p in (store / "v1", store / "v2") if not p.exists(follow_symlinks=False)), None
+        )
+        if slot is None:
+            raise ValueError(
+                f"No free TypeScript slot in {store}. Active selection: {active or 'fixed layout'}."
+            )
+        helper = distribution(DISTRIBUTION_NAME).locate_file("synapse/cli/calls.cjs")
+        with TemporaryDirectory(dir=store) as tmp:
+            stage = Path(tmp) / "bundle"
+            package = stage / "typescript"
+            shutil.copytree(source, package, symlinks=True)
+            if any(p.is_symlink() or p.is_junction() for p in package.rglob("*")):
+                raise ValueError("Use a TypeScript package without links.")
+            (package / "calls.cjs").write_bytes(Path(str(helper)).read_bytes())
+            inputs = {
+                "tsconfig.json": '{"compilerOptions":{"types":[],"jsx":"preserve"}}',
+                "test.tsx": "function start() { return leaf() } function leaf() { return 1 }",
+            }
+            result = subprocess.run(
+                [node, "calls.cjs", "./lib/typescript.js"],
+                cwd=package,
+                input=TypeScriptCalls.request(Path(tmp) / "project", inputs),
+                stdout=subprocess.PIPE,
+                timeout=30,
+                check=True,
+            )
+            reply = json.loads(result.stdout)
+            if (
+                not isinstance(reply, dict)
+                or reply.get("version") != TypeScriptCalls.VERSION
+                or not reply.get("calls")
+            ):
+                raise ValueError("TypeScript failed the test call.")
+            pointer = Path(tmp) / "active"
+            pointer.write_bytes(slot.name.encode())
+            stage.rename(slot)
+            pointer.replace(store / "active")
+    except (
+        OSError,
+        RuntimeError,
+        PackageNotFoundError,
+        subprocess.SubprocessError,
+        ValueError,
+    ) as exc:
+        raise ValueError(f"TypeScript helper installation failed: {exc}") from exc
+    print(slot / "typescript/calls.cjs")
     return 0
 
 
@@ -196,7 +274,13 @@ def list_backends(args: Namespace) -> int:
             print("  " + _project_files(data, family))
         if provider is None:
             print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
-        print("Install missing PATH tools and stage helpers under the data directory.")
+        if provider in (None, "typescript"):
+            print(
+                "  Run synapse backend install typescript --package DIR"
+                f" with trusted TypeScript {TypeScriptCalls.VERSION}."
+            )
+        if provider != "typescript":
+            print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
     if provider in (None, "java", "swift"):

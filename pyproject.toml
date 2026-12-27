@@ -72,6 +72,7 @@ packages = ["src/synapse"]
 include = ["src/synapse/core/default_ignored_directories.json"]
 
 [tool.hatch.build.targets.wheel.force-include]
+"backends/typescript/calls.cjs" = "synapse/cli/calls.cjs"
 "backends/java/SynapseJavac.java" = "synapse/cli/SynapseJavac.java"
 
 [tool.ruff]

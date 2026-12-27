@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `synapse backend install typescript --package DIR` installs the bundled
+  helper with a trusted local TypeScript 6.0.3 package and checks a TSX call
+  before selecting it. Requires Node.js.
 - `synapse backend list LANGUAGE` shows setup and query support for one language.
   The inventory now correctly lists Java definitions as available through MCP.
 - The native OpenCode plugin `@locker-room-tools/synapse-opencode` registers the local Synapse MCP server and code navigation skill. See the [installation guide](plugins/opencode/README.md).

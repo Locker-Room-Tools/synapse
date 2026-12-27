@@ -159,3 +159,67 @@ def test_unknown_language() -> None:
     with pytest.raises(SystemExit) as error:
         main(["backend", "list", "typo"])
     assert error.value.code == 2
+
+
+def test_typescript_install_switches_only_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import Mock
+
+    package = tmp_path.resolve() / "ts"
+    (package / "lib").mkdir(parents=True)
+    metadata = package / "package.json"
+    metadata.write_text('{"name":"typescript","version":"5.0.0"}')
+    (package / "lib/typescript.js").touch()
+    store = data_root() / "managed/typescript"
+    (store / "v1").mkdir(parents=True)
+    previous = store / "v1/keep"
+    previous.write_bytes(b"old")
+    pointer = store / "active"
+    pointer.write_bytes(b"v1")
+    helper = tmp_path / "calls.cjs"
+    helper.write_bytes(b"bundled")
+    dist = Mock()
+    dist.locate_file.return_value = helper
+    monkeypatch.setattr("synapse.cli.backend.distribution", Mock(return_value=dist))
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
+    run = Mock(side_effect=subprocess.TimeoutExpired("node", 30))
+    monkeypatch.setattr(subprocess, "run", run)
+    args = ["backend", "install", "typescript", "--package", str(package)]
+    assert main(args) == 2
+    assert "complete TypeScript package" in capsys.readouterr().err
+    (package / "lib/lib.d.ts").touch()
+    assert main(args) == 2
+    assert "Expected TypeScript" in capsys.readouterr().err
+    run.assert_not_called()
+    metadata.write_text('{"name":"typescript","version":"6.0.3"}')
+    assert main(args) == 2
+    run.assert_called_once()
+    assert pointer.read_bytes() == b"v1"
+    assert not (store / "v2").exists()
+    run.side_effect = None
+    run.return_value.stdout = b'{"version":"6.0.3","calls":[{}]}'
+    assert main(args) == 0
+    assert pointer.read_bytes() == b"v2"
+    assert (store / "v2/typescript/calls.cjs").read_bytes() == b"bundled"
+    assert not (package / "calls.cjs").exists()
+    assert main(["backend", "list", "tsx"]) == 0
+    assert "managed/typescript/v2/typescript/calls.cjs=found" in capsys.readouterr().out.replace(
+        "\\", "/"
+    )
+    assert main(args) == 2
+    assert "No free TypeScript slot" in capsys.readouterr().err
+    assert previous.read_bytes() == b"old"
+    assert pointer.read_bytes() == b"v2"
+
+
+def test_typescript_requires_explicit_local_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    args = ["backend", "install", "typescript", "--package"]
+    assert main([*args, "relative"]) == 2
+    assert "absolute path" in capsys.readouterr().err
+    assert main([*args, str(tmp_path)]) == 2
+    assert "Node.js" in capsys.readouterr().err
+    assert not (data_root() / "managed").exists()
