@@ -52,11 +52,16 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
     (root / "parcel.go").write_text(
         "package parcel\nfunc GoStart() int { return GoLeaf() }\nfunc GoLeaf() int { return 7 }\n"
     )
-    (root / "tsconfig.json").write_text('{"compilerOptions":{"types":[]},"files":["ship.ts"]}')
+    (root / "tsconfig.json").write_text(
+        '{"compilerOptions":{"types":[],"jsx":"preserve"},"files":["ship.ts","ui.tsx"]}'
+    )
+    (root / "ui.tsx").write_text(
+        "export function UiStart() { return UiLeaf() }\nexport function UiLeaf() { return 9 }\n"
+    )
     (root / "ship.ts").write_text(
         "export function tsStart() { return tsLeaf() }\nexport function tsLeaf() { return 7 }\n"
     )
-    names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf"]
+    names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf", "UiStart", "UiLeaf"]
 
     baseline: dict[str, dict[str, Any]] = {}
 
@@ -89,10 +94,8 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         client: ClientSession, grant: Path | None, approve: bool, missing: str | None
     ) -> None:
         await client.initialize()
-        assert {t.name for t in (await client.list_tools()).tools} == {
-            "synapse_orient",
-            "synapse_inspect",
-        }
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        assert set(tools) == {"synapse_orient", "synapse_inspect"}
 
         async def call(tool: str, **kwargs: object) -> dict[str, Any]:
             reply = await client.call_tool(tool, kwargs)
@@ -107,17 +110,25 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         fields = page["match_fields"]
         handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
         go = [handles[n] for n in names[:2]]
-        ts = [handles[n] for n in names[2:]]
-        for keys, provider in ((go, "go/packages"), (ts, "TypeScript")):
+        ts = [handles[n] for n in names[2:4]]
+        ui = [handles[n] for n in names[4:]]
+        modes = json.dumps(tools["synapse_inspect"].inputSchema["properties"]["mode"])
+        assert ('"definition"' in modes) == (approve and grant == root)
+        cases = (
+            (go, "go/packages", "parcel.go", 2, "GoLeaf"),
+            (ts, "TypeScript", "ship.ts", 1, "tsLeaf"),
+            (ui, "TypeScript", "ui.tsx", 1, "UiLeaf"),
+        )
+        for keys, provider, file, line, name in cases:
             while True:
                 path = await call("synapse_inspect", symbols=keys, mode="path", focus="source")
                 coverage = path["coverage"]
                 if not approve or grant != root:
                     assert coverage["scope"] == "indexed-exact-scoped-calls"
                     if approve:
-                        assert path == baseline[provider]
+                        assert path == baseline[file]
                     else:
-                        baseline[provider] = path
+                        baseline[file] = path
                     break
                 assert coverage["scope"] == "verified-backend-calls"
                 if provider == missing:
@@ -131,11 +142,42 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
                     break
                 assert coverage.get("reason") == "pending" or path["status"] == "stale", path
                 await asyncio.sleep(0.1)
+            if approve and grant == root:
+                column = (root / file).read_bytes().splitlines()[line - 1].index(name.encode()) + 1
+                args = dict(symbols=keys[:1], mode="definition", line=line)
+                hit = await call("synapse_inspect", **args, column=column)
+                if provider == missing:
+                    assert hit["definition_rejected"] == "unavailable", hit
+                    continue
+                assert (
+                    hit["definition"]["h"] == keys[1] and hit["definition"]["provider"] == provider
+                ), hit
+                assert hit["definition"]["file"] == file
+                shifted = await call("synapse_inspect", **args, column=column + 1)
+                assert shifted["definition_rejected"] == "no-evidence"
         if approve and grant == root:
             for keys in ([go[0], ts[1]], [go[0], ts[0], go[1]]):
                 mixed = await call("synapse_inspect", symbols=keys, mode="path")
                 assert mixed["status"] == "unavailable"
                 assert not {"nodes", "hops", "src"}.intersection(mixed)
+
+        if approve and grant == root and not missing:
+            for keys, _, file, line, name in cases:
+                source = root / file
+                raw = source.read_bytes()
+                column = raw.splitlines()[line - 1].index(name.encode()) + 1
+                source.write_bytes(raw.replace(name.encode() + b"()", b"0", 1))
+                try:
+                    stale = await call(
+                        "synapse_inspect",
+                        symbols=keys[:1],
+                        mode="definition",
+                        line=line,
+                        column=column,
+                    )
+                    assert "definition_rejected" in stale and "definition" not in stale, stale
+                finally:
+                    source.write_bytes(raw)
 
     async def replay() -> None:
         async with asyncio.timeout(60):

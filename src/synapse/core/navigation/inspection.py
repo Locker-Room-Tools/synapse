@@ -37,6 +37,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens_for_chars,
     serialize,
 )
+from synapse.core.navigation.call_definition import inline_java_calls
 from synapse.core.navigation.call_path import _missing_path, inspect_call_path
 from synapse.core.navigation.continuation import (
     continuation_token,
@@ -44,7 +45,6 @@ from synapse.core.navigation.continuation import (
     parse_continuation,
     source_fingerprint,
 )
-from synapse.core.navigation.java import inline_java_calls
 from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.registrations import inspect_registrations
 from synapse.core.navigation.render import FileTable, symbol_ref

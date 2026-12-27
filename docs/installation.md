@@ -908,9 +908,9 @@ pass the caller and destination handles from `synapse_orient`. For
 
 | Language ID | Prerequisites and activation | Inspect mode |
 | --- | --- | --- |
-| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path` |
+| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-go-or-typescript-call) |
 | `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path` |
-| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path` |
+| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-go-or-typescript-call) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path` |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path` |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |

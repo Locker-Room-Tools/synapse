@@ -347,6 +347,25 @@ reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
 restrictions. Other failures include `unknown-symbol`, `missing-grammar`
 and `over-budget`. Use ordinary inspection to investigate gaps.
 
+#### Opening a Go or TypeScript call
+
+Start `synapse serve --workspace DIR` with a trusted [Go or TypeScript
+backend](installation.md#optional-tool-directories). When the server
+advertises `mode="definition"`, pass the containing symbol and the first
+byte of the called name. For a line containing exactly `return leaf()`
+on line 4, use
+
+```json
+{"symbols":["<caller>"],"mode":"definition","line":4,"column":8}
+```
+
+Check for `definition.h`, `file`, `line` and bounded `source`.
+The scope is `saved-go-definition` for Go and `saved-typescript-definition`
+for both TS and TSX. With both manifests approved, the caller selects
+the provider. Only a single current call with an indexed destination
+qualifies. Retry briefly for `definition_rejected="pending"`. Other
+rejections leave the target unresolved. Ordinary inspection still works.
+
 #### Opening a saved Kotlin definition
 
 Start the [Kotlin source set](../backends/kotlin/README.md#kotlin-definitions)

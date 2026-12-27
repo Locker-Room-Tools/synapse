@@ -11,6 +11,14 @@ from synapse.core.navigation.budget import (
     PUBLIC_MAX_TOKEN_BUDGET,
     estimate_tokens,
 )
+from synapse.core.navigation.call_definition import (
+    definition_languages,
+    inspect_call_use,
+    inspect_java_call_target,
+    inspect_java_use,
+    inspect_kotlin_java_call_target,
+    inspect_kotlin_use,
+)
 from synapse.core.navigation.inspection import (
     InspectFocus,
     InspectMode,
@@ -18,12 +26,6 @@ from synapse.core.navigation.inspection import (
     inspect_backend_path,
     inspect_backend_target,
     inspect_symbols,
-)
-from synapse.core.navigation.java import (
-    inspect_java_call_target,
-    inspect_java_use,
-    inspect_kotlin_java_call_target,
-    inspect_kotlin_use,
 )
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
@@ -45,6 +47,8 @@ __all__ = [
     "inspect_symbols",
     "inspect_backend_path",
     "inspect_backend_target",
+    "definition_languages",
+    "inspect_call_use",
     "inspect_java_call_target",
     "inspect_java_use",
     "inspect_kotlin_use",

@@ -1,6 +1,6 @@
 ---
 title: Language support
-description: Choose structural navigation, Java, Kotlin, PHP and Swift definition lookup or verified call paths.
+description: Choose structural navigation, saved call definitions or verified call paths.
 ---
 # Language support
 
@@ -11,6 +11,7 @@ verify a path even when structural inspection shows no calls.
 | What you need | How to get it |
 | --- | --- |
 | Open a declaration or read a use | [Source by handle or line](#opening-source) |
+| Resolve a Go, TypeScript or TSX call | [Definition by position](tools.md#opening-a-go-or-typescript-call) with the active project backend |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
 | Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |

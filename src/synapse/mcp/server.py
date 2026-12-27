@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
+from synapse.core.navigation import definition_languages
 from synapse.core.semantics import PhpPackage
 from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
 from synapse.core.watch.daemon import ensure_watch_daemon
@@ -76,8 +77,6 @@ def register_tools(
                 navigation = NavigationTools(bound, inline_java=enabled)
                 func = navigation.synapse_inspect
                 grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-                java = bound.owners.get("java") if isinstance(bound, PathOwners) else bound
-                kotlin = bound.owners.get("kotlin") if isinstance(bound, PathOwners) else bound
                 if saved is not None and grant == str(saved[0]):
                     func = DefinitionInspection(navigation, *saved).synapse_inspect
                     scope = (
@@ -87,21 +86,17 @@ def register_tools(
                     )
                     description = f"{description}\n\n{getdoc(func)} {scope} only."
                 elif (
-                    isinstance(java, SemanticWorkspace)
-                    and java.path_languages == ("java",)
-                    and java.provider == "javac"
-                    and grant == str(java.root)
+                    isinstance(bound, (SemanticWorkspace, PathOwners))
+                    and grant == str(bound.root)
+                    and (languages := definition_languages(bound))
                 ):
-                    func = DefinitionInspection(navigation, java.root, java).synapse_inspect
-                    description = f"{description}\n\n{getdoc(func)} Fixed Java method calls only."
-                elif (
-                    isinstance(kotlin, SemanticWorkspace)
-                    and kotlin.path_languages == ("kotlin",)
-                    and kotlin.provider == "kotlinc"
-                    and grant == str(kotlin.root)
-                ):
-                    func = DefinitionInspection(navigation, kotlin.root, kotlin).synapse_inspect
-                    description = f"{description}\n\n{getdoc(func)} Top-level Kotlin calls only."
+                    func = DefinitionInspection(navigation, bound.root, bound).synapse_inspect
+                    scopes: dict[tuple[str, ...], str] = {
+                        ("java",): "Fixed Java method calls",
+                        ("kotlin",): "Top-level Kotlin calls",
+                    }
+                    scope = scopes.get(languages, f"Verified calls in {', '.join(languages)}")
+                    description = f"{description}\n\n{getdoc(func)} {scope} only."
             elif func is synapse_orient and isinstance(workspace, PluginWorkspace):
                 func = NavigationTools(workspace).synapse_orient
             # Normalize docstring indentation on Python versions before 3.13.

@@ -350,7 +350,7 @@ def list_backends(args: Namespace) -> int:
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
-    if provider in (None, "java", "swift", "php"):
+    if provider in (None, "java", "swift", "php", "go", "typescript"):
         print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
     if provider in (None, "java"):
         _java_tools()

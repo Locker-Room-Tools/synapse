@@ -139,7 +139,8 @@ def test_list_invalid_selection_does_not_fall_back(
             ),
             "--java-helper",
         ),
-        ("tsx", ("tsconfig.json", 'mode="path"'), "go.mod"),
+        ("tsx", ("tsconfig.json", 'mode="path"', 'mode="definition"'), "go.mod"),
+        ("go", ("go.mod", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
         ("ruby", ("Structural navigation only",), "Semantic backends"),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],
@@ -151,12 +152,15 @@ def test_language_setup(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("go",))
+    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("rust",))
 
     def check_tool(tool: str) -> bool:
-        assert tool in {"tsx": ("node",), "kotlin": ("kotlinc",), "php": ("phpantom_lsp",)}.get(
-            language, ()
-        )
+        assert tool in {
+            "go": ("go",),
+            "tsx": ("node",),
+            "kotlin": ("kotlinc",),
+            "php": ("phpantom_lsp",),
+        }.get(language, ())
         return False
 
     monkeypatch.setattr("synapse.cli.backend._tool", check_tool)
