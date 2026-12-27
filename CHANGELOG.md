@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Quick Install now includes the native OpenCode plugin and explains when
+  to keep an existing CLI connection. The OpenCode archive pins Synapse 0.15.0.
+
 ## [0.15.0] - 2026-12-27
 
 ### Added

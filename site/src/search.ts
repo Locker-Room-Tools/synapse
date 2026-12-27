@@ -2,6 +2,7 @@ import { getCollection, render } from 'astro:content';
 
 export const matches: [string, string][] = [
   ['installation', 'docs/installation/'],
+  ['opencode plugin', 'docs/installation/#opencode-plugin'],
   ['codex plugin', 'docs/installation/#codex'],
   ['claude plugin', 'docs/installation/#claude-code'],
   ['synapse@locker-room-tools', 'docs/installation/#codex-and-claude-code-plugins'],

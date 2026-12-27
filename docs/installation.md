@@ -4,16 +4,16 @@ description: Install Synapse MCP, connect a supported coding agent, configure ig
 ---
 # Installation and Lifecycle
 
-Choose the [plugin](#codex-and-claude-code-plugins) for Codex or Claude
-Code, or [install the CLI](#global-install) to configure any supported
+Choose the [Codex or Claude Code plugin](#codex-and-claude-code-plugins),
+the [OpenCode plugin](#opencode-plugin), or [install the CLI](#global-install) to configure any supported
 agent. Use one connection per client. Synapse indexes each repository
 on its first request. [Upgrading from 0.8.0](#upgrading-from-080) covers
 existing installations and shared watchers.
 
 ## Requirements
 
-- `uv` for managed CLI and plugin installations. For plugins, put it on the client’s PATH or in `~/.local/bin`.
-- Python 3.12 or newer for the CLI. Plugins use uv to obtain managed Python 3.12.
+- `uv` for managed CLI and plugin installations. For Codex and Claude Code plugins, put it on the client’s PATH or in `~/.local/bin`.
+- Python 3.12 or newer for the CLI. Codex and Claude Code plugins use uv to obtain managed Python 3.12.
 - One of the supported agents listed in [Supported agents](#supported-agents)
 
 ## Global install
@@ -42,6 +42,29 @@ Use `--dry-run` to detect conflicts without writing files or downloading grammar
 only the mandatory instruction, `--no-hook` to skip the hook, or `--force` to
 replace a conflicting Synapse MCP entry, skill or dedicated instruction file.
 Review the affected files first. See [Merge safety](#merge-safety).
+
+## OpenCode plugin
+
+If you already ran `synapse install opencode`, keep that connection.
+For a fresh setup with the native plugin, install the CLI with
+`uv tool install locker-room-tools-synapse-mcp` if needed. Check that
+`synapse --version` works in the environment that launches OpenCode.
+The npm package uses the CLI on PATH by default. It includes the skill
+and registers the MCP server. Skip `synapse install opencode` on this route.
+
+For languages other than C#, download the parsers explicitly with
+`synapse grammars install`. Then run
+
+```console
+opencode plugin add @locker-room-tools/synapse-opencode
+```
+
+Restart OpenCode in your repository. Check `/mcp` for one connected Synapse
+server and `/skills` for `synapse-code-context`. Ask the agent to find a
+known function and open its source. If the server cannot start, check PATH.
+If a parser is missing, install the grammars and retry. For an isolated
+runtime or migration from the unscoped package, see the
+[OpenCode guide](https://github.com/Locker-Room-Tools/synapse/blob/main/plugins/opencode/README.md).
 
 ## Codex and Claude Code plugins
 

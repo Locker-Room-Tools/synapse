@@ -14,6 +14,10 @@ export const groups = {
       { id: 'upgrade', name: 'Upgrade CLI', file: 'Terminal', code: install.replace('install ', 'upgrade ') + '\nsynapse grammars install',
         hint: 'For uv tool installations. On macOS and Linux, stop old watch sessions for each active project before restarting clients.',
         check: 'Run synapse --version and compare the result with the release you expected.' },
+      { id: 'plugin-opencode', name: 'OpenCode plugin', file: 'Terminal',
+        code: 'opencode plugin add @locker-room-tools/synapse-opencode',
+        hint: 'Requires synapse on PATH. Run synapse grammars install for languages other than C#. Skip this plugin if you already ran synapse install opencode.',
+        check: 'Restart OpenCode. Check /mcp for one connected Synapse server and /skills for synapse-code-context.' },
       ...(stable.some(r => r.tag === 'v0.9.0') ? [
         { id: 'plugin-codex', name: 'Codex plugin', file: 'Terminal',
           code: 'codex plugin marketplace add Locker-Room-Tools/synapse\ncodex plugin add synapse@locker-room-tools',

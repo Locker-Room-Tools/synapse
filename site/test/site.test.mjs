@@ -21,7 +21,9 @@ test('Quick Install and the guide share commands and keep a plain installation l
   assert.match(overview, /All install methods →/);
   assert.match(overview, /Continue setup →/);
   assert.ok(overview.includes('href="' + base + 'docs/installation/"'));
-  const ids = ['fresh', 'upgrade'];
+  const ids = ['fresh', 'upgrade', 'plugin-opencode'];
+  assert.match(html('docs/installation/index.html'), /id="opencode-plugin"/);
+  assert.ok(overview.includes('opencode plugin add @locker-room-tools/synapse-opencode'));
   const pluginsPublished = existsSync('dist/changelog/release/v0.9.0/index.html');
   const installation = readFileSync('../docs/installation.md', 'utf8');
   for (const id of ['plugin-codex', 'plugin-claude']) {

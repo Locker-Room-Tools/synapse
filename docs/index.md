@@ -12,7 +12,8 @@ inspect the source, and trace calls across files.
 ## Install Synapse
 
 Choose **one connection per client**. The [Codex and Claude Code plugins](installation.md#codex-and-claude-code-plugins)
-use uv to set up Synapse on first connection. Choose the CLI for other
+use uv to set up Synapse on first connection. The [OpenCode plugin](installation.md#opencode-plugin)
+uses Synapse on PATH by default. Choose the CLI for other
 clients, managed instructions or shell hooks. If the client already runs
 Synapse, [upgrade your installation](installation.md#upgrading-from-080)
 or [switch to a plugin](installation.md#codex-and-claude-code-plugins) before adding another connection.
@@ -60,7 +61,7 @@ build the index. Check the tools in your running client after restarting it.
 </div>
 
 Restart your agent in the repository. If you chose a plugin, it registers
-the server automatically. Allow time for the first download and check that your
+the server automatically. Check that your
 client lists `synapse_orient` and `synapse_inspect`. Client prefixes can vary.
 
 ## Try your first query
@@ -81,7 +82,9 @@ MCP, so its data handling policy still applies.
 <details>
 <summary>Troubleshooting</summary>
 
-**Plugin.** If the skill appears before the tools, wait for the server to
+**OpenCode.** Check [the plugin setup](installation.md#opencode-plugin) for the executable and grammars.
+
+**Codex and Claude Code.** If the skill appears before the tools, wait for the server to
 connect and retry in the same conversation. Check [plugin recovery](installation.md#plugin-updates-and-recovery)
 if the tools still do not appear.
 
