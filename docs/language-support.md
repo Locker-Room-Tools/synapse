@@ -13,6 +13,7 @@ verify a path even when structural inspection shows no calls.
 | Open a declaration or read a use | [Source by handle or line](#opening-source) |
 | Resolve a Go, C#, Python, Rust, TypeScript, TSX or checked JavaScript call | [Definition by position](tools.md#opening-a-verified-call-by-position) with the active project backend |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
+| Open a C or C++ function in a sibling header | [clangd header definitions](#clangd-header-definitions) |
 | Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
 | Find incoming or outgoing calls | [Eight structural entries](#structural-navigation) |
@@ -143,6 +144,35 @@ Separately, a Python host can [enable inline javac evidence](https://github.com/
 for a single Java caller. An ordinary inspection can then include two
 verified targets in `javac_calls`. If either target cannot be verified
 or the pair exceeds the budget, inspection keeps its structural response.
+
+## clangd header definitions
+
+On POSIX, use a trusted external clangd executable and a saved source
+file with direct calls such as `price(n)`. From a trusted project root,
+check `synapse backend list c --workspace .` or use `cpp` for C++.
+Supply the absolute, resolved executable path outside the workspace.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace . \
+  --clangd /usr/bin/clangd --clang-source src/order.c --clang-source src/rates.h
+```
+
+Approve one `.c` file with sibling `.h` files or one `.cpp` with sibling
+`.hpp` files. Use workspace-relative paths with simple names containing
+letters, digits, underscores or hyphens. The limit is eight regular UTF-8
+files and 4 MiB total. Links are rejected.
+
+Synapse runs clangd on temporary copies with standard includes disabled.
+It ignores project build settings and compilation databases. Use literal
+sibling includes such as `#include "rates.h"`. Basic header guards and
+`#pragma once` are supported. System includes, macro calls, qualified
+calls and definitions in another translation unit are outside this scope.
+
+Use [definition mode](tools.md#opening-a-clangd-header-definition) on
+the caller. Approve all included headers, including indirect includes.
+Restart after changing approved files or their selection. Without the
+exact trust grant or a usable configuration, structural navigation remains
+available.
 
 ## PHP saved-file definitions
 

@@ -1,6 +1,7 @@
 """Evidence from local language backends, independent of graph storage."""
 
 from synapse.core.semantics.calls import CallBatch
+from synapse.core.semantics.clangd import ClangPackage
 from synapse.core.semantics.evidence import (
     BatchManifest,
     Binding,
@@ -27,6 +28,7 @@ __all__ = [
     "BatchManifest",
     "Binding",
     "CallBatch",
+    "ClangPackage",
     "Evidence",
     "Gap",
     "GoProducer",

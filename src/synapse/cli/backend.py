@@ -316,7 +316,7 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
     print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
     if trust != "exact match":
         print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
-    if provider in ("java", "swift", "php", "kotlin"):
+    if provider in ("java", "swift", "php", "kotlin", "c", "cpp"):
         print("Manifest: explicit activation required. Use the serve options below.")
     elif not manifests:
         print("Manifest: No supported root manifest. Check the workspace directory.")
@@ -369,7 +369,7 @@ def list_backends(args: Namespace) -> int:
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
     if args.workspace is not None and not args.workspace.is_dir():
         raise ValueError(f"Cannot read workspace directory: {args.workspace}")
-    if not projects and provider not in ("swift", "java", "kotlin", "php"):
+    if not projects and provider not in ("swift", "java", "kotlin", "php", "c", "cpp"):
         print("Structural navigation only.")
         return 0
     data = data_root()
@@ -408,12 +408,16 @@ def list_backends(args: Namespace) -> int:
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
-    if projects or provider in ("java", "swift", "php"):
+    if projects or provider in ("java", "swift", "php", "c", "cpp"):
         print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
     if provider in (None, "java"):
         _java_tools()
     if provider in (None, "swift"):
         _swift_tools()
+    if provider in (None, "c", "cpp"):
+        print("C/C++ (clangd) | direct calls into sibling headers on POSIX")
+        print("  " + _status("clangd on PATH", _tool("clangd")))
+        print("  Use --clangd PATH and repeat --clang-source FILE for source and headers.")
     if provider in (None, "php"):
         print("PHP (PHPantom) | static method definitions | one Composer PSR-4 mapping on POSIX")
         print("  " + _status("phpantom_lsp on PATH", _tool("phpantom_lsp")))

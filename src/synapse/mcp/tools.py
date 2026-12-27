@@ -29,13 +29,14 @@ from synapse.core.navigation import (
     InspectRequest,
     OrientRequest,
     inspect_call_use,
+    inspect_clang_use,
     inspect_php_use,
     inspect_swift_use,
     inspect_symbols,
     orient_workspace,
 )
 from synapse.core.provenance import runtime_provenance
-from synapse.core.semantics import PhpPackage
+from synapse.core.semantics import ClangPackage, PhpPackage
 from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import watch_status_payload
 from synapse.core.workspace import db_path, require_workspace_path
@@ -275,7 +276,7 @@ class NavigationTools:
 class DefinitionInspection:
     navigation: NavigationTools
     root: Path
-    backend: Path | PhpPackage | SemanticWorkspace | PathOwners
+    backend: Path | ClangPackage | PhpPackage | SemanticWorkspace | PathOwners
 
     async def synapse_inspect(
         self,
@@ -311,6 +312,8 @@ class DefinitionInspection:
         if isinstance(self.backend, (SemanticWorkspace, PathOwners)):
             index = SymbolIndex(db_path(self.root), read_only=True)
             return inspect_call_use(index, self.backend, symbols[0], line, column)
+        if isinstance(self.backend, ClangPackage):
+            return await inspect_clang_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, PhpPackage):
             return await inspect_php_use(self.backend, symbols[0], line, column)
         return await inspect_swift_use(self.root, self.backend, symbols[0], line, column)

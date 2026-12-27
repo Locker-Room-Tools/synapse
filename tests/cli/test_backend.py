@@ -154,6 +154,8 @@ def test_list_invalid_selection_does_not_fall_back(
             "Cargo.toml",
         ),
         ("ruby", ("Structural navigation only",), "Semantic backends"),
+        ("c", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
+        ("cpp", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],
 )
@@ -176,6 +178,8 @@ def test_language_setup(
             "javascript": ("node",),
             "kotlin": ("kotlinc",),
             "php": ("phpantom_lsp",),
+            "c": ("clangd",),
+            "cpp": ("clangd",),
         }.get(language, ())
         return False
 
