@@ -16,23 +16,30 @@ files change.
 
 <img align="right" width="48" src="assets/brand/synapse-mascot.svg" alt="Scout">
 
-With Python 3.12+ and uv installed, run:
+Choose one connection per client. The [Codex and Claude Code plugins](docs/installation.md#codex-and-claude-code-plugins)
+use uv to install Synapse and parsers on first connection. The [OpenCode plugin](docs/installation.md#opencode-plugin)
+uses the CLI on PATH by default. For Go and Java, run `synapse grammars install`
+before adding the OpenCode plugin.
+
+If you chose a plugin, skip the commands below. For a **CLI connection**
+to Codex, use Python 3.12+ and uv. Replace `codex`
+with another [supported agent ID](docs/installation.md#supported-agents) as needed.
 
 ```sh
 uv tool install locker-room-tools-synapse-mcp
 synapse install codex
 ```
 
-Restart Codex, open a repository, and ask:
+Restart your agent in the repository. Pick a function or method you know
+and substitute its name for `Leaf` below.
 
-> Where is authentication handled, and what calls it? Include source locations.
+> Use Synapse to open the definition of `Leaf`. Show its file and line,
+> then open one place that uses it if you can find one.
 
-Synapse builds the index on the first request. Codex and Claude Code users can
-also [install a plugin](docs/installation.md#codex-and-claude-code-plugins)
-with just uv. On first connection it sets up a shared Synapse runtime and
-parsers. The [OpenCode plugin](docs/installation.md#opencode-plugin) can use
-your existing CLI. For Cursor, Gemini, Copilot and other clients, see the
-[supported agents](docs/installation.md#supported-agents).
+Synapse indexes the repository on first use. Go can show callers. For Java,
+look for references and read the source. Empty callers do not prove a symbol
+is unused. See [your first query](docs/index.md#try-your-first-query) for
+examples and optional verification.
 
 ## Explore the docs
 

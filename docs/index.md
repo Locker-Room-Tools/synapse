@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Install Synapse with a Codex or Claude Code plugin or the CLI, then trace a call in your repository.
+description: Install Synapse with a Codex or Claude Code plugin or the CLI, then open a definition and look for a use.
 ---
 # Quick start
 
@@ -13,7 +13,8 @@ inspect the source, and trace calls across files.
 
 Choose **one connection per client**. The [Codex and Claude Code plugins](installation.md#codex-and-claude-code-plugins)
 use uv to set up Synapse on first connection. The [OpenCode plugin](installation.md#opencode-plugin)
-uses Synapse on PATH by default. Choose the CLI for other
+uses Synapse on PATH by default. For Go and Java, run `synapse grammars install`
+before adding the OpenCode plugin. Choose the CLI for other
 clients, managed instructions or shell hooks. If the client already runs
 Synapse, [upgrade your installation](installation.md#upgrading-from-080)
 or [switch to a plugin](installation.md#codex-and-claude-code-plugins) before adding another connection.
@@ -66,13 +67,34 @@ client lists `synapse_orient` and `synapse_inspect`. Client prefixes can vary.
 
 ## Try your first query
 
-Pick a function in your project and ask a question like this one.
+Choose a function or method you know. Replace `Leaf` with its exact name
+and include the file if several definitions share that name.
 
-> Who calls `authenticate()`? Show me the calling function and the source line.
+> Use Synapse to open the definition of `Leaf`. Show its file and line,
+> then open one place that uses it if you can find one.
 
-On the first request Synapse builds the index. The agent can locate the definition
-with `synapse_orient` and inspect callers with `synapse_inspect`.
-Check the returned source and coverage before assuming the list is exhaustive.
+The first request builds the index if needed. The agent finds the name with
+`synapse_orient`, then passes the matching handle to `synapse_inspect` to
+open the source. With the [Codex plugin](installation.md#codex-project-selection),
+the agent must pass the absolute repository root as `workspace_path` on both calls.
+
+- **Go** — If `Start` calls `Leaf()`, inspect `Leaf` and look for `Start` in `callers`.
+  Open the reported site to see the invocation.
+- **Java** — If `start` calls `leaf()`, inspect `leaf` and look for `start`
+  in `refs_in`. Open `start` to read the line. A reference alone does not identify the overload.
+
+**Empty or missing callers** do not prove the symbol is unused. Check
+`coverage.extraction[].call_kinds` and `coverage.relations_omitted`. Go
+coverage is partial. Java has no structural call kinds. If no site appears,
+ask Synapse to open a method you expect to use the symbol.
+
+**Optional verification** requires a [trusted project and local tools](installation.md#verified-paths-in-trusted-projects).
+Go needs the Go SDK and helper. Java needs a JDK, the `javac` helper and
+explicitly approved sources.
+Ask the agent to check a proposed caller and target with `mode="path"`.
+A verified path has both `status="found"` and
+`coverage.scope="verified-backend-calls"`. Look for `go/packages` or `javac`
+in `coverage.provider`.
 
 The SQLite index stays on your machine. Your agent receives source excerpts over
 MCP, so its data handling policy still applies.
