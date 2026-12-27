@@ -603,6 +603,11 @@ def test_typescript_selector_checks_host_and_capture(
             "view.tsx",
             "entry.js",
         }
+        (root / "lib").mkdir()
+        (root / "lib/tsconfig.json").write_text("{}")
+        assert project_workspace(root) is None
+        probe.return_value = b"synapse-typescript/3"
+        assert (project_workspace(root) is not None) == (manifest == "tsconfig.json")
 
 
 @pytest.mark.parametrize(

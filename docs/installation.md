@@ -1073,8 +1073,19 @@ fit 8 MiB. Captured bytes must be UTF-8. Changes to package metadata
 can make a previously unused file necessary. A failed read then
 withholds verified paths until recovery.
 
+For a TypeScript app with one local library, run the
+[offline installer](#offline-typescript-and-python-tools) again to update
+the helper, then restart the server. In the root `tsconfig.json`, use
+`"files": ["main.ts"]` and `"references": [{"path": "./lib"}]`.
+Set `"composite": true` in the compiler options of `lib/tsconfig.json`
+and list `rates.ts` in its `files`. A direct call in `main.ts` to an
+import from `./lib/rates` can now open `lib/rates.ts` through
+`synapse_inspect` in `definition` or `path` mode. No build is required.
+Keep both projects within the whole-tree limit of 2,048 captured files
+and 8 MiB. The library must have no further project references.
+
 Missing helper support, links (including linked package binaries),
-nested project configs, both root configs together and local `.jsx`, `.mjs`, `.cjs`, `.mts`
+other nested project configs, both root configs together and local `.jsx`, `.mjs`, `.cjs`, `.mts`
 or `.cts` files leave the server structural at startup. The compiler runs in the background on larger trees. Verified
 paths can be unavailable during analysis or if the compiler rejects
 the configuration, references, ambient types or selected sources.

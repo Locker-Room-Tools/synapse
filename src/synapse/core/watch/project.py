@@ -27,6 +27,7 @@ from synapse.core.watch.typescript import (
     TS_INPUTS,
     TS_LANGUAGES,
     EntryLimit,
+    NestedConfig,
     Project,
     TypeScriptWorkspace,
     conflicting_config,
@@ -92,6 +93,7 @@ def _inputs(
     manifest: str,
     *,
     paired: bool = False,
+    references: bool = False,
     observe_names: Callable[[bytes], None] | None = None,
 ) -> dict[str, bytes]:
     if _manifest(root, only=manifest if paired else None) != manifest:
@@ -147,8 +149,10 @@ def _inputs(
                 raise ValueError("Unsupported linked input or nested project")
             if python and name.endswith((".pth", ".so", ".pyd")):
                 raise ValueError("Unsupported Python input")
-            if typescript and conflicting_config(
-                name, manifest, nested=folder != root, dependency=dependency
+            if (
+                typescript
+                and conflicting_config(name, manifest, nested=folder != root, dependency=dependency)
+                and not (references and name == manifest == "tsconfig.json" and not dependency)
             ):
                 raise ValueError("Unsupported nested or ambiguous TypeScript configuration")
             if typescript and not dependency and unsupported_source(name):
@@ -449,15 +453,16 @@ def _typescript_workspace(
     if os.name == "posix":
         try:
             large = Project.scan(root, manifest, paired=paired).exceeds_capture_limit()
-        except EntryLimit:
-            # A small capture with many unrelated entries still uses the original path.
+        except (EntryLimit, NestedConfig):
             large = False
         if large:
             info = _probe(node, str(helper), str(compiler), "--discover-info", cwd=helper.parent)
             if info != f"synapse-typescript/discover/1 {query.VERSION}".encode():
                 return None
             return TypeScriptWorkspace(root, query, manifest, paired=paired)
-    texts = {name: raw.decode() for name, raw in _inputs(root, manifest, paired=paired).items()}
+    sources = _inputs(root, manifest, paired=paired, references=True)
+    references = any(name.endswith("/tsconfig.json") for name in sources)
+    texts = {name: raw.decode() for name, raw in sources.items()}
     info = _probe(
         node,
         str(helper),
@@ -466,14 +471,14 @@ def _typescript_workspace(
         cwd=helper.parent,
         request=query.request(root, texts),
     )
-    if info != b"synapse-typescript/2":
+    if info != (b"synapse-typescript/3" if references else b"synapse-typescript/2"):
         return None
     return SemanticWorkspace(
         root,
         provider="TypeScript",
         version=query.VERSION,
         path_languages=TS_LANGUAGES,
-        inputs=lambda: (manifest, _inputs(root, manifest, paired=paired)),
+        inputs=lambda: (manifest, _inputs(root, manifest, paired=paired, references=references)),
         produce=query.export,
     )
 
