@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
+from synapse.core.semantics import PhpPackage
 from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
@@ -31,7 +32,7 @@ _registered: WeakKeyDictionary[
         set[str],
         SemanticWorkspace | PathOwners | PluginWorkspace | None,
         bool,
-        tuple[Path, Path] | None,
+        tuple[Path, Path | PhpPackage] | None,
     ],
 ] = WeakKeyDictionary()
 
@@ -43,6 +44,7 @@ def register_tools(
     workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None,
     inline_java: bool = False,
     swift: tuple[Path, Path] | None = None,
+    php: PhpPackage | None = None,
 ) -> None:
     """Bind the caller's workspace on first registration. Its lifetime stays with the caller."""
     from synapse.mcp.tools import (
@@ -54,11 +56,14 @@ def register_tools(
 
     if isinstance(workspace, SemanticWorkspace) and not workspace.path_languages:
         raise ValueError("A path provider requires a language")
+    if php is not None and swift is not None:
+        raise ValueError("Choose one saved definition provider")
+    requested = (php.snapshot.root, php) if php is not None else swift
     names, bound, enabled, saved = _registered.setdefault(
-        server, (set(), workspace, inline_java, swift)
+        server, (set(), workspace, inline_java, requested)
     )
-    if swift is not None and swift != saved:
-        raise ValueError("Configure Swift on first registration")
+    if requested is not None and requested != saved:
+        raise ValueError("Configure Swift or PHP on first registration")
     if inline_java and not enabled:
         raise ValueError("Enable inline Java on first registration")
     if workspace is not None and workspace is not bound:
@@ -75,7 +80,12 @@ def register_tools(
                 kotlin = bound.owners.get("kotlin") if isinstance(bound, PathOwners) else bound
                 if saved is not None and grant == str(saved[0]):
                     func = DefinitionInspection(navigation, *saved).synapse_inspect
-                    description = f"{description}\n\n{getdoc(func)} Swift package only."
+                    scope = (
+                        "PHP static method calls"
+                        if isinstance(saved[1], PhpPackage)
+                        else "Swift package"
+                    )
+                    description = f"{description}\n\n{getdoc(func)} {scope} only."
                 elif (
                     isinstance(java, SemanticWorkspace)
                     and java.path_languages == ("java",)
@@ -114,12 +124,19 @@ def run(
     approved_manifests: tuple[str, ...] | None = None,
     approved_monitors: tuple[SemanticWorkspace, ...] = (),
     sourcekit_lsp: Path | None = None,
+    php: PhpPackage | None = None,
 ) -> None:
     """Run Synapse over stdio, allowing lazy initialization of new workspaces.
 
     The host supplies unstarted monitors and explicitly names any companion manifests.
     A SourceKit-LSP path enables saved Swift lookup only with an explicit, trusted root.
     """
+    if php is not None and (
+        workspace_path is None
+        or Path(workspace_path) != php.snapshot.root
+        or sourcekit_lsp is not None
+    ):
+        raise ValueError("PHP requires its approved workspace without Swift")
     if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
         # The client launched inside its plugin cache, outside the user's project.
         instructions = "Pass the absolute project root as workspace_path on every call.\n"
@@ -184,10 +201,10 @@ def run(
         instructions += f"\n\n{notice}"
     server = (
         mcp
-        if instructions == SERVER_INSTRUCTIONS and swift is None
+        if instructions == SERVER_INSTRUCTIONS and swift is None and php is None
         else FastMCP("synapse", instructions=instructions)
     )
-    register_tools(server, profile, workspace=workspace, swift=swift)
+    register_tools(server, profile, workspace=workspace, swift=swift, php=php)
     stop = Event()
     policy = cache_policy()
     if policy and policy.enabled and not os.getenv("_SYNAPSE_PROBE"):

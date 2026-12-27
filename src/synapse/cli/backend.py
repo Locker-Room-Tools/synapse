@@ -321,7 +321,7 @@ def list_backends(args: Namespace) -> int:
 
     provider = "typescript" if name == "tsx" else name
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
-    if not projects and provider not in ("swift", "java", "kotlin"):
+    if not projects and provider not in ("swift", "java", "kotlin", "php"):
         print("Structural navigation only.")
         return 0
     data = data_root()
@@ -350,12 +350,16 @@ def list_backends(args: Namespace) -> int:
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
-    if provider in (None, "java", "swift"):
+    if provider in (None, "java", "swift", "php"):
         print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
     if provider in (None, "java"):
         _java_tools()
     if provider in (None, "swift"):
         _swift_tools()
+    if provider in (None, "php"):
+        print("PHP (PHPantom) | static method definitions | one Composer PSR-4 mapping on POSIX")
+        print("  " + _status("phpantom_lsp on PATH", _tool("phpantom_lsp")))
+        print("  Supply an external --phpantom PATH and repeat --php-source FILE for 1-8 files.")
     if provider in (None, "kotlin"):
         _kotlin_tools()
     if provider is None:

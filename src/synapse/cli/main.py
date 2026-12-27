@@ -65,7 +65,7 @@ from synapse.core.lifecycle import (
     repair_running_watch,
     workspace_status_payload,
 )
-from synapse.core.semantics import SwiftPackage
+from synapse.core.semantics import PhpPackage, SwiftPackage
 from synapse.core.watch import SemanticWorkspace, javac_workspace, kotlin_workspace
 from synapse.core.watch.daemon import (
     WatchDaemonError,
@@ -553,7 +553,39 @@ def _handle_serve(args: Namespace) -> int:
     java = args.java_executable or args.java_helper or selection
     mixed = (args.kotlin_caller, args.kotlin_target, args.kotlin_jar)
     sources = args.kotlin_source
-    if sources or args.kotlin_plugin or any(item is not None for item in mixed):
+    kotlin = sources or args.kotlin_plugin or any(item is not None for item in mixed)
+    if args.phpantom or args.php_source:
+        if (
+            not args.workspace
+            or not args.phpantom
+            or not args.php_source
+            or java
+            or kotlin
+            or approved
+            or hasattr(args, "swift_sourcekit_lsp")
+        ):
+            raise ValueError(
+                "Use --workspace, --phpantom PATH and repeated --php-source FILE alone."
+            )
+        root = require_workspace_path(args.workspace)
+        try:
+            php = PhpPackage.capture(root, args.phpantom, tuple(args.php_source))
+        except (OSError, RuntimeError, ValueError):
+            print(
+                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, --phpantom, "
+                "PHP grammar and PSR-4 sources on POSIX.",
+                file=sys.stderr,
+            )
+            php = None
+        run(
+            workspace_path=root,
+            profile=ToolProfile(args.profile),
+            approved_manifests=(),
+            available_update=updates.startup_notice(),
+            php=php,
+        )
+        return 0
+    if kotlin:
         if (
             not args.kotlin_plugin
             or (not sources and not all(mixed))
@@ -1004,6 +1036,18 @@ def build_parser() -> ArgumentParser:
         help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
         "outside the package. Requires --workspace "
         "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    serve_parser.add_argument(
+        "--phpantom",
+        type=Path,
+        metavar="PATH",
+        help="External PHPantom executable for saved definitions in a trusted POSIX workspace.",
+    )
+    serve_parser.add_argument(
+        "--php-source",
+        action="append",
+        metavar="FILE",
+        help="Approve one project-relative PSR-4 class file. Repeat for up to eight files.",
     )
     java = serve_parser.add_argument_group(
         "Explicit Java project",

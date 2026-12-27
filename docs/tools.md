@@ -382,6 +382,22 @@ is `saved-java-definition`. Retry briefly for `definition_rejected="pending"`.
 Other rejections leave the target unresolved. Use ordinary inspection for
 source if the mode is absent. Use `mode="path"` to check a proposed target.
 
+#### Opening a saved PHP definition
+
+Enable [PHPantom](language-support.md#php-saved-file-definitions) and
+use the handle of the method containing the call. For a line containing
+exactly `return Rates::price();` on line 6, the first UTF-8 byte of
+`price` is column 15. Both coordinates start at one.
+
+```json
+{"symbols":["<quote>"],"mode":"definition","line":6,"column":15}
+```
+
+Check for `coverage.scope="saved-php-definition"` and a `definition`
+with provider `phpantom`, handle `h`, file, line and bounded source.
+A `definition_rejected` result leaves the destination unresolved. Use
+ordinary inspection for source. This lookup adds no call graph edges.
+
 #### Opening a saved Swift definition
 
 Enable [Swift definitions](language-support.md#swift-saved-file-definitions)

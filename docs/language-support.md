@@ -1,6 +1,6 @@
 ---
 title: Language support
-description: Choose structural navigation, Java, Kotlin and Swift definition lookup or verified call paths.
+description: Choose structural navigation, Java, Kotlin, PHP and Swift definition lookup or verified call paths.
 ---
 # Language support
 
@@ -12,6 +12,7 @@ verify a path even when structural inspection shows no calls.
 | --- | --- |
 | Open a declaration or read a use | [Source by handle or line](#opening-source) |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
+| Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
 | Find incoming or outgoing calls | [Eight structural entries](#structural-navigation) |
 | Check a proposed call chain | [Five CLI verifier families](#verified-paths), [explicit Java CLI setup](#java-cli-setup) or [JVM hosts](#explicit-jvm-monitors) |
@@ -141,6 +142,35 @@ Separately, a Python host can [enable inline javac evidence](https://github.com/
 for a single Java caller. An ordinary inspection can then include two
 verified targets in `javac_calls`. If either target cannot be verified
 or the pair exceeds the budget, inspection keeps its structural response.
+
+## PHP saved-file definitions
+
+On POSIX, install the PHP grammar with `synapse grammars install` and
+provide a trusted PHPantom executable outside the project (tested with
+1.1.0). Run `synapse backend list php` to check the grammar and PATH.
+Pass the absolute executable path even if the command finds it.
+
+For example, use a root `composer.json` with
+`{"autoload":{"psr-4":{"App\\":"src/"}}}`. Put classes `App\Order` and
+`App\Rates` in the matching files. From the trusted project root, run
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
+  --phpantom /opt/tools/phpantom_lsp \
+  --php-source src/Order.php --php-source src/Rates.php
+```
+
+Approve one to eight saved UTF-8 class files, including the caller and
+target (4 MiB total). Use one PSR-4 prefix and one relative directory
+ending in `/` as the only autoload rule. Each file must declare one
+matching namespace and class. Synapse gives PHPantom a temporary copy
+of these files and the mapping. It does not run Composer, load scripts
+or discover dependencies in `vendor`.
+
+Use [definition mode](tools.md#opening-a-saved-php-definition) for a
+static method name. Restart the server after changing approved files or
+the manifest. Missing trust, invalid inputs or an absent executable at
+startup leave structural navigation available without definition mode.
 
 ## Swift saved-file definitions
 
