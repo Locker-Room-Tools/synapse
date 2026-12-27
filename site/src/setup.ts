@@ -39,7 +39,7 @@ export const groups = {
     options: [['codex', 'Codex'], ['claude-code', 'Claude Code'], ['opencode', 'OpenCode']].map(([id, name]) => ({
       id, name, file: 'Terminal', code: 'synapse install ' + id,
       hint: 'Restart ' + name + ' in your repository after setup.',
-      check: 'Run synapse doctor --path . --agent ' + id + ' in the repository to check the connection.',
+      check: 'Run synapse doctor --path . --agent ' + id + ' --scope user in the repository to check global setup and test a fresh MCP server. This can build the index.',
     })),
   },
 };

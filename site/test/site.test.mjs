@@ -40,6 +40,9 @@ test('Quick Install and the guide share commands and keep a plain installation l
   for (const [, id] of docs.matchAll(/data-guide="([^"]+)"/g)) assert.ok(docs.includes('id="' + id + '"'));
   assert.ok(docs.includes('data-guide="guide-install"'));
   assert.ok(docs.includes('id="cli-setup"'));
+  for (const agent of ['codex', 'claude-code', 'opencode']) {
+    assert.ok(docs.includes(`synapse doctor --path . --agent ${agent} --scope user`), agent);
+  }
   assert.match(docs, /Troubleshooting/);
 });
 

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `synapse doctor` and project setup now report a failed `mcp_call` when
+  `synapse_orient` returns a tool error or an invalid orientation response.
+- The CLI quickstart checks user-scoped settings after global installation.
+
 ## [0.14.0] - 2026-12-27
 
 ### Added

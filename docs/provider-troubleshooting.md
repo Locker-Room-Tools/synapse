@@ -60,11 +60,11 @@ done'
 synapse doctor --path "$(pwd -P)"
 ```
 
-Doctor can [repair or build the index](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/cli/doctor.py#L163-L185)
-and [launch a fresh server](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/cli/doctor.py#L54-L88) with
+Doctor can [repair or build the index](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/cli/doctor.py#L181-L203)
+and [launch a fresh server](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/cli/doctor.py#L54-L106) with
 the inherited environment. Check `index`, `indexed_files` and `mcp_call`
 first. If a grammar is missing, run `synapse grammars install` in the
-server environment. Then read [`server_instructions`](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_doctor.py#L293-L322).
+server environment. Then read [`server_instructions`](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_doctor.py#L295-L320).
 
 | Doctor result | Next check |
 | --- | --- |

@@ -390,9 +390,13 @@ def test_doctor_validates_mcp_path(
     async def fake_probe(
         _workspace_root: Path,
         _profile: ToolProfile = ToolProfile.DEFAULT,
-    ) -> tuple[list[str], int, str | None]:
+    ) -> tuple[list[str], cli_doctor.DoctorCheck, str | None]:
         expected = cli_doctor.expected_tools(ToolProfile.DEFAULT)
-        return sorted(expected), 1, "Use Synapse first"
+        return (
+            sorted(expected),
+            cli_doctor.DoctorCheck("mcp_call", "ok", "orientation returned"),
+            "Use Synapse first",
+        )
 
     monkeypatch.setattr(cli_doctor, "_probe_mcp", fake_probe)
     monkeypatch.setattr(
