@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 
-from synapse.core.index import SCHEMA_VERSION
+from synapse.core.index import PENDING_REFRESH_KEY, SCHEMA_VERSION
 from synapse.core.index.schema import create_secondary_indexes, initialize_schema
 
 # Keep one term per file, including its identity, and a separate term for global metadata.
@@ -32,7 +32,8 @@ def _sum(connection: sqlite3.Connection, paths: Iterable[str] | None = None) -> 
     queries = [_query(connection, table) for table in _TABLES]
     metadata = connection.execute(
         "SELECT json_group_array(json_array(key,value)) FROM "
-        "(SELECT * FROM index_meta ORDER BY key)"
+        "(SELECT * FROM index_meta WHERE key<>? ORDER BY key)",
+        (PENDING_REFRESH_KEY,),
     ).fetchone()[0]
     total = int.from_bytes(hashlib.sha256(metadata.encode()).digest())
     if paths is None:
@@ -78,11 +79,17 @@ def copy_verified_rows(connection: sqlite3.Connection, expected: str) -> None:
         connection.execute("BEGIN")
         if connection.execute("PRAGMA donor.user_version").fetchone()[0] != SCHEMA_VERSION:
             raise ValueError("Incompatible donor schema")
-        for table in (*_TABLES, "index_meta"):
+        for table in _TABLES:
             order = "" if table == "python_import_facts" else " ORDER BY rowid"
             connection.execute(
                 f"INSERT INTO main.{table} SELECT * FROM donor.{table} NOT INDEXED{order}"
             )
+        # Watch state belongs to the live workspace, never to a seed.
+        connection.execute(
+            "INSERT INTO main.index_meta SELECT * FROM donor.index_meta NOT INDEXED "
+            "WHERE key<>? ORDER BY rowid",
+            (PENDING_REFRESH_KEY,),
+        )
         if f"{_sum(connection):064x}" != expected:
             raise ValueError("Unverified incremental snapshot")
         create_secondary_indexes(connection)

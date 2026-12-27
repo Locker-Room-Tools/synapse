@@ -95,7 +95,8 @@ Languages are data, not code. There is no per-language branching in the parser.
    `src/synapse/queries/<lang>/references.scm`.
 2. Register the language in
    [src/synapse/core/languages/registry.py](src/synapse/core/languages/registry.py),
-   mapping its captures onto Container / Entity / Worker. There is no separate grammar
+   using `_language("id", ".ext")` and `_replace` for exceptions. Update
+   `test_registry_order_and_identities` in the registry tests. There is no separate grammar
    list — `synapse grammars install` derives the set from `LanguageSpec.tree_sitter_name`,
    so the grammar must be one `tree-sitter-language-pack` ships.
 3. Add a sample tuple to the matching `TIER*_SAMPLES` table in

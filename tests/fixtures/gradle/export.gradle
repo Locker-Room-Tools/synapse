@@ -1,0 +1,61 @@
+// Applied only to the generated fixture. Export the selected task at execution time.
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+def digest = { File f -> MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
+def paths = { files -> files.collect { it.absolutePath } }
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    gradle.startParameter.taskNames.each { name ->
+        def task = root.tasks.getByPath(name)
+        assert task instanceof JavaCompile && task.path == name
+        task.doFirst {
+            def compiler = task.javaCompiler.get()
+            def meta = compiler.metadata
+            def opts = task.options
+            def inputs = (task.source.files as List) + (task.classpath.files as List)
+            def hashes = [:]
+            inputs.each { f ->
+                if (f.isDirectory()) {
+                    f.eachFileRecurse { child ->
+                        if (child.isFile()) hashes[child.absolutePath] = digest(child)
+                    }
+                } else {
+                    hashes[f.absolutePath] = digest(f)
+                }
+            }
+            def outputs = task.outputs.files.files
+            def data = [
+                task: task.path,
+                sources: paths(task.source.files),
+                classpath: paths(task.classpath.files),
+                hashes: hashes,
+                jdk: meta.installationPath.asFile.absolutePath,
+                javac: compiler.executablePath.asFile.absolutePath,
+                runtime: meta.javaRuntimeVersion,
+                vendor: meta.vendor,
+                language: meta.languageVersion.asInt(),
+                destination: task.destinationDirectory.get().asFile.absolutePath,
+                generated: opts.generatedSourceOutputDirectory.getOrNull()?.asFile?.absolutePath,
+                headers: opts.headerOutputDirectory.getOrNull()?.asFile?.absolutePath,
+                outputs: paths(outputs),
+                clean: outputs.every { !it.exists() || (it.isDirectory() && it.list().length == 0) },
+                options: [
+                    source: task.sourceCompatibility, target: task.targetCompatibility,
+                    release: opts.release.orNull, encoding: opts.encoding,
+                    args: opts.allCompilerArgs, providers: opts.compilerArgumentProviders.size(),
+                    processors: paths(opts.annotationProcessorPath ?: []),
+                    boot: paths(opts.bootstrapClasspath ?: []), sourcepath: paths(opts.sourcepath ?: []),
+                    fork: opts.fork, incremental: opts.incremental,
+                    inferModules: task.modularity.inferModulePath.get(),
+                    debug: opts.debug, debugLevel: opts.debugOptions.debugLevel,
+                    deprecation: opts.deprecation, warnings: opts.warnings, verbose: opts.verbose,
+                    failOnError: opts.failOnError, extensions: opts.extensionDirs
+                ]
+            ]
+            println('JAVA06 ' + JsonOutput.toJson(data))
+        }
+        task.doLast { println('COMPILED ' + task.path) }
+    }
+}

@@ -10,7 +10,12 @@ from synapse.core.watch.daemon import (
 from synapse.core.watch.debounce import WatchBatch
 from synapse.core.watch.java import gradle_workspace, javac_workspace
 from synapse.core.watch.kotlin import kotlin_workspace
-from synapse.core.watch.project import approved_workspace, project_manifests, project_workspace
+from synapse.core.watch.project import (
+    approved_workspace,
+    project_helper_paths,
+    project_manifests,
+    project_workspace,
+)
 from synapse.core.watch.reconcile import ReconcileResult, reconcile_workspace
 from synapse.core.watch.semantic import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import (
@@ -42,6 +47,7 @@ __all__ = [
     "gradle_workspace",
     "javac_workspace",
     "kotlin_workspace",
+    "project_helper_paths",
     "project_manifests",
     "project_workspace",
     "read_watch_status",

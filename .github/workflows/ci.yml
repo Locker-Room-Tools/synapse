@@ -193,3 +193,33 @@ jobs:
           /tmp/smoke-venv/bin/synapse grammars install
           /tmp/smoke-venv/bin/synapse index .
           /tmp/smoke-venv/bin/synapse --version
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Verify installed Java call lookup
+        timeout-minutes: 2
+        run: JDK_BIN="$JAVA_HOME/bin" /tmp/smoke-venv/bin/python -I backends/java/smoke.py dist/*.whl
+      - name: Verify installed Kotlin-to-Java call lookup
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          curl -fsSL --retry 3 -o "$work/kotlin.zip" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.3.20/kotlin-compiler-2.3.20.zip
+          echo "222ba516cdc4052ce0be9d2ec6adf3c5c64fc53156d7dd91d1f5317809431b98  $work/kotlin.zip" | sha256sum -c -
+          unzip -q "$work/kotlin.zip" -d "$work"
+          export JDK_BIN="$JAVA_HOME/bin" KOTLIN_HOME="$work/kotlinc"
+          sh backends/kotlin/build.sh "$work/build"
+          export SYNAPSE_TEST_JDK_BIN="$JDK_BIN" SYNAPSE_TEST_KOTLIN_HOME="$KOTLIN_HOME"
+          export SYNAPSE_TEST_KOTLIN_PLUGIN="$work/build/synapse-kotlin.jar"
+          export SYNAPSE_DATA_DIR="$work/data"
+          py=/tmp/smoke-venv/bin/python
+          uv pip install --python "$py" pytest==9.2.0
+          cp tests/core/navigation/test_kotlin_java_call_target.py "$work/"
+          cd "$work"
+          "$py" -I -m pytest -q -rp --color=no test_kotlin_java_call_target.py | tee results
+          # A missing toolchain would otherwise count as a successful skip.
+          grep -Fxq 'PASSED test_kotlin_java_call_target.py::test_signature_and_foreign_publication' results
+          grep -Fxq 'PASSED test_kotlin_java_call_target.py::test_live_kotlin_callers' results

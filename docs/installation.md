@@ -888,8 +888,21 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 ### Verified paths in trusted projects
 
-Synapse 0.9 provides experimental call verification for Go, Rust, C#,
-TypeScript (including TSX) and Python. Structural navigation works
+Run `synapse backend list` in the same environment as your server to
+check local grammars, helper files and host tools. The command shows
+which queries each backend supports and how to enable it. It does not
+download tools, run them, start a server or modify the workspace.
+`found` means a file was detected. Explicit tool paths can differ from
+PATH. Only the server can check trust, versions, project inputs and
+current evidence. For a verified path, check for `status="found"` and
+`coverage.scope="verified-backend-calls"` in the inspect response.
+
+The Synapse CLI discovers experimental verifiers for Go, Rust, C#,
+TypeScript (including TSX) and Python. See the [language matrix](language-support.md)
+for JVM host support. Synapse 0.10.0 also offers
+[Java CLI setup](language-support.md#java-cli-setup) and
+[saved Swift definitions](language-support.md#swift-saved-file-definitions).
+Structural navigation works
 without any extra tools or trust grants. To enable verification,
 the launching host can set `SYNAPSE_TRUSTED_WORKSPACE` to the canonical
 absolute path of one trusted project for that server process. Only grant

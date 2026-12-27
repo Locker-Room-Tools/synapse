@@ -122,6 +122,9 @@ with `coverage.provider = TypeScript`. In the same generation,
 `start → excluded` should return `outside-build` with
 `coverage.outside_build = ["end"]` on a membership-aware helper.
 
-The CLI selects the five families above. Java and Kotlin require
-[explicit JVM monitors](language-support.md#explicit-jvm-monitors)
-configured by an embedding host.
+The CLI discovers the five families above. For [explicit Java paths](language-support.md#explicit-jvm-monitors),
+check the running server's `--workspace`, `--java-executable`, `--java-helper`
+and either `--java-source-dir` or repeated `--java-source` arguments.
+Restart the server after adding or removing files in the selected directory.
+Doctor does not inherit these options.
+Kotlin and Gradle exports require an embedding host.

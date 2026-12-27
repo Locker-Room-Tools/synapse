@@ -1,0 +1,183 @@
+"""Read-only backend inventory and explicit Java helper installation."""
+
+import os
+import shutil
+import subprocess
+from argparse import Namespace
+from importlib.metadata import PackageNotFoundError, distribution
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
+from synapse.core.languages import LANGUAGES, missing_grammars
+from synapse.core.provenance import DISTRIBUTION_NAME
+from synapse.core.watch import project_helper_paths
+from synapse.core.workspace import data_root
+
+
+def _java_helper() -> Path:
+    return data_root() / "backends" / "java" / "SynapseJavac.class"
+
+
+def _jdk_tools() -> tuple[Path, Path] | None:
+    home = Path(os.environ.get("JAVA_HOME", ""))
+    if not home.is_absolute():
+        return None
+    try:
+        bin_dir = (home / "bin").resolve()
+        suffix = ".exe" if os.name == "nt" else ""
+        java, javac = (bin_dir / (name + suffix) for name in ("java", "javac"))
+        if all(p.is_file() and os.access(p, os.X_OK) for p in (java, javac)):
+            return java, javac
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def install_java(_args: Namespace) -> int:
+    tools = _jdk_tools()
+    if not tools:
+        raise ValueError(
+            "Set JAVA_HOME to the absolute path of a trusted full JDK with java and javac."
+        )
+    java, javac = tools
+    try:
+        package = distribution(DISTRIBUTION_NAME)
+        source = Path(str(package.locate_file("synapse/cli/SynapseJavac.java")))
+        dest = _java_helper()
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=dest.parent) as tmp:
+            stage = Path(tmp)
+            (stage / source.name).write_bytes(source.read_bytes())
+            for command in (
+                [str(javac), "-proc:none", source.name],
+                [str(java), "-cp", ".", "SynapseJavac"],
+            ):
+                subprocess.run(
+                    command,
+                    cwd=stage,
+                    env={"HOME": tmp, "PATH": str(java.parent)},
+                    stdout=subprocess.DEVNULL,
+                    check=True,
+                    timeout=30,
+                )
+            (stage / dest.name).replace(dest)
+    except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Java helper installation failed: {exc}") from exc
+    print(dest)
+    return 0
+
+
+def _tool(name: str) -> bool:
+    path = shutil.which(name)
+    return bool(path and Path(path).is_absolute())
+
+
+def _status(name: str, found: bool) -> str:
+    return f"{name}={'found' if found else 'missing'}"
+
+
+def _file(path: Path, *, executable: bool = False) -> bool:
+    try:
+        return (
+            path.is_file()
+            and path.resolve(strict=True) == path
+            and (not executable or os.access(path, os.X_OK))
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
+def _project_files(data: Path, family: str) -> str:
+    try:
+        helper, bundle = project_helper_paths(data, family)
+    except (OSError, RuntimeError, ValueError):
+        return f"invalid tool selection: check managed/{family}/active and its v1 or v2 directory"
+    checks = [
+        _status(str(helper.relative_to(data)), _file(helper, executable=family in {"go", "rust"}))
+    ]
+    if family == "typescript":
+        package = helper.parent if bundle else helper.parent / "node_modules/typescript"
+        checks.append(_status("typescript.js", _file(package / "lib/typescript.js")))
+    elif family == "rust":
+        modules = (bundle or data) / "scip/node_modules"
+        for package_name in ("@bufbuild/protobuf", "@scip-code/scip"):
+            checks.append(_status(package_name, _file(modules / package_name / "package.json")))
+    elif family == "csharp" and bundle:
+        host = bundle / "BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll"
+        checks.append(_status("MSBuild host", _file(host)))
+    elif family == "python":
+        checks.append(
+            _status("Pyright server", _file(helper.parent / "dist/pyright-langserver.js"))
+        )
+    return ", ".join(checks)
+
+
+def _explicit_tools() -> None:
+    jdk = _jdk_tools() is not None
+    helper = _java_helper()
+    installed = find_java_helper() is not None
+    print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
+    print("Java (javac) | verified call paths and fixed call definitions | explicit sources")
+    print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
+    print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
+    if not jdk or not installed:
+        print("  Set JAVA_HOME to a trusted full JDK. Build with synapse backend install java.")
+    print(
+        "  serve: --java-source-dir DIR or repeated --java-source FILE"
+        " (overrides: --java-executable PATH --java-helper PATH)"
+    )
+    print("Swift (SourceKit-LSP) | saved definitions only | isolated SwiftPM package on POSIX")
+    print("  " + _status("sourcekit-lsp on PATH", find_sourcekit_lsp() is not None))
+    print("  Install a Swift toolchain if needed. Use --swift-sourcekit-lsp [PATH].")
+    print("Kotlin (kotlinc) | top-level to static Java call paths | embedding host only")
+    print(
+        "  "
+        + _status("kotlinc on PATH", _tool("kotlinc"))
+        + ". Approve a JDK, Kotlin plugin and target JARs in the host."
+    )
+
+
+def list_backends(_args: Namespace) -> int:
+    """Report passive host observations separately from project activation."""
+    missing = set(missing_grammars())
+    print(f"Structural navigation ({len(LANGUAGES)} entries): indexed symbols and source")
+    for absent, label in ((False, "Grammar detected"), (True, "Grammar missing")):
+        names = [
+            name for name, spec in LANGUAGES.items() if (spec.tree_sitter_name in missing) == absent
+        ]
+        print(f"  {label}: {', '.join(names) or 'none'}")
+    if missing:
+        print("  To download missing grammars explicitly: synapse grammars install")
+    print(
+        "  Structural calls and paths: "
+        + ", ".join(name for name, spec in LANGUAGES.items() if spec.call_usage_kinds)
+    )
+
+    data = data_root()
+    print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
+    grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
+    print(f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root.")
+    print("Use synapse serve --workspace DIR. No server is started or queried here.")
+    print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
+    print(
+        f"\nVerified call paths | automatic selection with one trusted root manifest | data: {data}"
+    )
+    for family, label, manifest, tools in (
+        ("csharp", "C# (Roslyn)", "restored *.csproj", ("dotnet",)),
+        ("go", "Go", "go.mod", ("go",)),
+        ("python", "Python (Pyright)", "pyrightconfig.json", ("node",)),
+        ("rust", "Rust (rust-analyzer)", "Cargo.toml + Cargo.lock", ("cargo", "rustc", "node")),
+        ("typescript", "TypeScript / TSX", "tsconfig.json", ("node",)),
+    ):
+        print(f"{label} | {manifest}")
+        print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
+        print("  " + _project_files(data, family))
+    print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
+    print("Install missing PATH tools and stage helpers under the data directory.")
+    print("See https://synapse.lockertools.org/docs/installation/#optional-tool-directories")
+    print("\nExplicit activation")
+    _explicit_tools()
+    print("Java and Kotlin fixed-target lookup by position requires an embedding host.")
+    print("Other registered languages have structural navigation only.")
+    return 0

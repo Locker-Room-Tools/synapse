@@ -21,6 +21,23 @@ from synapse.core.languages.registry import (
 )
 
 
+def test_registry_order_and_identities() -> None:
+    assert " ".join(LANGUAGES) == (
+        "ada angular_template assembly astro awk bash c clojure cobol common_lisp cpp crystal "
+        "csharp cuda d dart elixir elm emacs_lisp erlang fish fsharp gdscript fortran glsl "
+        "gleam go groovy haxe haskell hlsl java javascript julia kotlin less lua luau matlab "
+        "nim nushell objc ocaml perl pascal php powershell purescript python r rescript ruby "
+        "rust scala scss smalltalk sql svelte swift typescript verilog vhdl vimscript tsx "
+        "vue wgsl zig zsh"
+    )
+    queries = {"csharp": "c_sharp", "tsx": "typescript"}
+    for name, spec in LANGUAGES.items():
+        assert spec.id == name
+        assert spec.query_dir == queries.get(name, name)
+        for extension in spec.extensions:
+            assert detect_language(Path("sample" + extension.upper())) == name
+
+
 def test_detect_language_by_extension() -> None:
     """Known extensions map to normalized language ids."""
     assert detect_language(Path("script.sh")) == "bash"

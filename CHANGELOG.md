@@ -6,6 +6,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+### Added
+
+- Run `synapse backend list` to check grammar and tool availability,
+  activation requirements and supported queries without starting analyzers.
+- Use `synapse_inspect(mode="definition")` with a caller and saved position
+  for fixed Java method calls or Swift references. No target handle is required.
+- Verify Java call paths from the CLI in a trusted project. Set `JAVA_HOME`
+  and run `synapse backend install java` to compile the bundled helper
+  offline. The server discovers the installed helper and JDK. Select files with `--java-source` or a directory with
+  `--java-source-dir`. Restart the server to refresh directory membership.
+- Enable saved Swift definitions with SourceKit-LSP on PATH or an explicit path.
+  Start `synapse serve` with `--workspace` and `--swift-sourcekit-lsp` and
+  grant the exact workspace through `SYNAPSE_TRUSTED_WORKSPACE`. The pilot
+  supports one flat SwiftPM target without dependencies. Unsaved editor
+  buffers are outside its scope.
+- Python hosts can opt into a pair of verified javac targets in an ordinary
+  inspection. If either target cannot be verified or the pair exceeds the
+  response budget, the structural reply is preserved.
+
+### Changed
+
+- The language guide distinguishes structural calls, definitions and
+  verified paths. Both default MCP tools remain available without a compiler.
+- Codex and Claude Code plugins 0.9.17 pin the Synapse 0.10.0 wheel.
+
+## [0.9.8] - 2026-12-27
+
+### Added
+
+- Ordinary and compact `synapse_inspect` replies now report
+  `coverage.relations_index_only = "pending"` while the watcher applies
+  detected changes. All stored relations may change, including empty
+  caller lists. Edits can precede detection. Restart older watchers
+  after upgrading to enable the warning.
+
+### Changed
+
+- The architecture guide explains how to follow a call, interpret
+  coverage and choose between structural and verified navigation.
+- The Codex and Claude Code plugins advance to 0.9.16 and pin Synapse 0.9.8.
+
+## [0.9.7] - 2026-12-26
+
+### Added
+
+- Python hosts can use `inspect_kotlin_java_call_target` to resolve a direct
+  static Java call from a top-level Kotlin function. Supply a trusted kotlinc
+  snapshot, the caller handle and a one-based UTF-8 byte position. The result
+  contains bounded source or an explicit gap. Class members and dynamic
+  dispatch remain outside this lookup.
+
+### Changed
+
+- Java and Kotlin hosts share the checks for caller identity and stale
+  evidence. The Java API, CLI and MCP tools keep their existing behavior.
+- The Codex and Claude Code plugins advance to 0.9.15 and pin Synapse 0.9.7.
+
+## [0.9.6] - 2026-12-26
+
+### Added
+
+- Python hosts embedding Synapse can use `inspect_java_call_target` to
+  resolve a fixed call inside a Java method from its caller handle and
+  one-based UTF-8 byte position. The host supplies a current, explicitly
+  trusted javac snapshot. The lookup returns bounded source or an explicit
+  gap without starting an analyzer. CLI and MCP behavior is unchanged.
+
+### Changed
+
+- Language registration now declares each ID once. All 68 language and
+  syntax entries retain their existing settings.
+- The Codex and Claude Code plugins advance to 0.9.14 and pin Synapse 0.9.6.
+
 ## [0.9.5] - 2026-12-26
 
 ### Added
@@ -15,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependencies and separate compiler settings for each build.
 - The Java monitor accepts an explicit Gradle release level matching
   the trusted JDK, source and target. This also enables verification
-  with [restricted multi-release JARs](backends/java/README.md#approved-gradle-archives).
+  with [restricted multi-release JARs](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/java/README.md#approved-gradle-archives).
 
 ### Changed
 
@@ -25,9 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JAR are rejected. The rebuilt Java helper also rejects these entries
   for direct inputs. The previous helper can still accept them.
 - Updating the Python package leaves external helpers unchanged.
-  [Rebuild and approve the Java helper](backends/java/README.md#upgrading-from-v094)
+  [Rebuild and approve the Java helper](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/java/README.md#upgrading-from-v094)
   for direct duplicate checks or explicit release levels. Rebuild and
-  approve the [Kotlin helper](backends/kotlin/README.md) for joint compilation
+  approve the [Kotlin helper](https://github.com/Locker-Room-Tools/synapse/blob/v0.9.5/backends/kotlin/README.md) for joint compilation
   or two target JARs. Recreate the monitors after upgrading.
 - The Codex and Claude Code plugins advance to 0.9.13 and pin Synapse 0.9.5.
 

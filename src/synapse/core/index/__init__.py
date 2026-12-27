@@ -45,7 +45,10 @@ from synapse.core.index.source import (
 from synapse.core.index.symbol_index import SymbolIndex
 from synapse.core.workspace import DEFAULT_DB_NAME
 
+PENDING_REFRESH_KEY = "watch_pending_refresh"
+
 __all__ = [
+    "PENDING_REFRESH_KEY",
     "DEFAULT_DB_NAME",
     "HANDLE_LENGTH",
     "HANDLE_PREFIX",

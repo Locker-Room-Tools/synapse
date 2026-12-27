@@ -19,8 +19,14 @@ from synapse.core.navigation.inspection import (
     inspect_backend_target,
     inspect_symbols,
 )
+from synapse.core.navigation.java import (
+    inspect_java_call_target,
+    inspect_java_use,
+    inspect_kotlin_java_call_target,
+)
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
+from synapse.core.navigation.swift import inspect_swift_definition, inspect_swift_use
 
 __all__ = [
     "INSPECT_DEFAULT_TOKEN_BUDGET",
@@ -34,6 +40,11 @@ __all__ = [
     "inspect_symbols",
     "inspect_backend_path",
     "inspect_backend_target",
+    "inspect_java_call_target",
+    "inspect_java_use",
+    "inspect_swift_definition",
+    "inspect_swift_use",
+    "inspect_kotlin_java_call_target",
     "orient_workspace",
     "preview_orientation",
 ]

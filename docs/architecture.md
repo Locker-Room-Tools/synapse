@@ -1,22 +1,135 @@
 ---
 title: Synapse Architecture
-description: Learn how Synapse parses repositories with tree-sitter, builds a local SQLite index, and serves code context over MCP.
+description: Follow a request from the local SQLite index through orient and inspect. See when trusted analyzers can verify a path and which JVM lookups require a Python host.
 ---
 # Synapse Architecture
 
-## Problem and solution summary
+Synapse answers code questions from a local SQLite index. The two
+default MCP tools work without a compiler. A trusted language analyzer
+can also verify a call path for a particular build. Its results live
+separately from the index and expire when the build changes.
 
-AI agents need accurate code context, but raw-text retrieval is token-heavy and can expose
-more intellectual property than necessary. Synapse is a local-first structural context
-engine: it parses code into symbols and relationships locally, stores an index on disk, and
-exposes concise structural answers through MCP.
+<span id="problem-and-solution-summary"></span>
+
+## From a question to source
+
+Suppose `profile` in `routes.py` calls `authenticate` in `auth.py`. When
+you ask “Who calls `authenticate`?”, the agent can follow that relationship
+with two tool requests.
+
+<div id="architecture-flow">
+
+1. **Index the workspace.** On first use, Synapse applies ignore rules,
+   hashes files and parses supported code with local tree-sitter grammars.
+   SQLite stores declarations, source ranges, compact handles and structural
+   relations. The watcher updates changed files.
+2. **Find the declaration.** [`synapse_orient`](tools.md#synapse_orient)
+   ranks literal matches for `authenticate`. If several names match,
+   the agent selects the handle for the declaration in `auth.py`.
+3. **Read the evidence.** [`synapse_inspect`](tools.md#synapse_inspect)
+   resolves the handle in one read snapshot. The caller group identifies
+   `profile` and the use line in `routes.py`. An import alone belongs
+   in the reference groups.
+
+</div>
+
+A handle identifies a declaration. It does not prove that a particular
+build calls it. To test the route from `profile` to `authenticate`, pass their
+handles to [path inspection](tools.md#following-a-call-path). Check
+`coverage.scope`, omissions and search limits before interpreting a miss.
+
+For implementation details, jump to the [component map](#component-responsibilities),
+[watcher lifecycle](#runtime-lifecycle) or [backend contract](#initial-backend-contract).
+
+### During an index refresh
+
+After the watcher detects a change, ordinary and compact inspection report
+`coverage.relations_index_only = "pending"`. For example, if you change the
+call in `routes.py`, inspecting the unchanged `authenticate` declaration
+can still list the old caller. Even an empty list may change. The watcher
+clears the marker in the transaction that updates the graph. A superseded
+update cannot clear a newer marker.
+
+The marker covers stored relations across the workspace. Synapse checks
+source excerpts separately. Edits can precede detection, so an unmarked
+reply cannot guarantee that the index matches disk. Restart older watcher
+processes after upgrading to enable the marker.
+
+## Analysis options
+
+The CLI and plugin servers discover five analyzer families. The host can set `SYNAPSE_TRUSTED_WORKSPACE`
+to one canonical absolute root. Only grant it where running project tools
+is safe. Neither a repository file nor an MCP argument can grant trust.
+The [selector](../src/synapse/core/watch/project.py) normally needs exactly
+one recognized root manifest, eligible inputs and compatible local tools.
+
+| CLI family | Root manifest | Analyzer |
+| --- | --- | --- |
+| C# | One `.csproj` | Roslyn |
+| Go | `go.mod` | Go packages and type checker |
+| Python | `pyrightconfig.json` | Pyright |
+| Rust | `Cargo.toml` | rust-analyzer |
+| TypeScript and TSX | `tsconfig.json` | TypeScript compiler |
+
+For one plain Java project the CLI can instead pass an
+[explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
+to the server. This disables automatic selection even when setup fails.
+
+A host can explicitly [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
+Each monitor publishes independently. One monitor must own the entire
+verified path, including any waypoint. See [trusted project setup](installation.md#verified-paths-in-trusted-projects)
+and the [provider lifecycle](provider-lifecycle.md).
+
+### JVM lookups for Python hosts
+
+An embedding host supplies an approved monitor, the workspace index and
+a current snapshot. The CLI does not discover these monitors. A host can
+[register monitors for paths](#host-supplied-path-monitors) or use the
+following Python APIs directly. Synapse also exposes the javac
+lookup through [inspect by position](tools.md#opening-a-saved-java-definition)
+when the server has an approved Java monitor.
+
+| Host API | Supported caller and target |
+| --- | --- |
+| [`inspect_java_call_target`](../backends/java/README.md#go-to-a-fixed-call-target-from-an-embedding-host) | A fixed call inside a Java method, using javac evidence |
+| [`inspect_kotlin_java_call_target`](../backends/kotlin/README.md#look-up-a-java-target-from-kotlin) | A direct static Java call from a top-level Kotlin function, using kotlinc evidence |
+
+Both take the caller handle and the invoked name's one-based line and
+UTF-8 byte column. Neither needs a proposed target. They read published
+evidence without launching analysis and return a handle and up to five
+source lines within 1,024 encoded bytes, or a gap. Kotlin class methods
+and runtime dispatch are outside this lookup.
 
 ## Semantic backend architecture
 
-Synapse 0.9 uses local language tools to verify call paths in
-[trusted projects](installation.md#verified-paths-in-trusted-projects).
-Verification is experimental. The structural index remains available
-without extra tools. Both paths use the same two default MCP tools.
+Verified paths ship as an **experimental option**. The structural watcher
+maintains the index while a separate monitor analyzes approved inputs in
+the background. Among MCP requests, only `synapse_inspect(mode="path")`
+uses verified calls. Ordinary inspection remains available during refresh.
+
+### Admission and fallback
+
+A provider reports a location for one generation. The [binder](../src/synapse/core/semantics/evidence.py)
+checks current input hashes, source bytes, exact declaration ranges and
+conflicts before returning a unique handle. A verified hop also requires
+an active call with a unique static target and a matching indexed use and
+owner. Provider facts never become rows in the structural graph.
+
+| Path request | Evidence available to the agent |
+| --- | --- |
+| No monitor covers any requested language | `indexed-exact-scoped-calls` searches structural relations. A hit can include code outside the build. |
+| One monitor owns every endpoint and waypoint | `verified-backend-calls` uses that generation alone. A found path identifies its provider and hops. |
+| Mixed ownership, pending analysis or changed inputs | Expect a gap such as `unavailable` or `stale`. Read source separately. Synapse never fills a missing verified hop with a structural guess. |
+
+A bounded `not-found` leaves reachability open. Check [path statuses](provider-lifecycle.md#what-a-path-request-sees)
+before retrying. A trusted Python host can opt into inline javac evidence.
+The [Swift pilot](language-support.md#swift-saved-file-definitions) resolves
+saved identifiers in a restricted SwiftPM package. General PHP and Swift
+project support and Kotlin member lookup remain experimental research. The implementation
+notes below include historical experiments. For supported configurations
+use the [language guide](language-support.md).
+
+### Responsibility boundaries
 
 | Responsibility | Owner |
 | --- | --- |
@@ -27,7 +140,7 @@ without extra tools. Both paths use the same two default MCP tools.
 | Task interpretation, search strategy and conclusions | Agent |
 
 Python hosts adapters for rust-analyzer, Go, Roslyn, TypeScript and
-Pyright. Each adapter manages its own compiler API, index format or
+Pyright, plus the explicit JVM monitors. Each adapter manages its own compiler API, index format or
 language server connection. Synapse validates the resulting evidence
 before adding a call to a path.
 
@@ -49,9 +162,9 @@ before adding a call to a path.
    late replies. When the provider is unavailable, keep structural
    navigation usable and report the gap. A known conflict or inactive
    site cannot regain trust through fallback.
-5. Project evidence through the existing orient and inspect tools.
-   Keep processing local and bounded. Ordinary navigation must never
-   trigger downloads or implicitly execute a project's build.
+5. Return the path with its scope, generation and limits. Keep ordinary
+   orientation and inspection structural. Navigation must never trigger
+   downloads or implicitly execute a project's build.
 
 Existing language-specific resolvers are in maintenance mode. Retire
 their responsibilities incrementally as adapters take over. When an
@@ -93,7 +206,7 @@ then checks the snapshot again before returning. The caller must keep
 the binding and source reply together. An empty, ambiguous, unsupported,
 invalid, conflicting or stale result provides no destination. No backend
 fact enters the structural relations table. This initial path is internal.
-The installed MCP tools continue to use the structural index.
+Ordinary MCP inspection continues to use the structural index.
 
 ### Explicit Go package evidence
 
@@ -341,6 +454,50 @@ including excerpts, and returns `stale`. A search that finds no route
 and encounters a stale binding also returns `stale`. The structural
 index can lag a newly published generation. Ordinary inspection remains
 independently available.
+
+### Host-supplied path monitors
+
+An embedding host can supply an unstarted
+`SemanticWorkspace` and explicitly select a companion provider. For
+example, to verify Java and TypeScript calls in the same stdio session,
+set `SYNAPSE_TRUSTED_WORKSPACE` in the host to the canonical absolute
+root. Prepare the [javac helper](../backends/java/README.md) and
+[TypeScript tools](installation.md#offline-typescript-and-python-tools)
+outside the project. The following example uses host-controlled `Path`
+values, a root `tsconfig.json` and one class-only JAR.
+
+```python
+from synapse.core.watch import javac_workspace
+from synapse.mcp.server import run
+
+java = javac_workspace(
+    root,
+    java=jdk_bin / "java",
+    helper=helper_dir / "SynapseJavac.class",
+    sources=("Parcel.java", "Rates.java"),
+    dependency=dependency_jar,
+)
+run(root, approved_monitors=(java,), approved_manifests=("tsconfig.json",))
+```
+
+Pass the monitor directly. The server owns startup, cancellation and
+shutdown. For a caller-managed lifetime, use
+`approved_workspace(root, ("tsconfig.json",), monitors=(java,))` from
+`synapse.core.watch`. Check for `None` before entering `group.watch()`.
+A mismatched grant, foreign monitor or replaced root invalidates selection.
+
+With supplied monitors, omit `approved_manifests` to run only those
+monitors. The only supported companion names are `go.mod` and
+`tsconfig.json`, each at most once. Without supplied monitors, the
+[CLI pair](installation.md#go-and-typescript-in-one-server) and default
+single-project selection are unchanged. No Java tools or source lists
+are discovered from the checkout.
+
+Overlapping claims block each conflicting monitor's entire language
+scope before companion tools are probed. A missing companion stays
+blocked. Other owners can still publish independent generations. A
+verified path must stay with one owner, including its waypoint. See the
+[monitor selection rules](../src/synapse/core/watch/project.py).
 
 ### MCP path integration
 
@@ -1607,12 +1764,13 @@ structural data. Tools return data structures instead of prose.
 Synapse stores file-level hashes in SQLite and reparses changed files. Later work can add
 Merkle tree summaries for directories and richer dependency invalidation.
 
-## Roadmap
+<span id="roadmap"></span>
 
-- **0.8.0 baseline** uses Python, tree-sitter, SQLite, MCP tools and the CLI.
-- **0.9.0** integrates [existing language backends](#semantic-backend-architecture)
-  behind the current navigation surface. The host language and process
-  model can evolve independently of the backend contract.
+## Extending the architecture
+
+For a new provider, follow the
+[onboarding checks](provider-onboarding.md) and establish definition
+quality before considering call or path support.
 
 ## Open questions and risks
 
