@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follow direct calls from named top-level functions to top-level `const`
   arrows in TypeScript and checked JavaScript with `inspect` definition.
   Reinstall the TypeScript helper and restart the server to enable this.
+- Open a class method selected by the TypeScript compiler in TS and
+  checked JavaScript. The definition reports `role="declaration"` and
+  makes no claim about runtime dispatch.
 
 ## [0.16.0] - 2026-12-27
 

@@ -121,15 +121,25 @@ function inspect({ts, root, files, dependency, standard, program}, info = false)
         const owner = ts.findAncestor(call.parent, n => ts.isFunctionLike(n) || ts.isClassLike(n));
         if (!owner || !ts.isFunctionDeclaration(owner) || !owner.name || !owner.body ||
             !ts.isSourceFile(owner.parent) || call.pos < owner.body.pos) return;
-        if (ts.isPropertyAccessExpression(call.expression)) {
-            const receiver = call.expression.expression;
-            if (!ts.isIdentifier(receiver) ||
-                !checker.getSymbolAtLocation(receiver)?.declarations?.some(ts.isNamespaceImport)) return;
-        }
         const selected = checker.getResolvedSignature(call)?.getDeclaration();
         if (!selected) return;
         let symbol = checker.getSymbolAtLocation(name);
         if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+        if (ts.isPropertyAccessExpression(call.expression)) {
+            const receiver = call.expression.expression;
+            if (!ts.isIdentifier(receiver)) return;
+            if (ts.isMethodDeclaration(selected)) {
+                const cls = selected.parent;
+                const type = checker.getTypeAtLocation(receiver);
+                if (!ts.isClassDeclaration(cls) || !cls.name || !ts.isSourceFile(cls.parent) ||
+                    !type.isClass() || type.symbol !== checker.getSymbolAtLocation(cls.name) ||
+                    !selected.body || !ts.isIdentifier(selected.name) ||
+                    symbol?.declarations?.length !== 1 || symbol.declarations[0] !== selected) return;
+                // Older readers see only the site. A declaration cannot prove dispatch.
+                return {declaration: {owner: span(owner.name), target: span(selected.name)}};
+            }
+            if (!checker.getSymbolAtLocation(receiver)?.declarations?.some(ts.isNamespaceImport)) return;
+        }
         if (ts.isArrowFunction(selected)) {
             const binding = selected.parent;
             if (!ts.isVariableDeclaration(binding) || binding.initializer !== selected ||

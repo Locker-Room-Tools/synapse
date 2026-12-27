@@ -373,6 +373,13 @@ the caller selects the provider.
 | `Roslyn` | `saved-csharp-definition` | A virtual method slot cannot establish the runtime target. |
 | `rust-analyzer` | `saved-rust-definition` | Direct calls in the selected Cargo build. Calls inside closures are excluded. |
 
+For a call such as `cart.total()` in a named top-level function, point at
+`total`. The updated TypeScript helper can return `role="declaration"` for
+a single method with a body on the receiver's own class. This identifies
+the statically selected declaration. An override may execute at runtime,
+so the declaration contributes no verified path edge. Union receivers,
+interface signatures and inherited methods are outside this lookup.
+
 Retry briefly for `definition_rejected="pending"`. Other rejections leave
 the target unresolved. Ordinary inspection still works.
 

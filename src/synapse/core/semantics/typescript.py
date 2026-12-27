@@ -156,13 +156,25 @@ class TypeScriptCalls:
             key = site.file, site.start
             if key in batch:
                 raise ValueError("Duplicate TypeScript site")
-            if "owner" not in row and "target" not in row:
+            declaration = "declaration" in row
+            if declaration:
+                if "owner" in row or "target" in row or not isinstance(row["declaration"], dict):
+                    raise ValueError("Invalid TypeScript declaration")
+                row = row["declaration"]
+            elif "owner" not in row and "target" not in row:
                 batch[key] = ()
                 continue
             owner, target = span(row.get("owner")), span(row.get("target"))
             if owner.file != site.file or owner.end > site.start:
                 raise ValueError("Invalid TypeScript owner")
             batch[key] = (
-                Evidence(snapshot, site, "call", row["target"]["text"], (target,), owner),
+                Evidence(
+                    snapshot,
+                    site,
+                    "declaration" if declaration else "call",
+                    row["target"]["text"],
+                    (target,),
+                    owner,
+                ),
             )
         return batch, selected

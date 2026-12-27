@@ -60,14 +60,17 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         "export function UiStart() { return UiLeaf() }\nexport function UiLeaf() { return 9 }\n"
     )
     (root / "ship.ts").write_text(
-        "export function tsStart() { { const tsArrow = () => 0; tsArrow(); } "
+        "export function tsStart(x: A | B) { { const tsArrow = () => 0; tsArrow(); } "
+        "const a = new A(); const b = new B(); a.fee(); b.fee(); x.fee(); "
         "return tsArrow() + tsLeaf() }\n"
         "export function tsLeaf() { return 7 }\nexport const tsArrow = () => 3;\n"
+        "class A { fee() { return 1 } }\nclass B { fee() { return 2 } }\n"
     )
     (root / "entry.js").write_text(
         'import { jsLeaf, jsArrow } from "./leaf.js";\n'
         "export function jsStart() { { const jsArrow = () => 0; jsArrow(); } "
-        "return jsArrow() + jsLeaf() }\n"
+        "const j = new J(); j.fee(); return jsArrow() + jsLeaf() }\n"
+        "class J { fee() { return 3 } }\n"
     )
     (root / "leaf.js").write_text(
         "export function jsLeaf() { return 11 }\nexport const jsArrow = () => 5;\n"
@@ -190,6 +193,35 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
                 assert f"const {name} = () =>" in definition["source"]
                 shadow = await call("synapse_inspect", **query, column=raw_line.index(token) + 1)
                 assert shadow["definition_rejected"] == "no-evidence", shadow
+
+            for caller, file, line, receiver, expected, value in (
+                (ts[0], "ship.ts", 1, "a", 4, 1),
+                (ts[0], "ship.ts", 1, "b", 5, 2),
+                (js[0], "entry.js", 2, "j", 3, 3),
+            ):
+                raw_line = (root / file).read_bytes().splitlines()[line - 1]
+                column = raw_line.index(f"{receiver}.fee()".encode()) + 3
+                method = await call(
+                    "synapse_inspect", symbols=[caller], mode="definition", line=line, column=column
+                )
+                assert "definition" in method, method
+                target_method = method["definition"]
+                assert target_method["role"] == "declaration"
+                assert (target_method["file"], target_method["line"]) == (file, expected)
+                assert f"return {value}" in target_method["source"]
+                path = await call(
+                    "synapse_inspect", symbols=[caller, target_method["h"]], mode="path"
+                )
+                assert path["status"] != "found" and not path.get("hops"), path
+
+            union = await call(
+                "synapse_inspect",
+                symbols=[ts[0]],
+                mode="definition",
+                line=1,
+                column=(root / "ship.ts").read_bytes().splitlines()[0].index(b"x.fee") + 3,
+            )
+            assert union["definition_rejected"] == "no-evidence", union
 
             for keys, _, file, line, name in cases:
                 source = root / file

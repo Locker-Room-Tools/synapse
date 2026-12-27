@@ -122,7 +122,8 @@ def _inspect_use(
             )
         )
         if "gap" not in item:
-            item.update(provider=provider, role="call")
+            item.update(provider=provider)
+            item.setdefault("role", "call")
     return render_definition(item, f"saved-{_LANGUAGES[provider][0]}-definition")
 
 
@@ -220,13 +221,17 @@ def _inspect_call_target(
         (fact,) = facts
         if fact.snapshot != request:
             return _gap("stale")
-        if fact.role != "call" or (fact.site.file, fact.site.start) != (file, offset):
+        if (fact.site.file, fact.site.start) != (file, offset):
+            return _gap("unsupported-site")
+        if fact.role != "call" and not (provider == "TypeScript" and fact.role == "declaration"):
             return _gap("unsupported-site")
         hit = _bound_target(
             reads, fact, request, caller, line, column, max_lines=5, kotlin_target=kotlin_target
         )
         if isinstance(hit, str):
             return hit
+        if fact.role == "declaration":
+            hit["role"] = "declaration"
         result = serialize(hit)
     if host.current() != request:
         return _gap("stale")
@@ -258,6 +263,8 @@ def _bound_target(
         )
     target = reads.get_symbols_by_handles([bound.handle]).get(bound.handle)
     if not target:
+        return _gap("unsupported-site")
+    if fact.role == "declaration" and target.kind != SymbolKind.METHOD:
         return _gap("unsupported-site")
     if kotlin_target:
         if (
