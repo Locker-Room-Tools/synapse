@@ -1514,6 +1514,27 @@ workspace trust. Restart the server to use the selection. If both slots
 are occupied, stop servers using the inactive slot and move that slot
 outside the tool directory before retrying. Keep the active slot intact.
 
+To install the helper and print a client configuration in one step
+(0.26.0 or later), use the following command **instead of** the install
+command above. Run it from a project with one regular, unlinked root
+`tsconfig.json` or `jsconfig.json`. Use a persistent CLI installation.
+
+```sh
+synapse backend install typescript --package /absolute/path/to/package --workspace . --mcp-config codex
+```
+
+The installer validates the manifest selection before running the compiler.
+Other language families are omitted. On success, stdout contains only the
+client configuration. If the helper is already installed, preview the same
+entry with `synapse backend list typescript --workspace . --mcp-config codex`
+without consuming another slot.
+
+Review the entry before merging it into the client configuration. The
+command leaves client settings and trust unchanged. For a trusted project,
+[grant the exact root in the host](#verified-paths-in-trusted-projects),
+restart the client and [verify a saved call](provider-troubleshooting.md#verify-a-repair-with-a-control).
+The installer's TSX example only checks the compiler.
+
 For Python, put the Pyright 1.1.414 package contents directly in a fresh
 Python slot. Keep the bundled stubs and the complete `dist/` directory.
 Check the inventory, select the slot and restart the server. Python

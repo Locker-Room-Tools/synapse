@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Use `--workspace DIR --mcp-config AGENT` with `synapse backend install typescript`
+  to print a matching client configuration after installing a trusted local
+  package. Client settings and workspace trust stay unchanged.
+
+### Changed
+
+- The troubleshooting guide now shows how to verify a call in the running
+  client and recover when semantic evidence is unavailable.
+
 ## [0.25.0] - 2026-12-28
 
 ### Added

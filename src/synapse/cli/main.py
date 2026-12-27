@@ -1049,6 +1049,18 @@ def build_parser() -> ArgumentParser:
     typescript.add_argument(
         "--package", required=True, type=Path, help="Absolute package directory. Runs its compiler."
     )
+    typescript.add_argument(
+        "--workspace",
+        type=Path,
+        metavar="DIR",
+        help="Select a root tsconfig.json or jsconfig.json for --mcp-config",
+    )
+    typescript.add_argument(
+        "--mcp-config",
+        choices=adapter_choices(),
+        metavar="AGENT",
+        help="With --workspace, print client config instead of the installed helper path",
+    )
     typescript.set_defaults(func=install_typescript)
 
     grammars_parser = subparsers.add_parser("grammars", help="Manage tree-sitter grammars")

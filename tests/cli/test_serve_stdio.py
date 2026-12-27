@@ -788,3 +788,92 @@ def test_typescript_reference_boundaries(tmp_path: Path, monkeypatch: pytest.Mon
     assert not available(app, leaf | {"compilerOptions": {"outDir": "dist"}})
     (dist / "unrelated.js").touch()
     assert not available(app, leaf)
+
+
+@pytest.mark.slow
+def test_typescript_install_config_over_stdio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
+    if not compiler:
+        pytest.skip("Set SYNAPSE_TEST_TYPESCRIPT for live verification")
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    root = tmp_path.resolve() / "mixed project"
+    root.mkdir()
+    (root / "go.mod").write_text("module example.org/demo\n")
+    (root / "tsconfig.json").write_text('{"files":["main.ts"]}')
+    (root / "main.ts").write_text(
+        "export function leaf() { return 1 }\nexport function start() { return leaf() }\n"
+    )
+    (root / "other.ts").write_text("export function excluded() { return 2 }\n")
+    config = subprocess.check_output(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "synapse",
+            "backend",
+            "install",
+            "typescript",
+            "--package",
+            str(Path(compiler).resolve(strict=True)),
+            "--workspace",
+            str(root),
+            "--mcp-config",
+            "codex",
+        ],
+        cwd=tmp_path,
+        text=True,
+        timeout=60,
+    )
+    entry = tomllib.loads(config)["mcp_servers"]["synapse"]
+    assert entry["args"][-2:] == ["--approve-manifest", "tsconfig.json"]
+
+    async def session(trusted: bool) -> None:
+        env = dict(os.environ, _SYNAPSE_PROBE="1")
+        if trusted:
+            env["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
+        params = StdioServerParameters(
+            command=entry["command"], args=entry["args"], env=env, cwd=tmp_path
+        )
+        async with (
+            asyncio.timeout(45),
+            stdio_client(params) as streams,
+            ClientSession(*streams) as client,
+        ):
+            await client.initialize()
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError, reply
+                (item,) = reply.content
+                assert isinstance(item, TextContent)
+                return dict(json.loads(item.text))
+
+            page = await call("synapse_orient", terms=["start", "leaf", "excluded"])
+            fields = page["match_fields"]
+            handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            args = dict(symbols=[handles["start"], handles["leaf"]], mode="path")
+            path = await call("synapse_inspect", **args)
+            if not trusted:
+                assert path["coverage"]["scope"] == "indexed-exact-scoped-calls"
+                assert path["status"] == "found"
+                return
+            while path["status"] == "unavailable":
+                await asyncio.sleep(0.1)
+                path = await call("synapse_inspect", **args)
+            assert path["status"] == "found", path
+            assert path["coverage"]["scope"] == "verified-backend-calls"
+            assert path["coverage"]["provider"] == "TypeScript"
+            outside = await call(
+                "synapse_inspect", symbols=[handles["start"], handles["excluded"]], mode="path"
+            )
+            assert outside["status"] == "outside-build"
+            assert outside["coverage"]["outside_build"] == ["end"]
+
+    try:
+        asyncio.run(session(False))
+        asyncio.run(session(True))
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)
