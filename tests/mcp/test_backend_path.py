@@ -224,6 +224,6 @@ def test_plugin_starts_only_supplied_monitors_on_granted_root(
         assert plugin.select(root.parent) is None and not host._running
         group = plugin.select(root)
         assert isinstance(group, PathOwners) and group is plugin.select(root)
-        assert group.owners == {"typescript": None, "tsx": None, "rust": host}
+        assert group.owners == {"typescript": None, "tsx": None, "javascript": None, "rust": host}
         ready(host)
     assert host.current() is None and not host._running

@@ -11,7 +11,7 @@ verify a path even when structural inspection shows no calls.
 | What you need | How to get it |
 | --- | --- |
 | Open a declaration or read a use | [Source by handle or line](#opening-source) |
-| Resolve a Go, C#, Python, Rust, TypeScript or TSX call | [Definition by position](tools.md#opening-a-verified-call-by-position) with the active project backend |
+| Resolve a Go, C#, Python, Rust, TypeScript, TSX or checked JavaScript call | [Definition by position](tools.md#opening-a-verified-call-by-position) with the active project backend |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
 | Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
@@ -73,7 +73,7 @@ to verify calls within each build independently.
 | Go | [Go module with go/packages](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [An interface declaration supplies no call edge](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_go.py#L78-L88) |
 | Python | [Pyright with pyrightconfig.json](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [A method can be the caller without being a supported destination](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_pyright.py#L255-L284) |
 | Rust | [Cargo with rust-analyzer](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [A unique root and a lockfile are required](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L281-L312) |
-| TypeScript and TSX | [TypeScript compiler with tsconfig.json](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [TS and TSX](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/typescript.py) can share a project. [Local JS or JSX prevents selection](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L542-L622) |
+| TypeScript, TSX and checked JavaScript | [TypeScript compiler with tsconfig.json](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [TS and TSX](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/typescript.py) can share a project. [Local .js files require allowJs and checkJs](installation.md#checked-javascript). JSX files prevent selection. |
 
 A verified route needs both `status="found"` and
 `coverage.scope="verified-backend-calls"`. Check `coverage.provider`.

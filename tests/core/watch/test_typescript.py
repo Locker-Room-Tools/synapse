@@ -60,7 +60,7 @@ def test_large_selector_requires_capability(root: Path, monkeypatch: pytest.Monk
         probe.return_value = b"synapse-typescript/discover/1 6.0.3"
         host = project_workspace(root)
         assert isinstance(host, TypeScriptWorkspace)
-        assert host.path_languages == ("typescript", "tsx")
+        assert host.path_languages == ("typescript", "tsx", "javascript")
         assert probe.call_args.args[-1] == "--discover-info"
 
 
@@ -100,10 +100,11 @@ def test_paired_discovery_survives_missing_go_helper(
         assert host.calls() is None
 
 
-def test_tsx_counts_towards_capture_limit(root: Path) -> None:
+@pytest.mark.parametrize("filename", ["view.tsx", "entry.js"])
+def test_source_counts_towards_capture_limit(root: Path, filename: str) -> None:
     (root / "node_modules/data.bin").unlink()
     assert not Project.scan(root).exceeds_capture_limit()
-    with (root / "view.tsx").open("wb") as stream:
+    with (root / filename).open("wb") as stream:
         stream.truncate(MAX_BYTES)
     assert Project.scan(root).exceeds_capture_limit()
     (root / "view.jsx").touch()

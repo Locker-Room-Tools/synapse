@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Follow direct calls between named top-level JavaScript functions with
+  `synapse_inspect` in definition or path mode. Trusted projects need the
+  updated TypeScript helper and a root `tsconfig.json` with `allowJs` and
+  `checkJs` enabled. Run `synapse backend list javascript` for setup.
+
 ### Fixed
 
 - `synapse doctor` and project setup now report a failed `mcp_call` when

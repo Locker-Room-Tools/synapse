@@ -17,7 +17,7 @@ from synapse.core.index import (
 from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import estimate_tokens, serialize
 from synapse.core.navigation.render import render_definition
-from synapse.core.semantics import CallBatch, Evidence, Snapshot, bind
+from synapse.core.semantics import CallBatch, Evidence, Snapshot, TypeScriptCalls, bind
 
 if TYPE_CHECKING:
     from synapse.core.watch import PathOwners, SemanticWorkspace
@@ -34,7 +34,7 @@ _LANGUAGES = {
     "javac": ("java",),
     "kotlinc": ("kotlin",),
     "go/packages": ("go",),
-    "TypeScript": ("typescript", "tsx"),
+    "TypeScript": TypeScriptCalls.LANGUAGES,
     "Pyright": ("python",),
     "Roslyn": ("csharp",),
     "rust-analyzer": ("rust",),
@@ -52,6 +52,8 @@ def definition_languages(workspace: "SemanticWorkspace | PathOwners") -> tuple[s
             if host is not None and lang in definition_languages(host)
         )
     languages = _LANGUAGES.get(workspace.provider, ())
+    if workspace.provider == "TypeScript" and workspace.path_languages == ("typescript", "tsx"):
+        return workspace.path_languages
     return languages if workspace.path_languages == languages else ()
 
 
@@ -183,7 +185,8 @@ def _inspect_call_target(
         if not owner:
             return _gap("unknown-caller")
         caller = symbol_handle(owner.id)
-        if owner.language not in _LANGUAGES[provider]:
+        languages = host.path_languages if provider == "TypeScript" else _LANGUAGES[provider]
+        if owner.language not in languages:
             return _gap("unsupported-site")
         if provider == "javac" and owner.kind != SymbolKind.METHOD:
             return _gap("unsupported-site")

@@ -59,7 +59,12 @@ def test_missing_owner_retains_claim(root: Path) -> None:
     (root / "go.mod").unlink()
     with patch("synapse.core.watch.project._provider", return_value=None) as probe:
         group = approved_workspace(root, PAIR[::-1])
-        assert group and group.owners == {"go": None, "typescript": None, "tsx": None}
+        assert group and group.owners == {
+            "go": None,
+            "typescript": None,
+            "tsx": None,
+            "javascript": None,
+        }
         probe.assert_called_once_with(root, "tsconfig.json", paired=True)
 
 
@@ -160,12 +165,17 @@ def test_withdrawn_grant_during_probe_rejects_all_owners(
 
 def test_explicit_monitor_does_not_discover_unapproved_manifests(root: Path) -> None:
     java = _monitor(root, "java")
-    ts = _monitor(root, "typescript", "tsx")
+    ts = _monitor(root, "typescript", "tsx", "javascript")
     with patch("synapse.core.watch.project._provider", return_value=ts) as probe:
         single = approved_workspace(root, (), monitors=(java,))
         assert single and single.owners == {"java": java}
         group = approved_workspace(root, ("tsconfig.json",), monitors=(java,))
-        assert group and group.owners == {"java": java, "typescript": ts, "tsx": ts}
+        assert group and group.owners == {
+            "java": java,
+            "typescript": ts,
+            "tsx": ts,
+            "javascript": ts,
+        }
         probe.assert_called_once_with(root, "tsconfig.json", paired=True)
     with java.watch(events=False):
         with pytest.raises(RuntimeError, match="already running"), group.watch(events=False):
@@ -181,6 +191,7 @@ def test_overlap_blocks_whole_claim_before_probe_but_keeps_other_owners(root: Pa
         assert group and group.owners == {
             "typescript": None,
             "tsx": None,
+            "javascript": None,
             "other": None,
             "java": java,
         }

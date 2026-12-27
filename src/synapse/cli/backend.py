@@ -294,7 +294,7 @@ PROJECT_BACKENDS = (
     ("go", "Go", "go.mod", ("go",)),
     ("python", "Python (Pyright)", "pyrightconfig.json", ("node",)),
     ("rust", "Rust (rust-analyzer)", "Cargo.toml + Cargo.lock", ("cargo", "rustc", "node")),
-    ("typescript", "TypeScript / TSX", "tsconfig.json", ("node",)),
+    ("typescript", "TypeScript / TSX / checked JavaScript", "tsconfig.json", ("node",)),
 )
 
 
@@ -319,7 +319,7 @@ def list_backends(args: Namespace) -> int:
         + (", ".join(name for name, spec in languages.items() if spec.call_usage_kinds) or "none")
     )
 
-    provider = "typescript" if name == "tsx" else name
+    provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
     if not projects and provider not in ("swift", "java", "kotlin", "php"):
         print("Structural navigation only.")
@@ -342,6 +342,7 @@ def list_backends(args: Namespace) -> int:
         if provider is None:
             print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
         if provider in (None, "typescript"):
+            print("  For .js files, set allowJs and checkJs in tsconfig.json.")
             print(
                 "  Run synapse backend install typescript --package DIR"
                 f" with trusted TypeScript {TypeScriptCalls.VERSION}."

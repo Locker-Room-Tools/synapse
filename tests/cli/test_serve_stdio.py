@@ -53,7 +53,8 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         "package parcel\nfunc GoStart() int { return GoLeaf() }\nfunc GoLeaf() int { return 7 }\n"
     )
     (root / "tsconfig.json").write_text(
-        '{"compilerOptions":{"types":[],"jsx":"preserve"},"files":["ship.ts","ui.tsx"]}'
+        '{"compilerOptions":{"types":[],"jsx":"preserve","allowJs":true,"checkJs":true},'
+        '"files":["ship.ts","ui.tsx","entry.js"]}'
     )
     (root / "ui.tsx").write_text(
         "export function UiStart() { return UiLeaf() }\nexport function UiLeaf() { return 9 }\n"
@@ -61,7 +62,11 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
     (root / "ship.ts").write_text(
         "export function tsStart() { return tsLeaf() }\nexport function tsLeaf() { return 7 }\n"
     )
-    names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf", "UiStart", "UiLeaf"]
+    (root / "entry.js").write_text(
+        'import { jsLeaf } from "./leaf.js";\nexport function jsStart() { return jsLeaf() }\n'
+    )
+    (root / "leaf.js").write_text("export function jsLeaf() { return 11 }\n")
+    names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf", "UiStart", "UiLeaf", "jsStart", "jsLeaf"]
 
     baseline: dict[str, dict[str, Any]] = {}
 
@@ -85,7 +90,7 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         if grant != root and approve:
             assert "Check SYNAPSE_TRUSTED_WORKSPACE" in warnings
         elif missing:
-            languages = "go" if missing == "go/packages" else "tsx, typescript"
+            languages = "go" if missing == "go/packages" else "javascript, tsx, typescript"
             assert f"Verified paths unavailable for {languages} in this server" in warnings
         else:
             assert "Verified paths unavailable" not in warnings
@@ -111,13 +116,15 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
         go = [handles[n] for n in names[:2]]
         ts = [handles[n] for n in names[2:4]]
-        ui = [handles[n] for n in names[4:]]
+        ui = [handles[n] for n in names[4:6]]
+        js = [handles[n] for n in names[6:]]
         modes = json.dumps(tools["synapse_inspect"].inputSchema["properties"]["mode"])
         assert ('"definition"' in modes) == (approve and grant == root)
         cases = (
             (go, "go/packages", "parcel.go", 2, "GoLeaf"),
             (ts, "TypeScript", "ship.ts", 1, "tsLeaf"),
             (ui, "TypeScript", "ui.tsx", 1, "UiLeaf"),
+            (js, "TypeScript", "entry.js", 2, "jsLeaf"),
         )
         for keys, provider, file, line, name in cases:
             while True:
@@ -152,7 +159,7 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
                 assert (
                     hit["definition"]["h"] == keys[1] and hit["definition"]["provider"] == provider
                 ), hit
-                assert hit["definition"]["file"] == file
+                assert hit["definition"]["file"] == ("leaf.js" if keys == js else file)
                 shifted = await call("synapse_inspect", **args, column=column + 1)
                 assert shifted["definition_rejected"] == "no-evidence"
         if approve and grant == root:
@@ -188,6 +195,16 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
             (data / "bin/synapse-go").unlink()
             await session(root, True, "go/packages")
             shutil.copy2(helper, data / "bin/synapse-go")
+            config = root / "tsconfig.json"
+            original = config.read_text()
+            config.write_text(original.replace('"checkJs":true', '"checkJs":false'))
+            await session(root, True, "TypeScript")
+            config.write_text(original)
+            leaf = root / "leaf.js"
+            checked = leaf.read_text()
+            leaf.write_text("// @ts-nocheck\n" + checked)
+            await session(root, True, "TypeScript")
+            leaf.write_text(checked)
             ts_helper.unlink()
             await session(root, True, "TypeScript")
 

@@ -55,7 +55,9 @@ function createProject(ts, root, entriesByPath, read) {
         const absolute = ts.getNormalizedAbsolutePath(name, base);
         return absolute === root || absolute.startsWith(root + "/");
     }
-    if (config.errors.length || config.projectReferences?.length || opts.allowJs || opts.noCheck ||
+    const localJs = [...files.keys()].some(name => name.endsWith(".js") && !dependency(name));
+    if (config.errors.length || config.projectReferences?.length || opts.noCheck ||
+        ((localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
         opts.types?.length || opts.typeRoots || opts.plugins?.length ||
         !config.fileNames.every(name => files.has(name)) || !includes.every(name => local(name)) ||
         ![opts.baseUrl, opts.rootDir, ...(opts.rootDirs ?? [])].every(name => !name || local(name)) ||
@@ -91,6 +93,9 @@ function inspect({ts, root, files, dependency, standard, program}, info = false)
     });
     for (const file of program.getSourceFiles()) {
         if (standard(file.fileName)) continue;
+        if (file.fileName.endsWith(".js") && file.checkJsDirective?.enabled === false) {
+            throw Error("Unchecked JavaScript file");
+        }
         if (dependency(file.fileName) && !file.isDeclarationFile) throw Error("Package implementation");
         if (file.typeReferenceDirectives.length || file.referencedFiles.some(ref =>
             !files.has(ts.resolveTripleslashReference(ref.fileName, file.fileName)))) {

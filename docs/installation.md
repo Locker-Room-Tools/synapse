@@ -912,7 +912,7 @@ pass the caller and destination handles from `synapse_orient`. For
 
 | Language ID | Prerequisites and activation | Inspect mode |
 | --- | --- | --- |
-| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `typescript`, `tsx`, [`javascript`](#checked-javascript) | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
@@ -996,7 +996,7 @@ The [two-crate comparison](../research/navigation/NATIVE-0.9-44.md)
 shows why the server can still verify some paths in either case.
 Restart the server after changing the toolchain or its cache.
 
-The TypeScript trial supports self-contained TS and TSX projects with a
+The TypeScript backend supports self-contained TS, TSX and checked JavaScript projects with a
 single root `tsconfig.json`. Use the [offline installer](#offline-typescript-and-python-tools)
 and restart the server. Existing fixed layouts with `calls.cjs` and
 `node_modules/typescript` under `typescript/` still work when no managed
@@ -1007,7 +1007,7 @@ ordinary capture stays structural.
 
 Installed dependencies are supported when the project has a
 root `package.json` and package imports resolve to declarations.
-The usual 2,048-file and 8 MiB limits cover local .ts, .tsx and .json inputs
+The usual 2,048-file and 8 MiB limits cover local .ts, .tsx, .js and .json inputs
 plus all files under node_modules, including unused packages.
 
 On POSIX, if that content exceeds 8 MiB, the current helper can
@@ -1019,8 +1019,8 @@ can make a previously unused file necessary. A failed read then
 withholds verified paths until recovery.
 
 Missing helper support, links (including linked package binaries),
-nested tsconfigs and local JS or JSX leave the server structural at
-startup. The compiler runs in the background on larger trees. Verified
+nested tsconfigs, `jsconfig.json` and local `.jsx`, `.mjs`, `.cjs`, `.mts`
+or `.cts` files leave the server structural at startup. The compiler runs in the background on larger trees. Verified
 paths can be unavailable during analysis or if the compiler rejects
 the configuration, references, ambient types or selected sources.
 Structural source and relation queries remain available. Synapse
@@ -1042,6 +1042,32 @@ server does not monitor host package changes. The
 [import check](../research/navigation/NATIVE-0.9-49.md) withholds
 unproven calls through external re-exports. It does not refresh the
 interpreter environment.
+
+#### Checked JavaScript
+
+For a project with local `.js` files, run `synapse backend list javascript`.
+Use the [TypeScript installer](#offline-typescript-and-python-tools) from
+Synapse 0.15.0 or later, even if an older helper already handles TS.
+Restart the server after updating the helper.
+
+The compiler must check the JavaScript. For example, a project with
+`app.js` importing a named function from `lib.js` can use this root
+`tsconfig.json`. Merge the settings into an existing config only if you
+want JavaScript checking in that project.
+
+```json
+{
+  "compilerOptions": { "allowJs": true, "checkJs": true, "types": [] },
+  "files": ["app.js"]
+}
+```
+
+In a [trusted workspace](#verified-paths-in-trusted-projects), ask the
+agent to follow a direct call from a named top-level function in `app.js`
+to its implementation in `lib.js`. Look for provider `TypeScript` in the
+[definition](tools.md#opening-a-verified-call-by-position) or verified path.
+A selected JavaScript file with `@ts-nocheck`, disabled checking or compiler
+errors prevents verification. Ordinary structural inspection remains available.
 
 #### Go and TypeScript in one server
 
@@ -1077,7 +1103,7 @@ remove both options and restart. Remove the grant too to disable analysis.
 Verify a known direct call in each language with `synapse_inspect` in
 `mode="path"`. Look for `coverage.scope` of `verified-backend-calls` and
 `coverage.provider` of `go/packages` or `TypeScript`. TypeScript also
-covers TSX. A missing manifest or failed tool check leaves that family's
+covers TSX and checked JavaScript. A missing manifest or failed tool check leaves that family's
 paths `unavailable` for the session. Fix the problem and restart. The
 other family can still verify calls. A path mixing owners, including a
 waypoint, is unavailable. Unclaimed languages stay structural.

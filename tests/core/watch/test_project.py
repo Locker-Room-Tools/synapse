@@ -548,6 +548,7 @@ def test_typescript_selector_checks_host_and_capture(
     (root / "base.json").write_text("{}")
     (root / "main.ts").touch()
     (root / "view.tsx").touch()
+    (root / "entry.js").touch()
     node = tmp_path / "node"
     node.touch()
     base = data_root() / "managed/typescript/v1" if managed else data_root()
@@ -586,11 +587,21 @@ def test_typescript_selector_checks_host_and_capture(
         assert project_workspace(root) is None
         probe.return_value = b"synapse-typescript/2"
         host = project_workspace(root)
-        assert host and host.path_languages == ("typescript", "tsx") and host.root == root
+        assert (
+            host
+            and host.path_languages == ("typescript", "tsx", "javascript")
+            and host.root == root
+        )
         assert probe.call_args.args == (node, str(helper), str(compiler), "--info")
         capture = json.loads(probe.call_args.kwargs["request"])
         assert capture["root"] == root.as_posix() and capture["version"] == "6.0.3"
-        assert set(capture["sources"]) == {"tsconfig.json", "base.json", "main.ts", "view.tsx"}
+        assert set(capture["sources"]) == {
+            "tsconfig.json",
+            "base.json",
+            "main.ts",
+            "view.tsx",
+            "entry.js",
+        }
 
 
 @pytest.mark.parametrize(
@@ -598,7 +609,8 @@ def test_typescript_selector_checks_host_and_capture(
     [
         "lib/tsconfig.json",
         "jsconfig.json",
-        "a.js",
+        "a.cjs",
+        "a.mjs",
         "a.jsx",
         "a.mts",
         "a.cts",

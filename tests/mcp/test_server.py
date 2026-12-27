@@ -217,5 +217,5 @@ def test_approved_pair_without_helpers_reports_both_scopes(
     monkeypatch.setattr(FastMCP, "run", lambda *args, **kwargs: None)
     server.run(root, approved_manifests=("go.mod", "tsconfig.json"))
     output = capsys.readouterr()
-    assert "Verified paths unavailable for go, tsx, typescript" in output.err
+    assert "Verified paths unavailable for go, javascript, tsx, typescript" in output.err
     assert not output.out

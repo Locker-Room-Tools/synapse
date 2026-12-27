@@ -48,6 +48,12 @@ from synapse.core.workspace import db_path
             "app.tsx",
             b"// app\nfunction run() { leaf() }\nfunction leaf() {}\n",
         ),
+        (
+            "TypeScript",
+            ("typescript", "tsx", "javascript"),
+            "app.js",
+            b"// app\nfunction run() { leaf() }\nfunction leaf() {}\n",
+        ),
     ],
 )
 def test_published_call(
@@ -89,3 +95,7 @@ def test_published_call(
     host.at.return_value = (fact, fact)
     miss = json.loads(inspect_call_use(index, host, symbol_handle(symbols["run"].id), 2, column))
     assert miss["definition_rejected"] == "ambiguous" and "definition" not in miss
+    if file == "app.js":
+        host.path_languages = ("typescript", "tsx")
+        result = json.loads(inspect_call_use(index, host, symbols["run"].id, 2, column))
+        assert result["definition_rejected"] == "unsupported-site"

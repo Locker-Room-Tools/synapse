@@ -96,7 +96,14 @@ def test_bad_calls(project: tuple[TypeScriptCalls, Snapshot], calls: object) -> 
 
 
 @pytest.mark.parametrize(
-    "package", ["node_modules/pkg/lib.ts", "node_modules/pkg/lib.tsx", "lib.d.ts", "lib.jsx"]
+    "package",
+    [
+        "node_modules/pkg/lib.ts",
+        "node_modules/pkg/lib.tsx",
+        "node_modules/pkg/lib.js",
+        "lib.d.ts",
+        "lib.jsx",
+    ],
 )
 def test_invalid_path_target(project: tuple[TypeScriptCalls, Snapshot], package: str) -> None:
     query, snapshot = project

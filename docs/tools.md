@@ -261,12 +261,12 @@ trusted session for the owning module. A build change can bring the file
 into scope. A selected file with no established route still yields
 `not-found`. C# checks documents across the loaded project graph. An
 inactive `#if` branch in an included document does not put that file
-outside the build. TypeScript checks the full program. A TS or TSX
+outside the build. TypeScript checks the full program. A TS, TSX or checked JS
 file matched by `exclude` can still belong to the program through
 an import.
 
 In a trusted TypeScript project, verified paths can cross between
-`.ts` and `.tsx`. For example, `<Card value={read()} onClick={save} />`
+`.ts`, `.tsx` and [checked `.js`](installation.md#checked-javascript). For example, `<Card value={read()} onClick={save} />`
 contains one explicit call to `read`. The tag and the callback value
 alone establish no call to `Card` or `save`.
 
@@ -368,7 +368,7 @@ the caller selects the provider.
 | Provider | `coverage.scope` | Limit |
 | --- | --- | --- |
 | `go/packages` | `saved-go-definition` | An interface declaration alone cannot identify the implementation. |
-| `TypeScript` | `saved-typescript-definition` | TS and TSX share a project. Local JS or JSX prevents activation. |
+| `TypeScript` | `saved-typescript-definition` | TS, TSX and [checked JavaScript](installation.md#checked-javascript) share a project. Local JSX is unsupported. |
 | `Pyright` | `saved-python-definition` | Direct calls to supported functions only. A method can be a caller without being a supported target. |
 | `Roslyn` | `saved-csharp-definition` | A virtual method slot cannot establish the runtime target. |
 | `rust-analyzer` | `saved-rust-definition` | Direct calls in the selected Cargo build. Calls inside closures are excluded. |
