@@ -45,6 +45,13 @@ from synapse.core.workspace import data_root
             ("roslyn",),
         ),
         (
+            "csharp",
+            "Roslyn",
+            "External.cs",
+            "class Api { static int start() => Library.leaf(); }\n",
+            ("roslyn",),
+        ),
+        (
             "rust",
             "rust-analyzer",
             "src/lib.rs",
@@ -78,7 +85,7 @@ def test_project_definition(
             "<TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
         )
         restore_target = "App.csproj"
-        if file == "Api.cs":
+        if file in {"Api.cs", "External.cs"}:
             restore_target = "App.slnx"
             (root / restore_target).write_text(
                 '<Solution><Project Path="App.csproj" />'
@@ -86,8 +93,20 @@ def test_project_definition(
             )
             library = root / "Library"
             library.mkdir()
-            (library / "Library.csproj").write_text(project)
-            destination = library / "Library.cs"
+            if file == "External.cs":
+                # A same-named method in a different type cannot replace the linked target.
+                (root / "Decoy.cs").write_text("class Decoy { public static int leaf() => 5; }")
+                destination = root.parent / "Outside.cs"
+                (library / "Library.csproj").write_text(
+                    project.replace(
+                        "</Project>",
+                        '<ItemGroup><Compile Include="../../Outside.cs" Link="Outside.cs" />'
+                        '</ItemGroup></Project>',
+                    )
+                )
+            else:
+                (library / "Library.csproj").write_text(project)
+                destination = library / "Library.cs"
             destination.write_text("public class Library {\npublic static int leaf() => 7; }\n")
             project = project.replace(
                 "</Project>",
@@ -146,6 +165,11 @@ def test_project_definition(
             ) == "pending":
                 await asyncio.sleep(0.1)
             assert hit["coverage"]["scope"] == f"saved-{language}-definition"
+            if file == "External.cs":
+                assert "leaf" in handles
+                assert hit.get("definition_rejected") == "analysis-failed", hit
+                assert "definition" not in hit and "Outside.cs" not in json.dumps(hit)
+                return
             assert "definition" in hit, hit
             target = hit["definition"]
             assert target["provider"] == provider and target["h"] == handles["leaf"]
