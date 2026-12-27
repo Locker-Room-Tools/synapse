@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
@@ -28,7 +29,8 @@ class SynapseKotlin : CompilerPluginRegistrar(), IrGenerationExtension {
 
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val multiple = moduleFragment.files.size > 1
-        println(if (multiple) "synapse-kotlin/2" else "synapse-kotlin/1")
+        val local = java.lang.Boolean.getBoolean("synapse.kotlin.sources")
+        println(if (local) "synapse-kotlin/sources/1" else if (multiple) "synapse-kotlin/2" else "synapse-kotlin/1")
         for (file in moduleFragment.files) {
             if (multiple) println("file\t${file.fileEntry.name}")
             for (owner in file.declarations.filterIsInstance<IrSimpleFunction>()) {
@@ -43,6 +45,16 @@ class SynapseKotlin : CompilerPluginRegistrar(), IrGenerationExtension {
 
                     override fun visitCall(expression: IrCall) {
                         val target = expression.symbol.owner
+                        if (local) {
+                            val destination = target.parent as? IrFile
+                            if (destination != null && target.body != null && expression.origin == null) {
+                                println(listOf(owner.name, owner.startOffset, owner.endOffset,
+                                    expression.startOffset, expression.endOffset, target.name,
+                                    destination.fileEntry.name, target.startOffset).joinToString("\t"))
+                            }
+                            expression.acceptChildrenVoid(this)
+                            return
+                        }
                         if (target.dispatchReceiverParameter != null || target.parameters.size != 1) return
                         val source = (target.parent as? IrClass)?.source as? VirtualFileBasedSourceElement
                         val file = source?.virtualFile

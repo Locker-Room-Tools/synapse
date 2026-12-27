@@ -1,4 +1,4 @@
-"""Read fixed calls to Java methods from published javac or kotlinc evidence."""
+"""Read fixed JVM calls from published javac or kotlinc evidence."""
 
 import json
 import os
@@ -33,15 +33,38 @@ def inspect_java_use(
     index: SymbolIndex, host: "SemanticWorkspace", caller: str, line: int, column: int
 ) -> str:
     """Read the approved monitor's current fixed call without scheduling analysis."""
+    return _inspect_use(index, host, caller, line, column, "javac")
+
+
+def inspect_kotlin_use(
+    index: SymbolIndex, host: "SemanticWorkspace", caller: str, line: int, column: int
+) -> str:
+    """Resolve a saved top-level Kotlin call from the current source set."""
+    return _inspect_use(index, host, caller, line, column, "kotlinc")
+
+
+def _inspect_use(
+    index: SymbolIndex,
+    host: "SemanticWorkspace",
+    caller: str,
+    line: int,
+    column: int,
+    provider: Literal["javac", "kotlinc"],
+) -> str:
+    kotlin = provider == "kotlinc"
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(host.root):
         item: dict[str, object] = {"gap": "untrusted"}
     elif (snapshot := host.current()) is None:
         item = {"gap": host.failure_reason}
     else:
-        item = json.loads(inspect_java_call_target(index, host, snapshot, caller, line, column))
+        item = json.loads(
+            _inspect_jvm_target(
+                index, host, snapshot, caller, line, column, provider, kotlin_target=kotlin
+            )
+        )
         if "gap" not in item:
-            item.update(provider="javac", role="call")
-    return render_definition(item, "saved-java-definition")
+            item.update(provider=provider, role="call")
+    return render_definition(item, "saved-kotlin-definition" if kotlin else "saved-java-definition")
 
 
 def inspect_java_call_target(
@@ -58,7 +81,7 @@ def inspect_java_call_target(
     caller handle and one-based file line and UTF-8 byte column. Return JSON
     with h, file, line, source and truncated, or only gap. Never start analysis.
     """
-    return _inspect_java_target(index, host, request, caller, line, column, "javac")
+    return _inspect_jvm_target(index, host, request, caller, line, column, "javac")
 
 
 def inspect_kotlin_java_call_target(
@@ -75,10 +98,10 @@ def inspect_kotlin_java_call_target(
     caller handle and one-based file line and UTF-8 byte column of the name.
     Return JSON with h, file, line, source and truncated, or only gap.
     """
-    return _inspect_java_target(index, host, request, caller, line, column, "kotlinc")
+    return _inspect_jvm_target(index, host, request, caller, line, column, "kotlinc")
 
 
-def _inspect_java_target(
+def _inspect_jvm_target(
     index: SymbolIndex,
     host: "SemanticWorkspace",
     request: Snapshot,
@@ -86,6 +109,8 @@ def _inspect_java_target(
     line: int,
     column: int,
     provider: Literal["javac", "kotlinc"],
+    *,
+    kotlin_target: bool = False,
 ) -> str:
     root = host.root
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
@@ -142,7 +167,9 @@ def _inspect_java_target(
             return _gap("stale")
         if fact.role != "call" or (fact.site.file, fact.site.start) != (file, offset):
             return _gap("unsupported-site")
-        hit = _bound_target(reads, fact, request, caller, line, column, max_lines=5)
+        hit = _bound_target(
+            reads, fact, request, caller, line, column, max_lines=5, kotlin_target=kotlin_target
+        )
         if isinstance(hit, str):
             return hit
         result = serialize(hit)
@@ -162,6 +189,7 @@ def _bound_target(
     column: int,
     *,
     max_lines: int,
+    kotlin_target: bool = False,
 ) -> dict[str, object] | str:
     file = fact.site.file
     bound = bind(reads, fact, request)
@@ -174,7 +202,16 @@ def _bound_target(
             "owner-conflict" if reads.reference_at(file, line, column) else "unindexed-site"
         )
     target = reads.get_symbols_by_handles([bound.handle]).get(bound.handle)
-    if not target or target.language != "java" or target.kind != SymbolKind.METHOD:
+    if not target:
+        return _gap("unsupported-site")
+    if kotlin_target:
+        if (
+            target.language != "kotlin"
+            or target.kind != SymbolKind.FUNCTION
+            or target.container_id is not None
+        ):
+            return _gap("unsupported-site")
+    elif target.language != "java" or target.kind != SymbolKind.METHOD:
         return _gap("unsupported-site")
     window = read_verified_source_window(
         request.root,

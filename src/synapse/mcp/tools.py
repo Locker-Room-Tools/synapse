@@ -29,6 +29,7 @@ from synapse.core.navigation import (
     InspectRequest,
     OrientRequest,
     inspect_java_use,
+    inspect_kotlin_use,
     inspect_swift_use,
     inspect_symbols,
     orient_workspace,
@@ -308,7 +309,8 @@ class DefinitionInspection:
         ensure_navigation_ready(self.root)
         if isinstance(self.backend, SemanticWorkspace):
             index = SymbolIndex(db_path(self.root), read_only=True)
-            return inspect_java_use(index, self.backend, symbols[0], line, column)
+            lookup = inspect_kotlin_use if self.backend.provider == "kotlinc" else inspect_java_use
+            return lookup(index, self.backend, symbols[0], line, column)
         return await inspect_swift_use(self.root, self.backend, symbols[0], line, column)
 
 

@@ -23,6 +23,7 @@ from synapse.core.navigation.java import (
     inspect_java_call_target,
     inspect_java_use,
     inspect_kotlin_java_call_target,
+    inspect_kotlin_use,
 )
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
@@ -42,6 +43,7 @@ __all__ = [
     "inspect_backend_target",
     "inspect_java_call_target",
     "inspect_java_use",
+    "inspect_kotlin_use",
     "inspect_swift_definition",
     "inspect_swift_use",
     "inspect_kotlin_java_call_target",

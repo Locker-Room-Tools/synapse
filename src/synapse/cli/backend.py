@@ -270,7 +270,7 @@ def _swift_tools() -> None:
 
 
 def _kotlin_tools() -> None:
-    print("Kotlin (kotlinc) | top-level to static Java call paths | explicit sources on POSIX")
+    print("Kotlin (kotlinc) | Kotlin definitions or static Java paths | POSIX")
     print(
         "  "
         + ", ".join(
@@ -282,6 +282,7 @@ def _kotlin_tools() -> None:
         )
     )
     print("  Build with synapse backend install kotlin.")
+    print('  mode="definition": repeat --kotlin-source FILE with --kotlin-plugin PATH SHA256')
     print(
         "  serve: --kotlin-caller FILE --kotlin-target FILE SHA256 "
         "--kotlin-jar PATH SHA256 --kotlin-plugin PATH SHA256"

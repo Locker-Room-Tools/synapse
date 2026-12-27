@@ -72,6 +72,7 @@ def register_tools(
                 func = navigation.synapse_inspect
                 grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
                 java = bound.owners.get("java") if isinstance(bound, PathOwners) else bound
+                kotlin = bound.owners.get("kotlin") if isinstance(bound, PathOwners) else bound
                 if saved is not None and grant == str(saved[0]):
                     func = DefinitionInspection(navigation, *saved).synapse_inspect
                     description = f"{description}\n\n{getdoc(func)} Swift package only."
@@ -83,6 +84,14 @@ def register_tools(
                 ):
                     func = DefinitionInspection(navigation, java.root, java).synapse_inspect
                     description = f"{description}\n\n{getdoc(func)} Fixed Java method calls only."
+                elif (
+                    isinstance(kotlin, SemanticWorkspace)
+                    and kotlin.path_languages == ("kotlin",)
+                    and kotlin.provider == "kotlinc"
+                    and grant == str(kotlin.root)
+                ):
+                    func = DefinitionInspection(navigation, kotlin.root, kotlin).synapse_inspect
+                    description = f"{description}\n\n{getdoc(func)} Top-level Kotlin calls only."
             elif func is synapse_orient and isinstance(workspace, PluginWorkspace):
                 func = NavigationTools(workspace).synapse_orient
             # Normalize docstring indentation on Python versions before 3.13.

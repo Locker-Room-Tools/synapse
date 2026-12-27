@@ -130,8 +130,14 @@ def test_list_invalid_selection_does_not_fall_back(
         ("swift", ('mode="definition"', "--swift-sourcekit-lsp"), 'mode="path"'),
         (
             "kotlin",
-            ("--kotlin-caller", "backend install kotlin", 'mode="path"'),
-            'mode="definition"',
+            (
+                "--kotlin-source",
+                "--kotlin-caller",
+                "backend install kotlin",
+                'mode="path"',
+                'mode="definition"',
+            ),
+            "--java-helper",
         ),
         ("tsx", ("tsconfig.json", 'mode="path"'), "go.mod"),
         ("php", ("Structural navigation only",), "Semantic backends"),

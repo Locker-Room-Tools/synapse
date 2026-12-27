@@ -551,18 +551,21 @@ def _handle_serve(args: Namespace) -> int:
     directories = args.java_source_dir or []
     selection = args.java_source or directories
     java = args.java_executable or args.java_helper or selection
-    kotlin = (args.kotlin_caller, args.kotlin_target, args.kotlin_jar, args.kotlin_plugin)
-    if any(item is not None for item in kotlin):
+    mixed = (args.kotlin_caller, args.kotlin_target, args.kotlin_jar)
+    sources = args.kotlin_source
+    if sources or args.kotlin_plugin or any(item is not None for item in mixed):
         if (
-            not all(kotlin)
+            not args.kotlin_plugin
+            or (not sources and not all(mixed))
+            or (sources and any(item is not None for item in mixed))
             or not args.workspace
             or java
             or approved
             or hasattr(args, "swift_sourcekit_lsp")
         ):
             raise ValueError(
-                "Use --workspace with --kotlin-caller, --kotlin-target, --kotlin-jar "
-                "and --kotlin-plugin only."
+                "Use --workspace and --kotlin-plugin with either repeated --kotlin-source "
+                "or --kotlin-caller, --kotlin-target and --kotlin-jar."
             )
         approved = ()
         root = require_workspace_path(args.workspace)
@@ -571,8 +574,8 @@ def _handle_serve(args: Namespace) -> int:
                 raise ValueError("Expected a trusted workspace on POSIX.")
             executable = find_java_executable(root)
             home = kotlin_home()
-            archive = Path(args.kotlin_jar[0])
-            if not executable or not home or archive.is_relative_to(root):
+            archive = Path(args.kotlin_jar[0]) if args.kotlin_jar else None
+            if not executable or not home or (archive and archive.is_relative_to(root)):
                 raise ValueError("Expected external tools and archive.")
             monitors = (
                 kotlin_workspace(
@@ -581,12 +584,13 @@ def _handle_serve(args: Namespace) -> int:
                     kotlin_home=home,
                     plugin=Path(args.kotlin_plugin[0]),
                     plugin_sha256=args.kotlin_plugin[1],
-                    caller=args.kotlin_caller,
-                    source=args.kotlin_target[0],
-                    source_sha256=args.kotlin_target[1],
-                    classpath=(archive,),
+                    caller=sources[0] if sources else args.kotlin_caller,
+                    extra_callers=tuple(sources[1:]) if sources else (),
+                    source=args.kotlin_target[0] if archive else "",
+                    source_sha256=args.kotlin_target[1] if archive else "",
+                    classpath=(archive,) if archive else (),
                     origin=archive,
-                    archive_sha256=args.kotlin_jar[1],
+                    archive_sha256=args.kotlin_jar[1] if archive else "",
                 ),
             )
         except (OSError, RuntimeError, ValueError):
@@ -1028,8 +1032,14 @@ def build_parser() -> ArgumentParser:
         help="Select .java files recursively in one workspace-relative subdirectory at startup",
     )
     kotlin = serve_parser.add_argument_group(
-        "Explicit Kotlin to Java project",
+        "Explicit Kotlin project",
         "Requires a trusted --workspace, JAVA_HOME, KOTLIN_HOME and SHA-256 pins from the host.",
+    )
+    kotlin.add_argument(
+        "--kotlin-source",
+        action="append",
+        metavar="FILE",
+        help="Repeat for up to eight workspace-relative .kt files for Kotlin definition lookup",
     )
     kotlin.add_argument("--kotlin-caller", metavar="FILE", help="Workspace-relative .kt file")
     kotlin.add_argument(

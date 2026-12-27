@@ -149,6 +149,7 @@ def test_owner_and_origin(query: KotlinCalls) -> None:
 def test_no_compiler_on_stale_or_unapproved_inputs(
     query: KotlinCalls, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert query.origin is not None
     snap, sources = capture(query)
     with patch("synapse.core.semantics.kotlin.run_helper") as run:
         for bad in (
@@ -182,6 +183,7 @@ def test_order_and_closed_classpath(query: KotlinCalls) -> None:
     other = query.root.parent / "other.jar"
     with ZipFile(other, "w") as jar:
         jar.writestr("META-INF/MANIFEST.MF", "Class-Path: more.jar\n")
+    assert query.origin is not None
     both = replace(query, classpath=(query.origin, other))
     snap, sources = capture(both)
     assert snap.build != replace(query, classpath=(other, query.origin)).inputs()[0]
@@ -335,6 +337,7 @@ def test_second_binary_checked_before_kotlin(query: KotlinCalls, joint: bool) ->
         query = replace(query, plugin_sha256=sha256(query.plugin.read_bytes()).hexdigest())
     other = query.root / "Other.java"
     other.write_text("class Other {}")
+    assert query.origin is not None
     with ZipFile(query.origin, "a") as jar:
         jar.writestr("Other.class", b"wrong")
     query = replace(
@@ -437,6 +440,7 @@ def test_java_dependencies_require_the_complete_ordered_classpath(query: KotlinC
         with ZipFile(jar, "w") as archive:
             archive.writestr("lib/Leaf.class", jar.name.encode())
     pins = tuple((path, sha256(path.read_bytes()).hexdigest()) for path in (a, b))
+    assert query.origin is not None
     legacy = replace(query, classpath=(a, query.origin, b))
     approved = replace(legacy, java_dependencies=pins)
     assert legacy.inputs()[0] != approved.inputs()[0]
@@ -469,6 +473,7 @@ def test_java_dependencies_require_the_complete_ordered_classpath(query: KotlinC
 def test_approved_dependency_cannot_shadow_origin_or_extend_inputs(
     query: KotlinCalls, entry: str
 ) -> None:
+    assert query.origin is not None
     path = query.root.parent / "other.jar"
     with ZipFile(path, "w") as archive:
         archive.writestr(entry, b"class")
@@ -491,12 +496,14 @@ def test_secondary_origin_owns_only_declared_extra_sources(query: KotlinCalls) -
     extra = ("Other.java", "More.java")
     for name in extra:
         (query.root / name).write_text(JAVA)
+    assert query.origin is not None
     query = replace(
         query,
         classpath=(other, query.origin),
         extra_sources=tuple((name, query.source_sha256) for name in extra),
         secondary_origin=(other, pin, extra),
     )
+    assert query.origin is not None
     build, _ = query.inputs()
     assert replace(query, secondary_origin=(other, pin, extra[:1])).inputs()[0] != build
     for path, names in (
@@ -529,6 +536,7 @@ def two_archives(query: KotlinCalls) -> KotlinCalls:
     other = query.root / "Other.java"
     other.write_text("class Other {}")
     left, right, secondary = (query.root.parent / f"{n}.jar" for n in ("A", "B", "Other"))
+    assert query.origin is not None
     for jar in (left, right, secondary):
         with ZipFile(jar, "w") as archive:
             archive.writestr(f"{jar.stem}.class", jar.stem.encode())
@@ -565,6 +573,7 @@ def test_one_way_build_isolates_sources_and_preserves_dependency_order(
             (out / "Rates.class").write_bytes(b"class")
             return "\n".join(DECL).encode()
         assert source.name == other.name and out != outputs[0]
+        assert query.origin is not None
         assert jars == [left.read_bytes(), query.origin.read_bytes(), right.read_bytes()]
         return None
 
@@ -636,3 +645,40 @@ def test_task_settings_cannot_expand_approvals(two_archives: KotlinCalls) -> Non
     ):
         with pytest.raises(ValueError, match="task settings"):
             replace(two_archives, secondary_depends_on_primary=True, java_builds=tasks).inputs()
+
+
+def test_kotlin_source_set_binds_only_approved_files(query: KotlinCalls) -> None:
+    local = KotlinCalls(
+        query.root, query.java, query.home, query.plugin, query.plugin_sha256, query.caller
+    )
+    code = "fun quote() = fee()\nfun fee() = 1\n"
+    (local.root / local.caller).write_bytes(code.encode())
+    snapshot, sources = capture(local)
+    row = "quote\t0\t19\t14\t19\tfee\t/approved.kt\t20"
+
+    def decode(text: str) -> None:
+        batch = _decode(
+            snapshot,
+            sources,
+            {"/approved.kt": local.caller},
+            {},
+            f"synapse-kotlin/sources/1\n{text}\ndone\n".encode(),
+        )
+        (fact,) = batch[local.caller, 14]
+        assert fact.targets[0].file == local.caller and fact.targets[0].start == 24
+
+    decode(row)
+    for invalid in (
+        row.replace("/approved.kt", "/foreign.kt"),
+        row.replace("20", "21"),
+        row + "\n" + row,
+    ):
+        with pytest.raises(ValueError):
+            decode(invalid)
+    for invalid_set in (
+        replace(local, extra_callers=(local.caller,)),
+        replace(local, extra_callers=("other.kt",) * 8),
+        replace(local, classpath=query.classpath),
+    ):
+        with pytest.raises(ValueError):
+            invalid_set.inputs()

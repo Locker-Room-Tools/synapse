@@ -207,7 +207,12 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
     if fact.role == "inactive":
         return Binding(gap="inactive-site")
     (target,) = fact.targets
-    symbol = _declaration(reads, target, data[target.file])
+    symbol = _declaration(
+        reads,
+        target,
+        data[target.file],
+        callable_name=fact.role == "call" and snapshot.provider == "kotlinc",
+    )
     if isinstance(symbol, Binding):
         return symbol
     owner_handle = None
@@ -220,7 +225,7 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
         line = source.count(b"\n", 0, offset) + 1
         column = offset - source.rfind(b"\n", 0, offset)
         if fact.role == "call" and fact.owner is not None:
-            owner = _declaration(reads, fact.owner, source, call_owner=True)
+            owner = _declaration(reads, fact.owner, source, callable_name=True)
             if isinstance(owner, Binding):
                 return owner
             row = reads.reference_at(fact.site.file, line, column)
@@ -259,7 +264,7 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
 
 
 def _declaration(
-    reads: ReadProjections, target: Location, raw: bytes, *, call_owner: bool = False
+    reads: ReadProjections, target: Location, raw: bytes, *, callable_name: bool = False
 ) -> Symbol | Binding:
     if not 0 <= target.start < target.end <= len(raw):
         return Binding(gap="invalid")
@@ -298,7 +303,7 @@ def _declaration(
     if field == node:
         return exact[0]
     if (
-        call_owner
+        callable_name
         and field is None
         and len(matches) == 1
         and captures_owner_name(tree, exact[0], node)
