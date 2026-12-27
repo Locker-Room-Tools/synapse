@@ -210,4 +210,5 @@ def _toml_value(value: Any) -> str:
         return "true" if value else "false"
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
-    return json.dumps(value)
+    # TOML forbids JSON surrogate pairs and literal DEL.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")

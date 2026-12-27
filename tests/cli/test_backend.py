@@ -379,7 +379,7 @@ def test_manifest_config(
 ) -> None:
     from unittest.mock import patch
 
-    root = tmp_path.resolve() / "two projects"
+    root = tmp_path.resolve() / "two projects 🚀"
     root.mkdir()
     for name in ("go.work", "tsconfig.json"):
         (root / name).touch()
