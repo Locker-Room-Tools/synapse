@@ -6,10 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-28
+
 ### Changed
 
 - Quick start now offers a copyable first query and links to verification
   troubleshooting. The site skips new client registration on CLI upgrades.
+- The [installation guide](https://synapse.lockertools.org/docs/installation/#missing-or-wrong-definition)
+  explains how to narrow duplicate names and recover missing definitions
+  after correcting ignore rules.
+
+### Fixed
+
+- Links in historical release notes now respect the site deployment path.
 
 ## [0.26.0] - 2026-12-28
 
