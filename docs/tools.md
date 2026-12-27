@@ -200,8 +200,9 @@ as `[start, via, end]`. Both legs may contain additional calls. Omit `line`,
 
 With `status="found"`, read the ordered `nodes` array for declarations
 (handle, name, file, line). Each `hops[i]` connects `nodes[i]` to
-`nodes[i+1]`. Its `file` and `line` locate the use. The stored usage
-kind (`use`), resolution (`res`) and confidence (`conf`) describe that site.
+`nodes[i+1]`. Its `file` and `line` locate the use. Structural hops include
+usage kind (`use`), resolution (`res`) and confidence (`conf`). Backend hops
+report `res="backend"` and a one-based UTF-8 byte `column` instead of `conf`.
 When arguments or surrounding conditions matter, add `"focus":"source"`
 to the same request. This is the only supported non-default path focus.
 On POSIX, read `src[hops[i].src]` for the excerpt at hop `i`. Each excerpt
@@ -242,13 +243,14 @@ on a miss. Neither leg is returned alone. A repeated symbol yields
 (`start`, `via`, `end`). `over-budget` withholds the entire chain.
 
 For [experimental verification in trusted projects](installation.md#verified-paths-in-trusted-projects),
-`coverage.scope` distinguishes `verified-backend-calls` for the selected
-build from `indexed-exact-scoped-calls` for structural paths. A verified
-path uses one generation throughout. `unavailable` means there is no
-usable graph yet or analysis failed. This includes background input
-discovery in larger trusted TypeScript projects. `stale` means the inputs changed
-during the request. Both leave reachability unknown. Other inspection
-modes still read the structural index.
+require both `status="found"` and `coverage.scope="verified-backend-calls"`.
+Check `coverage.provider` and the reported sites. A verified path uses one
+generation throughout. A structural `found` has scope `indexed-exact-scoped-calls`.
+
+`unavailable` can mean pending analysis, a failed provider or a request
+spanning providers. `stale` means the evidence is no longer current.
+Both leave reachability unknown. Inspect the caller alone for source and
+[check the status and reason](provider-troubleshooting.md#verification-is-selected).
 
 In trusted Go modules and in trusted C# or TypeScript projects
 with the corresponding updated helper,
@@ -360,10 +362,12 @@ on line 4, use
 ```
 
 Check for `definition.h`, `file`, `line` and bounded `source`.
-Only a single current call with an indexed destination qualifies.
+Check the returned role when present. A declaration can identify a
+source location without proving a call edge.
 The server uses the same [project and build](language-support.md#verified-paths)
-as path lookup. When TypeScript and either Go or Rust are approved,
-the caller selects the provider.
+as path lookup. When several projects are
+[approved by manifest](installation.md#select-projects-by-manifest), the caller
+selects the provider.
 
 | Provider | `coverage.scope` | Limit |
 | --- | --- | --- |
