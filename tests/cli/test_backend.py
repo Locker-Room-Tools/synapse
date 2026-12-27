@@ -325,7 +325,10 @@ def test_multiple_backend_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert " ".join(f"--approve-manifest {name}" for name in names) in capsys.readouterr().out
     (tmp_path / "tsconfig.json").touch()
     assert main(args) == 0
-    assert "--approve-manifest jsconfig.json" not in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "--approve-manifest jsconfig.json" not in text
+    assert "Next: Choose one root manifest" in text
+    assert text.count("Next: ") == 5
 
 
 def test_workspace_inventory_selection(
@@ -358,7 +361,9 @@ def test_workspace_rejects_linked_manifest(
     except OSError:
         pytest.skip("symlinks unavailable")
     assert main(["backend", "list", "go", "--workspace", str(tmp_path)]) == 0
-    assert "Symlink rejected" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "Symlink rejected" in text
+    assert "Next: Use a regular, unlinked root manifest" in text
     assert main(["backend", "list", "--workspace", str(tmp_path), "--mcp-config", "codex"]) == 2
     assert not capsys.readouterr().out
 
@@ -437,3 +442,76 @@ def test_manifest_config_rejects_ambiguous_or_missing_inputs(
         (tmp_path / name).touch()
     assert main(args) == 2
     assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("language", "manifest", "tool", "helper"),
+    [
+        ("csharp", "Demo.csproj", "dotnet", "RoslynProject.dll"),
+        ("go", "go.mod", "go", "synapse-go"),
+        ("python", "pyrightconfig.json", "node", "Pyright server"),
+        ("rust", "Cargo.toml", "cargo", "rust-analyzer"),
+        ("javascript", "jsconfig.json", "node", "backend install typescript"),
+        ("tsx", "tsconfig.json", "node", "backend install typescript"),
+    ],
+)
+def test_project_next_step(
+    language: str,
+    manifest: str,
+    tool: str,
+    helper: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    args = ["backend", "list", language, "--workspace", str(root)]
+
+    def next_step() -> str:
+        assert main(args) == 0
+        output = capsys.readouterr().out
+        assert output.count("Next: ") == 1
+        return output.split("Next: ")[1].splitlines()[0]
+
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    monkeypatch.setenv("PATH", str(root))
+    assert "workspace root" in next_step()
+    (root / manifest).touch()
+    if language == "rust":
+        assert "Cargo.lock" in next_step()
+        (root / "Cargo.lock").touch()
+    assert "SYNAPSE_TRUSTED_WORKSPACE" in next_step()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    assert f"PATH: {tool}" in next_step()
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
+    assert helper in next_step()
+
+
+def test_files_alone_do_not_verify_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    (root / "go.mod").touch()
+    helper = data_root() / "bin" / ("synapse-go.exe" if os.name == "nt" else "synapse-go")
+    helper.parent.mkdir(parents=True)
+    helper.touch(mode=0o700)
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    args = ["backend", "list", "go", "--workspace", str(root)]
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+    output = capsys.readouterr().out
+    assert "Backend not verified" in output
+    step = output.split("Next: ")[1].splitlines()[0]
+    assert 'synapse_inspect mode="path"' in step
+    assert 'status="found"' in step and 'coverage.scope="verified-backend-calls"' in step
+    (root / "go.mod").rename(root / "go.work")
+    (root / "tsconfig.json").touch()
+    assert main(args) == 0
+    assert (
+        "--approve-manifest go.work" in capsys.readouterr().out.split("Next: ")[1].splitlines()[0]
+    )
