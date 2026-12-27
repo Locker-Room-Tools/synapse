@@ -18,7 +18,8 @@ type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 @dataclass(frozen=True, slots=True)
 class TypeScriptCalls:
     VERSION: ClassVar[str] = "6.0.3"
-    SOURCE_SUFFIXES: ClassVar[tuple[str, ...]] = (".ts", ".tsx")
+    LANGUAGES: ClassVar[tuple[str, ...]] = ("typescript", "tsx", "javascript")
+    SOURCE_SUFFIXES: ClassVar[tuple[str, ...]] = (".ts", ".tsx", ".js")
     node: Path
     helper: Path
     compiler: Path

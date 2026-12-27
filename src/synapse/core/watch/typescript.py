@@ -14,13 +14,13 @@ from synapse.core.watch.semantic import Batch, InputsPending, SemanticWorkspace
 
 MANIFEST = "tsconfig.json"
 TS_INPUTS = (*TypeScriptCalls.SOURCE_SUFFIXES, ".json")
-TS_LANGUAGES = ("typescript", "tsx")
+TS_LANGUAGES = TypeScriptCalls.LANGUAGES
 MAX_BYTES = 8 * 1024 * 1024
 type Stamp = tuple[int, int, int, int, int]
 
 
 def unsupported_source(name: str) -> bool:
-    return name == "jsconfig.json" or name.endswith((".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"))
+    return name == "jsconfig.json" or name.endswith((".mts", ".cts", ".jsx", ".mjs", ".cjs"))
 
 
 class EntryLimit(ValueError):

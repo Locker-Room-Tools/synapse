@@ -69,7 +69,7 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Go | `go.mod` | Go packages and type checker |
 | Python | `pyrightconfig.json` | Pyright |
 | Rust | `Cargo.toml` | rust-analyzer |
-| TypeScript and TSX | `tsconfig.json` | TypeScript compiler |
+| TypeScript, TSX and checked JavaScript | `tsconfig.json` | TypeScript compiler |
 
 For one plain Java project the CLI can instead pass an
 [explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
@@ -325,7 +325,7 @@ again. The server never combines edges from different frameworks.
 The [cycle 30 replay](../research/navigation/NATIVE-0.9-30.md) supplies
 `core.semantics.TypeScriptCalls` with trusted external paths to Node,
 the helper and TypeScript 6.0.3. The worker sees a captured tree of
-local TypeScript and JSON inputs plus compiler libraries. The compiler
+local TypeScript, JavaScript and JSON inputs plus compiler libraries. The compiler
 reads the root tsconfig, selects sources and resolves modules and
 overloads. The helper accepts a named top-level caller and a selected
 function symbol with one local implementation. A re-export can change
@@ -343,7 +343,9 @@ applies the same contract to a trusted root tsconfig.
 
 The [TSX replay](../research/navigation/NATIVE-0.9-51.md) uses the
 same compiler for .ts and .tsx. Both input strategies count TSX files
-against the capture limit. Each declaration still binds through the
+against the capture limit. The same applies to local `.js` inputs.
+The helper requires `allowJs` and `checkJs` for JavaScript and rejects
+selected JS files with checking disabled. Each declaration still binds through the
 grammar for its indexed file. A call expression inside a JSX attribute
 can contribute a hop. A JSX tag, a callback passed as a value and an
 implicit JSX factory invocation supply no explicit call site.
@@ -685,7 +687,7 @@ does not bypass the check. External SDK, package cache and other import changes
 require a restart. No navigation request evaluates MSBuild or restores
 packages. Project trust remains necessary because evaluation can run code.
 
-For small TypeScript projects the selector captures local .ts, .tsx and .json candidates,
+For small TypeScript projects the selector captures local .ts, .tsx, .js and .json candidates,
 including declarations, base configurations, package metadata and
 files outside the initial program. The [dependency trial](../research/navigation/NATIVE-0.9-38.md)
 also captures every regular file under project-local node_modules,
