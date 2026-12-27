@@ -12,15 +12,21 @@ from threading import Event
 from synapse.core.semantics import Snapshot, TypeScriptCalls
 from synapse.core.watch.semantic import Batch, InputsPending, SemanticWorkspace
 
-MANIFEST = "tsconfig.json"
+TS_CONFIGS = TypeScriptCalls.CONFIGS
 TS_INPUTS = (*TypeScriptCalls.SOURCE_SUFFIXES, ".json")
 TS_LANGUAGES = TypeScriptCalls.LANGUAGES
 MAX_BYTES = 8 * 1024 * 1024
 type Stamp = tuple[int, int, int, int, int]
 
 
+def conflicting_config(name: str, manifest: str, *, nested: bool, dependency: bool) -> bool:
+    if name not in TS_CONFIGS or (dependency and name == "jsconfig.json"):
+        return False
+    return nested or name != manifest
+
+
 def unsupported_source(name: str) -> bool:
-    return name == "jsconfig.json" or name.endswith((".mts", ".cts", ".jsx", ".mjs", ".cjs"))
+    return name.endswith((".mts", ".cts", ".jsx", ".mjs", ".cjs"))
 
 
 class EntryLimit(ValueError):
@@ -53,6 +59,7 @@ class Project:
     root: Path
     tree: dict[str, bool]
     stamps: dict[str, Stamp]
+    manifest: str
 
     def exceeds_capture_limit(self) -> bool:
         return (
@@ -65,7 +72,9 @@ class Project:
         )
 
     @classmethod
-    def scan(cls, root: Path, *, paired: bool = False) -> "Project":
+    def scan(
+        cls, root: Path, manifest: str = "tsconfig.json", *, paired: bool = False
+    ) -> "Project":
         names: dict[str, bool] = {}
         stamps: dict[str, Stamp] = {}
         pending = [root]
@@ -91,25 +100,28 @@ class Project:
                         raise ValueError("Linked or special input")
                     stamps[key] = stamp(info)
                     if parent == root and (
-                        name in {MANIFEST, "go.mod", "Cargo.toml", "pyrightconfig.json"}
+                        name in {*TS_CONFIGS, "go.mod", "Cargo.toml", "pyrightconfig.json"}
                         or path.suffix == ".csproj"
                     ):
                         manifests.add(name)
-                    if name == MANIFEST and parent != root:
-                        raise ValueError("Nested project")
-                    if "node_modules" in relative.parts[:-1]:
+                    in_package = "node_modules" in relative.parts[:-1]
+                    if conflicting_config(
+                        name, manifest, nested=parent != root, dependency=in_package
+                    ):
+                        raise ValueError("Nested or ambiguous project")
+                    if in_package:
                         dependency = True
                     elif unsupported_source(name):
                         raise ValueError("Unsupported TypeScript source")
         if (
-            MANIFEST not in manifests
+            manifest not in manifests
             or (not paired and len(manifests) != 1)
             or (dependency and "package.json" not in stamps)
         ):
             raise ValueError("Missing or ambiguous TypeScript project boundary")
-        if sum(stamps[n][2] for n in (MANIFEST, "package.json") if n in stamps) > MAX_BYTES:
+        if sum(stamps[n][2] for n in (manifest, "package.json") if n in stamps) > MAX_BYTES:
             raise ValueError("TypeScript configuration exceeds capture limit")
-        return cls(root, names, stamps)
+        return cls(root, names, stamps, manifest)
 
     def read(self, name: str, remaining: int) -> bytes:
         if self.tree.get(name) is not False or name not in self.stamps:
@@ -159,7 +171,7 @@ def _discover(query: TypeScriptCalls, project: Project, cancel: Event) -> Captur
         sources.clear()
         remaining = MAX_BYTES
         result = query.discover(project.root, project.tree, read, cancel)
-    if result is None or MANIFEST not in sources:
+    if result is None or project.manifest not in sources:
         raise ValueError("Incomplete discovery")
     return sources, result
 
@@ -174,7 +186,14 @@ class _Job:
 class TypeScriptWorkspace(SemanticWorkspace):
     """Reuse the semantic monitor's publication checks after background discovery."""
 
-    def __init__(self, root: Path, query: TypeScriptCalls, *, paired: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path,
+        query: TypeScriptCalls,
+        manifest: str = "tsconfig.json",
+        *,
+        paired: bool = False,
+    ) -> None:
         super().__init__(
             root,
             provider="TypeScript",
@@ -183,6 +202,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
             inputs=self._capture,
             produce=self._decode,
         )
+        self._manifest = manifest
         self._paired = paired
         self._query = query
         self._job: _Job | None = None
@@ -211,7 +231,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
         # Only the monitor checks an unpublished generation. A stale query
         # withdraws the old job and leaves scheduling to the next monitor pass.
         try:
-            current = Project.scan(self.root, paired=self._paired)
+            current = Project.scan(self.root, self._manifest, paired=self._paired)
             job = self._job
             if job is None:
                 cancel = Event()
@@ -228,7 +248,7 @@ class TypeScriptWorkspace(SemanticWorkspace):
                 for name, raw in sources.items():
                     if job.project.read(name, len(raw)) != raw:
                         raise ValueError("TypeScript source changed")
-                return MANIFEST, sources
+                return self._manifest, sources
         except Exception:
             self._discard()
             raise

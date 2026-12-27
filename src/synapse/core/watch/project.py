@@ -23,11 +23,13 @@ from synapse.core.semantics import (
 )
 from synapse.core.watch.semantic import Batch, PathOwners, SemanticWorkspace
 from synapse.core.watch.typescript import (
+    TS_CONFIGS,
     TS_INPUTS,
     TS_LANGUAGES,
     EntryLimit,
     Project,
     TypeScriptWorkspace,
+    conflicting_config,
     unsupported_source,
 )
 from synapse.core.workspace import data_root
@@ -35,7 +37,7 @@ from synapse.core.workspace import data_root
 _MANIFEST_FAMILIES = {
     "go.mod": "go",
     "Cargo.toml": "rust",
-    "tsconfig.json": "typescript",
+    **dict.fromkeys(TS_CONFIGS, "typescript"),
     "pyrightconfig.json": "python",
 }
 
@@ -70,7 +72,7 @@ def _inputs(
     if _manifest(root, only=manifest if paired else None) != manifest:
         raise ValueError("Missing or ambiguous project manifest")
     rust = manifest == "Cargo.toml"
-    typescript = manifest == "tsconfig.json"
+    typescript = manifest in TS_CONFIGS
     python = manifest == "pyrightconfig.json"
     suffixes: tuple[str, ...]
     files: tuple[str, ...]
@@ -113,11 +115,15 @@ def _inputs(
         for name in names:
             path = folder / name
             if (python or typescript) and (
-                path.is_symlink() or (name == manifest and folder != root)
+                path.is_symlink() or (python and name == manifest and folder != root)
             ):
                 raise ValueError("Unsupported linked input or nested project")
             if python and name.endswith((".pth", ".so", ".pyd")):
                 raise ValueError("Unsupported Python input")
+            if typescript and conflicting_config(
+                name, manifest, nested=folder != root, dependency=dependency
+            ):
+                raise ValueError("Unsupported nested or ambiguous TypeScript configuration")
             if typescript and not dependency and unsupported_source(name):
                 raise ValueError("Unsupported TypeScript input")
             if (
@@ -397,16 +403,15 @@ def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspa
 
 
 def _typescript_workspace(
-    root: Path, helper: Path, compiler: Path, *, paired: bool = False
+    root: Path, helper: Path, compiler: Path, manifest: str, *, paired: bool = False
 ) -> SemanticWorkspace | None:
     if compiler.resolve(strict=True) != compiler or not compiler.is_file():
         return None
     node = _host_tool(root, "node").resolve()
     query = TypeScriptCalls(node, helper, compiler)
-    manifest = "tsconfig.json"
     if os.name == "posix":
         try:
-            large = Project.scan(root, paired=paired).exceeds_capture_limit()
+            large = Project.scan(root, manifest, paired=paired).exceeds_capture_limit()
         except EntryLimit:
             # A small capture with many unrelated entries still uses the original path.
             large = False
@@ -414,7 +419,7 @@ def _typescript_workspace(
             info = _probe(node, str(helper), str(compiler), "--discover-info", cwd=helper.parent)
             if info != f"synapse-typescript/discover/1 {query.VERSION}".encode():
                 return None
-            return TypeScriptWorkspace(root, query, paired=paired)
+            return TypeScriptWorkspace(root, query, manifest, paired=paired)
     texts = {name: raw.decode() for name, raw in _inputs(root, manifest, paired=paired).items()}
     info = _probe(
         node,
@@ -613,7 +618,9 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
                     or info.get("version") != TypeScriptCalls.VERSION
                 ):
                     return None
-            return _typescript_workspace(root, helper, package / "lib/typescript.js", paired=paired)
+            return _typescript_workspace(
+                root, helper, package / "lib/typescript.js", manifest, paired=paired
+            )
         if family == "csharp":
             return _csharp_workspace(root, manifest, helper)
         return _rust_workspace(root, helper, (bundle or data) / "scip", managed=bundle is not None)

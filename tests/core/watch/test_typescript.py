@@ -39,6 +39,18 @@ def wait(ready: Callable[[], bool]) -> None:
         sleep(0.01)
 
 
+def test_jsconfig_requires_one_root_config(root: Path) -> None:
+    config = "jsconfig.json"
+    (root / "tsconfig.json").rename(root / config)
+    (root / "node_modules/jsconfig.json").touch()
+    assert Project.scan(root, config).exceeds_capture_limit()
+    with pytest.raises(ValueError):
+        Project.scan(root, paired=True)
+    (root / "tsconfig.json").touch()
+    with pytest.raises(ValueError):
+        Project.scan(root, config)
+
+
 def test_large_selector_requires_capability(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     helper = data_root() / "typescript/calls.cjs"
     compiler = helper.parent / "node_modules/typescript/lib/typescript.js"

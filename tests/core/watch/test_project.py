@@ -538,13 +538,14 @@ def test_csharp_inventory_tracks_new_documents_and_optional_imports(tmp_path: Pa
         assert set(_inputs(tmp_path, "App.csproj")) == names
 
 
+@pytest.mark.parametrize("manifest", ["tsconfig.json", "jsconfig.json"])
 @pytest.mark.parametrize("managed", [False, True])
 def test_typescript_selector_checks_host_and_capture(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool, manifest: str
 ) -> None:
     root = tmp_path / "module"
     root.mkdir()
-    (root / "tsconfig.json").write_text('{"extends":"./base.json"}')
+    (root / manifest).write_text('{"extends":"./base.json"}')
     (root / "base.json").write_text("{}")
     (root / "main.ts").touch()
     (root / "view.tsx").touch()
@@ -596,7 +597,7 @@ def test_typescript_selector_checks_host_and_capture(
         capture = json.loads(probe.call_args.kwargs["request"])
         assert capture["root"] == root.as_posix() and capture["version"] == "6.0.3"
         assert set(capture["sources"]) == {
-            "tsconfig.json",
+            manifest,
             "base.json",
             "main.ts",
             "view.tsx",
@@ -608,6 +609,7 @@ def test_typescript_selector_checks_host_and_capture(
     "extra",
     [
         "lib/tsconfig.json",
+        "lib/jsconfig.json",
         "jsconfig.json",
         "a.cjs",
         "a.mjs",
@@ -639,7 +641,14 @@ def test_typescript_snapshot_includes_package_and_nearer_candidates(tmp_path: Pa
     (tmp_path / "package.json").write_text("{}")
     root = tmp_path / "node_modules/demo"
     root.mkdir(parents=True)
-    for name in ("package.json", "index.d.mts", "index.d.cts", "index.js", "README"):
+    for name in (
+        "package.json",
+        "jsconfig.json",
+        "index.d.mts",
+        "index.d.cts",
+        "index.js",
+        "README",
+    ):
         (root / name).write_text(name)
     original = _inputs(tmp_path, config)
     assert {k: v for k, v in original.items() if k.startswith("node_modules/")} == {

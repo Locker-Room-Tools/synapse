@@ -26,7 +26,7 @@ command -v synapse
 synapse --version
 pwd -P
 printf 'Grant: %s\nData override: %s\n' "${SYNAPSE_TRUSTED_WORKSPACE:-unset}" "${SYNAPSE_DATA_DIR:-unset}"
-sh -c 'for file in go.mod Cargo.toml tsconfig.json pyrightconfig.json ./*.csproj; do
+sh -c 'for file in go.mod Cargo.toml tsconfig.json jsconfig.json pyrightconfig.json ./*.csproj; do
   if [ -f "$file" ]; then ls -ld "$file"; fi
 done'
 ```

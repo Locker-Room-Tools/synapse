@@ -19,7 +19,7 @@ for the required tools and supported configurations.
 
 By default, the [selector](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py)
 requires exactly one recognized file at the root, with no symlink for that
-file. It accepts `go.mod`, `Cargo.toml`, one `.csproj`, `tsconfig.json` or
+file. It accepts `go.mod`, `Cargo.toml`, one `.csproj`, `tsconfig.json`, `jsconfig.json` or
 `pyrightconfig.json`. A grant alone cannot activate a project with two of
 these files. The [host checks](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py)
 also require an eligible project and compatible external tools. A broken
