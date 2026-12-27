@@ -25,7 +25,8 @@ SITE = Location(CALLER, START, START + 5, (0, START))
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path.resolve()
+    root = tmp_path.resolve() / "Shop"
+    root.mkdir()
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     (root / "src").mkdir()
     (root / CALLER).write_bytes(ORDER)

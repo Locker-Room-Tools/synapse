@@ -1,4 +1,4 @@
-"""Explicit saved-file Swift definition lookup. Never publish graph edges."""
+"""Explicit saved-file Swift and PHP definition lookup. Never publish graph edges."""
 
 import asyncio
 import json
@@ -15,7 +15,7 @@ from synapse.core.languages import GrammarNotInstalledError
 from synapse.core.models import Symbol
 from synapse.core.navigation.budget import serialize
 from synapse.core.navigation.render import render_definition
-from synapse.core.semantics import SwiftPackage, bind
+from synapse.core.semantics import PhpPackage, SwiftPackage, bind
 from synapse.core.workspace import db_file_path
 
 
@@ -51,26 +51,39 @@ async def inspect_swift_use(
     return render_definition(item, "saved-swift-definition")
 
 
+async def inspect_php_use(package: PhpPackage, selector: str, line: int, column: int) -> str:
+    """Resolve a saved static method use inside an approved PHP symbol."""
+    item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
+    return render_definition(json.loads(item), "saved-php-definition")
+
+
 async def _definition(
-    root: Path, sourcekit_lsp: Path, key: str, line: int, column: int, *, by_symbol: bool
+    root: Path, backend: Path | PhpPackage, key: str, line: int, column: int, *, by_symbol: bool
 ) -> str:
     try:
-        package = SwiftPackage.capture(root, sourcekit_lsp)
+        package = SwiftPackage.capture(root, backend) if isinstance(backend, Path) else backend
     except PermissionError:
         return _gap("untrusted")
     except ValueError:
         return _gap("unsupported-package")
     except (OSError, RuntimeError):
         return _gap("unavailable")
+    language = "php" if isinstance(package, PhpPackage) else "swift"
     snap = package.snapshot
     hashes = dict(snap.hashes)
+
+    def fresh(reads: ReadProjections) -> bool:
+        if language == "php":
+            return reads.content_hashes_by_path(list(hashes)) == hashes
+        return reads.all_content_hashes() == hashes
+
     try:
         index = SymbolIndex(db_file_path(root), read_only=True)
         with index.read_session() as reads:
-            if reads.all_content_hashes() != hashes:
+            if not fresh(reads):
                 return _gap("stale")
             owner = _owner(reads, key) if by_symbol else None
-            if by_symbol and (owner is None or owner.language != "swift"):
+            if by_symbol and (owner is None or owner.language != language):
                 return _gap("unknown-symbol")
         site = package.select(owner.file_path if owner else key, line, column)
         if not site:
@@ -84,7 +97,7 @@ async def _definition(
         if fact.snapshot != snap or fact.site != site or fact.role != "reference":
             return _gap("stale")
         with index.read_session() as reads:
-            if reads.all_content_hashes() != hashes:
+            if not fresh(reads):
                 return _gap("stale")
             if owner and _owner(reads, key) != owner:
                 return _gap("stale")
@@ -93,7 +106,7 @@ async def _definition(
             if not handle or binding.gap != "unverified-site":
                 return _gap(binding.gap or "unbound")
             target = reads.get_symbols_by_handles([handle])[handle]
-            if target.language != "swift":
+            if target.language != language:
                 return _gap("unbound")
             window = read_verified_source_window(
                 root,

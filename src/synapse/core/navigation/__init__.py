@@ -27,7 +27,11 @@ from synapse.core.navigation.java import (
 )
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
-from synapse.core.navigation.swift import inspect_swift_definition, inspect_swift_use
+from synapse.core.navigation.saved import (
+    inspect_php_use,
+    inspect_swift_definition,
+    inspect_swift_use,
+)
 
 __all__ = [
     "INSPECT_DEFAULT_TOKEN_BUDGET",
@@ -44,6 +48,7 @@ __all__ = [
     "inspect_java_call_target",
     "inspect_java_use",
     "inspect_kotlin_use",
+    "inspect_php_use",
     "inspect_swift_definition",
     "inspect_swift_use",
     "inspect_kotlin_java_call_target",

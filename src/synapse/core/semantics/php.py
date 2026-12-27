@@ -140,8 +140,33 @@ class PhpPackage:
         except (ValueError, OSError, RuntimeError, RecursionError):
             return None
 
+    def select(self, file: str, line: int, column: int) -> Location | None:
+        if file not in self.sources or type(line) is not int or type(column) is not int:
+            return None
+        raw = self.files[file]
+        lines = raw.split(b"\n")
+        if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]):
+            return None
+        start = sum(len(s) + 1 for s in lines[: line - 1]) + column - 1
+        tree = Parser(get_installed_language("php")).parse(raw)
+        node = tree.root_node.descendant_for_byte_range(start, start + 1)
+        if (
+            not node
+            or node.start_byte != start
+            or node.type != "name"
+            or not node.parent
+            or node.parent.type != "scoped_call_expression"
+            or node.parent.child_by_field_name("name") != node
+        ):
+            return None
+        units = len(lines[line - 1][: column - 1].decode().encode("utf-16-le")) // 2
+        return Location(file, start, node.end_byte, (line - 1, units))
+
     async def definition(self, site: Location) -> Evidence | str:
-        saved = self.capture(self.snapshot.root, self.binary, self.sources)
+        try:
+            saved = self.capture(self.snapshot.root, self.binary, self.sources)
+        except (ValueError, RuntimeError):
+            return "stale"
         if saved != self or site.file not in saved.sources:
             return "stale"
         with TemporaryDirectory() as work:

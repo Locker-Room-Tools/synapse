@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Resolve a saved PHP static method call with PHPantom and
+  `synapse_inspect` in definition mode. Use `synapse backend list php`
+  for setup and explicitly approve the PSR-4 class files on POSIX.
+
 ## [0.11.0] - 2026-12-27
 
 ### Added
