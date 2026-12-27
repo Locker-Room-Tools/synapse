@@ -1082,7 +1082,15 @@ and list `rates.ts` in its `files`. A direct call in `main.ts` to an
 import from `./lib/rates` can now open `lib/rates.ts` through
 `synapse_inspect` in `definition` or `path` mode. No build is required.
 Keep both projects within the whole-tree limit of 2,048 captured files
-and 8 MiB. The library must have no further project references.
+and 8 MiB. The root must include application files. A solution config with
+an empty `files` list and no application sources stays structural. The
+library must have no further project references.
+
+If the library is already built, keep its `outDir` inside the library,
+for example `"outDir": "dist"`. Synapse follows the saved TypeScript source
+even when the generated declarations are stale. Only JavaScript outputs
+predicted by the compiler get this exception. Unrelated `.js` files in
+the same directory still require [checked JavaScript](#checked-javascript).
 
 Missing helper support, links (including linked package binaries),
 other nested project configs, both root configs together and local `.jsx`, `.mjs`, `.cjs`, `.mts`
