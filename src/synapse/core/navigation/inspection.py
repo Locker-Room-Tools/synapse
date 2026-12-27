@@ -125,13 +125,13 @@ class InspectRequest:
         ):
             raise ValueError("di requires one service token or interface alone")
         if self.mode == "compact" and (
-            len(self.symbols) not in (2, 3)
+            len(self.symbols) not in (1, 2, 3)
             or self.focus != "default"
             or self.line is not None
             or any(looks_like_continuation(key) for key in self.symbols)
         ):
             raise ValueError(
-                "compact requires two or three symbols without focus, line or continuation"
+                "compact requires one to three symbols without focus, line or continuation"
             )
         if self.mode == "path" and (
             len(self.symbols) not in (2, 3)
