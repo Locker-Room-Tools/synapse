@@ -136,11 +136,9 @@ def install_kotlin(_args: Namespace) -> int:
 def install_typescript(args: Namespace) -> int:
     if (args.workspace is None) != (args.mcp_config is None):
         raise ValueError("Provide --workspace and --mcp-config together.")
-    config = (
-        _workspace_config(args.workspace, "typescript", args.mcp_config)
-        if args.workspace is not None
-        else None
-    )
+    root = config = None
+    if args.workspace is not None:
+        root, config = _workspace_config(args.workspace, "typescript", args.mcp_config)
     source: Path = args.package
     if not source.is_absolute():
         raise ValueError("Provide the absolute path of a trusted TypeScript package.")
@@ -150,7 +148,7 @@ def install_typescript(args: Namespace) -> int:
     data = data_root()
     store = data / "managed/typescript"
     try:
-        _, active = project_helper_paths(data, "typescript")
+        _, active = project_helper_paths(data, "typescript", workspace=root)
         source = source.resolve(strict=True)
         if store.is_relative_to(source):
             raise ValueError("The package must not contain the tool directory.")
@@ -350,7 +348,7 @@ def _manifest_entries(selected: list[Path]) -> tuple[tuple[str, ...], bool]:
     return entries, usable
 
 
-def _workspace_config(directory: Path, provider: str | None, agent: str) -> str:
+def _workspace_config(directory: Path, provider: str | None, agent: str) -> tuple[Path, str]:
     root, _, selected = _workspace_selection(directory, provider, include_go_work=True)
     entries, usable = _manifest_entries(selected)
     if not entries:
@@ -359,7 +357,7 @@ def _workspace_config(directory: Path, provider: str | None, agent: str) -> str:
         raise ValueError(
             "Expected one regular, unlinked root manifest per selected backend family."
         )
-    return render_mcp_config(root, agent_id=agent, manifests=entries)
+    return root, render_mcp_config(root, agent_id=agent, manifests=entries)
 
 
 def _workspace_status(
@@ -440,7 +438,8 @@ def list_backends(args: Namespace) -> int:
     if args.mcp_config:
         if args.workspace is None:
             raise ValueError("--mcp-config requires --workspace DIR.")
-        print(_workspace_config(args.workspace, provider, args.mcp_config), end="")
+        _, config = _workspace_config(args.workspace, provider, args.mcp_config)
+        print(config, end="")
         return 0
     languages = LANGUAGES if name is None else {name: LANGUAGES[name]}
     missing = set(missing_grammars()).intersection(

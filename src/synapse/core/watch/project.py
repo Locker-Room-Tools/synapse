@@ -616,11 +616,18 @@ def approved_workspace(
         return None
 
 
-def project_helper_paths(data: Path, family: str) -> tuple[Path, Path | None]:
+def project_helper_paths(
+    data: Path, family: str, *, workspace: Path | None = None
+) -> tuple[Path, Path | None]:
     """Locate the helper and optional managed bundle without probing or granting trust."""
     if family not in _MANIFEST_FAMILIES.values() and family != "csharp":
         raise ValueError("Unknown project family")
-    bundle = _active_bundle(data / "managed" / family)
+    store = data / "managed" / family
+    if workspace is not None and (
+        store.is_relative_to(workspace) or workspace.is_relative_to(store)
+    ):
+        raise ValueError("The workspace and managed tool directory must not overlap.")
+    bundle = _active_bundle(store)
     if family == "python":
         helper = (bundle or data / "pyright") / "langserver.index.js"
     elif family == "typescript":
@@ -637,10 +644,7 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
     try:
         data = data_root()
         family = project_manifest_family(manifest)
-        store = data / "managed" / family
-        if store.is_relative_to(root) or root.is_relative_to(store):
-            return None
-        helper, bundle = project_helper_paths(data, family)
+        helper, bundle = project_helper_paths(data, family, workspace=root)
         if family == "csharp" and bundle:
             # Roslyn --info can succeed without the host needed to open a project.
             host = (

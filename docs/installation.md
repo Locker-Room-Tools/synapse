@@ -1523,7 +1523,11 @@ command above. Run it from a project with one regular, unlinked root
 synapse backend install typescript --package /absolute/path/to/package --workspace . --mcp-config codex
 ```
 
-The installer validates the manifest selection before running the compiler.
+For [checked JavaScript](#checked-javascript), use the same installer.
+Keep the managed TypeScript directory under the Synapse data directory
+separate from the workspace. Neither directory may contain the other.
+The installer checks these paths and the manifest selection before running
+the compiler.
 Other language families are omitted. On success, stdout contains only the
 client configuration. If the helper is already installed, preview the same
 entry with `synapse backend list typescript --workspace . --mcp-config codex`

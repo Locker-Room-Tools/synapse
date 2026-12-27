@@ -245,6 +245,14 @@ def test_typescript_install_switches_only_after_success(
     assert not capsys.readouterr().out
     run.assert_not_called()
     (project / "jsconfig.json").unlink()
+    for overlapping in (tmp_path.resolve(), store / "project"):
+        overlapping.mkdir(exist_ok=True)
+        (overlapping / "tsconfig.json").touch()
+        assert main([*args, "--workspace", str(overlapping), "--mcp-config", "codex"]) == 2
+        error = capsys.readouterr()
+        assert not error.out and "overlap" in error.err
+    run.assert_not_called()
+    assert pointer.read_bytes() == b"v1"
     assert main(setup) == 2
     assert not capsys.readouterr().out
     run.assert_called_once()
