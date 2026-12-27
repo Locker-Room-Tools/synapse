@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -182,7 +183,7 @@ def test_project_definition(
             ["cargo", "generate-lockfile", "--offline"], cwd=root, check=True, timeout=30
         )
 
-    async def replay() -> None:
+    async def replay(missing: str | None = None) -> None:
         params = StdioServerParameters(
             command=sys.executable,
             args=["-I", "-m", "synapse", "serve", "--workspace", str(root), *flags],
@@ -214,6 +215,9 @@ def test_project_definition(
             page = await call("synapse_orient", terms=terms)
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            if file == "app/src/lib.rs":
+                await _check_pair(root, call, handles, body, web, missing)
+                return
             args = dict(
                 symbols=[handles["start"]], mode="definition", line=1, column=body.index("leaf") + 1
             )
@@ -239,33 +243,7 @@ def test_project_definition(
                 assert path["status"] == "found" and path["coverage"]["provider"] == provider, path
                 assert path["coverage"]["scope"] == "verified-backend-calls"
                 assert [node["h"] for node in path["nodes"]] == [handles["start"], handles["leaf"]]
-                if file == "app/src/lib.rs":
-                    ts = [handles["render"], handles["label"]]
-                    while True:
-                        path = await call("synapse_inspect", symbols=ts, mode="path")
-                        if path["coverage"].get("reason") != "pending":
-                            break
-                        await asyncio.sleep(0.1)
-                    assert (
-                        path["status"] == "found" and path["coverage"]["provider"] == "TypeScript"
-                    ), path
-                    ts_hit = await call(
-                        "synapse_inspect",
-                        symbols=ts[:1],
-                        mode="definition",
-                        line=1,
-                        column=web.index("label") + 1,
-                    )
-                    assert ts_hit["definition"]["h"] == ts[1]
-                    mixed = await call(
-                        "synapse_inspect", symbols=[handles["start"], ts[1]], mode="path"
-                    )
-                    assert mixed["status"] == "unavailable"
-                    (root / "Cargo.lock").unlink()
-                    assert (await call("synapse_inspect", symbols=ts, mode="path"))[
-                        "status"
-                    ] == "found"
-                elif flags:
+                if flags:
                     manifest = root / flags[1]
                     assert reference in manifest.read_text()
                     manifest.write_text(project.replace(reference, ""))
@@ -277,7 +255,97 @@ def test_project_definition(
             assert "definition_rejected" in miss and "definition" not in miss, miss
 
     try:
+        if file == "app/src/lib.rs":
+            for provider_name, directory in (
+                ("rust-analyzer", "bin"),
+                ("TypeScript", "managed/typescript"),
+            ):
+                staged = data_root() / directory
+                hidden = staged.rename(tmp_path / "disabled")
+                try:
+                    asyncio.run(replay(provider_name))
+                finally:
+                    hidden.rename(staged)
         asyncio.run(replay())
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
+
+
+async def _check_pair(
+    root: Path,
+    call: Callable[..., Awaitable[dict[str, Any]]],
+    handles: dict[str, str],
+    body: str,
+    web: str,
+    missing: str | None,
+) -> None:
+    rust = (
+        [handles["start"], handles["leaf"]],
+        "rust-analyzer",
+        body.index("leaf") + 1,
+        "rates/src/lib.rs",
+    )
+    ts = ([handles["render"], handles["label"]], "TypeScript", web.index("label") + 1, "web.ts")
+
+    async def verify(
+        keys: list[str], provider: str, column: int, target: str, *, restored: bool = False
+    ) -> None:
+        # A previous failure can remain visible until the monitor observes the restored file.
+        previous_failure = restored
+        while True:
+            path = await call("synapse_inspect", symbols=keys, mode="path")
+            reason = path["coverage"].get("reason")
+            if reason == "pending" or path["status"] == "stale":
+                previous_failure = False
+            elif not (previous_failure and reason == "analysis-failed"):
+                break
+            assert "hops" not in path, path
+            await asyncio.sleep(0.1)
+        hit = await call(
+            "synapse_inspect", symbols=keys[:1], mode="definition", line=1, column=column
+        )
+        if provider == missing:
+            assert path["status"] == "unavailable" and "hops" not in path, path
+            assert hit.get("definition_rejected") == "unavailable" and "definition" not in hit, hit
+            plain = await call("synapse_inspect", symbols=keys[:1])
+            assert plain["symbols"][0]["src"]["text"]
+            return
+        assert path["status"] == "found" and path["coverage"]["provider"] == provider, path
+        assert path["coverage"]["scope"] == "verified-backend-calls"
+        assert [node["h"] for node in path["nodes"]] == keys
+        assert hit["definition"]["provider"] == provider and hit["definition"]["h"] == keys[1]
+        assert hit["definition"]["file"] == target and hit["definition"]["line"] == 2
+
+    await verify(*rust)
+    await verify(*ts)
+    mixed = await call("synapse_inspect", symbols=[handles["start"], handles["label"]], mode="path")
+    assert mixed["status"] == "unavailable"
+    if missing:
+        return
+
+    for manifest, affected, other in (
+        ("app/Cargo.toml", rust, ts),
+        ("tsconfig.json", ts, rust),
+        ("Cargo.lock", rust, ts),
+    ):
+        keys, _, column, _ = affected
+        file = root / manifest
+        original = file.read_bytes()
+        if manifest == "Cargo.lock":
+            file.unlink()
+        else:
+            file.write_text("invalid manifest")
+        while True:
+            miss = await call(
+                "synapse_inspect", symbols=keys[:1], mode="definition", line=1, column=column
+            )
+            assert "definition" not in miss, miss
+            if miss.get("definition_rejected") not in {"pending", "stale"}:
+                break
+            await asyncio.sleep(0.1)
+        assert miss["definition_rejected"] == "analysis-failed", miss
+        assert (await call("synapse_inspect", symbols=keys, mode="path"))["status"] != "found"
+        await verify(*other)
+        file.write_bytes(original)
+        await verify(*affected, restored=True)

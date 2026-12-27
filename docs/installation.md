@@ -1198,14 +1198,21 @@ remove both options and restart. Remove the grant too to disable analysis.
 Verify a known direct call in each language with `synapse_inspect` in
 `mode="path"`. Look for `coverage.scope` of `verified-backend-calls` and
 `coverage.provider` of `rust-analyzer`, `go/packages` or `TypeScript`. TypeScript also
-covers TSX and checked JavaScript. A missing manifest or failed tool check leaves that family's
-paths `unavailable` for the session. Fix the problem and restart. The
-other family can still verify calls. A path mixing owners, including a
-waypoint, is unavailable. Unclaimed languages stay structural.
+covers TSX and checked JavaScript. A path mixing owners, including a waypoint, is
+unavailable. Unclaimed languages stay structural.
+
+- If a manifest or tool is missing at startup, fix it and restart the
+  server. The other provider can still verify calls.
+- If an active Rust or TypeScript project stops working after an edit,
+  restore the invalid manifest or missing `Cargo.lock`. The same server
+  can recover. A request immediately after the fix may still report
+  `analysis-failed` until the monitor sees the change. Wait for analysis
+  to finish before checking the call again.
 
 Test in the configured client. `synapse doctor` starts a separate server
-without these arguments. See the [CLI replay](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_serve_stdio.py)
-for the trust and routing checks.
+without these arguments. The CLI tests cover
+[Go and TypeScript](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_serve_stdio.py)
+and [Rust and TypeScript](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py).
 
 #### Optional tool directories
 
