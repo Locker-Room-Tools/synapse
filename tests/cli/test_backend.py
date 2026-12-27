@@ -509,8 +509,12 @@ def test_files_alone_do_not_verify_calls(
     step = output.split("Next: ")[1].splitlines()[0]
     assert 'synapse_inspect mode="path"' in step
     assert 'status="found"' in step and 'coverage.scope="verified-backend-calls"' in step
-    (root / "go.mod").rename(root / "go.work")
     (root / "tsconfig.json").touch()
+    helper.unlink()
+    assert main(args) == 0
+    assert "Next: Stage the go helper" in capsys.readouterr().out
+    helper.touch(mode=0o700)
+    (root / "go.mod").rename(root / "go.work")
     assert main(args) == 0
     assert (
         "--approve-manifest go.work" in capsys.readouterr().out.split("Next: ")[1].splitlines()[0]

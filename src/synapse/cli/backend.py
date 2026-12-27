@@ -316,7 +316,7 @@ PROJECT_BACKENDS = (
 
 def _workspace_status(
     directory: Path, provider: str | None, agent: str | None = None
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict[str, str]]:
     try:
         root = directory.resolve(strict=True)
         manifests = sorted(project_manifests(root, include_go_work=agent is not None))
@@ -341,7 +341,7 @@ def _workspace_status(
                 "Expected one regular, unlinked root manifest per selected backend family."
             )
         print(render_mcp_config(root, agent_id=agent, manifests=entries), end="")
-        return {}
+        return {}, {}
 
     go_work = root / "go.work"
     if provider == "go" and not selected and go_work.is_file():
@@ -386,6 +386,7 @@ def _workspace_status(
             print("  Cargo.lock missing or linked. Check the lockfile before serving.")
 
     steps: dict[str, str] = {}
+    launches: dict[str, str] = {}
     for family, _, expected, _ in PROJECT_BACKENDS:
         if provider and family != provider:
             continue
@@ -404,8 +405,8 @@ def _workspace_status(
             steps[family] = "Set SYNAPSE_TRUSTED_WORKSPACE to the exact root only if trusted."
         elif len(manifests) > 1 or candidates[0].name == "go.work":
             entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
-            steps[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
-    return steps
+            launches[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
+    return steps, launches
 
 
 def list_backends(args: Namespace) -> int:
@@ -444,7 +445,7 @@ def list_backends(args: Namespace) -> int:
     data = data_root()
     print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
     if args.workspace is not None:
-        steps = _workspace_status(args.workspace, provider)
+        steps, launches = _workspace_status(args.workspace, provider)
     else:
         grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
         print(
@@ -470,6 +471,7 @@ def list_backends(args: Namespace) -> int:
                 step = (
                     steps.get(family)
                     or fix
+                    or launches.get(family)
                     or (
                         'Only files checked. Start serve and use synapse_inspect mode="path" '
                         'with caller and target handles. Require status="found" and '
