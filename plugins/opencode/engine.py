@@ -22,9 +22,12 @@ def verify(target: Path, version: str) -> Path:
         or not runtime.is_dir()
         or set(target.iterdir()) != {runtime, receipt}
         or not receipt.is_file()
-        or receipt.read_text("ascii") != shared["digest"](runtime)
+        or receipt.read_bytes() != shared["digest"](runtime).encode("ascii")
     ):
-        raise ValueError(f"Unverified OpenCode runtime at {target}")
+        raise ValueError(
+            f"Unverified OpenCode runtime at {target}. Stop OpenCode and inspect this directory "
+            "before moving it aside and repeating setup."
+        )
     python = runtime / "bin/python"
     actual = subprocess.check_output(
         [python, "-IB", "-c", "import synapse; print(synapse.__version__)"], text=True
@@ -37,7 +40,7 @@ def verify(target: Path, version: str) -> Path:
 def install(target: Path, version: str, offline: bool) -> None:
     uv = shutil.which("uv")
     if not uv:
-        raise ValueError("Install uv before setting up the OpenCode engine")
+        raise ValueError("Install uv or add it to PATH before setting up the OpenCode engine")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "PIP_", "PYTHON"))}
     for key in ("UV_CACHE_DIR", "UV_OFFLINE"):
         if key in os.environ:
@@ -66,7 +69,18 @@ def install(target: Path, version: str, offline: bool) -> None:
                 str(PIN),
             ],
         ):
-            subprocess.run([*command, *args], env=env, cwd=stage, check=True)
+            try:
+                subprocess.run([*command, *args], env=env, cwd=stage, check=True)
+            except subprocess.CalledProcessError as error:
+                if not offline or args[0] != "pip":
+                    raise
+                raise ValueError(
+                    f"Offline installation of Synapse {version} failed. Check the uv error above. "
+                    "Stop on integrity errors. For missing packages, set UV_CACHE_DIR to a "
+                    "prepared uv cache with compatible wheels for the engine and its "
+                    "dependencies, then retry install --offline. Only use install --pypi "
+                    "if network access is approved."
+                ) from error
         (stage / "sha256").write_text(shared["digest"](stage / "venv"), "ascii")
         verify(stage, version)
         stage.rename(target)

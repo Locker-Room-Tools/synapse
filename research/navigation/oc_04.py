@@ -21,10 +21,12 @@ from research.navigation.oc_03 import FILES, SOURCE
 from research.navigation.opencode_09x_09 import ROOT, FixtureResponses, Replay
 
 
-def release(out: Path) -> tuple[Path, Path]:
+def release(out: Path, *, public: bool = False) -> tuple[Path, Path]:
+    flags = ["--public"] if public else []
+
     def build(source: Path, dest: Path) -> Path:
         result = subprocess.run(
-            [sys.executable, str(source / "pack.py"), str(dest)],
+            [sys.executable, str(source / "pack.py"), *flags, str(dest)],
             check=True,
             text=True,
             stdout=subprocess.PIPE,
@@ -39,7 +41,12 @@ def release(out: Path) -> tuple[Path, Path]:
                 expected = source.parents[1] / FILES[
                     member.name.removeprefix("package/")
                 ].relative_to(ROOT)
-                assert stream.read() == expected.read_bytes()
+                if public and member.name == "package/package.json":
+                    manifest = json.loads(expected.read_bytes())
+                    assert manifest.pop("private") is True
+                    assert json.load(stream) == manifest
+                else:
+                    assert stream.read() == expected.read_bytes()
         print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest(), flush=True)
         return archive
 
@@ -56,7 +63,7 @@ def release(out: Path) -> tuple[Path, Path]:
     assert manifest["private"] is True
     spec.write_text(json.dumps({**manifest, "private": False}))
     rejected = subprocess.run(
-        [sys.executable, str(source / "pack.py"), str(out / "unsafe")], capture_output=True
+        [sys.executable, str(source / "pack.py"), *flags, str(out / "unsafe")], capture_output=True
     )
     assert rejected.returncode and b"private package" in rejected.stderr
     assert not (out / "unsafe").exists()
@@ -107,6 +114,7 @@ def rehearse(
     root = run.path / "root"
     root.mkdir()
     original = run.config.read_bytes()
+    del run.env["SYNAPSE_SMOKE_SKILL"]
     node = shutil.which("node")
     assert node
     run.env["PATH"] = f"{Path(node).parent}:/usr/bin:/bin"
@@ -190,6 +198,7 @@ def rehearse(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--public", action="store_true", help="Test the distribution tarball")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--oc-05", action="store_true")
     modes.add_argument(
@@ -204,7 +213,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=False)
     binary = shutil.which("opencode")
     assert binary
-    archives = release(out)
+    archives = release(out, public=args.public)
     if args.oc_06_pypi:
         oc_06.reject_bad_packages(out / "fixture")
     with (

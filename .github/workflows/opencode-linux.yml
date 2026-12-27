@@ -24,9 +24,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare tools and pinned wheels, verify private archives
+      - name: Prepare tools and pinned wheels, verify private and staged archives
         run: docker build -f research/navigation/oc_07.Dockerfile -t synapse-oc07:local .
       - name: Install, upgrade, roll back and navigate offline
         run: >-
           docker run --rm --init --network=none --cap-drop=ALL
           --security-opt=no-new-privileges synapse-oc07:local
+      - name: Collect the tested public plugin
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          container=$(docker create synapse-oc07:local)
+          trap 'docker rm "$container"' EXIT
+          docker cp "$container:/check/current" "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum synapse-opencode-*.tgz | tee SHA256SUMS
+          sha512sum synapse-opencode-*.tgz | tee SHA512SUMS
+      - name: Retain the archive for manual installation
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: synapse-opencode-public
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error

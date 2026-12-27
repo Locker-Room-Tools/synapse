@@ -1,10 +1,10 @@
-"""Build the private OpenCode tarball from this checkout without network access."""
+"""Build an OpenCode tarball from this checkout without network access."""
 
+import argparse
 import json
 import runpy
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -14,7 +14,7 @@ ROOT = SOURCE.parents[1]
 SKILL = Path("skills/synapse-code-context")
 
 
-def pack(destination: Path) -> Path:
+def pack(destination: Path, *, public: bool = False) -> Path:
     manifest = json.loads((SOURCE / "package.json").read_bytes())
     if manifest.get("private") is not True:
         raise SystemExit("Local builds require a private package")
@@ -23,6 +23,9 @@ def pack(destination: Path) -> Path:
         stage = Path(temp)
         for name in ("package.json", "index.js", "engine.py", "README.md"):
             shutil.copyfile(SOURCE / name, stage / name)
+        if public:
+            del manifest["private"]
+            (stage / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         for name in ("bootstrap.py", "requirements.txt"):
             shutil.copyfile(ROOT / "plugins/synapse" / name, stage / name)
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
@@ -62,4 +65,8 @@ def pack(destination: Path) -> Path:
 
 
 if __name__ == "__main__":
-    print(pack(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--public", action="store_true", help="Omit private in the archive only")
+    args = parser.parse_args()
+    print(pack(args.destination, public=args.public))

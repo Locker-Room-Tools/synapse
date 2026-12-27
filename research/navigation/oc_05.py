@@ -1,5 +1,6 @@
 """Offline controls for the explicitly managed OpenCode engine."""
 
+import base64
 import hashlib
 import json
 import shutil
@@ -25,10 +26,12 @@ def preview(run: Replay, archive: Path, cold: bool) -> None:
     stage = run.path / "preview/package"
     spec = stage / "package.json"
     manifest = json.loads(spec.read_bytes())
-    assert manifest.pop("private") is True
+    private = "private" in manifest
+    if private:
+        assert manifest.pop("private") is True
+        spec.write_text(json.dumps(manifest))
     assert manifest["repository"]["directory"] == "plugins/opencode"
     assert not manifest.get("scripts") and not manifest.get("dependencies")
-    spec.write_text(json.dumps(manifest))
     (report,) = json.loads(
         run.run(
             stage,
@@ -48,6 +51,7 @@ def preview(run: Replay, archive: Path, cold: bool) -> None:
             stage,
             "npm",
             "publish",
+            *([] if private else [run.env["archive"]]),
             "--dry-run",
             "--offline",
             "--ignore-scripts",
@@ -57,9 +61,12 @@ def preview(run: Replay, archive: Path, cold: bool) -> None:
         )
         (run.path / "publish-dry-run.log").write_text(dry_run)
         published = json.loads(dry_run)[manifest["name"]]
+        if not private:
+            digest = hashlib.sha512(archive.read_bytes()).digest()
+            assert published["integrity"] == "sha512-" + base64.b64encode(digest).decode()
         assert published["id"] == report["id"] and published["files"] == report["files"]
     assert not list(stage.glob("*.tgz"))
-    spec.write_text(json.dumps({**manifest, "private": True}))
+
     print("Public manifest dry run:", report["id"], flush=True)
 
 

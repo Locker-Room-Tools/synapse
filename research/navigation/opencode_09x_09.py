@@ -1,16 +1,20 @@
 """Replay OpenCode delivery over loopback with scripted responses and no model inference."""
 
+import argparse
 import base64
+import errno
 import json
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler
+from contextlib import contextmanager, suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
@@ -82,6 +86,8 @@ class Replay:
         self.path = path
         self.config = path / "config/opencode/opencode.json"
         self.config.parent.mkdir(parents=True, exist_ok=False)
+        self.plugin = self.config.parent / "plugins/synapse-smoke.js"
+        self.skill = path / "native-skill/SKILL.md"
         self.env = {
             "HOME": str(path / "home"),
             **{
@@ -96,6 +102,7 @@ class Replay:
             "OPENCODE_DISABLE_MODELS_FETCH": "true",
             "OPENCODE_SERVER_PASSWORD": TOKEN,
             "SYNAPSE_DATA_DIR": str(path / "synapse"),
+            "SYNAPSE_SMOKE_SKILL": str(self.skill),
             "SYNAPSE_SHARED_WATCH": "0",
             "FIXTURE_KEY": TOKEN,
         }
@@ -308,3 +315,127 @@ class Replay:
             "-qm",
             "Smoke fixture",
         )
+
+
+def replay(run: Replay) -> None:
+    from tree_sitter_language_pack import cache_dir
+
+    probe = (
+        "import socket; channel = socket.socket(); channel.settimeout(1); "
+        "print(channel.connect_ex(('198.51.100.1', 443)))"
+    )
+    assert int(run.run(run.path, sys.executable, "-c", probe)) == errno.EPERM
+    active_cache = cache_dir()
+    isolated_cache = run.run(
+        run.path,
+        sys.executable,
+        "-c",
+        "from tree_sitter_language_pack import cache_dir; print(cache_dir())",
+    ).strip()
+    assert Path(isolated_cache).is_relative_to(run.path), isolated_cache
+    shutil.copytree(active_cache, isolated_cache)
+    roots = run.path / "roots"
+    first, second, linked = (roots / name for name in ("first", "second", "linked"))
+    for path in (first, second):
+        path.mkdir(parents=True)
+        run.run(path, "git", "init", "-q")
+    run.fixture(first, "Alpha.cs", 42)
+    run.fixture(second, "Beta.cs", 31)
+    run.run(first, "git", "worktree", "add", "-q", "--detach", str(linked))
+    run.run(linked, "git", "rm", "-q", "Alpha.cs")
+    run.fixture(linked, "Linked.cs", 17)
+    nested = linked / "nested"
+    nested.mkdir()
+    source = ROOT / "src/synapse/skills" / SKILL
+    shutil.copytree(source, run.skill.parent)
+
+    with run.host(first, "initial"):
+        assert run.servers(first) == []
+        assert run.skills(first) == []
+        print(run.run(first, "synapse", "install", "opencode", "--offline"), end="")
+        installed_config = run.config.read_bytes()
+        direct = run.roundtrip(first, "direct-first", "Alpha.cs", 42)
+        direct_second = run.roundtrip(second, "direct-second", "Beta.cs", 31)
+        run.roundtrip(nested, "direct-worktree", "Linked.cs", 17)
+        cli_skill = run.skills(first)
+        assert len(cli_skill) == 1 and str(run.config.parent) in cli_skill[0]["path"], cli_skill
+
+    with run.host(first, "direct-reconnect"):
+        assert run.roundtrip(first, "direct-reconnect", "Alpha.cs", 42) == direct
+        run.plugin.parent.mkdir()
+        plugin_source = Path(__file__).with_suffix(".js").read_text()
+        run.plugin.write_text(plugin_source)
+        run.api("/api/location/reload", method="POST")
+        run.plugin_state(first, active=True)
+        assert run.roundtrip(first, "overlap", "Alpha.cs", 42) == direct
+        assert run.config.read_bytes() == installed_config and run.skills(first) == cli_skill
+
+        pinned = json.loads(installed_config)
+        pinned["mcp"]["synapse"]["command"].extend(["--workspace", str(second)])
+        run.config.write_text(json.dumps(pinned))
+        custom = run.config.read_bytes()
+        run.api("/api/location/reload", method="POST")
+        assert run.roundtrip(first, "overlap-custom-root", "Beta.cs", 31) == direct_second
+        assert run.config.read_bytes() == custom
+        run.config.write_bytes(installed_config)
+        run.run(first, "synapse", "uninstall", "opencode", "--global")
+        run.api("/api/location/reload", method="POST")
+        assert run.roundtrip(first, "native-first", "Alpha.cs", 42) == direct
+        run.roundtrip(second, "native-second", "Beta.cs", 31)
+        run.roundtrip(nested, "native-worktree", "Linked.cs", 17)
+        skills = run.skills(first)
+        assert len(skills) == 1 and skills[0]["path"] == str(run.skill), skills
+        assert "Smoke plugin revision 1" in skills[0]["content"], skills
+
+    with run.host(first, "native-reconnect"):
+        assert run.roundtrip(first, "native-reconnect", "Alpha.cs", 42) == direct
+        assert "Smoke plugin revision 1" in run.skills(first)[0]["content"]
+
+    run.plugin.write_text(plugin_source.replace("revision = 1", "revision = 2"))
+    with run.host(first, "native-upgrade"):
+        assert run.roundtrip(first, "native-upgrade", "Alpha.cs", 42) == direct
+        assert "Smoke plugin revision 2" in run.skills(first)[0]["content"]
+        run.run(first, "synapse", "install", "opencode", "--offline")
+        restored_config = run.config.read_bytes()
+        run.plugin.unlink()
+        run.api("/api/location/reload", method="POST")
+        assert run.roundtrip(first, "direct-after-plugin-removal", "Alpha.cs", 42) == direct
+        assert run.config.read_bytes() == restored_config
+        assert run.skills(first) == cli_skill
+        run.plugin_state(first, active=False)
+        run.run(first, "synapse", "uninstall", "opencode", "--global")
+        run.api("/api/location/reload", method="POST")
+        assert run.servers(first) == [] and run.skills(first) == []
+        assert "fixture" in json.loads(run.config.read_text())["providers"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "directory", type=Path, help="fresh output directory under this checkout's .ai"
+    )
+    parser.add_argument("--opencode", default="opencode")
+    args = parser.parse_args()
+    path = args.directory.resolve()
+    assert sys.platform == "darwin" and path.is_relative_to(ROOT / ".ai"), path
+    path.mkdir(parents=True, exist_ok=False)
+    binary = shutil.which(args.opencode)
+    assert binary and Path(binary).is_absolute(), args.opencode
+    with ThreadingHTTPServer(("127.0.0.1", 0), FixtureResponses) as provider:
+        thread = threading.Thread(target=provider.serve_forever, daemon=True)
+        thread.start()
+        run = Replay(path, binary, provider.server_port)
+        try:
+            print(run.run(path, binary, "--version"), end="")
+            replay(run)
+            print("Passed discovery, workspace, skill, overlap, reconnect, upgrade, and removal.")
+        finally:
+            provider.shutdown()
+            thread.join()
+            for directory in (path / "roots").glob("*"):
+                with suppress(AssertionError):
+                    run.run(path, "synapse", "watch", "stop", "--workspace", str(directory))
+
+
+if __name__ == "__main__":
+    main()
