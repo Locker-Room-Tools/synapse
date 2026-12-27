@@ -14,11 +14,11 @@ def kotlin_workspace(
     plugin: Path,
     plugin_sha256: str,
     caller: str,
-    source: str,
-    source_sha256: str,
-    classpath: tuple[Path, ...],
-    origin: Path,
-    archive_sha256: str,
+    source: str = "",
+    source_sha256: str = "",
+    classpath: tuple[Path, ...] = (),
+    origin: Path | None = None,
+    archive_sha256: str = "",
     extra_callers: tuple[str, ...] = (),
     extra_sources: tuple[tuple[str, str], ...] = (),
     java_dependencies: tuple[tuple[Path, str], ...] = (),
@@ -26,7 +26,7 @@ def kotlin_workspace(
     secondary_depends_on_primary: bool = False,
     java_builds: tuple[KotlinJavaBuild, KotlinJavaBuild] | None = None,
 ) -> SemanticWorkspace:
-    """Create an unstarted Kotlin-to-Java monitor for an explicitly approved build."""
+    """Create an unstarted Kotlin monitor for an explicitly approved build."""
     query = KotlinCalls(
         root,
         java,
@@ -53,5 +53,5 @@ def kotlin_workspace(
         version=(kotlin_home / "build.txt").read_text().strip(),
         inputs=query.inputs,
         produce=query.export,
-        path_languages=("kotlin", "java"),
+        path_languages=("kotlin", "java") if origin else ("kotlin",),
     )

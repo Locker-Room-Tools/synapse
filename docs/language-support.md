@@ -1,16 +1,17 @@
 ---
 title: Language support
-description: Choose structural navigation, Java and Swift definition lookup or verified call paths in Synapse 0.10.0.
+description: Choose structural navigation, Java, Kotlin and Swift definition lookup or verified call paths.
 ---
 # Language support
 
-Synapse **0.10.0** recognizes **68 languages and syntax variants**.
+Synapse recognizes **68 languages and syntax variants**.
 Eight identify calls structurally. A trusted compiler can sometimes
 verify a path even when structural inspection shows no calls.
 
 | What you need | How to get it |
 | --- | --- |
 | Open a declaration or read a use | [Source by handle or line](#opening-source) |
+| Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
 | Find incoming or outgoing calls | [Eight structural entries](#structural-navigation) |
 | Check a proposed call chain | [Five CLI verifier families](#verified-paths), [explicit Java CLI setup](#java-cli-setup) or [JVM hosts](#explicit-jvm-monitors) |
@@ -82,6 +83,10 @@ means the selected build excludes a requested file. Ordinary source reads
 remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
+
+For [Kotlin definitions](../backends/kotlin/README.md#kotlin-definitions),
+select up to eight Kotlin files with repeated `--kotlin-source`. This
+uses the compiler plugin without a Java target archive.
 
 The [Kotlin CLI](../backends/kotlin/README.md#cli-setup) verifies calls from
 one Kotlin file to static Java methods in one approved source and JAR.

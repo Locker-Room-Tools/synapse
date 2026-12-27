@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Select up to eight saved Kotlin files with `--kotlin-source` to resolve
+  direct calls between top-level functions through `synapse_inspect`
+  with `mode="definition"`. Kotlin chooses the overload without a Java target JAR.
 - On POSIX, `synapse backend install kotlin` builds the compiler plugin
   offline. Use explicit Kotlin and Java inputs with `synapse serve` to
   verify calls from top-level Kotlin functions to static Java methods.

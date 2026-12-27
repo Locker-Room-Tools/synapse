@@ -347,6 +347,23 @@ reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
 restrictions. Other failures include `unknown-symbol`, `missing-grammar`
 and `over-budget`. Use ordinary inspection to investigate gaps.
 
+#### Opening a saved Kotlin definition
+
+Start the [Kotlin source set](../backends/kotlin/README.md#kotlin-definitions)
+with the approved compiler plugin. For `fun quote(s: String): Int = fee(s)`
+on line 2, pass the caller handle and the first UTF-8 byte of `fee`.
+Both coordinates start at one.
+
+```json
+{"symbols":["<quote>"],"mode":"definition","line":2,"column":29}
+```
+
+Check for `coverage.scope="saved-kotlin-definition"` and a `definition`
+with provider `kotlinc`, handle `h`, file, line and bounded source.
+Retry briefly for `definition_rejected="pending"`. A compiler failure,
+including ambiguous overloads, can return `analysis-failed`. A rejection
+leaves the target unresolved.
+
 #### Opening a saved Java definition
 
 Synapse advertises `mode="definition"` for a [trusted javac monitor](language-support.md#java-cli-setup).

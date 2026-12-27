@@ -318,24 +318,23 @@ def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
         archive.write(work / "demo/Rates.class", "demo/Rates.class")
     digest = sha256(jar.read_bytes()).hexdigest()
 
-    async def session(trusted: bool, jar_pin: str) -> None:
-        args = [
-            *cli[1:],
-            "serve",
-            "--workspace",
-            str(root),
-            "--kotlin-caller",
-            "Parcel.kt",
-            "--kotlin-target",
-            target.name,
-            sha256(target.read_bytes()).hexdigest(),
-            "--kotlin-jar",
-            str(jar),
-            jar_pin,
-            "--kotlin-plugin",
-            plugin,
-            pin,
-        ]
+    async def session(trusted: bool, jar_pin: str | None) -> None:
+        args = [*cli[1:], "serve", "--workspace", str(root), "--kotlin-plugin", plugin, pin]
+        if jar_pin is None:
+            args.extend(["--kotlin-source", "Parcel.kt", "--kotlin-source", "Fees.kt"])
+        else:
+            args.extend(
+                [
+                    "--kotlin-caller",
+                    "Parcel.kt",
+                    "--kotlin-target",
+                    target.name,
+                    sha256(target.read_bytes()).hexdigest(),
+                    "--kotlin-jar",
+                    str(jar),
+                    jar_pin,
+                ]
+            )
         host = env.copy()
         if trusted:
             host["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
@@ -351,6 +350,43 @@ def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
                 page: dict[str, Any] = json.loads(block.text)
                 return page
 
+            if jar_pin is None:
+                page = await call("synapse_orient", terms=["quote", "fee"])
+                assert "match_fields" in page, page
+                fields = page["match_fields"]
+                (caller,) = [
+                    row[fields.index("h")]
+                    for row in page["matches"]
+                    if row[fields.index("n")] == "quote"
+                ]
+
+                async def lookup(column: int) -> dict[str, Any]:
+                    return await call(
+                        "synapse_inspect",
+                        symbols=[caller],
+                        mode="definition",
+                        line=2,
+                        column=column,
+                    )
+
+                column = (root / "Parcel.kt").read_bytes().splitlines()[1].index(b"fee") + 1
+                while (hit := await lookup(column)).get("definition_rejected") == "pending":
+                    await asyncio.sleep(0.25)
+                assert hit["coverage"] == {"scope": "saved-kotlin-definition", "exhaustive": False}
+                assert "definition" in hit, hit
+                definition = hit["definition"]
+                assert definition["file"] == "Fees.kt" and definition["line"] == 3, hit
+                assert definition["provider"] == "kotlinc" and "String" in definition["source"]
+                assert (await lookup(column + 1))["definition_rejected"] == "no-evidence"
+                (root / "Fees.kt").write_text(
+                    "package demo\nfun fee(x: CharSequence): Int = 0\n"
+                    "fun fee(y: Comparable<String>): Int = 1\n"
+                )
+                assert "definition" not in await lookup(column)
+                while (miss := await lookup(column)).get("definition_rejected") == "pending":
+                    await asyncio.sleep(0.25)
+                assert miss.get("definition_rejected") == "analysis-failed", miss
+                return
             page = await call("synapse_orient", terms=["quote", "price"])
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
@@ -370,10 +406,22 @@ def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
             assert [hop["res"] for hop in result["hops"]] == ["backend"]
 
     async def replay() -> None:
+        nonlocal root
         async with asyncio.timeout(90):
             await session(False, digest)
             await session(True, "0" * 64)
             await session(True, digest)
+            request_watch_stop(root)
+            assert wait_for_watch_to_stop(root)
+            root = work / "standalone"
+            root.mkdir()
+            (root / "Parcel.kt").write_text(
+                "package demo\nfun quote(s: String): Int = /* 📦 */ fee(s)\n"
+            )
+            (root / "Fees.kt").write_text(
+                "package demo\nfun fee(x: Int): Int = 1\nfun fee(s: String): Int = 2\n"
+            )
+            await session(True, None)
 
     try:
         asyncio.run(replay())

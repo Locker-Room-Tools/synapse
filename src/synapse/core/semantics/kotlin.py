@@ -1,4 +1,4 @@
-"""Explicit Kotlin caller files and jointly compiled Java classes."""
+"""Explicit Kotlin source sets with optional approved Java targets."""
 
 import json
 import os
@@ -82,6 +82,8 @@ def _decode(
 ) -> Batch:
     lines = raw.decode().splitlines()
     protocol = "synapse-kotlin/1" if len(callers) == 1 else "synapse-kotlin/2"
+    if not classes:
+        protocol = "synapse-kotlin/sources/1"
     if len(lines) < 3 or lines[0] != protocol or lines[-1] != "done":
         raise UnsupportedInputs("Missing or incomplete Kotlin IR")
     texts = {name: data.decode() for name, data in sources.items()}
@@ -92,6 +94,16 @@ def _decode(
         if not name or sources[file][loc.start : loc.end] != name.encode():
             raise ValueError("Incorrect compiler position")
         return loc
+
+    def function(file: str, begin: int, name: str) -> Location:
+        keyword = token(file, begin, "fun")
+        data = sources[file]
+        offset = keyword.end
+        while offset < len(data) and data[offset] in b" \t":
+            offset += 1
+        if offset == keyword.end:
+            raise UnsupportedInputs("Expected a plain Kotlin function")
+        return token(file, begin + offset - keyword.start, name)
 
     targets = {}
     owners: set[str] = set()
@@ -119,28 +131,27 @@ def _decode(
             continue
         if caller is None:
             raise UnsupportedInputs("Missing Kotlin caller identity")
-        name, begin, end, pos, stop, target, param, path, digest = fields
-        found = targets.get((target, param))
-        if found is None or (path, digest) != found[1:]:
-            raise UnsupportedInputs("Unverified JVM origin or signature")
+        if classes:
+            name, begin, end, pos, stop, target, param, path, digest = fields
+            found = targets.get((target, param))
+            if found is None or (path, digest) != found[1:]:
+                raise UnsupportedInputs("Unverified JVM origin or signature")
+            dest = found[0]
+            symbol = f"{target}({param})"
+            callee = target.rsplit(".", 1)[-1]
+        else:
+            name, begin, end, pos, stop, callee, path, offset = fields
+            if path not in callers:
+                raise UnsupportedInputs("Unapproved Kotlin target")
+            dest = function(callers[path], int(offset), callee)
+            symbol = callee
         if not int(begin) < int(pos) < int(stop) <= int(end):
             raise ValueError("Invalid IR span")
-        keyword = token(caller, int(begin), "fun")
-        data = sources[caller]
-        offset = keyword.end
-        while offset < len(data) and data[offset] in b" \t":
-            offset += 1
-        if offset == keyword.end:
-            raise UnsupportedInputs("Expected a plain Kotlin function")
-        # Only ASCII bytes separate the IR start and the identifier.
-        owner = token(caller, int(begin) + offset - keyword.start, name)
-        site = token(caller, int(pos), target.rsplit(".", 1)[-1])
+        owner = function(caller, int(begin), name)
+        site = token(caller, int(pos), callee)
         if (caller, site.start) in batch:
             raise ValueError("Duplicate Kotlin site")
-        dest = found[0]
-        batch[caller, site.start] = (
-            Evidence(snap, site, "call", f"{target}({param})", (dest,), owner),
-        )
+        batch[caller, site.start] = (Evidence(snap, site, "call", symbol, (dest,), owner),)
     if remaining or not batch:
         raise UnsupportedInputs("Incomplete Kotlin file set or no IR calls")
     return batch
@@ -161,11 +172,11 @@ class KotlinCalls:
     plugin: Path
     plugin_sha256: str
     caller: str
-    source: str
-    source_sha256: str
-    classpath: tuple[Path, ...]
-    origin: Path
-    archive_sha256: str
+    source: str = ""
+    source_sha256: str = ""
+    classpath: tuple[Path, ...] = ()
+    origin: Path | None = None
+    archive_sha256: str = ""
     extra_callers: tuple[str, ...] = ()
     extra_sources: tuple[tuple[str, str], ...] = ()
     java_dependencies: tuple[tuple[Path, str], ...] = ()
@@ -179,6 +190,8 @@ class KotlinCalls:
 
     @property
     def approvals(self) -> tuple[tuple[str, str], ...]:
+        if self.origin is None:
+            return ()
         return ((self.source, self.source_sha256), *self.extra_sources)
 
     def _trusted(self) -> None:
@@ -201,7 +214,20 @@ class KotlinCalls:
         self, folder: Path | None = None, *, verify: bool = False
     ) -> tuple[str, dict[str, bytes], list[Path]]:
         self._trusted()
-        if (
+        if self.origin is None:
+            if (
+                self.source
+                or self.source_sha256
+                or self.archive_sha256
+                or self.classpath
+                or self.extra_sources
+                or self.java_dependencies
+                or self.secondary_origin
+                or self.java_builds
+                or self.secondary_depends_on_primary
+            ):
+                raise ValueError("Kotlin-only builds cannot include Java inputs")
+        elif (
             not isinstance(self.classpath, tuple)
             or self.origin not in self.classpath
             or len(set(self.classpath)) != len(self.classpath)
@@ -386,9 +412,9 @@ class KotlinCalls:
                 )
 
             staged_jars = dict(zip(self.classpath, copies, strict=True))
-            owners = {name: self.origin for name, _ in self.approvals}
+            owners = {name: self.origin for name, _ in self.approvals if self.origin is not None}
             dependencies = [path for path, _ in self.java_dependencies]
-            jobs = [(list(owners), dependencies)]
+            jobs = [(list(owners), dependencies)] if owners else []
             if not _joint_declarations(jar):
                 if dependencies or self.secondary_origin:
                     raise UnsupportedInputs(
@@ -438,6 +464,7 @@ class KotlinCalls:
                         classes[source] = (rows, f"{selected}!/{member}", _digest(binary))
             lib = self.home / "lib"
             raw = run(
+                *(["-Dsynapse.kotlin.sources=true"] if self.origin is None else []),
                 "-cp",
                 str(lib / "*"),
                 "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",

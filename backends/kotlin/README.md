@@ -1,7 +1,7 @@
-# Explicit Kotlin-to-Java monitor
+# Kotlin navigation
 
-The CLI supports one top-level Kotlin caller file, one Java source and
-one external class-only JAR. An embedding host can supply up to eight
+Choose one Kotlin source set for definition lookup or one Kotlin caller
+file with one Java source and one external class-only JAR for path checks. An embedding host can supply up to eight
 Kotlin caller files and eight Java target files. Activation is explicit.
 Use a trusted external JDK, Kotlin distribution and private build directory.
 The compiler plugin uses Kotlin's experimental IR API. The tested versions
@@ -20,7 +20,51 @@ synapse backend list kotlin
 ```
 
 The installer prints the absolute plugin path and its lowercase SHA-256
-on separate lines. Use them as `PLUGIN` and `PLUGIN_SHA` below. Obtain
+on separate lines. Use them as `PLUGIN` and `PLUGIN_SHA` below. Rebuild
+the plugin after upgrading from a version without Kotlin source lookup.
+
+### Kotlin definitions
+
+Set `ROOT` to the canonical absolute path of a trusted project.
+Select one to eight saved Kotlin files with workspace-relative paths.
+The compiler checks all of them together. No Java source or target JAR
+is required. Keep this selection separate from the Java options below.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$ROOT" synapse serve --workspace "$ROOT" \
+  --kotlin-source Parcel.kt --kotlin-source Fees.kt \
+  --kotlin-plugin "$PLUGIN" "$PLUGIN_SHA"
+```
+
+For example, save this caller in `Parcel.kt`.
+
+```kotlin
+package demo
+fun quote(s: String): Int = fee(s)
+```
+
+Save the overloads in `Fees.kt`.
+
+```kotlin
+package demo
+fun fee(x: Int): Int = 1
+fun fee(s: String): Int = 2
+```
+
+Find `quote` with `synapse_orient`. Pass its handle to `synapse_inspect`
+with `mode="definition"`, `line=2` and `column=29`. Expect the String
+overload on line 3 of `Fees.kt` with provider `kotlinc`. The compiler
+supplies the destination. Synapse checks the source position and current
+index before returning it.
+
+This mode covers direct calls between plain top-level functions with
+a simple name after `fun`. Members, aliases, external dependencies,
+Gradle and Android discovery are outside this scope. Invalid inputs
+or ambiguous calls can prevent publication for the whole source set.
+
+### Kotlin to Java paths
+
+Obtain
 `SOURCE_SHA` and `JAR_SHA` independently from the approved Java build.
 Use a canonical absolute workspace path and an external JAR built with
 `javac -proc:none -g:none` from the exact approved target. Include only
@@ -40,7 +84,7 @@ Check for `status="found"`, `coverage.scope="verified-backend-calls"`
 and `coverage.provider="kotlinc"`. A missing tool, wrong root or mismatched
 pin at startup leaves structural navigation available. Restart with fresh
 approvals after a rebuild. The CLI does not run Gradle or discover Android
-projects. Position lookup below requires a Python host.
+projects. Position lookup for Java targets requires a Python host.
 
 ## Embedding host
 

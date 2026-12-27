@@ -341,6 +341,8 @@ def test_kotlin_selection_is_exclusive_and_fails_closed(
         patch("synapse.cli.main.kotlin_workspace") as monitor,
     ):
         assert main(args[:-3]) == 2
+        assert main([*args, "--kotlin-source", "App.kt"]) == 2
+        assert main(args[:3] + ["--kotlin-source", "App.kt"]) == 2
         for extra in (
             ["--java-source", "App.java"],
             ["--swift-sourcekit-lsp"],
