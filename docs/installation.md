@@ -813,6 +813,31 @@ synapse status --path . --json
 without creating cache directories. `init --dry-run` previews initialization, and
 `init --offline` forbids grammar downloads.
 
+### Missing or wrong definition
+
+Save the file. Ask the agent to search for the exact name and the file
+in the same request. For example, for a Go function in the repository root:
+
+```text
+Use synapse_orient with terms ["Leaf", "Demo.go"]. Show which term
+matched each result and open Leaf only if it is in Demo.go.
+```
+
+- **Wrong definition.** If several files declare `Leaf`, repeat the name
+  search with `path_scope="Demo.go"`. Use the repository-relative path.
+- **File found, name missing.** A file match can surface other declarations.
+  If `Leaf` is in `unmatched_terms`, check the spelling and read the saved
+  file before concluding that the function is missing.
+- **File missing.** Confirm the client opened the right repository or
+  worktree. If `coverage.reason` is `empty-index`, the index contains no
+  files. Check whether `.synapseignore` excludes the source directory.
+
+For a CLI connection, run `synapse ignore list --path .` from the repository
+root to see the effective rules. Correct only unintended exclusions.
+Wait for the next watcher scan or run `synapse index .` with the same CLI
+and data directory as the server. Repeat the search and compare the
+definition's file and line with your editor.
+
 ## Data and daemon lifecycle
 
 SQLite indexes, metadata, daemon status, journal, and logs are stored outside repositories in

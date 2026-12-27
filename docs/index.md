@@ -79,6 +79,8 @@ then open one place that uses it if you can find one.
 
 Compare the file and line with your editor. If the definition matches,
 basic navigation works even if the agent cannot find a caller.
+If the definition is missing or points to a different file,
+[check the name, file and workspace](installation.md#missing-or-wrong-definition).
 
 The first request builds the index if needed. The agent finds the name with
 `synapse_orient`, then passes the matching handle to `synapse_inspect` to
@@ -121,8 +123,6 @@ if the tools still do not appear.
 **CLI.** If your shell cannot find Synapse, run `uv tool update-shell`
 and restart the terminal. Check the agent ID and preview registration
 with `synapse install <agent> --dry-run`.
-
-If a file is missing, check the workspace root and ignore rules.
 
 </details>
 

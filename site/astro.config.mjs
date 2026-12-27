@@ -22,8 +22,10 @@ const guideLinks = {
     const match = node.url.match(/^((?:\.\.\/)?[\w-]+)\.md(#.*)?$/);
     if (match) {
       // The collection index is already at /docs/. Each guide adds a directory.
-      const slug = match[1].replace(/^\.\.\//, '');
-      ctx.setField(node, 'url', base + 'docs/' + (slug === 'index' ? '' : slug + '/') + (match[2] || ''));
+      const slug = match[1];
+      const root = ['index', 'installation', 'tools', 'architecture', 'provider-troubleshooting'].includes(slug)
+        ? base + 'docs/' : '../';
+      ctx.setField(node, 'url', root + (slug === 'index' ? '' : slug + '/') + (match[2] || ''));
     }
   },
 };
