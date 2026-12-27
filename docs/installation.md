@@ -937,7 +937,7 @@ that a backend loaded.
 
 Read the `Next` line under each of the five manifest-based backends.
 It prioritizes root manifest issues (including a missing Rust lockfile),
-trust, explicit selection, then missing PATH tools and helper files.
+trust, missing PATH tools and helper files, then explicit project selection.
 For example, if Go is on PATH but the helper is missing, stage the
 [Go helper](#offline-go-helper) in the displayed data directory.
 Rerun the command after addressing each issue. A language filter narrows
