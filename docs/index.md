@@ -39,7 +39,9 @@ Append folders such as `dist/` or `coverage/` to `.synapseignore` in your reposi
 
 </div>
 
-## Connect your agent
+<span id="connect-your-agent"></span>
+
+## Check your connection
 
 <div id="cli-setup">
 
@@ -70,8 +72,13 @@ client lists `synapse_orient` and `synapse_inspect`. Client prefixes can vary.
 Choose a function or method you know. Replace `Leaf` with its exact name
 and include the file if several definitions share that name.
 
-> Use Synapse to open the definition of `Leaf`. Show its file and line,
-> then open one place that uses it if you can find one.
+```text
+Use Synapse to open the definition of Leaf. Show its file and line,
+then open one place that uses it if you can find one.
+```
+
+Compare the file and line with your editor. If the definition matches,
+basic navigation works even if the agent cannot find a caller.
 
 The first request builds the index if needed. The agent finds the name with
 `synapse_orient`, then passes the matching handle to `synapse_inspect` to
@@ -94,7 +101,8 @@ explicitly approved sources.
 Ask the agent to check a proposed caller and target with `mode="path"`.
 A verified path has both `status="found"` and
 `coverage.scope="verified-backend-calls"`. Look for `go/packages` or `javac`
-in `coverage.provider`.
+in `coverage.provider`. If you get a structural path or no result,
+[check verification in the running client](provider-troubleshooting.md).
 
 The SQLite index stays on your machine. Your agent receives source excerpts over
 MCP, so its data handling policy still applies.

@@ -12,7 +12,7 @@ export const groups = {
         hint: 'Requires uv and Python 3.12 or later. Connect your agent after installation.',
         check: 'Run synapse --version in a new terminal. If the command is missing, run uv tool update-shell and reopen the terminal.' },
       { id: 'upgrade', name: 'Upgrade CLI', file: 'Terminal', code: install.replace('install ', 'upgrade ') + '\nsynapse grammars install',
-        hint: 'For uv tool installations. On macOS and Linux, stop old watch sessions for each active project before restarting clients.',
+        hint: 'Keep your existing connection. For uv tool installations only. On macOS and Linux, stop old watch sessions for each active project before restarting clients.',
         check: 'Run synapse --version and compare the result with the release you expected.' },
       { id: 'plugin-opencode', name: 'OpenCode plugin', file: 'Terminal',
         code: 'opencode plugin add @locker-room-tools/synapse-opencode',

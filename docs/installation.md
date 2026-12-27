@@ -10,6 +10,10 @@ agent. Use one connection per client. Synapse indexes each repository
 on its first request. [Upgrading from 0.8.0](#upgrading-from-080) covers
 existing installations and shared watchers.
 
+After connecting, restart the client in your repository and
+[try your first query](index.md#try-your-first-query). Check that the
+agent opens the right definition before setting up optional verification.
+
 ## Requirements
 
 - `uv` for managed CLI and plugin installations. For Codex and Claude Code plugins, put it on the client’s PATH or in `~/.local/bin`.
