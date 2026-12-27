@@ -133,6 +133,7 @@ def decode_definition(
     raw: object,
     *,
     manifest: str,
+    name_range: bool = False,
 ) -> Evidence | str:
     if isinstance(raw, list):
         if len(raw) > 1:
@@ -145,7 +146,7 @@ def decode_definition(
     paths = {(root / k).as_uri(): k for k in files if k != manifest}
     file = paths.get(raw.get("uri", ""))
     span = raw.get("range")
-    if not file or not isinstance(span, dict) or span.get("start") != span.get("end"):
+    if not file or not isinstance(span, dict):
         return "invalid-target"
     pos = span.get("start")
     if not isinstance(pos, dict):
@@ -157,6 +158,19 @@ def decode_definition(
         return "invalid-target"
     name = files[site.file][site.start : site.end].decode()
     width = len(name.encode("utf-16-le")) // 2
+    if name_range:
+        end = span.get("end")
+        if (
+            not isinstance(end, dict)
+            or type(end.get("line")) is not int
+            or type(end.get("character")) is not int
+            or (end["line"], end["character"]) != (line, col + width)
+        ):
+            return "invalid-target"
+        if file == site.file and (line, col) == site.original:
+            return "unavailable"
+    elif pos != span.get("end"):
+        return "invalid-target"
     if col + width > len(lines[line].encode("utf-16-le")) // 2:
         return "invalid-target"
     start = sum(len(s.encode("utf-16-le")) // 2 + 1 for s in lines[:line]) + col

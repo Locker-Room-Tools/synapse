@@ -297,6 +297,17 @@ def _declaration(
         return Binding(gap="invalid")
     # A same-name container can enclose the declaration (package main and func main).
     declaration = node.parent
+    outer = declaration.parent
+    direct_function = (
+        matches[0].language in {"c", "cpp"}
+        and declaration.type == "function_declarator"
+        and declaration.child_by_field_name("declarator") == node
+        and outer is not None
+        and outer.type == "function_definition"
+        and outer.child_by_field_name("declarator") == declaration
+    )
+    if direct_function and outer is not None:
+        declaration = outer
     if (
         matches[0].language in {"typescript", "tsx", "javascript"}
         and declaration.type == "variable_declarator"
@@ -312,7 +323,7 @@ def _declaration(
     if len(exact) != 1:
         return Binding(gap="ambiguous")
     field = node.parent.child_by_field_name("name")
-    if field == node:
+    if direct_function or field == node:
         return exact[0]
     if (
         callable_name
