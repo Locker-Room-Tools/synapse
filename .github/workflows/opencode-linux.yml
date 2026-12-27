@@ -6,7 +6,6 @@ on:
       - '.github/workflows/opencode-linux.yml'
       - 'plugins/opencode/**'
       - 'plugins/synapse/bootstrap.py'
-      - 'plugins/synapse/requirements.txt'
       - 'src/synapse/skills/synapse-code-context/**'
       - 'research/navigation/oc_0*'
       - 'research/navigation/opencode_09x_09.py'

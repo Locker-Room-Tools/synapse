@@ -20,7 +20,7 @@ RUN echo 'uv==0.11.6 --hash=sha256:bfb107b4dade1d2c9e572992b06992d51dd5f2136eb8c
 FROM tools AS pack
 WORKDIR /work
 COPY LICENSE ./
-COPY plugins/synapse/bootstrap.py plugins/synapse/requirements.txt plugins/synapse/
+COPY plugins/synapse/bootstrap.py plugins/synapse/
 COPY plugins/opencode/ plugins/opencode/
 COPY src/synapse/skills/synapse-code-context/ src/synapse/skills/synapse-code-context/
 COPY research/navigation/oc_0[2-7].py research/navigation/opencode_09x_09.py research/navigation/
@@ -29,7 +29,7 @@ RUN --network=none python -c 'from pathlib import Path; from research.navigation
 FROM tools
 ENV HOME=/tmp/user UV_CACHE_DIR=/tmp/user/uv
 USER 10001:10001
-COPY plugins/synapse/requirements.txt /opt/pin.txt
+COPY plugins/opencode/requirements.txt /opt/pin.txt
 RUN uv --no-config --no-python-downloads venv --no-project --python /usr/local/bin/python /tmp/user/cli \
  && uv --no-config --no-python-downloads pip install --no-build --link-mode copy \
     --default-index https://pypi.org/simple --python /tmp/user/cli -r /opt/pin.txt

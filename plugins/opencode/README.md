@@ -161,8 +161,8 @@ a tarball. Direct `npm pack` in the source directory omits required files.
 
 For the isolated macOS rehearsal use Python 3.12+, Git, OpenCode,
 Node.js, npm and uv. Use a fresh output directory and cache the build
-dependencies, PyPI wheels for the shared pin
-(`plugins/synapse/requirements.txt`) and the 0.9.0 rollback fixture,
+dependencies, PyPI wheels for the OpenCode pin
+(`plugins/opencode/requirements.txt`) and the 0.9.0 rollback fixture,
 and their dependencies before going offline. The replay checks the
 staged manifest with `npm pack --dry-run` and installs the public archive.
 
@@ -182,7 +182,7 @@ python3 -m research.navigation.oc_04 .ai/oc06 --public --oc-06-pypi &&
   cmp "$archive" .ai/oc06/locker-room-tools-synapse-opencode-0.2.2.tgz
 ```
 
-The check validates the reported engine version against the shared pin
+The check validates the reported engine version against the OpenCode pin
 and rejects a mismatched version. It runs an offline npm publication dry run
 on the same tarball.
 It also checks offline reinstallation, CLI coexistence, rollback and removal.
