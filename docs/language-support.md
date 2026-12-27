@@ -83,6 +83,11 @@ remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
+The [Kotlin CLI](../backends/kotlin/README.md#cli-setup) verifies calls from
+one Kotlin file to static Java methods in one approved source and JAR.
+Use `synapse backend install kotlin` on POSIX and pass the approved inputs
+to `synapse serve`. The larger builds below require a Python host.
+
 A Python host can pass a monitor to
 [`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
 It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`

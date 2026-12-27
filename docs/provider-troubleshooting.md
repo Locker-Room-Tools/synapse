@@ -127,4 +127,6 @@ check the running server's `--workspace`, `--java-executable`, `--java-helper`
 and either `--java-source-dir` or repeated `--java-source` arguments.
 Restart the server after adding or removing files in the selected directory.
 Doctor does not inherit these options.
-Kotlin and Gradle exports require an embedding host.
+For [Kotlin paths](../backends/kotlin/README.md#cli-setup), check the exact
+workspace grant, `JAVA_HOME`, `KOTLIN_HOME` and all three SHA-256 pins.
+Rebuilding the plugin changes its pin. Gradle exports require an embedding host.

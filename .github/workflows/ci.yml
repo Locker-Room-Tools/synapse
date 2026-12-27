@@ -218,9 +218,11 @@ jobs:
           export SYNAPSE_DATA_DIR="$work/data"
           py=/tmp/smoke-venv/bin/python
           uv pip install --python "$py" pytest==9.2.0
-          cp tests/core/navigation/test_kotlin_java_call_target.py "$work/"
+          cp tests/core/navigation/test_kotlin_java_call_target.py tests/cli/test_serve_stdio.py "$work/"
           cd "$work"
-          "$py" -I -m pytest -q -rp --color=no test_kotlin_java_call_target.py | tee results
+          "$py" -I -m pytest -q -rp --color=no test_kotlin_java_call_target.py \
+            test_serve_stdio.py::test_explicit_kotlin_over_stdio | tee results
           # A missing toolchain would otherwise count as a successful skip.
+          grep -Fxq 'PASSED test_serve_stdio.py::test_explicit_kotlin_over_stdio' results
           grep -Fxq 'PASSED test_kotlin_java_call_target.py::test_signature_and_foreign_publication' results
           grep -Fxq 'PASSED test_kotlin_java_call_target.py::test_live_kotlin_callers' results

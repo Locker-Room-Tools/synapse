@@ -46,7 +46,7 @@ def kotlin_workspace(
         secondary_depends_on_primary,
         java_builds,
     )
-    query.inputs()
+    query.inputs(verify=True)
     return SemanticWorkspace(
         root,
         provider="kotlinc",

@@ -197,7 +197,9 @@ class KotlinCalls:
             ):
                 raise ValueError("Expected canonical external Kotlin tools")
 
-    def _capture(self, folder: Path | None = None) -> tuple[str, dict[str, bytes], list[Path]]:
+    def _capture(
+        self, folder: Path | None = None, *, verify: bool = False
+    ) -> tuple[str, dict[str, bytes], list[Path]]:
         self._trusted()
         if (
             not isinstance(self.classpath, tuple)
@@ -280,11 +282,13 @@ class KotlinCalls:
             sources[name] = _file(self.root / path)
         plugin = _file(self.plugin)
         plugin_hash = _digest(plugin)
+        verify = verify or folder is not None
+        if verify and (
+            plugin_hash != self.plugin_sha256
+            or any(_digest(sources[name]) != expected for name, expected in self.approvals)
+        ):
+            raise UnsupportedInputs("Unapproved plugin or Java source")
         if folder is not None:
-            if plugin_hash != self.plugin_sha256 or any(
-                _digest(sources[name]) != expected for name, expected in self.approvals
-            ):
-                raise UnsupportedInputs("Unapproved plugin or Java source")
             (folder / "plugin.jar").write_bytes(plugin)
         jars = []
         copies = []
@@ -294,12 +298,14 @@ class KotlinCalls:
             content = _file(path)
             checksum = _digest(content)
             jars.append((str(path), checksum))
-            if folder is None:
+            if not verify:
                 continue
             if path in origins and checksum != origins[path]:
                 raise UnsupportedInputs("Unapproved Java archive")
             if path in approved and checksum != approved[path]:
                 raise UnsupportedInputs("Unapproved Java dependency")
+            if folder is None:
+                continue
             copy = folder / f"{i}.jar"
             copy.write_bytes(content)
             with ZipFile(copy) as archive:
@@ -336,8 +342,8 @@ class KotlinCalls:
         )
         return build, sources, copies
 
-    def inputs(self) -> tuple[str, dict[str, bytes]]:
-        build, sources, _ = self._capture()
+    def inputs(self, *, verify: bool = False) -> tuple[str, dict[str, bytes]]:
+        build, sources, _ = self._capture(verify=verify)
         return build, sources
 
     def export(self, snap: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> Batch:

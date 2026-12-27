@@ -915,7 +915,7 @@ pass the caller and destination handles from `synapse_orient`. For
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path` |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
-| `kotlin` | [Embedding host only](language-support.md#explicit-jvm-monitors). No CLI activation | Limited Kotlin to static Java calls |
+| `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and explicit file approvals | `path` to static Java methods |
 
 Structural navigation works
 without any extra tools or trust grants. To enable verification,

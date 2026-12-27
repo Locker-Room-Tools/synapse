@@ -1,10 +1,48 @@
 # Explicit Kotlin-to-Java monitor
 
-An embedding host can supply up to eight Kotlin caller files and eight
-Java target files. The default selector, CLI and installers do not activate Kotlin.
+The CLI supports one top-level Kotlin caller file, one Java source and
+one external class-only JAR. An embedding host can supply up to eight
+Kotlin caller files and eight Java target files. Activation is explicit.
 Use a trusted external JDK, Kotlin distribution and private build directory.
 The compiler plugin uses Kotlin's experimental IR API. The tested versions
 are Kotlin 2.3.20-release-208 and OpenJDK 25.0.1 on macOS.
+
+## CLI setup
+
+On POSIX, set `JAVA_HOME` to a trusted full JDK and `KOTLIN_HOME` to a
+trusted Kotlin distribution with `build.txt` and `lib/`. Install the
+grammars and build the bundled compiler plugin offline.
+
+```sh
+synapse grammars install
+synapse backend install kotlin
+synapse backend list kotlin
+```
+
+The installer prints the absolute plugin path and its lowercase SHA-256
+on separate lines. Use them as `PLUGIN` and `PLUGIN_SHA` below. Obtain
+`SOURCE_SHA` and `JAR_SHA` independently from the approved Java build.
+Use a canonical absolute workspace path and an external JAR built with
+`javac -proc:none -g:none` from the exact approved target. Include only
+class files, without a manifest. Keep the toolchain and plugin outside
+the project. Never derive approvals from the project or an MCP request.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$ROOT" synapse serve --workspace "$ROOT" \
+  --kotlin-caller src/Parcel.kt --kotlin-target src/Rates.java "$SOURCE_SHA" \
+  --kotlin-jar "$JAR" "$JAR_SHA" --kotlin-plugin "$PLUGIN" "$PLUGIN_SHA"
+```
+
+For a top-level `fun quote(s: String): Int = Rates.price(s)` calling
+`public static int price(String s)`, find both handles with `synapse_orient`.
+Pass them in caller-first order to `synapse_inspect` with `mode="path"`.
+Check for `status="found"`, `coverage.scope="verified-backend-calls"`
+and `coverage.provider="kotlinc"`. A missing tool, wrong root or mismatched
+pin at startup leaves structural navigation available. Restart with fresh
+approvals after a rebuild. The CLI does not run Gradle or discover Android
+projects. Position lookup below requires a Python host.
+
+## Embedding host
 
 Set JDK_BIN and KOTLIN_HOME to canonical absolute paths and export them.
 Set OUTPUT to a new directory outside the checkout. The build script

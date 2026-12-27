@@ -60,7 +60,7 @@ def test_list_covers_registry_without_setup(
     assert "SYNAPSE_TRUSTED_WORKSPACE is unset" in text
     assert "node on PATH=missing" in text and "synapse backend install java" in text
     assert "sourcekit-lsp on PATH=missing" in text and "--swift-sourcekit-lsp" in text
-    assert "saved definitions only" in text and "embedding host only" in text
+    assert "saved definitions only" in text and "--kotlin-caller" in text
     assert "verified call paths" in text and "--java-source-dir" in text
     assert not list(tmp_path.iterdir())
 
@@ -128,7 +128,11 @@ def test_list_invalid_selection_does_not_fall_back(
     [
         ("java", ('mode="definition"', 'mode="path"', "--java-source-dir"), "embedding host"),
         ("swift", ('mode="definition"', "--swift-sourcekit-lsp"), 'mode="path"'),
-        ("kotlin", ("embedding host only",), "synapse serve"),
+        (
+            "kotlin",
+            ("--kotlin-caller", "backend install kotlin", 'mode="path"'),
+            'mode="definition"',
+        ),
         ("tsx", ("tsconfig.json", 'mode="path"'), "go.mod"),
         ("php", ("Structural navigation only",), "Semantic backends"),
     ],
@@ -223,3 +227,9 @@ def test_typescript_requires_explicit_local_tools(
     assert main([*args, str(tmp_path)]) == 2
     assert "Node.js" in capsys.readouterr().err
     assert not (data_root() / "managed").exists()
+
+
+def test_kotlin_install_requires_external_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KOTLIN_HOME", raising=False)
+    assert main(["backend", "install", "kotlin"]) == 2
+    assert not (data_root() / "backends/kotlin").exists()

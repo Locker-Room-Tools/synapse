@@ -279,3 +279,104 @@ def test_explicit_java_over_stdio(tmp_path: Path) -> None:
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
+    from hashlib import sha256
+    from zipfile import ZipFile
+
+    if not os.getenv("SYNAPSE_TEST_KOTLIN_HOME"):
+        pytest.skip("requires a trusted local Kotlin distribution and JDK")
+    work = tmp_path.resolve()
+    root = work / "project"
+    root.mkdir()
+    jdk = Path(os.environ["SYNAPSE_TEST_JDK_BIN"]).resolve(strict=True)
+    env = dict(
+        os.environ,
+        JAVA_HOME=str(jdk.parent),
+        KOTLIN_HOME=os.environ["SYNAPSE_TEST_KOTLIN_HOME"],
+        _SYNAPSE_PROBE="1",
+        SYNAPSE_NO_IGNORE_BOOTSTRAP="1",
+    )
+    env.pop("SYNAPSE_TRUSTED_WORKSPACE", None)
+    cli = [sys.executable, "-I", "-m", "synapse"]
+    plugin, pin = subprocess.check_output(
+        [*cli, "backend", "install", "kotlin"], cwd=work, env=env, text=True, timeout=100
+    ).splitlines()
+    assert sha256(Path(plugin).read_bytes()).hexdigest() == pin
+    target = root / "Rates.java"
+    target.write_text(
+        "package demo; public class Rates { public static int price(String s) { return 7; } }\n"
+    )
+    (root / "Parcel.kt").write_text("package demo\nfun quote(s: String): Int = Rates.price(s)\n")
+    subprocess.run(
+        [jdk / "javac", "-proc:none", "-g:none", "-d", work, target], check=True, timeout=30
+    )
+    jar = work / "rates.jar"
+    with ZipFile(jar, "w") as archive:
+        archive.write(work / "demo/Rates.class", "demo/Rates.class")
+    digest = sha256(jar.read_bytes()).hexdigest()
+
+    async def session(trusted: bool, jar_pin: str) -> None:
+        args = [
+            *cli[1:],
+            "serve",
+            "--workspace",
+            str(root),
+            "--kotlin-caller",
+            "Parcel.kt",
+            "--kotlin-target",
+            target.name,
+            sha256(target.read_bytes()).hexdigest(),
+            "--kotlin-jar",
+            str(jar),
+            jar_pin,
+            "--kotlin-plugin",
+            plugin,
+            pin,
+        ]
+        host = env.copy()
+        if trusted:
+            host["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
+        params = StdioServerParameters(command=sys.executable, args=args, env=host, cwd=work)
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError
+                (block,) = reply.content
+                assert isinstance(block, TextContent)
+                page: dict[str, Any] = json.loads(block.text)
+                return page
+
+            page = await call("synapse_orient", terms=["quote", "price"])
+            fields = page["match_fields"]
+            handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            keys = [handles["quote"], handles["price"]]
+            while True:
+                result = await call("synapse_inspect", symbols=keys, mode="path")
+                coverage = result["coverage"]
+                if not trusted or jar_pin != digest:
+                    assert coverage["scope"] == "indexed-exact-scoped-calls", result
+                    return
+                assert coverage["scope"] == "verified-backend-calls", result
+                if coverage.get("reason") != "pending":
+                    break
+                await asyncio.sleep(0.25)
+            assert result["status"] == "found" and coverage["provider"] == "kotlinc", result
+            assert [node["h"] for node in result["nodes"]] == keys
+            assert [hop["res"] for hop in result["hops"]] == ["backend"]
+
+    async def replay() -> None:
+        async with asyncio.timeout(90):
+            await session(False, digest)
+            await session(True, "0" * 64)
+            await session(True, digest)
+
+    try:
+        asyncio.run(replay())
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)

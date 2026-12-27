@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 from argparse import Namespace
+from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,6 +68,62 @@ def install_java(_args: Namespace) -> int:
     except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Java helper installation failed: {exc}") from exc
     print(dest)
+    return 0
+
+
+def kotlin_home() -> Path | None:
+    home = Path(os.environ.get("KOTLIN_HOME", ""))
+    if home.is_absolute():
+        try:
+            home = home.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if all(
+            _file(home / name)
+            for name in ("build.txt", "lib/kotlin-compiler.jar", "lib/kotlin-stdlib.jar")
+        ):
+            return home
+    return None
+
+
+def _kotlin_plugin() -> Path:
+    return data_root() / "backends/kotlin/synapse-kotlin.jar"
+
+
+def install_kotlin(_args: Namespace) -> int:
+    tools = _jdk_tools()
+    home = kotlin_home()
+    if os.name != "posix" or not tools or not home or not (tools[0].parent / "jar").is_file():
+        raise ValueError(
+            "On POSIX set JAVA_HOME and KOTLIN_HOME to a trusted JDK and Kotlin distribution."
+        )
+    try:
+        package = distribution(DISTRIBUTION_NAME)
+        script = Path(str(package.locate_file("synapse/cli/kotlin/build.sh")))
+        dest = _kotlin_plugin()
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=dest.parent) as tmp:
+            stage = Path(tmp) / "build"
+            subprocess.run(
+                ["/bin/sh", str(script), str(stage)],
+                cwd=tmp,
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": tmp,
+                    "JDK_BIN": str(tools[0].parent),
+                    "KOTLIN_HOME": str(home),
+                },
+                stdout=subprocess.DEVNULL,
+                check=True,
+                timeout=90,
+            )
+            jar = stage / dest.name
+            digest = sha256(jar.read_bytes()).hexdigest()
+            jar.replace(dest)
+    except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Kotlin helper installation failed: {exc}") from exc
+    print(dest)
+    print(digest)
     return 0
 
 
@@ -213,11 +270,21 @@ def _swift_tools() -> None:
 
 
 def _kotlin_tools() -> None:
-    print("Kotlin (kotlinc) | top-level to static Java call paths | embedding host only")
+    print("Kotlin (kotlinc) | top-level to static Java call paths | explicit sources on POSIX")
     print(
         "  "
-        + _status("kotlinc on PATH", _tool("kotlinc"))
-        + ". Approve a JDK, Kotlin plugin and target JARs in the host."
+        + ", ".join(
+            (
+                _status("JAVA_HOME java + javac", _jdk_tools() is not None),
+                _status("KOTLIN_HOME", kotlin_home() is not None),
+                _status(str(_kotlin_plugin()), _file(_kotlin_plugin())),
+            )
+        )
+    )
+    print("  Build with synapse backend install kotlin.")
+    print(
+        "  serve: --kotlin-caller FILE --kotlin-target FILE SHA256 "
+        "--kotlin-jar PATH SHA256 --kotlin-plugin PATH SHA256"
     )
 
 
@@ -260,9 +327,8 @@ def list_backends(args: Namespace) -> int:
     print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
     grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
     print(f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root.")
-    if provider != "kotlin":
-        print("Use synapse serve --workspace DIR. No server is started or queried here.")
-    if projects or provider == "java":
+    print("Use synapse serve --workspace DIR. No server is started or queried here.")
+    if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
     if projects:
         print(

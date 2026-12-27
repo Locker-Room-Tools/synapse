@@ -27,7 +27,13 @@ from synapse.cli.adapters import (
     resolve_global_skill_path,
     resolve_project_skill_path,
 )
-from synapse.cli.backend import install_java, install_typescript, list_backends
+from synapse.cli.backend import (
+    install_java,
+    install_kotlin,
+    install_typescript,
+    kotlin_home,
+    list_backends,
+)
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
@@ -60,7 +66,7 @@ from synapse.core.lifecycle import (
     workspace_status_payload,
 )
 from synapse.core.semantics import SwiftPackage
-from synapse.core.watch import SemanticWorkspace, javac_workspace
+from synapse.core.watch import SemanticWorkspace, javac_workspace, kotlin_workspace
 from synapse.core.watch.daemon import (
     WatchDaemonError,
     ensure_watch_daemon,
@@ -545,7 +551,51 @@ def _handle_serve(args: Namespace) -> int:
     directories = args.java_source_dir or []
     selection = args.java_source or directories
     java = args.java_executable or args.java_helper or selection
-    if hasattr(args, "swift_sourcekit_lsp"):
+    kotlin = (args.kotlin_caller, args.kotlin_target, args.kotlin_jar, args.kotlin_plugin)
+    if any(item is not None for item in kotlin):
+        if (
+            not all(kotlin)
+            or not args.workspace
+            or java
+            or approved
+            or hasattr(args, "swift_sourcekit_lsp")
+        ):
+            raise ValueError(
+                "Use --workspace with --kotlin-caller, --kotlin-target, --kotlin-jar "
+                "and --kotlin-plugin only."
+            )
+        approved = ()
+        root = require_workspace_path(args.workspace)
+        try:
+            if os.name != "posix" or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+                raise ValueError("Expected a trusted workspace on POSIX.")
+            executable = find_java_executable(root)
+            home = kotlin_home()
+            archive = Path(args.kotlin_jar[0])
+            if not executable or not home or archive.is_relative_to(root):
+                raise ValueError("Expected external tools and archive.")
+            monitors = (
+                kotlin_workspace(
+                    root,
+                    java=executable,
+                    kotlin_home=home,
+                    plugin=Path(args.kotlin_plugin[0]),
+                    plugin_sha256=args.kotlin_plugin[1],
+                    caller=args.kotlin_caller,
+                    source=args.kotlin_target[0],
+                    source_sha256=args.kotlin_target[1],
+                    classpath=(archive,),
+                    origin=archive,
+                    archive_sha256=args.kotlin_jar[1],
+                ),
+            )
+        except (OSError, RuntimeError, ValueError):
+            print(
+                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, JAVA_HOME, "
+                "KOTLIN_HOME, Kotlin inputs and SHA-256 approvals on POSIX.",
+                file=sys.stderr,
+            )
+    elif hasattr(args, "swift_sourcekit_lsp"):
         if not args.workspace or java or approved:
             raise ValueError(
                 "--swift-sourcekit-lsp requires --workspace without Java or --approve-manifest."
@@ -889,6 +939,9 @@ def build_parser() -> ArgumentParser:
     providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
         func=install_java
     )
+    providers.add_parser(
+        "kotlin", help="Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"
+    ).set_defaults(func=install_kotlin)
     typescript = providers.add_parser("typescript", help="Install from a trusted local package")
     typescript.add_argument(
         "--package", required=True, type=Path, help="Absolute package directory. Runs its compiler."
@@ -973,6 +1026,26 @@ def build_parser() -> ArgumentParser:
         action="append",
         metavar="DIR",
         help="Select .java files recursively in one workspace-relative subdirectory at startup",
+    )
+    kotlin = serve_parser.add_argument_group(
+        "Explicit Kotlin to Java project",
+        "Requires a trusted --workspace, JAVA_HOME, KOTLIN_HOME and SHA-256 pins from the host.",
+    )
+    kotlin.add_argument("--kotlin-caller", metavar="FILE", help="Workspace-relative .kt file")
+    kotlin.add_argument(
+        "--kotlin-target",
+        nargs=2,
+        metavar=("FILE", "SHA256"),
+        help="Workspace-relative Java source",
+    )
+    kotlin.add_argument(
+        "--kotlin-jar", nargs=2, metavar=("PATH", "SHA256"), help="External class-only target JAR"
+    )
+    kotlin.add_argument(
+        "--kotlin-plugin",
+        nargs=2,
+        metavar=("PATH", "SHA256"),
+        help="External compiler plugin built by synapse backend install kotlin",
     )
     serve_parser.set_defaults(func=_handle_serve)
 

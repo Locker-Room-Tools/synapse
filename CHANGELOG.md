@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On POSIX, `synapse backend install kotlin` builds the compiler plugin
+  offline. Use explicit Kotlin and Java inputs with `synapse serve` to
+  verify calls from top-level Kotlin functions to static Java methods.
+
 ## [0.10.1] - 2026-12-27
 
 ### Added
