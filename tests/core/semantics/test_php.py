@@ -105,3 +105,67 @@ def test_unapproved_reply(project: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr("synapse.core.semantics.php.request_definition", request)
     assert asyncio.run(package.definition(SITE)) == "invalid-target"
     request.assert_awaited_once()
+
+
+def test_folder_scope_and_freshness(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nested = project / "src/Internal"
+    nested.mkdir()
+    (nested / "Other.php").write_bytes(b"invalid")
+    (project / "src/notes.txt").write_bytes(b"ignored")
+    (project / "Outside.php").write_bytes(b"invalid")
+    package = PhpPackage.capture(project, BINARY, source_dir="src")
+    assert package.sources == (CALLER, TARGET)
+    assert set(package.files) == {CALLER, TARGET, "composer.json"}
+    (nested / "Next.php").touch()
+    assert package.current() == package.snapshot
+    request = AsyncMock()
+    monkeypatch.setattr("synapse.core.semantics.php.request_definition", request)
+    extra = project / "src/Extra.php"
+    extra.write_bytes(b"<?php namespace App; class Extra {}")
+    assert asyncio.run(package.definition(SITE)) == "stale"
+    request.assert_not_awaited()
+    extra.unlink()
+    assert package.current() == package.snapshot
+    (project / TARGET).unlink()
+    assert package.current() != package.snapshot
+
+
+def test_directory_limits(project: Path) -> None:
+    for folder in ("", ".", "../src", "src/../src", str(project / "src"), "vendor", "src//x"):
+        with pytest.raises(ValueError):
+            PhpPackage.capture(project, BINARY, source_dir=folder)
+    with pytest.raises(ValueError):
+        PhpPackage.capture(project, BINARY, (CALLER,), source_dir="src")
+    for n in range(7):
+        (project / f"src/X{n}.php").write_text(f"<?php namespace App; class X{n} {{}}")
+    with pytest.raises(ValueError):
+        PhpPackage.capture(project, BINARY, source_dir="src")
+    assert PhpPackage.capture(project, BINARY, (CALLER,)).sources == (CALLER,)
+
+
+def test_directory_link_rejected(project: Path) -> None:
+    (project / "src").rename(project / "real")
+    (project / "src").symlink_to(project / "real", target_is_directory=True)
+    with pytest.raises((ValueError, OSError)):
+        PhpPackage.capture(project, BINARY, source_dir="src")
+
+
+def test_folder_rejects_linked_member_and_excess_entries(project: Path) -> None:
+    link = project / "src/Alias.php"
+    link.symlink_to(project / TARGET)
+    with pytest.raises(ValueError):
+        PhpPackage.capture(project, BINARY, source_dir="src")
+    link.unlink()
+    for n in range(255):
+        (project / f"src/note{n}.txt").touch()
+    with pytest.raises(ValueError):
+        PhpPackage.capture(project, BINARY, source_dir="src")
+
+
+def test_psr4_subdirectory(project: Path) -> None:
+    nested = project / "src/Internal"
+    nested.mkdir()
+    (nested / "Rates.php").write_bytes(b"<?php namespace App\\Internal; class Rates {}")
+    package = PhpPackage.capture(project, BINARY, source_dir="src/Internal")
+    assert set(package.files) == {"src/Internal/Rates.php", "composer.json"}
+    assert package.select(CALLER, 1, START + 1) is None

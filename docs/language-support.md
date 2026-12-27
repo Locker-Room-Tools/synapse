@@ -158,8 +158,19 @@ For example, use a root `composer.json` with
 ```sh
 SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
   --phpantom /opt/tools/phpantom_lsp \
-  --php-source src/Order.php --php-source src/Rates.php
+  --php-source-dir src
 ```
+
+The directory option approves every direct `.php` file in one
+workspace-relative PSR-4 folder. It skips nested folders and other
+extensions. The scan accepts up to 256 directory entries and rejects
+links to PHP files, linked path components and `vendor` directories.
+Adding or removing a direct PHP file invalidates the saved selection.
+Review the directory before restarting the server.
+
+For a narrower selection or files in different directories, replace
+`--php-source-dir src` with `--php-source src/Order.php --php-source src/Rates.php`.
+Use only one selection method.
 
 Approve one to eight saved UTF-8 class files, including the caller and
 target (4 MiB total). Use one PSR-4 prefix and one relative directory

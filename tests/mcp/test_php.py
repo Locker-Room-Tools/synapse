@@ -32,6 +32,9 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX PHPantom")
     [
         ["--phpantom", "server"],
         ["--php-source", CALLER],
+        ["--php-source-dir", "src"],
+        ["--phpantom", "server", "--php-source-dir", "src", "--php-source", CALLER],
+        ["--phpantom", "server", "--php-source-dir", "src", "--php-source-dir", "src"],
         ["--php-source", CALLER, "--phpantom", "server", "--swift-sourcekit-lsp"],
     ],
 )
@@ -68,7 +71,8 @@ def test_saved_lookup(project: Path) -> None:
         assert lookup(START + 1)["definition_rejected"] == "stale"
 
 
-def test_php_over_stdio(project: Path) -> None:
+@pytest.mark.parametrize("directory", [False, True])
+def test_php_over_stdio(project: Path, directory: bool) -> None:
     if "PHP_LSP" not in os.environ:
         pytest.skip("Set PHP_LSP to an approved PHPantom executable")
 
@@ -91,10 +95,11 @@ def test_php_over_stdio(project: Path) -> None:
                 str(project),
                 "--phpantom",
                 binary,
-                "--php-source",
-                CALLER,
-                "--php-source",
-                TARGET,
+                *(
+                    ["--php-source-dir", "src/"]
+                    if directory
+                    else ["--php-source", CALLER, "--php-source", TARGET]
+                ),
             ],
             env=env,
             cwd=project.parent,
@@ -128,6 +133,10 @@ def test_php_over_stdio(project: Path) -> None:
             assert hit["file"] == TARGET and hit["provider"] == "phpantom"
             target = await call("synapse_inspect", symbols=[hit["h"]])
             assert "return 7" in target["symbols"][0]["src"]["text"]
+            if directory:
+                (project / "src/NewItem.php").write_bytes(b"<?php namespace App; class NewItem {}")
+                assert (await call("synapse_inspect", **args))["definition_rejected"] == "stale"
+                return
             manifest = project / "composer.json"
             manifest.write_bytes(manifest.read_bytes() + b" ")
             assert (await call("synapse_inspect", **args))["definition_rejected"] == "stale"

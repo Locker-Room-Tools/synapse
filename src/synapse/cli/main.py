@@ -561,22 +561,30 @@ def _handle_serve(args: Namespace) -> int:
     mixed = (args.kotlin_caller, args.kotlin_target, args.kotlin_jar)
     sources = args.kotlin_source
     kotlin = sources or args.kotlin_plugin or any(item is not None for item in mixed)
-    if args.phpantom or args.php_source:
+    php_dirs = args.php_source_dir or []
+    if args.phpantom or args.php_source or php_dirs:
         if (
             not args.workspace
             or not args.phpantom
-            or not args.php_source
+            or len(php_dirs) > 1
+            or bool(args.php_source) == bool(php_dirs)
             or java
             or kotlin
             or approved
             or hasattr(args, "swift_sourcekit_lsp")
         ):
             raise ValueError(
-                "Use --workspace, --phpantom PATH and repeated --php-source FILE alone."
+                "Use --workspace, --phpantom PATH and either --php-source-dir DIR "
+                "or repeated --php-source FILE."
             )
         root = require_workspace_path(args.workspace)
         try:
-            php = PhpPackage.capture(root, args.phpantom, tuple(args.php_source))
+            php = PhpPackage.capture(
+                root,
+                args.phpantom,
+                tuple(args.php_source or ()),
+                source_dir=php_dirs[0] if php_dirs else None,
+            )
         except (OSError, RuntimeError, ValueError):
             print(
                 "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, --phpantom, "
@@ -1062,6 +1070,12 @@ def build_parser() -> ArgumentParser:
         action="append",
         metavar="FILE",
         help="Approve one project-relative PSR-4 class file. Repeat for up to eight files.",
+    )
+    serve_parser.add_argument(
+        "--php-source-dir",
+        action="append",
+        metavar="DIR",
+        help="Approve 1-8 direct .php files in one project-relative PSR-4 directory.",
     )
     java = serve_parser.add_argument_group(
         "Explicit Java project",

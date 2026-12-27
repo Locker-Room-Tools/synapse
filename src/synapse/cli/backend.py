@@ -417,7 +417,7 @@ def list_backends(args: Namespace) -> int:
     if provider in (None, "php"):
         print("PHP (PHPantom) | static method definitions | one Composer PSR-4 mapping on POSIX")
         print("  " + _status("phpantom_lsp on PATH", _tool("phpantom_lsp")))
-        print("  Supply an external --phpantom PATH and repeat --php-source FILE for 1-8 files.")
+        print("  Use --phpantom PATH with --php-source-dir DIR or repeat --php-source FILE.")
     if provider in (None, "kotlin"):
         _kotlin_tools()
     if provider is None:

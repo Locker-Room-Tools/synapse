@@ -5,6 +5,8 @@ import json
 import os
 import re
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -41,26 +43,55 @@ def _mapping(raw: bytes) -> tuple[str, str]:
     return prefix, directory
 
 
-def _read(root: Path, name: str, limit: int) -> bytes:
+@contextmanager
+def _directory(root: Path, parts: tuple[str, ...]) -> Iterator[int]:
     # Open each component relative to its parent so a symlink swap cannot redirect a read.
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        for directory in name.split("/")[:-1]:
+        for directory in parts:
             child = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
-        with os.fdopen(
-            os.open(Path(name).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
-        ) as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
-                raise ValueError
-            raw = stream.read(limit + 1)
-            if len(raw) != info.st_size:
-                raise ValueError
-            return raw
+        yield fd
     finally:
         os.close(fd)
+
+
+def _members(root: Path, folder: str, mapping: str) -> tuple[str, ...]:
+    folder = folder.removesuffix("/")
+    parts = Path(folder).parts
+    if (
+        not (folder + "/").startswith(mapping)
+        or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", folder)
+        or "vendor" in parts
+    ):
+        raise ValueError
+    names: list[str] = []
+    with _directory(root, parts) as fd, os.scandir(fd) as entries:
+        for count, entry in enumerate(entries, 1):
+            if count > 256:
+                raise ValueError
+            if entry.name.endswith(".php"):
+                if not entry.is_file(follow_symlinks=False) or len(names) >= 8:
+                    raise ValueError
+                names.append(f"{folder}/{entry.name}")
+    return tuple(sorted(names))
+
+
+def _read(root: Path, name: str, limit: int) -> bytes:
+    with (
+        _directory(root, Path(name).parts[:-1]) as fd,
+        os.fdopen(
+            os.open(Path(name).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
+        ) as stream,
+    ):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise ValueError
+        raw = stream.read(limit + 1)
+        if len(raw) != info.st_size:
+            raise ValueError
+        return raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,9 +100,17 @@ class PhpPackage:
     binary: Path
     sources: tuple[str, ...]
     files: dict[str, bytes]
+    source_dir: str | None = None
 
     @classmethod
-    def capture(cls, root: Path, binary: Path, sources: tuple[str, ...]) -> "PhpPackage":
+    def capture(
+        cls,
+        root: Path,
+        binary: Path,
+        sources: tuple[str, ...] = (),
+        *,
+        source_dir: str | None = None,
+    ) -> "PhpPackage":
         if (
             os.name != "posix"
             or not root.is_absolute()
@@ -84,10 +123,14 @@ class PhpPackage:
             or not os.access(binary, os.X_OK)
         ):
             raise PermissionError
-        if not 1 <= len(sources) <= 8 or len(set(s.lower() for s in sources)) != len(sources):
-            raise ValueError
         manifest = _read(root, "composer.json", 256 * 1024)
         prefix, directory = _mapping(manifest)
+        if source_dir is not None:
+            if sources:
+                raise ValueError
+            sources = _members(root, source_dir, directory)
+        if not 1 <= len(sources) <= 8 or len(set(s.lower() for s in sources)) != len(sources):
+            raise ValueError
         files: dict[str, bytes] = {}
         parser = Parser(get_installed_language("php"))
         remaining = 4 * 1024 * 1024
@@ -132,11 +175,19 @@ class PhpPackage:
             generation=hashlib.sha256(manifest).hexdigest(),
         )
         files["composer.json"] = json.dumps({"autoload": {"psr-4": {prefix: directory}}}).encode()
-        return cls(snapshot, binary, sources, files)
+        return cls(snapshot, binary, sources, files, source_dir)
+
+    def _recapture(self) -> "PhpPackage":
+        return self.capture(
+            self.snapshot.root,
+            self.binary,
+            self.sources if self.source_dir is None else (),
+            source_dir=self.source_dir,
+        )
 
     def current(self) -> Snapshot | None:
         try:
-            return self.capture(self.snapshot.root, self.binary, self.sources).snapshot
+            return self._recapture().snapshot
         except (ValueError, OSError, RuntimeError, RecursionError):
             return None
 
@@ -164,8 +215,8 @@ class PhpPackage:
 
     async def definition(self, site: Location) -> Evidence | str:
         try:
-            saved = self.capture(self.snapshot.root, self.binary, self.sources)
-        except (ValueError, RuntimeError):
+            saved = self._recapture()
+        except (ValueError, RuntimeError, FileNotFoundError):
             return "stale"
         if saved != self or site.file not in saved.sources:
             return "stale"
