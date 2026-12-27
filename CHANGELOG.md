@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
 ### Added
 
 - Select a restored C# entry project with `synapse serve --workspace DIR
