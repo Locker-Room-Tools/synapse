@@ -103,8 +103,23 @@ def clients(work: Path) -> None:
         print(f"{name} loaded both plugin tools")
 
 
-if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp).resolve()
+def main() -> None:
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        work = Path(tmp.name).resolve()
         smoke(work)
         clients(work)
+    finally:
+        # Windows can briefly retain Codex's Git pack index after the client exits.
+        for attempt in range(6):
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 5 or attempt == 5:
+                    raise
+                time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    main()
