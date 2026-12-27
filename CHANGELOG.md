@@ -6,6 +6,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+### Added
+
+- Run `synapse backend list` to check grammar and tool availability,
+  activation requirements and supported queries without starting analyzers.
+- Use `synapse_inspect(mode="definition")` with a caller and saved position
+  for fixed Java method calls or Swift references. No target handle is required.
+- Verify Java call paths from the CLI in a trusted project. Set `JAVA_HOME`
+  and run `synapse backend install java` to compile the bundled helper
+  offline. The server discovers the installed helper and JDK. Select files with `--java-source` or a directory with
+  `--java-source-dir`. Restart the server to refresh directory membership.
+- Enable saved Swift definitions with SourceKit-LSP on PATH or an explicit path.
+  Start `synapse serve` with `--workspace` and `--swift-sourcekit-lsp` and
+  grant the exact workspace through `SYNAPSE_TRUSTED_WORKSPACE`. The pilot
+  supports one flat SwiftPM target without dependencies. Unsaved editor
+  buffers are outside its scope.
+- Python hosts can opt into a pair of verified javac targets in an ordinary
+  inspection. If either target cannot be verified or the pair exceeds the
+  response budget, the structural reply is preserved.
+
+### Changed
+
+- The language guide distinguishes structural calls, definitions and
+  verified paths. Both default MCP tools remain available without a compiler.
+- Codex and Claude Code plugins 0.9.17 pin the Synapse 0.10.0 wheel.
+
 ## [0.9.8] - 2026-12-27
 
 ### Added

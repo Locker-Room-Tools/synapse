@@ -19,6 +19,7 @@ from synapse.core.semantics.roslyn import RoslynCalls, RoslynPoint, UnsupportedI
 from synapse.core.semantics.rust import RustProducer
 from synapse.core.semantics.rust_calls import rust_call
 from synapse.core.semantics.rust_scip import load_rust_scip, rust_location
+from synapse.core.semantics.swift import SwiftPackage
 from synapse.core.semantics.typescript import TypeScriptCalls
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "RoslynPoint",
     "RustProducer",
     "Snapshot",
+    "SwiftPackage",
     "TypeScriptCalls",
     "UnsupportedInputs",
     "bind",

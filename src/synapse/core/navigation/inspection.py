@@ -1,6 +1,8 @@
 """One-snapshot batch inspection of selected symbols with one-hop evidence."""
 
 import json
+import os
+import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -42,6 +44,7 @@ from synapse.core.navigation.continuation import (
     parse_continuation,
     source_fingerprint,
 )
+from synapse.core.navigation.java import inline_java_calls
 from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.registrations import inspect_registrations
 from synapse.core.navigation.render import FileTable, symbol_ref
@@ -725,6 +728,7 @@ def inspect_symbols(
     *,
     workspace_root: Path,
     workspace: "SemanticWorkspace | PathOwners | None" = None,
+    inline_java: "SemanticWorkspace | None" = None,
 ) -> str:
     """Inspect 1-8 selected symbols in one read snapshot.
 
@@ -754,7 +758,37 @@ def inspect_symbols(
             if request.mode == "snippet":
                 return inspect_snippet(*args, column=request.column)
             return inspect_line_window(*args)
-        return _inspect_in_session(reads, request, workspace_root, token_budget)
+        batch = None
+        if (
+            inline_java is not None
+            and (workspace is None or workspace is inline_java)
+            and request.mode == "default"
+            and request.focus == "default"
+            and len(request.symbols) == 1
+            and inline_java.root == workspace_root
+            and inline_java.path_languages == ("java",)
+            and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
+        ):
+            batch = inline_java.calls()
+        raw = _inspect_in_session(reads, request, workspace_root, token_budget)
+        if (
+            batch is None
+            or batch.snapshot.root != workspace_root
+            or batch.snapshot.provider != "javac"
+        ):
+            return raw
+        try:
+            staged = inline_java_calls(reads, raw, batch)
+        except (OSError, ValueError, sqlite3.Error):
+            return raw
+    if (
+        staged
+        and inline_java is not None
+        and inline_java.current() == batch.snapshot
+        and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
+    ):
+        return staged
+    return raw
 
 
 def _sibling_entry(peer: Symbol) -> dict[str, object]:

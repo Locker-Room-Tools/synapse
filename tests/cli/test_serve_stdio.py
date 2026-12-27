@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -131,6 +132,131 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
             shutil.copy2(helper, data / "bin/synapse-go")
             (data / "typescript/calls.cjs").unlink()
             await session(root, True, "TypeScript")
+
+    try:
+        asyncio.run(replay())
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_explicit_java_over_stdio(tmp_path: Path) -> None:
+    if not os.getenv("SYNAPSE_TEST_JDK_BIN"):
+        pytest.skip("requires a trusted local JDK")
+    jdk = Path(os.environ["SYNAPSE_TEST_JDK_BIN"]).resolve(strict=True)
+    work = tmp_path.resolve()
+    root = work / "project"
+    (root / "src/nested").mkdir(parents=True)
+    (root / "Other.java").write_text("class Other { static int outside() { return 0; } }\n")
+    (root / "src/App.java").write_text(
+        "class App {\n  int quote(byte n) { return Fees.pick(n); }\n}\n"
+    )
+    (root / "src/nested/Fees.java").write_text(
+        "class Fees {\n  static int pick(Byte n) { return 22; }\n"
+        "  static int pick(int n) { return 11; }\n}\n"
+    )
+    output = subprocess.check_output(
+        [sys.executable, "-I", "-m", "synapse", "backend", "install", "java"],
+        text=True,
+        timeout=60,
+        cwd=work,
+        env=dict(os.environ, JAVA_HOME=str(jdk.parent), JDK_JAVAC_OPTIONS="--invalid"),
+    )
+    helper = Path(output.strip())
+    assert helper == data_root() / "backends/java/SynapseJavac.class"
+    assert helper.is_file()
+
+    async def session(grant: bool, tools: Path, *, directory: bool = True) -> None:
+        env = dict(os.environ, _SYNAPSE_PROBE="1", SYNAPSE_NO_IGNORE_BOOTSTRAP="1")
+        env.pop("SYNAPSE_TRUSTED_WORKSPACE", None)
+        if grant:
+            env["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
+        args = [
+            "-I",
+            "-m",
+            "synapse",
+            "serve",
+            "--workspace",
+            str(root),
+        ]
+        env["JAVA_HOME"] = str(jdk.parent)
+        if tools != helper or not directory:
+            args.extend(["--java-executable", str(jdk / "java"), "--java-helper", str(tools)])
+        if directory:
+            args.extend(["--java-source-dir", "src"])
+        else:
+            args.extend(["--java-source", "src/App.java", "--java-source", "src/nested/Fees.java"])
+        params = StdioServerParameters(command=sys.executable, args=args, env=env, cwd=work)
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            assert {t.name for t in (await client.list_tools()).tools} == {
+                "synapse_orient",
+                "synapse_inspect",
+            }
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError
+                (block,) = reply.content
+                assert isinstance(block, TextContent)
+                page: dict[str, Any] = json.loads(block.text)
+                return page
+
+            page = await call("synapse_orient", terms=["quote", "pick", "outside"])
+            fields = page["match_fields"]
+            handles = {
+                (r[fields.index("n")], r[fields.index("l")]): r[fields.index("h")]
+                for r in page["matches"]
+            }
+            inspect = next(
+                t for t in (await client.list_tools()).tools if t.name == "synapse_inspect"
+            )
+            modes = json.dumps(inspect.inputSchema["properties"]["mode"])
+            assert ('"definition"' in modes) == (grant and tools == helper)
+            caller = handles["quote", 2]
+            target = handles["pick", 3]
+            source_page = await call("synapse_inspect", symbols=[caller], focus="source")
+            assert "Fees.pick(n)" in source_page["symbols"][0]["src"]["text"]
+            while True:
+                result = await call("synapse_inspect", symbols=[caller, target], mode="path")
+                coverage = result["coverage"]
+                if not grant or tools != helper:
+                    assert coverage["scope"] == "indexed-exact-scoped-calls"
+                    assert "provider" not in coverage
+                    return
+                assert coverage["scope"] == "verified-backend-calls"
+                if coverage.get("reason") != "pending":
+                    break
+                await asyncio.sleep(0.05)
+            assert result["status"] == "found" and coverage["provider"] == "javac", result
+            assert [node["h"] for node in result["nodes"]] == [caller, target]
+            (hop,) = result["hops"]
+            assert hop["res"] == "backend" and hop["use"] == "invocation"
+            lookup = await call(
+                "synapse_inspect", symbols=[caller], mode="definition", line=2, column=35
+            )
+            assert lookup["coverage"] == {"scope": "saved-java-definition", "exhaustive": False}
+            hit = lookup["definition"]
+            assert hit["h"] == target and hit["provider"] == "javac" and hit["role"] == "call"
+            assert hit["line"] == 3 and "pick(int n)" in hit["source"]
+            miss = await call(
+                "synapse_inspect", symbols=[caller], mode="definition", line=2, column=36
+            )
+            assert "definition" not in miss and miss["definition_rejected"] == "no-evidence"
+            wrong = await call("synapse_inspect", symbols=[caller, handles["pick", 2]], mode="path")
+            assert wrong["status"] == "not-found" and "hops" not in wrong
+            outside = await call(
+                "synapse_inspect", symbols=[caller, handles["outside", 1]], mode="path"
+            )
+            assert outside["status"] == "outside-build" and "hops" not in outside
+
+    async def replay() -> None:
+        async with asyncio.timeout(60):
+            await session(False, helper)
+            await session(True, work / "missing.class")
+            await session(True, helper, directory=False)
+            await session(True, helper)
 
     try:
         asyncio.run(replay())

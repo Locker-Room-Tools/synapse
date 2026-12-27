@@ -1,13 +1,20 @@
 ---
 title: Language support
-description: Check which languages Synapse 0.9.6 can index, where it recognizes calls, and which trusted builds can verify a path.
+description: Choose structural navigation, Java and Swift definition lookup or verified call paths in Synapse 0.10.0.
 ---
 # Language support
 
-Synapse 0.9.6 recognizes **68 languages and syntax variants**. Eight identify
-call sites structurally. The CLI can select five verifier families in a
-trusted build. For example, JavaScript supports structural calls, but the
-TypeScript verifier accepts only TypeScript and TSX.
+Synapse **0.10.0** recognizes **68 languages and syntax variants**.
+Eight identify calls structurally. A trusted compiler can sometimes
+verify a path even when structural inspection shows no calls.
+
+| What you need | How to get it |
+| --- | --- |
+| Open a declaration or read a use | [Source by handle or line](#opening-source) |
+| Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
+| Find incoming or outgoing calls | [Eight structural entries](#structural-navigation) |
+| Check a proposed call chain | [Five CLI verifier families](#verified-paths), [explicit Java CLI setup](#java-cli-setup) or [JVM hosts](#explicit-jvm-monitors) |
+| Find a fixed Java target without a candidate handle | [Java definition by position](#java-cli-setup) or [Java or Kotlin position lookup](#explicit-jvm-monitors) from a Python host |
 
 ## Structural navigation
 
@@ -21,8 +28,11 @@ for extensions and special cases such as Angular component templates.
 | C, Go, Python, Rust | Invocations only | [C](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L292-L298), [Go](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L377-L384), [Python](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L425-L433), [Rust](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L444-L452) |
 | All other 60 [registry entries](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L277-L506), including C++, Java, Kotlin, PHP, Ruby and Swift | No call kinds. Captured references stay in `refs_in` and `refs_out`. | [Default call kinds](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/languages/registry.py#L126-L136), [reference query test](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/languages/test_queries.py#L56-L59) |
 
-Reference extraction is partial throughout. A call expression can have an
-unknown target. Structural `synapse_inspect(mode="path")` follows only
+An indexed declaration gives you a handle for its source. A reference
+can point to that declaration without calling it, for example when it
+names a type. Check `coverage.extraction[].call_kinds` before interpreting
+an empty call list. Reference extraction is partial throughout. A call
+expression can have an unknown target. Structural `synapse_inspect(mode="path")` follows only
 [exact or scoped calls](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_call_path.py#L70-L86).
 Check `coverage.scope` for `indexed-exact-scoped-calls` and
 `coverage.limits_hit` for search limits. A missing path leaves reachability open.
@@ -41,9 +51,12 @@ In the [Rust location test](https://github.com/Locker-Room-Tools/synapse/blob/ma
 Synapse opens the declaration with `unverified-site` and leaves the path
 unchanged. A call also needs a [matching indexed site and owner](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_rust_scip.py#L102-L135).
 
-## Verified paths in 0.9.6
+## Verified paths
 
-Verification ships as an experimental option. The host must
+To check a route, pass the caller and target handles in order to
+`synapse_inspect` with `mode="path"`. An optional middle handle constrains
+the route. The CLI discovers five experimental verifier families.
+The host must
 [trust the exact project root and supply local tools](installation.md#verified-paths-in-trusted-projects).
 Only grant trust where running project analysis is safe. Without an
 [eligible project](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py),
@@ -59,30 +72,76 @@ to verify calls within each build independently.
 | Rust | [Cargo with rust-analyzer](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [A unique root and a lockfile are required](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L281-L312) |
 | TypeScript and TSX | [TypeScript compiler with tsconfig.json](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [TS and TSX](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/typescript.py) can share a project. [Local JS or JSX prevents selection](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L542-L622) |
 
-Look for `coverage.scope` equal to `verified-backend-calls` in a path
-response. `unavailable` or `stale` leaves the route unknown.
+A verified route needs both `status="found"` and
+`coverage.scope="verified-backend-calls"`. Check `coverage.provider`.
+With `coverage.reason="pending"`, retry after analysis. Treat `stale`
+or `unavailable` as unknown. Even `not-found` covers only the searched
+calls in that build.
 [`outside-build`](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/navigation/test_backend_path.py#L109-L169)
 means the selected build excludes a requested file. Ordinary source reads
 remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
-Hosts embedding the Python server can pass approved monitors to
-`run(..., approved_monitors=...)`. The CLI does not select these monitors.
-Each needs a trusted root, local tools and independently approved inputs.
+A Python host can pass a monitor to
+[`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
+It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`
+and approve local tools and build inputs independently. The CLI does
+not discover Java or Kotlin projects.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.
-  Synapse does not run Gradle. Rebuild and approve the Java helper for
-  explicit release levels or duplicate class checks on direct inputs.
-  Python hosts can also [resolve a fixed Java call by position](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md#go-to-a-fixed-call-target-from-an-embedding-host)
-  using a current approved javac snapshot.
+  Synapse does not run Gradle. A fixed method such as a static method
+  can supply a path. A potentially virtual call can identify a declaration
+  without proving a call edge.
 - [Kotlin](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md)
-  verifies direct calls from up to eight Kotlin files to supported static
-  methods in up to eight Java classes across up to two approved JARs.
-  Joint compilation requires a rebuilt, approved Kotlin helper. The Kotlin
-  monitor owns both languages. Use it separately from the Java monitor.
-  Python hosts can [look up a Java target by position](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md#look-up-a-java-target-from-kotlin)
-  from a top-level Kotlin function using a current approved kotlinc snapshot.
+  covers direct calls from top-level Kotlin functions to supported static
+  Java methods. Approve up to eight Kotlin files, eight Java target files
+  and two target JARs. The monitor owns both languages. Use it separately
+  from the Java monitor. Kotlin-to-Kotlin paths are outside its scope.
 
-PHP and Swift retain structural navigation only.
+For a fixed Java method, a host with a current snapshot can look up the
+target from the caller handle, line and first UTF-8 byte column of the
+invoked name (both one-based). Use the
+[javac](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md#go-to-a-fixed-call-target-from-an-embedding-host)
+or [kotlinc](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md#look-up-a-java-target-from-kotlin)
+entry point for that snapshot. A `gap` leaves the target unresolved.
+
+## Java CLI setup
+
+Follow the [Java backend guide](../backends/java/README.md#verify-a-java-call-from-the-cli)
+to install the Java grammar and grant access to one workspace. Set
+`JAVA_HOME` to a trusted full JDK and run `synapse backend install java`
+to build the bundled helper offline. The server finds the installed helper and uses
+`JAVA_HOME` unless you override the paths. Select one compilation using
+repeated `--java-source` options or one `--java-source-dir src`. Restart
+to pick up new files. The CLI setup excludes external classpaths and
+build tools.
+
+With an approved javac monitor, use [`mode="definition"`](tools.md#opening-a-saved-java-definition)
+to find a fixed method from the caller and the invoked name's position.
+Use `mode="path"` to verify a proposed destination instead.
+
+In the guide's example, check the path from `quote` to `pick(int)`.
+Expect a verified hop from `javac`. The `pick(Byte)` overload returns
+`not-found`. Without trust or with a missing helper, the scope returns
+to `indexed-exact-scoped-calls` and you can still inspect the caller.
+
+Separately, a Python host can [enable inline javac evidence](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/mcp/test_profiles.py#L175-L202)
+for a single Java caller. An ordinary inspection can then include two
+verified targets in `javac_calls`. If either target cannot be verified
+or the pair exceeds the budget, inspection keeps its structural response.
+
+## Swift saved-file definitions
+
+Follow the [Swift backend guide](../backends/swift/README.md) to grant
+access to a single flat SwiftPM package. Pass `--swift-sourcekit-lsp [PATH]`
+and `--workspace DIR` to `synapse serve`, or configure a Python host. Use the Swift grammar and the
+guide's restricted manifest with no dependencies. Save and index the
+files first. Unsaved buffers are invisible.
+
+If the host advertises [`mode="definition"`](tools.md#opening-a-saved-swift-definition),
+pass one containing symbol and the identifier's one-based line and UTF-8
+byte column. Follow `definition.h` to open the declaration. On
+`definition_rejected`, inspect the saved source instead. This lookup
+adds no calls or paths. Ordinary Swift navigation stays structural.

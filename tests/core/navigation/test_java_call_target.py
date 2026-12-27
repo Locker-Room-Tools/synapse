@@ -58,17 +58,19 @@ def project(
     return index, caller
 
 
-def published(root: Path, fees: bytes = FEES) -> tuple[Mock, Snapshot, Evidence]:
+def published(
+    root: Path, fees: bytes = FEES, *, app: bytes = APP
+) -> tuple[Mock, Snapshot, Evidence]:
     snap = Snapshot.capture(
         root,
-        {"App.java": APP, "Fees.java": fees},
+        {"App.java": app, "Fees.java": fees},
         provider="javac",
         version="25",
         build="test",
         generation="one",
     )
-    start = APP.index(b"pick")
-    owner = APP.index(b"run")
+    start = app.index(b"pick")
+    owner = app.index(b"run")
     dest = fees.index(b"pick(int")
     fact = Evidence(
         snap,

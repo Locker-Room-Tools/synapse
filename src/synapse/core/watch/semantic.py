@@ -59,6 +59,10 @@ class SemanticWorkspace:
         return self._root
 
     @property
+    def provider(self) -> str:
+        return self._provider
+
+    @property
     def path_languages(self) -> tuple[str, ...]:
         """Only explicitly scoped call providers can serve ordinary path requests."""
         return self._path_languages

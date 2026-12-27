@@ -57,7 +57,7 @@ processes after upgrading to enable the marker.
 
 ## Analysis options
 
-The CLI and plugin servers support five analyzer families. The host can set `SYNAPSE_TRUSTED_WORKSPACE`
+The CLI and plugin servers discover five analyzer families. The host can set `SYNAPSE_TRUSTED_WORKSPACE`
 to one canonical absolute root. Only grant it where running project tools
 is safe. Neither a repository file nor an MCP argument can grant trust.
 The [selector](../src/synapse/core/watch/project.py) normally needs exactly
@@ -71,6 +71,10 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Rust | `Cargo.toml` | rust-analyzer |
 | TypeScript and TSX | `tsconfig.json` | TypeScript compiler |
 
+For one plain Java project the CLI can instead pass an
+[explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
+to the server. This disables automatic selection even when setup fails.
+
 A host can explicitly [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
 Each monitor publishes independently. One monitor must own the entire
 verified path, including any waypoint. See [trusted project setup](installation.md#verified-paths-in-trusted-projects)
@@ -81,7 +85,9 @@ and the [provider lifecycle](provider-lifecycle.md).
 An embedding host supplies an approved monitor, the workspace index and
 a current snapshot. The CLI does not discover these monitors. A host can
 [register monitors for paths](#host-supplied-path-monitors) or use the
-following Python APIs directly. Neither API adds an MCP tool.
+following Python APIs directly. Synapse also exposes the javac
+lookup through [inspect by position](tools.md#opening-a-saved-java-definition)
+when the server has an approved Java monitor.
 
 | Host API | Supported caller and target |
 | --- | --- |
@@ -116,9 +122,10 @@ owner. Provider facts never become rows in the structural graph.
 | Mixed ownership, pending analysis or changed inputs | Expect a gap such as `unavailable` or `stale`. Read source separately. Synapse never fills a missing verified hop with a structural guess. |
 
 A bounded `not-found` leaves reachability open. Check [path statuses](provider-lifecycle.md#what-a-path-request-sees)
-before retrying. **Research only** in this release includes inline
-analyzer-selected destinations in ordinary inspection, general PHP or
-Swift definition providers and Kotlin member lookup. The implementation
+before retrying. A trusted Python host can opt into inline javac evidence.
+The [Swift pilot](language-support.md#swift-saved-file-definitions) resolves
+saved identifiers in a restricted SwiftPM package. General PHP and Swift
+project support and Kotlin member lookup remain experimental research. The implementation
 notes below include historical experiments. For supported configurations
 use the [language guide](language-support.md).
 

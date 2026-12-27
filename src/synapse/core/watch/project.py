@@ -461,9 +461,9 @@ def _python_workspace(root: Path, server: Path) -> SemanticWorkspace | None:
     )
 
 
-def _active_bundle(root: Path, store: Path) -> Path | None:
+def _active_bundle(store: Path) -> Path | None:
     """Only an absent pointer permits the fixed layout."""
-    if store.is_relative_to(root) or root.is_relative_to(store) or store.resolve() != store:
+    if store.resolve() != store:
         raise ValueError("Invalid host tool directory")
     pointer = store / "active"
     try:
@@ -556,28 +556,38 @@ def approved_workspace(
         return None
 
 
+def project_helper_paths(data: Path, family: str) -> tuple[Path, Path | None]:
+    """Locate the helper and optional managed bundle without probing or granting trust."""
+    if family not in _MANIFEST_FAMILIES.values() and family != "csharp":
+        raise ValueError("Unknown project family")
+    bundle = _active_bundle(data / "managed" / family)
+    if family == "python":
+        helper = (bundle or data / "pyright") / "langserver.index.js"
+    elif family == "typescript":
+        helper = (bundle or data) / "typescript" / "calls.cjs"
+    elif family == "csharp":
+        helper = (bundle or data / "roslyn") / "RoslynProject.dll"
+    else:
+        name = "synapse-go" if family == "go" else "rust-analyzer"
+        helper = (bundle or data / "bin") / (name + (".exe" if os.name == "nt" else ""))
+    return helper, bundle
+
+
 def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWorkspace | None:
     try:
         data = data_root()
         family = "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
-        bundle = _active_bundle(root, data / "managed" / family)
-        if family == "python":
-            helper = (bundle or data / "pyright") / "langserver.index.js"
-        elif family == "typescript":
-            helper = (bundle or data) / "typescript" / "calls.cjs"
-        elif family == "csharp":
-            helper = (bundle or data / "roslyn") / "RoslynProject.dll"
-            if bundle:
-                # Roslyn --info can succeed without the host needed to open a project.
-                host = (
-                    bundle
-                    / "BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll"
-                )
-                if host.resolve(strict=True) != host or not host.is_file():
-                    return None
-        else:
-            name = "synapse-go" if family == "go" else "rust-analyzer"
-            helper = (bundle or data / "bin") / (name + (".exe" if os.name == "nt" else ""))
+        store = data / "managed" / family
+        if store.is_relative_to(root) or root.is_relative_to(store):
+            return None
+        helper, bundle = project_helper_paths(data, family)
+        if family == "csharp" and bundle:
+            # Roslyn --info can succeed without the host needed to open a project.
+            host = (
+                bundle / "BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll"
+            )
+            if host.resolve(strict=True) != host or not host.is_file():
+                return None
         if (
             helper.is_relative_to(root)
             or helper.resolve(strict=True) != helper
