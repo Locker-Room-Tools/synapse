@@ -6,11 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
 ### Added
 
 - `synapse backend list [LANG] --workspace DIR` now suggests a next step for
   C#, Go, Python, Rust and TypeScript projects, including how to verify a
   saved call after passive file checks.
+
+### Changed
+
+- The quickstart now begins with a definition and a use. Go and Java
+  examples explain how to interpret an empty caller list.
 
 ## [0.24.0] - 2026-12-28
 
