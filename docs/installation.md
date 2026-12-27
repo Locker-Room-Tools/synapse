@@ -945,7 +945,7 @@ pass the caller and destination handles from `synapse_orient`. For
 | --- | --- | --- |
 | `typescript`, `tsx`, [`javascript`](#checked-javascript) | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` or `jsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
-| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, or [explicit go.work selection](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
@@ -1234,6 +1234,29 @@ activate the portable helper until those servers have been upgraded.
 after staging. Doctor reports what the server advertises.
 
 <span id="offline-go-helper-for-the-development-build"></span>
+
+#### Go workspaces
+
+To follow a direct call between sibling modules, rebuild the
+[Go helper](#offline-go-helper) with workspace support. From a trusted
+root containing `go.work` and no root `go.mod`, run:
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace . \
+  --approve-manifest go.work
+```
+
+For example, use `use ./api` and `use ./rates` in the workspace.
+Each directory must contain its own `go.mod`. Use `synapse_inspect`
+with `mode="definition"` on the caller or `mode="path"` with both handles.
+Removing a member invalidates the previous result.
+
+Only direct child modules are supported. Workspace and module
+`replace` directives are unsupported. Analysis runs offline on temporary
+copies of Go sources and manifests, with a limit of 2,048 inputs and
+8 MiB across the root. Keep external dependencies in the local module
+cache. Without explicit approval or an updated helper, use structural
+navigation.
 
 #### Offline Go helper
 

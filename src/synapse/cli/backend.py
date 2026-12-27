@@ -338,6 +338,8 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
             print("  Symlink rejected. Use a regular root manifest.")
         elif provider and project_manifest_family(manifest.name) != provider:
             print(f"  This manifest does not select {provider}. Check the project root.")
+        elif manifest.name == "go.work":
+            print("  Use --approve-manifest go.work with an updated Go helper.")
         elif manifest.name == "Cargo.toml" and not _file(root / "Cargo.lock"):
             print("  Cargo.lock missing or linked. Check the lockfile before serving.")
         else:
@@ -392,6 +394,8 @@ def list_backends(args: Namespace) -> int:
             print(f"{label} | {manifest}")
             print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
             print("  " + _project_files(data, family))
+        if provider in (None, "go"):
+            print("  For sibling modules, use --workspace DIR --approve-manifest go.work.")
         if provider in (None, "csharp"):
             print(
                 "  For a nested C# project, use --workspace DIR --approve-manifest Api/Api.csproj."

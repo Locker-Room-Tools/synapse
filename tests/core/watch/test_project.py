@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from synapse.core.watch import project_workspace
+from synapse.core.watch import approved_workspace, project_workspace
 from synapse.core.watch.project import _inputs, _manifest, _restored_build
 from synapse.core.workspace import data_root
 
@@ -795,3 +795,35 @@ def test_python_capture_rechecks_environment(tmp_path: Path, extra: str) -> None
         path.touch()
     with pytest.raises(ValueError):
         _inputs(tmp_path, manifest)
+
+
+def test_go_work_requires_explicit_approval_and_updated_helper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path.resolve() / "workspace"
+    root.mkdir()
+    (root / "go.work").write_text("go 1.24.0\nuse ./api\n")
+    (root / "api").mkdir()
+    (root / "api/go.mod").write_text("module example.org/api\n")
+    (root / "go.work.sum").touch()
+    helper = data_root() / "bin" / ("synapse-go.exe" if os.name == "nt" else "synapse-go")
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    helper.touch()
+    with patch("synapse.core.watch.project._probe") as probe:
+        monkeypatch.delenv(TRUST, raising=False)
+        assert approved_workspace(root, ("go.work",)) is None
+        monkeypatch.setenv(TRUST, str(root))
+        assert project_workspace(root) is None
+        probe.assert_not_called()
+        info = dict(Protocol="synapse-go/1", Compiler="go1.26", GOOS="linux", GOARCH="amd64")
+        probe.return_value = json.dumps(info).encode()
+        old = approved_workspace(root, ("go.work",))
+        assert old and old.owners["go"] is None
+        probe.return_value = json.dumps(dict(info, Workspace=True)).encode()
+        current = approved_workspace(root, ("go.work",))
+        assert current and current.owners["go"] is not None
+    assert set(_inputs(root, "go.work", paired=True)) == {"go.work", "go.work.sum", "api/go.mod"}
+    (root / "go.mod").touch()
+    with pytest.raises(ValueError):
+        _inputs(root, "go.work", paired=True)
