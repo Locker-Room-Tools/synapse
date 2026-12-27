@@ -2,8 +2,13 @@
 
 import asyncio
 import json
+import os
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
+
+from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
+from synapse.core.semantics.process import async_process
 
 type Row = dict[str, Any]
 
@@ -61,3 +66,104 @@ class Lsp:
                 if "error" in msg:
                     raise RuntimeError(msg["error"])
                 return msg["result"]
+
+
+async def request_definition(
+    root: Path,
+    binary: Path,
+    files: dict[str, bytes],
+    site: Location,
+    *,
+    language: str,
+    manifest: str,
+    args: tuple[str, ...] = (),
+    retries: int = 0,
+) -> object:
+    home = root.parent
+    env = dict(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin")
+    async with async_process(root, binary, *args, lsp=True, env=env) as proc:
+        client = Lsp(proc, settings={})
+        hello = await client.request(
+            "initialize",
+            dict(
+                processId=os.getpid(),
+                rootUri=root.as_uri(),
+                workspaceFolders=[dict(name=root.name, uri=root.as_uri())],
+                capabilities=dict(general=dict(positionEncodings=["utf-16"])),
+            ),
+        )
+        if hello["capabilities"].get("positionEncoding", "utf-16") != "utf-16":
+            raise ValueError
+        await client.send(method="initialized", params={})
+        for name, data in files.items():
+            if name != manifest:
+                await client.send(
+                    method="textDocument/didOpen",
+                    params=dict(
+                        textDocument=dict(
+                            uri=(root / name).as_uri(),
+                            languageId=language,
+                            version=1,
+                            text=data.decode(),
+                        )
+                    ),
+                )
+        line, col = site.original
+        params = dict(
+            textDocument=dict(uri=(root / site.file).as_uri()),
+            position=dict(line=line, character=col),
+        )
+        raw = await client.request("textDocument/definition", params)
+        for _ in range(retries):
+            if raw not in (None, []):
+                break
+            await asyncio.sleep(0.25)
+            raw = await client.request("textDocument/definition", params)
+        await client.request("shutdown", None)
+        await client.send(method="exit")
+        await proc.wait()
+    return raw
+
+
+def decode_definition(
+    root: Path,
+    snapshot: Snapshot,
+    files: dict[str, bytes],
+    site: Location,
+    raw: object,
+    *,
+    manifest: str,
+) -> Evidence | str:
+    if isinstance(raw, list):
+        if len(raw) > 1:
+            return "ambiguous"
+        raw = raw[0] if raw else None
+    if raw is None:
+        return "unavailable"
+    if not isinstance(raw, dict):
+        return "invalid-target"
+    paths = {(root / k).as_uri(): k for k in files if k != manifest}
+    file = paths.get(raw.get("uri", ""))
+    span = raw.get("range")
+    if not file or not isinstance(span, dict) or span.get("start") != span.get("end"):
+        return "invalid-target"
+    pos = span.get("start")
+    if not isinstance(pos, dict):
+        return "invalid-target"
+    line, col = pos.get("line"), pos.get("character")
+    text = files[file].decode()
+    lines = text.split("\n")
+    if type(line) is not int or type(col) is not int or not 0 <= line < len(lines) or col < 0:
+        return "invalid-target"
+    name = files[site.file][site.start : site.end].decode()
+    width = len(name.encode("utf-16-le")) // 2
+    if col + width > len(lines[line].encode("utf-16-le")) // 2:
+        return "invalid-target"
+    start = sum(len(s.encode("utf-16-le")) // 2 + 1 for s in lines[:line]) + col
+    dest = utf16_location(dict(file=file, start=start, end=start + width), {file: text}, False)
+    if files[file][dest.start : dest.end] != name.encode() or (file, dest.start) == (
+        site.file,
+        site.start,
+    ):
+        return "invalid-target"
+    return Evidence(snapshot, site, "reference", name, (dest,))
