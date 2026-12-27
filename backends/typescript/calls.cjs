@@ -52,7 +52,7 @@ function createProject(ts, root, entriesByPath, read) {
     const config = ts.getParsedCommandLineOfConfigFile(root + "/" + configs[0], {noEmit: true}, host);
     const nested = [...files.keys()].filter(name => name !== root + "/tsconfig.json" && name.endsWith("/tsconfig.json"));
     const refs = config.projectReferences ?? [];
-    const localJs = [...files.keys()].some(name => name.endsWith(".js") && !dependency(name));
+    const localJs = new Set([...files.keys()].filter(name => name.endsWith(".js") && !dependency(name)));
     function validate(project, base) {
         const opts = project.options;
         const includes = opts.configFile.configFileSpecs.validatedIncludeSpecs ?? [];
@@ -62,7 +62,7 @@ function createProject(ts, root, entriesByPath, read) {
             return absolute === base || absolute.startsWith(base + "/");
         }
         if (project.errors.length || opts.noCheck ||
-            ((configs[0] === "jsconfig.json" || localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
+            ((configs[0] === "jsconfig.json" || localJs.size || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
             opts.types?.length || opts.typeRoots || opts.plugins?.length ||
             !project.fileNames.every(name => files.has(name) && local(name)) ||
             !includes.every(name => local(name)) ||
@@ -71,21 +71,27 @@ function createProject(ts, root, entriesByPath, read) {
             throw Error("Unsupported or invalid project");
         }
     }
-    validate(config, root);
     let child;
     if (refs.length || nested.length) {
-        if (configs[0] !== "tsconfig.json" || refs.length !== 1 || nested.length !== 1 ||
+        if (configs[0] !== "tsconfig.json" || !config.fileNames.length || refs.length !== 1 || nested.length !== 1 ||
             dependency(nested[0]) || ts.resolveProjectReferencePath(refs[0]) !== nested[0] ||
             config.options.disableSourceOfProjectReferenceRedirect) {
             throw Error("Expected one local project reference");
         }
         child = ts.getParsedCommandLineOfConfigFile(nested[0], {}, host);
-        validate(child, path.dirname(nested[0]));
         if (!child.options.composite || child.options.noEmit || child.projectReferences?.length ||
             config.fileNames.some(name => name.startsWith(path.dirname(nested[0]) + "/"))) {
             throw Error("Expected a separate composite leaf project");
         }
+        // Exempt only compiler-predicted outputs. An import of unchecked JS still fails below.
+        if (localJs.size && child.options.outDir?.startsWith(path.dirname(nested[0]) + "/")) {
+            for (const name of child.fileNames) {
+                for (const output of ts.getOutputFileNames(child, name, false)) localJs.delete(output);
+            }
+        }
+        validate(child, path.dirname(nested[0]));
     }
+    validate(config, root);
     const compile = project => ts.createProgram({
         rootNames: project.fileNames,
         projectReferences: project.projectReferences,
@@ -120,6 +126,9 @@ function check({ts, files, dependency, standard}, program, info) {
     program.forEachResolvedModule(({resolvedModule}) => {
         const name = resolvedModule?.resolvedFileName;
         if (!files.has(name)) throw Error("Uncaptured module");
+        if (name.endsWith(".js") && !dependency(name) && !program.getCompilerOptions().checkJs) {
+            throw Error("Unchecked JavaScript import");
+        }
         if (dependency(name) && !program.getSourceFile(name)?.isDeclarationFile) {
             throw Error("Expected package declarations");
         }

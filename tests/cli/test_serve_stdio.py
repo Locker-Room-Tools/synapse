@@ -14,12 +14,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
-from synapse.core.watch import wait_for_watch_to_stop
+from synapse.core.watch import project_workspace, wait_for_watch_to_stop
 from synapse.core.watch.supervisor import request_watch_stop
 from synapse.core.workspace import data_root
 
 
-def _install_typescript(tmp_path: Path, compiler: str) -> Path:
+def _install_typescript(tmp_path: Path, compiler: str, slot: str = "v1") -> Path:
     output = subprocess.check_output(
         [
             sys.executable,
@@ -37,7 +37,7 @@ def _install_typescript(tmp_path: Path, compiler: str) -> Path:
         timeout=60,
     )
     ts_helper = Path(output.strip())
-    assert ts_helper == data_root() / "managed/typescript/v1/typescript/calls.cjs"
+    assert ts_helper == data_root() / f"managed/typescript/{slot}/typescript/calls.cjs"
     return ts_helper
 
 
@@ -649,7 +649,7 @@ def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
     compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
     if not compiler:
         pytest.skip("Set SYNAPSE_TEST_TYPESCRIPT for live verification")
-    _install_typescript(tmp_path, compiler)
+    helper = _install_typescript(tmp_path, compiler)
     root = tmp_path.resolve() / "project"
     lib = root / "lib"
     lib.mkdir(parents=True)
@@ -663,7 +663,7 @@ def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
     line = "export function total() { return price(); }"
     (root / "main.ts").write_text('import {price} from "./lib/rates";\n' + line)
 
-    async def session() -> None:
+    async def session(*, legacy: bool) -> None:
         params = StdioServerParameters(
             command=sys.executable,
             args=["-I", "-m", "synapse", "serve", "--workspace", str(root)],
@@ -684,6 +684,12 @@ def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             keys = [handles["total"], handles["price"]]
+            if legacy:
+                plain = await call("synapse_inspect", symbols=keys[:1])
+                assert "price()" in plain["symbols"][0]["src"]["text"]
+                path = await call("synapse_inspect", symbols=keys, mode="path")
+                assert path["coverage"].get("provider") != "TypeScript"
+                return
             args = dict(symbols=keys[:1], mode="definition", line=2, column=line.index("price") + 1)
             async with asyncio.timeout(30):
                 while (hit := await call("synapse_inspect", **args)).get(
@@ -697,6 +703,11 @@ def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
             config.write_text('{"files":["main.ts"]}')
             assert "definition_rejected" in await call("synapse_inspect", **args)
             assert (await call("synapse_inspect", symbols=keys, mode="path"))["status"] != "found"
+            assert not (lib / "dist").exists()
+            dist = lib / "dist"
+            dist.mkdir()
+            (dist / "rates.js").write_text("export function price() { return 0; }")
+            (dist / "rates.d.ts").write_text("export declare function price(): string;")
             config.write_text(initial)
             async with asyncio.timeout(30):
                 while "definition" not in (restored := await call("synapse_inspect", **args)):
@@ -711,10 +722,50 @@ def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
                         break
                     await asyncio.sleep(0.1)
             assert broken["definition_rejected"] == "analysis-failed", broken
-            assert not (lib / "dist").exists()
+            assert "return 0" in (dist / "rates.js").read_text()
 
     try:
-        asyncio.run(session())
+        if old := os.getenv("SYNAPSE_TEST_TYPESCRIPT_LEGACY_HELPER"):
+            shutil.copyfile(old, helper)
+            asyncio.run(session(legacy=True))
+            _install_typescript(tmp_path, compiler, "v2")
+            assert helper.read_bytes() == Path(old).read_bytes()
+        asyncio.run(session(legacy=False))
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_typescript_reference_boundaries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
+    if not compiler:
+        pytest.skip("Set SYNAPSE_TEST_TYPESCRIPT for live verification")
+    _install_typescript(tmp_path, compiler)
+    root = tmp_path.resolve() / "project"
+    lib = root / "lib"
+    dist = lib / "dist"
+    dist.mkdir(parents=True)
+    (root / "main.ts").write_text(
+        'import {price} from "./lib/rates"; export const total = price();'
+    )
+    (lib / "rates.ts").write_text("export function price() { return 7; }")
+    (dist / "rates.js").write_text("export function price() { return 0; }")
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    app = {"files": ["main.ts"], "references": [{"path": "./lib"}]}
+    leaf = {"compilerOptions": {"composite": True, "outDir": "dist"}, "files": ["rates.ts"]}
+
+    def available(entry: dict[str, Any], library: dict[str, Any]) -> bool:
+        (root / "tsconfig.json").write_text(json.dumps(entry))
+        (lib / "tsconfig.json").write_text(json.dumps(library))
+        return project_workspace(root) is not None
+
+    assert available(app, leaf)
+    assert not available(app | {"files": []}, leaf)
+    assert not available(app | {"files": ["main.ts", "lib/rates.ts"]}, leaf)
+    assert not available(app | {"references": [{"path": "../outside"}]}, leaf)
+    assert not available(app | {"references": [{"path": "lib"}, {"path": "lib"}]}, leaf)
+    assert not available(app, leaf | {"references": [{"path": ".."}]})
+    assert not available(app, leaf | {"compilerOptions": {"outDir": "dist"}})
+    (dist / "unrelated.js").touch()
+    assert not available(app, leaf)
