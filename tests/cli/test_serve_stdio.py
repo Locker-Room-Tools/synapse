@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
     (data / "bin").mkdir(parents=True)
     shutil.copy2(helper, data / "bin/synapse-go")
     ts_helper = _install_typescript(tmp_path, compiler)
-    root = tmp_path.resolve() / "project"
+    root = tmp_path.resolve() / "mixed workspace"
     root.mkdir()
     (root / "go.mod").write_text("module example.org/parcel\n\ngo 1.24.0\n")
     (root / "parcel.go").write_text(
@@ -82,6 +83,24 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
     )
     names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf", "UiStart", "UiLeaf", "jsStart", "jsLeaf"]
 
+    preview = subprocess.check_output(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "synapse",
+            "backend",
+            "list",
+            "--workspace",
+            str(root),
+            "--mcp-config",
+            "codex",
+        ],
+        cwd=tmp_path,
+        timeout=30,
+    )
+    entry = tomllib.loads(preview.decode())["mcp_servers"]["synapse"]
+    assert "env" not in entry
     baseline: dict[str, dict[str, Any]] = {}
 
     async def session(grant: Path | None, approve: bool, missing: str | None = None) -> None:
@@ -89,10 +108,10 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         env.pop("SYNAPSE_TRUSTED_WORKSPACE", None)
         if grant:
             env["SYNAPSE_TRUSTED_WORKSPACE"] = str(grant)
-        args = ["-I", "-m", "synapse", "serve", "--workspace", str(root)]
-        if approve:
-            args.extend(["--approve-manifest", "go.mod", "--approve-manifest", "tsconfig.json"])
-        params = StdioServerParameters(command=sys.executable, args=args, env=env, cwd=tmp_path)
+        args = entry["args"] if approve else ["-m", "synapse", "serve", "--workspace", str(root)]
+        params = StdioServerParameters(
+            command=entry["command"], args=["-I", *args], env=env, cwd=tmp_path
+        )
         log = tmp_path / "stderr.log"
         with log.open("w") as errlog:
             async with (
