@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Select a restored C# entry project with `synapse serve --workspace DIR
+  --approve-manifest Api/Api.csproj`. In a trusted root, Roslyn can verify
+  a direct call from the API to a sibling library through `ProjectReference`.
+
 ### Changed
 
 - Quick Install now includes the native OpenCode plugin and explains when

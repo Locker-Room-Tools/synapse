@@ -13,7 +13,7 @@ from tests.core.navigation.test_swift_definition import package as package
 PAIR = ("go.mod", "tsconfig.json")
 
 
-@pytest.mark.parametrize("names", [(), PAIR, PAIR[::-1]])
+@pytest.mark.parametrize("names", [(), PAIR, PAIR[::-1], ("Api/Api.csproj",)])
 def test_serve_approval(names: tuple[str, ...]) -> None:
     flags = [arg for name in names for arg in ("--approve-manifest", name)]
     with (
@@ -25,7 +25,7 @@ def test_serve_approval(names: tuple[str, ...]) -> None:
             workspace_path=".",
             profile=ToolProfile.FULL,
             available_update=None,
-            approved_manifests=PAIR if names else None,
+            approved_manifests=tuple(sorted(names)) or None,
             approved_monitors=(),
         )
 
@@ -34,6 +34,7 @@ def test_serve_approval(names: tuple[str, ...]) -> None:
     "names",
     [
         ("go.mod",),
+        ("Api/Api.csproj",),
         ("tsconfig.json", "tsconfig.json"),
         (*PAIR, "go.mod"),
         ("../go.mod", "tsconfig.json"),
@@ -49,6 +50,15 @@ def test_invalid_approval_never_starts_stdio(
         run.assert_not_called()
     output = capsys.readouterr()
     assert "--approve-manifest" in output.err and not output.out
+
+
+@pytest.mark.parametrize(
+    "entry", ["../App.csproj", "/App.csproj", "C:/App.csproj", "a//b.csproj", "a/../b.csproj"]
+)
+def test_invalid_csharp_entry_never_starts_stdio(entry: str) -> None:
+    with patch("synapse.cli.main.run") as run:
+        assert main(["serve", "--workspace", ".", "--approve-manifest", entry]) == 2
+        run.assert_not_called()
 
 
 JAVA = [

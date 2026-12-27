@@ -13,7 +13,7 @@ from the project. An optional middle handle also affects provider selection.
 
 The host grants permission to run local project tools by setting
 `SYNAPSE_TRUSTED_WORKSPACE` to one canonical absolute project root.
-The grant does not extend to nested projects or sibling worktrees.
+The grant does not authorize another workspace root, including a subdirectory or sibling worktree.
 Keep it outside the checkout. See [trusted project setup](installation.md#verified-paths-in-trusted-projects)
 for the required tools and supported configurations.
 
@@ -25,7 +25,12 @@ these files. The [host checks](https://github.com/Locker-Room-Tools/synapse/blob
 also require an eligible project and compatible external tools. A broken
 managed tool selection [blocks fallback to fixed tools](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L313-L352).
 
-Hosts can [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
+For C#, a host can explicitly select one entry project inside the granted
+root with `--workspace DIR --approve-manifest Api/Api.csproj`. This keeps
+the same workspace root and activates only the C# provider. A missing
+entry leaves verified C# paths unavailable.
+
+Alternatively, hosts can [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
 Each monitor starts independently. A failed provider leaves its own
 paths unavailable, even when the other provider is ready.
 

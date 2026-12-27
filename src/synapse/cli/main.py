@@ -66,7 +66,7 @@ from synapse.core.lifecycle import (
     workspace_status_payload,
 )
 from synapse.core.semantics import PhpPackage, SwiftPackage
-from synapse.core.watch import SemanticWorkspace, javac_workspace, kotlin_workspace
+from synapse.core.watch import SemanticWorkspace, is_csharp_entry, javac_workspace, kotlin_workspace
 from synapse.core.watch.daemon import (
     WatchDaemonError,
     ensure_watch_daemon,
@@ -545,8 +545,15 @@ def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
 
 def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
-    if approved is not None and approved != ("go.mod", "tsconfig.json"):
-        raise ValueError("use --approve-manifest once each for go.mod and tsconfig.json")
+    if (
+        approved is not None
+        and approved != ("go.mod", "tsconfig.json")
+        and (not args.workspace or len(approved) != 1 or not is_csharp_entry(approved[0]))
+    ):
+        raise ValueError(
+            "Use --approve-manifest with one workspace-relative .csproj and --workspace, "
+            "or once each for go.mod and tsconfig.json."
+        )
     monitors: tuple[SemanticWorkspace, ...] = ()
     directories = args.java_source_dir or []
     selection = args.java_source or directories
@@ -1025,7 +1032,8 @@ def build_parser() -> ArgumentParser:
         "--approve-manifest",
         action="append",
         metavar="NAME",
-        help="Repeat once each for go.mod and tsconfig.json on the exact SYNAPSE_TRUSTED_WORKSPACE",
+        help="Select one workspace-relative .csproj with --workspace, or repeat once each for "
+        "go.mod and tsconfig.json. Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
     )
     serve_parser.add_argument(
         "--swift-sourcekit-lsp",

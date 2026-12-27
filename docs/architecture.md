@@ -532,6 +532,11 @@ Only the configured root is eligible. A different root supplied to a
 tool cannot extend that grant. The [core selector](../src/synapse/core/watch/project.py)
 recognizes a single root manifest for Go, Rust, C#, TypeScript or Python. A root with
 multiple recognized manifests stays structural by default. A host can
+select a single workspace-relative C# entry project with
+`--approve-manifest Api/Api.csproj`. The workspace root stays fixed.
+The selector reads the entry project's adjacent restore assets, rechecks
+the approved path on refresh and captures inputs across the trusted root.
+A host can also
 [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server)
 under the same exact root grant. Each provider has its own monitor.
 Paths spanning owners are unavailable, and unclaimed languages stay
