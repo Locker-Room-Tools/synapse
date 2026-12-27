@@ -46,8 +46,14 @@ def profile_env(home: Path) -> dict[str, str]:
 def build(work: Path) -> Path:
     source = work / "source"
     source.mkdir()
-    (source / "backends/java").mkdir(parents=True)
-    for name in ("pyproject.toml", "README.md", "LICENSE", "backends/java/SynapseJavac.java"):
+    for name in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "backends/java/SynapseJavac.java",
+        "backends/typescript/calls.cjs",
+    ):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PLUGIN.parents[1] / name, source / name)
     shutil.copytree(
         PLUGIN.parents[1] / "src/synapse",
