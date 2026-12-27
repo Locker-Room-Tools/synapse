@@ -1,1 +1,1 @@
-locker-room-tools-synapse-mcp==0.23.0 --hash=sha256:d7f01a2c4bf16f1dc5a39241842ffd909dcc9b46b68589d1afceb2b68084a1d6
+locker-room-tools-synapse-mcp==0.24.0 --hash=sha256:cfcee5cd643232460ab03acc33080423a86694961c0216786e54968714e9aa37
