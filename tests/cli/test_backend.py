@@ -232,13 +232,33 @@ def test_typescript_install_switches_only_after_success(
     assert "Expected TypeScript" in capsys.readouterr().err
     run.assert_not_called()
     metadata.write_text('{"name":"typescript","version":"6.0.3"}')
-    assert main(args) == 2
+    project = tmp_path.resolve() / "project"
+    project.mkdir()
+    (project / "go.mod").touch()
+    setup = [*args, "--workspace", str(project), "--mcp-config", "claude-code"]
+    for invalid in (setup, setup[:-2], [*args, "--mcp-config", "claude-code"]):
+        assert main(invalid) == 2
+        assert not capsys.readouterr().out
+    (project / "tsconfig.json").touch()
+    (project / "jsconfig.json").touch()
+    assert main(setup) == 2
+    assert not capsys.readouterr().out
+    run.assert_not_called()
+    (project / "jsconfig.json").unlink()
+    assert main(setup) == 2
+    assert not capsys.readouterr().out
     run.assert_called_once()
     assert pointer.read_bytes() == b"v1"
     assert not (store / "v2").exists()
     run.side_effect = None
     run.return_value.stdout = b'{"version":"6.0.3","calls":[{}]}'
-    assert main(args) == 0
+    assert main(setup) == 0
+    config = capsys.readouterr().out
+    assert main(["backend", "list", "typescript", *setup[len(args) :]]) == 0
+    assert config == capsys.readouterr().out
+    entry = json.loads(config)["mcpServers"]["synapse"]
+    assert entry["args"][-2:] == ["--approve-manifest", "tsconfig.json"]
+    assert "go.mod" not in config and "SYNAPSE_TRUSTED_WORKSPACE" not in config
     assert pointer.read_bytes() == b"v2"
     assert (store / "v2/typescript/calls.cjs").read_bytes() == b"bundled"
     assert not (package / "calls.cjs").exists()

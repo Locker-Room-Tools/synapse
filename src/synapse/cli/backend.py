@@ -134,6 +134,13 @@ def install_kotlin(_args: Namespace) -> int:
 
 
 def install_typescript(args: Namespace) -> int:
+    if (args.workspace is None) != (args.mcp_config is None):
+        raise ValueError("Provide --workspace and --mcp-config together.")
+    config = (
+        _workspace_config(args.workspace, "typescript", args.mcp_config)
+        if args.workspace is not None
+        else None
+    )
     source: Path = args.package
     if not source.is_absolute():
         raise ValueError("Provide the absolute path of a trusted TypeScript package.")
@@ -205,7 +212,10 @@ def install_typescript(args: Namespace) -> int:
         ValueError,
     ) as exc:
         raise ValueError(f"TypeScript helper installation failed: {exc}") from exc
-    print(slot / "typescript/calls.cjs")
+    if config is None:
+        print(slot / "typescript/calls.cjs")
+    else:
+        print(config, end="")
     return 0
 
 
@@ -314,12 +324,12 @@ PROJECT_BACKENDS = (
 )
 
 
-def _workspace_status(
-    directory: Path, provider: str | None, agent: str | None = None
-) -> tuple[dict[str, str], dict[str, str]]:
+def _workspace_selection(
+    directory: Path, provider: str | None, *, include_go_work: bool
+) -> tuple[Path, list[Path], list[Path]]:
     try:
         root = directory.resolve(strict=True)
-        manifests = sorted(project_manifests(root, include_go_work=agent is not None))
+        manifests = sorted(project_manifests(root, include_go_work=include_go_work))
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"Cannot read workspace directory: {directory}") from exc
 
@@ -328,21 +338,35 @@ def _workspace_status(
         for path in manifests
         if provider is None or project_manifest_family(path.name) == provider
     ]
+    return root, manifests, selected
+
+
+def _manifest_entries(selected: list[Path]) -> tuple[tuple[str, ...], bool]:
     entries = tuple(path.name for path in selected)
     usable = valid_manifest_selection(entries) and all(
         _file(path) and not path.name.startswith("-") and path.name.isprintable()
         for path in selected
     )
-    if agent:
-        if not entries:
-            raise ValueError("No matching root manifest. Check the workspace and language.")
-        if not usable:
-            raise ValueError(
-                "Expected one regular, unlinked root manifest per selected backend family."
-            )
-        print(render_mcp_config(root, agent_id=agent, manifests=entries), end="")
-        return {}, {}
+    return entries, usable
 
+
+def _workspace_config(directory: Path, provider: str | None, agent: str) -> str:
+    root, _, selected = _workspace_selection(directory, provider, include_go_work=True)
+    entries, usable = _manifest_entries(selected)
+    if not entries:
+        raise ValueError("No matching root manifest. Check the workspace and language.")
+    if not usable:
+        raise ValueError(
+            "Expected one regular, unlinked root manifest per selected backend family."
+        )
+    return render_mcp_config(root, agent_id=agent, manifests=entries)
+
+
+def _workspace_status(
+    directory: Path, provider: str | None
+) -> tuple[dict[str, str], dict[str, str]]:
+    root, manifests, selected = _workspace_selection(directory, provider, include_go_work=False)
+    entries, usable = _manifest_entries(selected)
     go_work = root / "go.work"
     if provider == "go" and not selected and go_work.is_file():
         manifests = selected = [go_work]
@@ -416,7 +440,7 @@ def list_backends(args: Namespace) -> int:
     if args.mcp_config:
         if args.workspace is None:
             raise ValueError("--mcp-config requires --workspace DIR.")
-        _workspace_status(args.workspace, provider, args.mcp_config)
+        print(_workspace_config(args.workspace, provider, args.mcp_config), end="")
         return 0
     languages = LANGUAGES if name is None else {name: LANGUAGES[name]}
     missing = set(missing_grammars()).intersection(
