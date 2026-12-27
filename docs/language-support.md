@@ -64,8 +64,8 @@ The host must
 [trust the exact project root and supply local tools](installation.md#verified-paths-in-trusted-projects).
 Only grant trust where running project analysis is safe. Without an
 [eligible project](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py),
-navigation stays structural. For a root with both Go and TypeScript,
-[approve both manifests](installation.md#go-and-typescript-in-one-server)
+navigation stays structural. For TypeScript alongside Go or Rust,
+[approve both manifests](installation.md#typescript-with-go-or-rust-in-one-server)
 to verify calls within each build independently.
 
 | Language | Selected build and verifier | Tested boundary |

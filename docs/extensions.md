@@ -128,6 +128,6 @@ Document supported scopes in the [agent table](installation.md#supported-agents)
 ## Release boundary
 
 By default, the server selects one eligible project. Hosts can explicitly
-[approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
+[approve TypeScript with Go or Rust](installation.md#typescript-with-go-or-rust-in-one-server).
 Pending paths return immediately. [ADR 0004](https://github.com/Locker-Room-Tools/synapse/blob/main/docs/adrs/0004-path-wait.md)
 describes a proposed wait policy.

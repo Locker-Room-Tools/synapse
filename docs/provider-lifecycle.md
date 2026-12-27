@@ -30,7 +30,7 @@ root with `--workspace DIR --approve-manifest Api/Api.csproj`. This keeps
 the same workspace root and activates only the C# provider. A missing
 entry leaves verified C# paths unavailable.
 
-Alternatively, hosts can [approve Go and TypeScript together](installation.md#go-and-typescript-in-one-server).
+Alternatively, hosts can [approve TypeScript with Go or Rust](installation.md#typescript-with-go-or-rust-in-one-server).
 Each monitor starts independently. A failed provider leaves its own
 paths unavailable, even when the other provider is ready.
 

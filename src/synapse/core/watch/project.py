@@ -311,7 +311,7 @@ def _host_tool(root: Path, name: str) -> Path:
 
 
 def _rust_workspace(
-    root: Path, analyzer: Path, decoder: Path, *, managed: bool = False
+    root: Path, analyzer: Path, decoder: Path, *, managed: bool = False, paired: bool = False
 ) -> SemanticWorkspace | None:
     for package in ("@bufbuild/protobuf", "@scip-code/scip"):
         path = decoder / "node_modules" / package / "package.json"
@@ -372,7 +372,7 @@ def _rust_workspace(
         provider="rust-analyzer",
         version=version.removeprefix("rust-analyzer "),
         path_languages=("rust",),
-        inputs=lambda: (build, _inputs(root, "Cargo.toml")),
+        inputs=lambda: (build, _inputs(root, "Cargo.toml", paired=paired)),
         produce=produce,
     )
 
@@ -557,7 +557,9 @@ def approved_workspace(
     ):
         return None
     scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
-    if not monitors and manifests == ("go.work",):
+    if not monitors and sorted(manifests) == ["Cargo.toml", "tsconfig.json"]:
+        scopes = {"Cargo.toml": ("rust",), "tsconfig.json": TS_LANGUAGES}
+    elif not monitors and manifests == ("go.work",):
         scopes = {"go.work": ("go",)}
     elif not monitors and len(manifests) == 1 and is_csharp_entry(manifests[0]):
         scopes = {manifests[0]: ("csharp",)}
@@ -671,6 +673,8 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
             )
         if family == "csharp":
             return _csharp_workspace(root, manifest, helper, approved=paired)
-        return _rust_workspace(root, helper, (bundle or data) / "scip", managed=bundle is not None)
+        return _rust_workspace(
+            root, helper, (bundle or data) / "scip", managed=bundle is not None, paired=paired
+        )
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         return None

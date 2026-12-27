@@ -45,6 +45,31 @@ def test_only_explicit_pair_and_exact_grant(root: Path, monkeypatch: pytest.Monk
         probe.assert_not_called()
 
 
+def test_rust_pair_requires_trust_and_rechecks_lockfile(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair = ("tsconfig.json", "Cargo.toml")
+    (root / "go.mod").unlink()
+    (root / "Cargo.toml").touch()
+    lock = root / "Cargo.lock"
+    lock.touch()
+    with patch("synapse.core.watch.project._provider", return_value=None) as probe:
+        assert project_workspace(root) is None
+        monkeypatch.setenv(TRUST, str(root.parent))
+        assert approved_workspace(root, pair) is None
+        probe.assert_not_called()
+        monkeypatch.setenv(TRUST, str(root))
+        group = approved_workspace(root, pair)
+        assert group and set(group.owners) == {"rust", "typescript", "tsx", "javascript"}
+        for name in pair:
+            probe.assert_any_call(root, name, paired=True)
+            assert name in _inputs(root, name, paired=True)
+    lock.unlink()
+    with pytest.raises(ValueError, match="Cargo.lock"):
+        _inputs(root, "Cargo.toml", paired=True)
+    assert "tsconfig.json" in _inputs(root, "tsconfig.json", paired=True)
+
+
 def test_approved_csharp_entry_is_exact_and_rechecked(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

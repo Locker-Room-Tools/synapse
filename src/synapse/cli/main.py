@@ -547,13 +547,13 @@ def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
     if (
         approved is not None
-        and approved != ("go.mod", "tsconfig.json")
+        and approved not in (("go.mod", "tsconfig.json"), ("Cargo.toml", "tsconfig.json"))
         and not (args.workspace and approved == ("go.work",))
         and (not args.workspace or len(approved) != 1 or not is_csharp_entry(approved[0]))
     ):
         raise ValueError(
             "Use --approve-manifest with go.work or a relative .csproj and --workspace, "
-            "or once each for go.mod and tsconfig.json."
+            "or approve tsconfig.json together with go.mod or Cargo.toml."
         )
     monitors: tuple[SemanticWorkspace, ...] = ()
     directories = args.java_source_dir or []
@@ -1079,8 +1079,8 @@ def build_parser() -> ArgumentParser:
         "--approve-manifest",
         action="append",
         metavar="NAME",
-        help="Select go.work or a relative .csproj with --workspace, or repeat once each for "
-        "go.mod and tsconfig.json. Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
+        help="Select go.work or a relative .csproj with --workspace, or approve tsconfig.json "
+        "together with go.mod or Cargo.toml. Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
     )
     serve_parser.add_argument(
         "--swift-sourcekit-lsp",

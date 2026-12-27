@@ -61,6 +61,13 @@ from synapse.core.workspace import data_root
         (
             "rust",
             "rust-analyzer",
+            "app/src/lib.rs",
+            "pub fn start() -> i32 { rates::leaf() }\n",
+            ("bin", "scip"),
+        ),
+        (
+            "rust",
+            "rust-analyzer",
             "src/lib.rs",
             "pub fn start() -> i32 { leaf() }\nfn leaf() -> i32 { 7 }\n",
             ("bin", "scip"),
@@ -134,9 +141,43 @@ def test_project_definition(
             timeout=60,
         )
     else:
-        (root / "Cargo.toml").write_text(
-            '[package]\nname="parcel"\nversion="0.1.0"\nedition="2021"\n'
-        )
+        if file == "app/src/lib.rs":
+            compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
+            if not compiler:
+                pytest.skip("Set SYNAPSE_TEST_TYPESCRIPT for Rust and TypeScript")
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-m",
+                    "synapse",
+                    "backend",
+                    "install",
+                    "typescript",
+                    "--package",
+                    compiler,
+                ],
+                check=True,
+                timeout=60,
+                cwd=tmp_path,
+            )
+            flags = ["--approve-manifest", "tsconfig.json", "--approve-manifest", "Cargo.toml"]
+            (root / "tsconfig.json").write_text('{"files":["web.ts"]}')
+            web = "export function render() { return label(); }"
+            (root / "web.ts").write_text(web + "\nfunction label() { return 7; }\n")
+            (root / "Cargo.toml").write_text('[workspace]\nmembers=["app","rates"]\nresolver="2"\n')
+            destination = root / "rates/src/lib.rs"
+            destination.parent.mkdir(parents=True)
+            destination.write_text("// library\npub fn leaf() -> i32 { 7 }\n")
+            for name in ("app", "rates"):
+                dependencies = '[dependencies]\nrates={path="../rates"}\n' if name == "app" else ""
+                (root / name / "Cargo.toml").write_text(
+                    f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n' + dependencies
+                )
+        else:
+            (root / "Cargo.toml").write_text(
+                '[package]\nname="parcel"\nversion="0.1.0"\nedition="2021"\n'
+            )
         subprocess.run(
             ["cargo", "generate-lockfile", "--offline"], cwd=root, check=True, timeout=30
         )
@@ -167,7 +208,10 @@ def test_project_definition(
                 assert isinstance(part, TextContent)
                 return dict(json.loads(part.text))
 
-            page = await call("synapse_orient", terms=["start", "leaf"])
+            terms = ["start", "leaf"]
+            if file == "app/src/lib.rs":
+                terms.extend(["render", "label"])
+            page = await call("synapse_orient", terms=terms)
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             args = dict(
@@ -195,7 +239,33 @@ def test_project_definition(
                 assert path["status"] == "found" and path["coverage"]["provider"] == provider, path
                 assert path["coverage"]["scope"] == "verified-backend-calls"
                 assert [node["h"] for node in path["nodes"]] == [handles["start"], handles["leaf"]]
-                if flags:
+                if file == "app/src/lib.rs":
+                    ts = [handles["render"], handles["label"]]
+                    while True:
+                        path = await call("synapse_inspect", symbols=ts, mode="path")
+                        if path["coverage"].get("reason") != "pending":
+                            break
+                        await asyncio.sleep(0.1)
+                    assert (
+                        path["status"] == "found" and path["coverage"]["provider"] == "TypeScript"
+                    ), path
+                    ts_hit = await call(
+                        "synapse_inspect",
+                        symbols=ts[:1],
+                        mode="definition",
+                        line=1,
+                        column=web.index("label") + 1,
+                    )
+                    assert ts_hit["definition"]["h"] == ts[1]
+                    mixed = await call(
+                        "synapse_inspect", symbols=[handles["start"], ts[1]], mode="path"
+                    )
+                    assert mixed["status"] == "unavailable"
+                    (root / "Cargo.lock").unlink()
+                    assert (await call("synapse_inspect", symbols=ts, mode="path"))[
+                        "status"
+                    ] == "found"
+                elif flags:
                     manifest = root / flags[1]
                     assert reference in manifest.read_text()
                     manifest.write_text(project.replace(reference, ""))
