@@ -520,7 +520,7 @@ wheels = [
 
 [[package]]
 name = "locker-room-tools-synapse-mcp"
-version = "0.26.0"
+version = "0.27.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
