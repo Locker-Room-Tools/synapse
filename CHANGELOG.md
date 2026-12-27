@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-27
+
 ### Added
 
 - Verify Rust and TypeScript calls in the same trusted workspace with
