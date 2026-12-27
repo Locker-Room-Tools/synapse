@@ -791,8 +791,16 @@ def test_typescript_reference_boundaries(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize(
+    ("agent", "manifest", "ext"),
+    [
+        ("codex", "tsconfig.json", "ts"),
+        ("claude-code", "jsconfig.json", "js"),
+        ("opencode", "tsconfig.json", "js"),
+    ],
+)
 def test_typescript_install_config_over_stdio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str, manifest: str, ext: str
 ) -> None:
     compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
     if not compiler:
@@ -801,41 +809,53 @@ def test_typescript_install_config_over_stdio(
     root = tmp_path.resolve() / "mixed project"
     root.mkdir()
     (root / "go.mod").write_text("module example.org/demo\n")
-    (root / "tsconfig.json").write_text('{"files":["main.ts"]}')
-    (root / "main.ts").write_text(
+    options = {"checkJs": True, "types": []} if ext == "js" else {}
+    if manifest == "tsconfig.json" and ext == "js":
+        options["allowJs"] = True
+    (root / manifest).write_text(json.dumps({"compilerOptions": options, "files": [f"main.{ext}"]}))
+    (root / f"main.{ext}").write_text(
         "export function leaf() { return 1 }\nexport function start() { return leaf() }\n"
     )
-    (root / "other.ts").write_text("export function excluded() { return 2 }\n")
+    (root / f"other.{ext}").write_text("export function excluded() { return 2 }\n")
+    cli = [sys.executable, "-I", "-m", "synapse", "backend"]
+    selection = ["--workspace", str(root), "--mcp-config", agent]
     config = subprocess.check_output(
         [
-            sys.executable,
-            "-I",
-            "-m",
-            "synapse",
-            "backend",
+            *cli,
             "install",
             "typescript",
             "--package",
             str(Path(compiler).resolve(strict=True)),
-            "--workspace",
-            str(root),
-            "--mcp-config",
-            "codex",
+            *selection,
         ],
         cwd=tmp_path,
         text=True,
         timeout=60,
     )
-    entry = tomllib.loads(config)["mcp_servers"]["synapse"]
-    assert entry["args"][-2:] == ["--approve-manifest", "tsconfig.json"]
+    preview = subprocess.check_output(
+        [*cli, "list", "javascript" if ext == "js" else "typescript", *selection],
+        cwd=tmp_path,
+        text=True,
+        timeout=30,
+    )
+    assert config == preview
+    assert not (data_root() / "managed/typescript/v2").exists()
+    if agent == "opencode":
+        command, *argv = json.loads(config)["mcp"]["synapse"]["command"]
+    else:
+        entry = (
+            tomllib.loads(config)["mcp_servers"]
+            if agent == "codex"
+            else json.loads(config)["mcpServers"]
+        )["synapse"]
+        command, argv = entry["command"], entry["args"]
+    assert argv[-2:] == ["--approve-manifest", manifest]
 
     async def session(trusted: bool) -> None:
         env = dict(os.environ, _SYNAPSE_PROBE="1")
         if trusted:
             env["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
-        params = StdioServerParameters(
-            command=entry["command"], args=entry["args"], env=env, cwd=tmp_path
-        )
+        params = StdioServerParameters(command=command, args=argv, env=env, cwd=tmp_path)
         async with (
             asyncio.timeout(45),
             stdio_client(params) as streams,
@@ -857,7 +877,9 @@ def test_typescript_install_config_over_stdio(
             path = await call("synapse_inspect", **args)
             if not trusted:
                 assert path["coverage"]["scope"] == "indexed-exact-scoped-calls"
-                assert path["status"] == "found"
+                source = await call("synapse_inspect", symbols=[handles["start"]], focus="source")
+                assert "return leaf()" in source["symbols"][0]["src"]["text"]
+                assert path["status"] == ("found" if ext == "ts" else "not-found")
                 return
             while path["status"] == "unavailable":
                 await asyncio.sleep(0.1)
