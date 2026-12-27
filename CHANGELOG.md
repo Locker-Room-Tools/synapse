@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 ### Added
 
 - Select up to eight saved Kotlin files with `--kotlin-source` to resolve
@@ -14,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On POSIX, `synapse backend install kotlin` builds the compiler plugin
   offline. Use explicit Kotlin and Java inputs with `synapse serve` to
   verify calls from top-level Kotlin functions to static Java methods.
+
+Both modes require a trusted workspace, a local JDK and Kotlin distribution.
+They use explicit files on POSIX. Gradle and Android project discovery
+are outside this release.
+
+### Changed
+
+- Codex and Claude Code plugins 0.9.19 pin the Synapse 0.11.0 wheel.
 
 ## [0.10.1] - 2026-12-27
 
