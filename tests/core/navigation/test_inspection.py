@@ -508,14 +508,16 @@ def test_inspection_only_loads_selected_callee_groups(
     assert result["out_total"] == 16 and result["out_omitted"] == 4
 
 
-@pytest.mark.parametrize("extra", [(), ("py:helper",)])
+@pytest.mark.parametrize("extra", [(), ("py:service",), ("py:service", "py:helper")])
 def test_compact_keeps_evidence_and_skips_structure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...]
 ) -> None:
     index, workspace = _service_index(tmp_path)
-    keys = (symbol_handle("py:method"), "py:service", *extra)
+    keys = (symbol_handle("py:method"), *extra)
     full = _inspect(index, workspace, keys)
-    assert full["symbols"][0]["parent"] and full["symbols"][1]["children"]
+    assert full["symbols"][0]["parent"]
+    if extra:
+        assert full["symbols"][1]["children"]
 
     def unexpected(*args: object, **kwargs: object) -> None:
         pytest.fail("Compact mode should not read file rosters")
@@ -551,9 +553,9 @@ def test_compact_reports_missing_endpoint_and_rejects_stale_source(tmp_path: Pat
     assert "src" not in result["symbols"][0]
 
 
-def test_compact_requires_two_or_three_plain_selectors() -> None:
+def test_compact_requires_one_to_three_plain_selectors() -> None:
     token = "c_" + "A" * 22 + "@3:1234567890abcdef"
-    for symbols in ((), ("a",), ("a", "b", "c", "d"), ("a", token), ("a", "b", token)):
+    for symbols in ((), (token,), ("a", "b", "c", "d"), ("a", token), ("a", "b", token)):
         with pytest.raises(ValueError, match="compact"):
             InspectRequest(symbols, mode="compact")
 

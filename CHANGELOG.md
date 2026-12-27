@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Use `synapse_inspect(symbols=[handle], mode="compact")` to check one symbol's
+  source and one-hop relations without its hierarchy, siblings or class peers.
+
 ## [0.13.0] - 2026-12-27
 
 ### Added

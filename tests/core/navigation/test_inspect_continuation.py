@@ -96,6 +96,9 @@ def test_windows_walk_the_whole_symbol_without_overlap(tmp_path: Path) -> None:
     payload = _inspect(index, workspace, (symbol_handle(LONG_ID),))
     entry = payload["symbols"][0]
     src = entry["src"]
+    compact = InspectRequest((LONG_ID,), mode="compact")
+    page = json.loads(inspect_symbols(index, compact, workspace_root=workspace))
+    assert page["symbols"][0]["src"] == src
     assert src["lines"] == [LONG_START, LONG_START + 39]
     assert src["truncated"] is True
     token = src["next"]

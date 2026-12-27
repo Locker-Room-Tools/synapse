@@ -152,7 +152,7 @@ marker is absent.
   is `"."`. The optional `line` opens [a source window](#opening-a-known-line)
   within one symbol. The server caps responses at 2400 estimated tokens.
   Only core callers can override `InspectRequest.token_budget`.
-- Use `mode="compact"` with two or three known handles or stable IDs to
+- Use `mode="compact"` with one to three known handles or stable IDs to
   verify definitions, bounded source and one-hop relations. For example,
   after a path miss you can inspect both endpoints and an optional via
   symbol together. Compact mode skips parents, children, siblings and

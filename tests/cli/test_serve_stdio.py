@@ -276,6 +276,9 @@ def test_explicit_java_over_stdio(tmp_path: Path) -> None:
             target = handles["pick", 3]
             source_page = await call("synapse_inspect", symbols=[caller], focus="source")
             assert "Fees.pick(n)" in source_page["symbols"][0]["src"]["text"]
+            compact = await call("synapse_inspect", symbols=[caller], mode="compact")
+            assert compact["coverage"]["scope"] == "compact-one-hop"
+            assert compact["symbols"][0]["src"] == source_page["symbols"][0]["src"]
             while True:
                 result = await call("synapse_inspect", symbols=[caller, target], mode="path")
                 coverage = result["coverage"]
