@@ -949,7 +949,7 @@ pass the caller and destination handles from `synapse_orient`. For
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
-| `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
+| `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and either `--php-source-dir DIR` or repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
 | `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and explicit file approvals | `definition` between top-level Kotlin functions or `path` to static Java methods |
 

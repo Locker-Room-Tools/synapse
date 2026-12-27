@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Check the workspace root, trust setting and manifest selection with
   `synapse backend list [LANGUAGE] --workspace DIR` without starting an analyzer.
+- Approve one PHP source directory with `serve --php-source-dir DIR`.
+  Only direct PSR-4 class files are included. Repeated `--php-source`
+  flags remain available for individual files.
 
 ## [0.17.0] - 2026-12-27
 
