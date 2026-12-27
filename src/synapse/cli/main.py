@@ -27,7 +27,7 @@ from synapse.cli.adapters import (
     resolve_global_skill_path,
     resolve_project_skill_path,
 )
-from synapse.cli.backend import install_java, list_backends
+from synapse.cli.backend import install_java, install_typescript, list_backends
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
@@ -884,9 +884,16 @@ def build_parser() -> ArgumentParser:
     )
     backend_list.add_argument("language", nargs="?", choices=sorted(LANGUAGES), metavar="LANGUAGE")
     backend_list.set_defaults(func=list_backends)
-    install_backend = backend_commands.add_parser("install", help="Build a local helper")
-    install_backend.add_argument("provider", choices=["java"], help="Build with trusted JAVA_HOME")
-    install_backend.set_defaults(func=install_java)
+    install_backend = backend_commands.add_parser("install", help="Install a local helper")
+    providers = install_backend.add_subparsers(required=True)
+    providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
+        func=install_java
+    )
+    typescript = providers.add_parser("typescript", help="Install from a trusted local package")
+    typescript.add_argument(
+        "--package", required=True, type=Path, help="Absolute package directory. Runs its compiler."
+    )
+    typescript.set_defaults(func=install_typescript)
 
     grammars_parser = subparsers.add_parser("grammars", help="Manage tree-sitter grammars")
     grammars_subparsers = grammars_parser.add_subparsers(dest="grammars_command", required=True)

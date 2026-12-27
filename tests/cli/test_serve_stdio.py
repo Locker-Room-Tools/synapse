@@ -28,8 +28,24 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
     data = data_root()
     (data / "bin").mkdir(parents=True)
     shutil.copy2(helper, data / "bin/synapse-go")
-    shutil.copytree(compiler, data / "typescript/node_modules/typescript")
-    shutil.copy2(Path(__file__).parents[2] / "backends/typescript/calls.cjs", data / "typescript")
+    output = subprocess.check_output(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "synapse",
+            "backend",
+            "install",
+            "typescript",
+            "--package",
+            str(Path(compiler).resolve(strict=True)),
+        ],
+        cwd=tmp_path,
+        text=True,
+        timeout=60,
+    )
+    ts_helper = Path(output.strip())
+    assert ts_helper == data / "managed/typescript/v1/typescript/calls.cjs"
     root = tmp_path.resolve() / "project"
     root.mkdir()
     (root / "go.mod").write_text("module example.org/parcel\n\ngo 1.24.0\n")
@@ -130,7 +146,7 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
             (data / "bin/synapse-go").unlink()
             await session(root, True, "go/packages")
             shutil.copy2(helper, data / "bin/synapse-go")
-            (data / "typescript/calls.cjs").unlink()
+            ts_helper.unlink()
             await session(root, True, "TypeScript")
 
     try:

@@ -900,11 +900,23 @@ PATH. Only the server can check trust, versions, project inputs and
 current evidence. For a verified path, check for `status="found"` and
 `coverage.scope="verified-backend-calls"` in the inspect response.
 
-The Synapse CLI discovers experimental verifiers for Go, Rust, C#,
-TypeScript (including TSX) and Python. See the [language matrix](language-support.md)
-for JVM host support. Synapse 0.10.0 also offers
-[Java CLI setup](language-support.md#java-cli-setup) and
-[saved Swift definitions](language-support.md#swift-saved-file-definitions).
+Choose the setup for your language. The first five rows use automatic
+selection with one supported root manifest in a trusted workspace.
+Run `synapse serve --workspace DIR` after setup. For `mode="path"`,
+pass the caller and destination handles from `synapse_orient`. For
+`mode="definition"`, pass one caller handle, line and UTF-8 byte column.
+
+| Language ID | Prerequisites and activation | Inspect mode |
+| --- | --- | --- |
+| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path` |
+| `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path` |
+| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path` |
+| `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path` |
+| `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path` |
+| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
+| `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
+| `kotlin` | [Embedding host only](language-support.md#explicit-jvm-monitors). No CLI activation | Limited Kotlin to static Java calls |
+
 Structural navigation works
 without any extra tools or trust grants. To enable verification,
 the launching host can set `SYNAPSE_TRUSTED_WORKSPACE` to the canonical
@@ -980,11 +992,10 @@ shows why the server can still verify some paths in either case.
 Restart the server after changing the toolchain or its cache.
 
 The TypeScript trial supports self-contained TS and TSX projects with a
-single root `tsconfig.json`. The host provides Node on PATH and places
-`calls.cjs` and `node_modules/typescript` (6.0.3) together under
-`typescript/` in the Synapse data directory. Project-local tools are
-never selected. Update the external `calls.cjs` with this development
-build and restart the server to enable `outside-build` for TS and TSX.
+single root `tsconfig.json`. Use the [offline installer](#offline-typescript-and-python-tools)
+and restart the server. Existing fixed layouts with `calls.cjs` and
+`node_modules/typescript` under `typescript/` still work when no managed
+slot is selected. Synapse never searches the project for a compiler.
 An older helper with the `synapse-typescript/2` handshake can still
 supply paths without program membership. Without that handshake,
 ordinary capture stays structural.
@@ -1097,7 +1108,7 @@ covered macOS arm64. Project restore and trust requirements still apply.
    containing exactly `v1` or `v2` without a newline. A new server
    uses that directory. To roll back, select the previous directory.
 3. Keep every selected directory intact until its last server exits.
-   Synapse does not install, update or clean up these directories.
+   The TypeScript installer can populate a free slot. Cleanup is manual.
 
 An absent active file selects the fixed layout. A broken selection or
 failed startup check leaves structural navigation available. The host
@@ -1271,20 +1282,27 @@ separately when calls are missing.
 The [offline trial](../research/navigation/NATIVE-0.9-100.md) used one
 Node.js 26.13.0 installation on PATH for both tools. Obtain the approved
 npm archives separately and verify their digests before extraction.
-Stage the contents of each archive's `package/` directory in a fresh
-[tool directory](#optional-tool-directories) outside the project.
+For TypeScript, use an absolute path to the extracted TypeScript 6.0.3
+package containing `package.json` and `lib/`. Keep it outside the project.
+The installer **runs the supplied compiler** on a small TSX example.
+Only use a trusted package without links.
 
-- For TypeScript 6.0.3, put the package contents under `typescript/`
-  in the slot. Copy `backends/typescript/calls.cjs` from the matching
-  Synapse source distribution next to the package's `package.json`.
-- For Pyright 1.1.414, put the package contents directly in the Python
-  slot. Keep the bundled stubs and the complete `dist/` directory.
+```console
+synapse backend install typescript --package /absolute/path/to/package
+synapse backend list typescript
+```
 
-Neither tool required `npm install` or lifecycle scripts. Keep the full
-packages. Check each inventory and verify a call on a disposable trusted
-project before switching that family's active file. Restart the affected
-server. Project declarations, Python imports and the server interpreter
-still need to be available separately.
+The wheel supplies `calls.cjs`. The command copies the package to a free
+[managed slot](#optional-tool-directories) and selects it only after
+the check succeeds. It does not download tools, run npm scripts or grant
+workspace trust. Restart the server to use the selection. If both slots
+are occupied, stop servers using the inactive slot and move that slot
+outside the tool directory before retrying. Keep the active slot intact.
+
+For Python, put the Pyright 1.1.414 package contents directly in a fresh
+Python slot. Keep the bundled stubs and the complete `dist/` directory.
+Check the inventory, select the slot and restart the server. Python
+imports and the server interpreter must be available separately.
 
 ## Uninstall
 
