@@ -1,9 +1,10 @@
-"""Read fixed JVM calls from published javac or kotlinc evidence."""
+"""Resolve saved calls from published compiler evidence."""
 
 import json
 import os
 from collections import Counter
-from typing import TYPE_CHECKING, Literal
+from contextlib import nullcontext
+from typing import TYPE_CHECKING
 
 from synapse.core.index import (
     ReadProjections,
@@ -13,13 +14,13 @@ from synapse.core.index import (
     read_verified_source_window,
     symbol_handle,
 )
-from synapse.core.models import SymbolKind
+from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import estimate_tokens, serialize
 from synapse.core.navigation.render import render_definition
 from synapse.core.semantics import CallBatch, Evidence, Snapshot, bind
 
 if TYPE_CHECKING:
-    from synapse.core.watch import SemanticWorkspace
+    from synapse.core.watch import PathOwners, SemanticWorkspace
 
 
 _TARGET_BYTES = 1024
@@ -27,6 +28,59 @@ _TARGET_BYTES = 1024
 
 def _gap(reason: str) -> str:
     return serialize({"gap": reason})
+
+
+_LANGUAGES = {
+    "javac": ("java",),
+    "kotlinc": ("kotlin",),
+    "go/packages": ("go",),
+    "TypeScript": ("typescript", "tsx"),
+}
+
+
+def definition_languages(workspace: "SemanticWorkspace | PathOwners") -> tuple[str, ...]:
+    """Only advertise providers with a supported source scope."""
+    from synapse.core.watch import PathOwners
+
+    if isinstance(workspace, PathOwners):
+        return tuple(
+            lang
+            for lang, host in workspace.owners.items()
+            if host is not None and lang in definition_languages(host)
+        )
+    languages = _LANGUAGES.get(workspace.provider, ())
+    return languages if workspace.path_languages == languages else ()
+
+
+def inspect_call_use(
+    index: SymbolIndex,
+    workspace: "SemanticWorkspace | PathOwners",
+    caller: str,
+    line: int,
+    column: int,
+) -> str:
+    """Select the approved monitor by caller language, never by target spelling."""
+    from synapse.core.watch import PathOwners
+
+    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(workspace.root):
+        return render_definition({"gap": "untrusted"}, "saved-call-definition")
+    with index.read_session() as reads:
+        if isinstance(workspace, PathOwners):
+            owner = _owner(reads, caller)
+            if not owner:
+                return render_definition({"gap": "unknown-caller"}, "saved-call-definition")
+            host = workspace.owners.get(owner.language)
+        else:
+            host = workspace
+        if not host or not definition_languages(host):
+            return render_definition({"gap": "unavailable"}, "saved-call-definition")
+        return _inspect_use(reads, host, caller, line, column, host.provider)
+
+
+def _owner(reads: ReadProjections, caller: str) -> Symbol | None:
+    if is_symbol_handle(caller):
+        return reads.get_symbols_by_handles([caller]).get(caller)
+    return reads.get_symbols_by_ids([caller]).get(caller)
 
 
 def inspect_java_use(
@@ -44,12 +98,12 @@ def inspect_kotlin_use(
 
 
 def _inspect_use(
-    index: SymbolIndex,
+    index: SymbolIndex | ReadProjections,
     host: "SemanticWorkspace",
     caller: str,
     line: int,
     column: int,
-    provider: Literal["javac", "kotlinc"],
+    provider: str,
 ) -> str:
     kotlin = provider == "kotlinc"
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(host.root):
@@ -58,13 +112,13 @@ def _inspect_use(
         item = {"gap": host.failure_reason}
     else:
         item = json.loads(
-            _inspect_jvm_target(
+            _inspect_call_target(
                 index, host, snapshot, caller, line, column, provider, kotlin_target=kotlin
             )
         )
         if "gap" not in item:
             item.update(provider=provider, role="call")
-    return render_definition(item, "saved-kotlin-definition" if kotlin else "saved-java-definition")
+    return render_definition(item, f"saved-{_LANGUAGES[provider][0]}-definition")
 
 
 def inspect_java_call_target(
@@ -81,7 +135,7 @@ def inspect_java_call_target(
     caller handle and one-based file line and UTF-8 byte column. Return JSON
     with h, file, line, source and truncated, or only gap. Never start analysis.
     """
-    return _inspect_jvm_target(index, host, request, caller, line, column, "javac")
+    return _inspect_call_target(index, host, request, caller, line, column, "javac")
 
 
 def inspect_kotlin_java_call_target(
@@ -98,17 +152,17 @@ def inspect_kotlin_java_call_target(
     caller handle and one-based file line and UTF-8 byte column of the name.
     Return JSON with h, file, line, source and truncated, or only gap.
     """
-    return _inspect_jvm_target(index, host, request, caller, line, column, "kotlinc")
+    return _inspect_call_target(index, host, request, caller, line, column, "kotlinc")
 
 
-def _inspect_jvm_target(
-    index: SymbolIndex,
+def _inspect_call_target(
+    index: SymbolIndex | ReadProjections,
     host: "SemanticWorkspace",
     request: Snapshot,
     caller: str,
     line: int,
     column: int,
-    provider: Literal["javac", "kotlinc"],
+    provider: str,
     *,
     kotlin_target: bool = False,
 ) -> str:
@@ -121,22 +175,17 @@ def _inspect_jvm_target(
         return _gap("outside-caller")
     if type(column) is not int or column < 1:
         return _gap("bad-column")
-    with index.read_session() as reads:
-        if is_symbol_handle(caller):
-            owner = reads.get_symbols_by_handles([caller]).get(caller)
-        else:
-            owner = reads.get_symbols_by_ids([caller]).get(caller)
-            if owner:
-                caller = symbol_handle(owner.id)
+    with index.read_session() if isinstance(index, SymbolIndex) else nullcontext(index) as reads:
+        owner = _owner(reads, caller)
         if not owner:
             return _gap("unknown-caller")
-        if provider == "javac":
-            if owner.language != "java" or owner.kind != SymbolKind.METHOD:
-                return _gap("unsupported-site")
-        elif (
-            owner.language != "kotlin"
-            or owner.kind != SymbolKind.FUNCTION
-            or owner.container_id is not None
+        caller = symbol_handle(owner.id)
+        if owner.language not in _LANGUAGES[provider]:
+            return _gap("unsupported-site")
+        if provider == "javac" and owner.kind != SymbolKind.METHOD:
+            return _gap("unsupported-site")
+        if provider == "kotlinc" and (
+            owner.kind != SymbolKind.FUNCTION or owner.container_id is not None
         ):
             return _gap("unsupported-site")
         file = owner.file_path
@@ -211,7 +260,10 @@ def _bound_target(
             or target.container_id is not None
         ):
             return _gap("unsupported-site")
-    elif target.language != "java" or target.kind != SymbolKind.METHOD:
+    elif request.provider in ("javac", "kotlinc"):
+        if target.language != "java" or target.kind != SymbolKind.METHOD:
+            return _gap("unsupported-site")
+    elif target.language not in _LANGUAGES[request.provider]:
         return _gap("unsupported-site")
     window = read_verified_source_window(
         request.root,
