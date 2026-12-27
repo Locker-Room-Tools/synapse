@@ -1115,6 +1115,13 @@ In a [trusted workspace](#verified-paths-in-trusted-projects), ask the
 agent to follow a direct call from a named top-level function in `app.js`
 to its implementation in `lib.js`. Look for provider `TypeScript` in the
 [definition](tools.md#opening-a-verified-call-by-position) or verified path.
+
+The updated TypeScript helper also resolves direct calls to top-level
+`const` arrows such as `export const fee = () => 7` in TS and checked JS.
+Reinstall the helper and restart the server after upgrading. The caller
+must be a named top-level function. Mutable bindings and locally shadowed
+names do not qualify for this lookup.
+
 A selected JavaScript file with `@ts-nocheck`, disabled checking or compiler
 errors prevents verification. Ordinary structural inspection remains available.
 

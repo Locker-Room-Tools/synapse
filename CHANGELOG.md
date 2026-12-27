@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Follow direct calls from named top-level functions to top-level `const`
+  arrows in TypeScript and checked JavaScript with `inspect` definition.
+  Reinstall the TypeScript helper and restart the server to enable this.
+
 ## [0.16.0] - 2026-12-27
 
 ### Added

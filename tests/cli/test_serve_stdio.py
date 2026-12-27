@@ -60,12 +60,18 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         "export function UiStart() { return UiLeaf() }\nexport function UiLeaf() { return 9 }\n"
     )
     (root / "ship.ts").write_text(
-        "export function tsStart() { return tsLeaf() }\nexport function tsLeaf() { return 7 }\n"
+        "export function tsStart() { { const tsArrow = () => 0; tsArrow(); } "
+        "return tsArrow() + tsLeaf() }\n"
+        "export function tsLeaf() { return 7 }\nexport const tsArrow = () => 3;\n"
     )
     (root / "entry.js").write_text(
-        'import { jsLeaf } from "./leaf.js";\nexport function jsStart() { return jsLeaf() }\n'
+        'import { jsLeaf, jsArrow } from "./leaf.js";\n'
+        "export function jsStart() { { const jsArrow = () => 0; jsArrow(); } "
+        "return jsArrow() + jsLeaf() }\n"
     )
-    (root / "leaf.js").write_text("export function jsLeaf() { return 11 }\n")
+    (root / "leaf.js").write_text(
+        "export function jsLeaf() { return 11 }\nexport const jsArrow = () => 5;\n"
+    )
     names = ["GoStart", "GoLeaf", "tsStart", "tsLeaf", "UiStart", "UiLeaf", "jsStart", "jsLeaf"]
 
     baseline: dict[str, dict[str, Any]] = {}
@@ -169,6 +175,22 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
                 assert not {"nodes", "hops", "src"}.intersection(mixed)
 
         if approve and grant == root and not missing:
+            for caller, file, line, name, target, declaration_line in (
+                (ts[0], "ship.ts", 1, "tsArrow", "ship.ts", 3),
+                (js[0], "entry.js", 2, "jsArrow", "leaf.js", 2),
+            ):
+                raw_line = (root / file).read_bytes().splitlines()[line - 1]
+                token = name.encode() + b"()"
+                query = dict(symbols=[caller], mode="definition", line=line)
+                found = await call("synapse_inspect", **query, column=raw_line.rindex(token) + 1)
+                assert "definition" in found, found
+                definition = found["definition"]
+                assert definition["provider"] == "TypeScript"
+                assert (definition["file"], definition["line"]) == (target, declaration_line)
+                assert f"const {name} = () =>" in definition["source"]
+                shadow = await call("synapse_inspect", **query, column=raw_line.index(token) + 1)
+                assert shadow["definition_rejected"] == "no-evidence", shadow
+
             for keys, _, file, line, name in cases:
                 source = root / file
                 raw = source.read_bytes()

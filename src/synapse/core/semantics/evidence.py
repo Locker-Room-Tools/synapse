@@ -293,7 +293,16 @@ def _declaration(
     ):
         return Binding(gap="invalid")
     # A same-name container can enclose the declaration (package main and func main).
-    span = node.parent.start_byte, node.parent.end_byte
+    declaration = node.parent
+    if (
+        matches[0].language in {"typescript", "tsx", "javascript"}
+        and declaration.type == "variable_declarator"
+        and declaration.parent is not None
+        and declaration.parent.type == "lexical_declaration"
+    ):
+        # The index anchors a variable at its enclosing lexical declaration.
+        declaration = declaration.parent
+    span = declaration.start_byte, declaration.end_byte
     exact = [s for s in matches if (s.start_byte, s.end_byte) == span]
     if not exact:
         return Binding(gap="invalid")

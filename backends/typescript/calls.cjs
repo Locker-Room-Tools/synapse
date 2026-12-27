@@ -127,10 +127,19 @@ function inspect({ts, root, files, dependency, standard, program}, info = false)
                 !checker.getSymbolAtLocation(receiver)?.declarations?.some(ts.isNamespaceImport)) return;
         }
         const selected = checker.getResolvedSignature(call)?.getDeclaration();
-        if (!selected || !ts.isFunctionDeclaration(selected)) return;
+        if (!selected) return;
         let symbol = checker.getSymbolAtLocation(name);
         if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-        if (!symbol?.declarations?.includes(selected)) return;
+        if (ts.isArrowFunction(selected)) {
+            const binding = selected.parent;
+            if (!ts.isVariableDeclaration(binding) || binding.initializer !== selected ||
+                !ts.isIdentifier(binding.name) || symbol?.valueDeclaration !== binding ||
+                !ts.isVariableDeclarationList(binding.parent) || !(binding.parent.flags & ts.NodeFlags.Const) ||
+                !ts.isVariableStatement(binding.parent.parent) ||
+                !ts.isSourceFile(binding.parent.parent.parent)) return;
+            return {owner: span(owner.name), target: span(binding.name)};
+        }
+        if (!ts.isFunctionDeclaration(selected) || !symbol?.declarations?.includes(selected)) return;
         const bodies = symbol.declarations.filter(d => ts.isFunctionDeclaration(d) && d.body);
         const [target] = bodies;
         if (bodies.length !== 1 || !target.name || !ts.isSourceFile(target.parent) ||
