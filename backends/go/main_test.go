@@ -78,6 +78,8 @@ func TestWorkspaceCall(t *testing.T) {
 	write("rates/go.mod", "module example.org/rates\ngo 1.26.0\n")
 	write("api/order.go", "package api\nimport \"example.org/rates\"\nfunc Total() int { return rates.Price() }\n")
 	write("rates/price.go", "package rates\nfunc Price() int { return 7 }\n")
+	write("ignored/go.mod", "module example.org/ignored\ngo 1.26.0\n")
+	write("ignored/invalid.go", "package ignored\nvar _ = missing\n")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOPROXY", "off")
 	result, err := r.load(false)
@@ -95,6 +97,11 @@ func TestWorkspaceCall(t *testing.T) {
 		}
 	}
 	write("go.work", work)
+	write("rates/go.mod", "module example.org/rates\ngo 1.26.0\nreplace example.org/a => ../outside\n")
+	if _, err := r.load(false); err == nil {
+		t.Fatal("accepted module replacement")
+	}
+	write("rates/go.mod", "module example.org/rates\ngo 1.26.0\n")
 	delete(r.Hashes, "rates/go.mod")
 	if _, err := r.load(false); err == nil {
 		t.Fatal("accepted missing module hash")

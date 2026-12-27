@@ -245,6 +245,8 @@ def _structural_hint(root: Path) -> str:
             return "Multiple manifests. Doctor starts a separate server without --approve-manifest."
         if candidates[0].is_symlink():
             return "The root manifest is a symlink and cannot select an analyzer."
+        if candidates[0].name == "go.work":
+            return "Go workspaces require --approve-manifest go.work and an updated Go helper."
     except OSError:
         return "Could not check the root manifests."
     return "No analyzer selected. Check local tools and supported project inputs."
