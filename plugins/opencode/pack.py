@@ -23,13 +23,12 @@ def pack(destination: Path, *, public: bool = False) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp)
-        for name in ("package.json", "index.js", "engine.py", "README.md"):
+        for name in ("package.json", "index.js", "engine.py", "README.md", "requirements.txt"):
             shutil.copyfile(SOURCE / name, stage / name)
         if public:
             del manifest["private"]
             (stage / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        for name in ("bootstrap.py", "requirements.txt"):
-            shutil.copyfile(ROOT / "plugins/synapse" / name, stage / name)
+        shutil.copyfile(ROOT / "plugins/synapse/bootstrap.py", stage / "bootstrap.py")
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         for name in ("SKILL.md", "agents/openai.yaml", "references/evidence-semantics.md"):
             target = stage / SKILL / name

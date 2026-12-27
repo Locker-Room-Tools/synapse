@@ -1,7 +1,6 @@
 """Public release controls and explicit cold PyPI installation for OpenCode."""
 
 import json
-import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -11,14 +10,14 @@ from research.navigation.opencode_09x_09 import Replay
 
 
 def ready(stdout: str) -> bool:
-    version = runpy.run_path(str(FILES["bootstrap.py"]))["minimum"]()
+    version = FILES["requirements.txt"].read_text().split("==")[1].split()[0]
     return stdout.startswith(f"Synapse {version} ready at ")
 
 
 def reject_bad_packages(fixture: Path) -> None:
     source = fixture / "plugins/opencode"
     spec = source / "package.json"
-    pin = fixture / "plugins/synapse/requirements.txt"
+    pin = source / "requirements.txt"
     original = pin.read_bytes()
     manifest = spec.read_bytes()
     dest = fixture / "rejected"
@@ -30,7 +29,7 @@ def reject_bad_packages(fixture: Path) -> None:
         assert result.returncode and message in result.stderr, result
         assert not list(dest.glob("*.tgz"))
 
-    version = runpy.run_path(str(pin.with_name("bootstrap.py")))["minimum"]()
+    version = original.decode().split("==")[1].split()[0]
     assert not ready(f"Synapse 1{version} ready at /tmp/python")
     pin.write_bytes(original.split()[0])
     reject("Invalid Synapse plugin release pin")

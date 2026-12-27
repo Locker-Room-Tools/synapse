@@ -15,7 +15,7 @@ FILES = {
     "index.js": SOURCE / "index.js",
     "engine.py": SOURCE / "engine.py",
     "bootstrap.py": ROOT / "plugins/synapse/bootstrap.py",
-    "requirements.txt": ROOT / "plugins/synapse/requirements.txt",
+    "requirements.txt": SOURCE / "requirements.txt",
     "README.md": SOURCE / "README.md",
     "LICENSE": ROOT / "LICENSE",
     **{
