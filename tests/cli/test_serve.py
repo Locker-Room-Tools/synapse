@@ -313,3 +313,45 @@ def test_swift_discovery_preserves_explicit_path(
         assert run.call_args.kwargs["sourcekit_lsp"] == tool
         assert main([*args, str(package.parent / "missing")]) == 0
         assert run.call_args.kwargs["sourcekit_lsp"] is None
+
+
+def test_kotlin_selection_is_exclusive_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path.resolve()
+    args = [
+        "serve",
+        "--workspace",
+        str(root),
+        "--kotlin-caller",
+        "App.kt",
+        "--kotlin-target",
+        "App.java",
+        "0" * 64,
+        "--kotlin-jar",
+        "/lib.jar",
+        "0" * 64,
+        "--kotlin-plugin",
+        "/plugin.jar",
+        "0" * 64,
+    ]
+    with (
+        patch("synapse.cli.main.run") as run,
+        patch("synapse.cli.main.updates.startup_notice", return_value=None),
+        patch("synapse.cli.main.kotlin_workspace") as monitor,
+    ):
+        assert main(args[:-3]) == 2
+        for extra in (
+            ["--java-source", "App.java"],
+            ["--swift-sourcekit-lsp"],
+            ["--approve-manifest", "go.mod", "--approve-manifest", "tsconfig.json"],
+        ):
+            assert main([*args, *extra]) == 2
+        run.assert_not_called()
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+        monkeypatch.delenv("KOTLIN_HOME", raising=False)
+        assert main(args) == 0
+        monitor.assert_not_called()
+        assert run.call_args.kwargs["approved_manifests"] == ()
+        assert run.call_args.kwargs["approved_monitors"] == ()
+        assert "Structural navigation only" in capsys.readouterr().err

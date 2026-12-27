@@ -72,6 +72,9 @@ packages = ["src/synapse"]
 include = ["src/synapse/core/default_ignored_directories.json"]
 
 [tool.hatch.build.targets.wheel.force-include]
+"backends/kotlin/build.sh" = "synapse/cli/kotlin/build.sh"
+"backends/kotlin/SynapseKotlin.kt" = "synapse/cli/kotlin/SynapseKotlin.kt"
+"backends/kotlin/KotlinDeclarations.java" = "synapse/cli/kotlin/KotlinDeclarations.java"
 "backends/typescript/calls.cjs" = "synapse/cli/calls.cjs"
 "backends/java/SynapseJavac.java" = "synapse/cli/SynapseJavac.java"
 

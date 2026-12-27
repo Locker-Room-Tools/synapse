@@ -52,6 +52,9 @@ def build(work: Path) -> Path:
         "LICENSE",
         "backends/java/SynapseJavac.java",
         "backends/typescript/calls.cjs",
+        "backends/kotlin/build.sh",
+        "backends/kotlin/SynapseKotlin.kt",
+        "backends/kotlin/KotlinDeclarations.java",
     ):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PLUGIN.parents[1] / name, source / name)
