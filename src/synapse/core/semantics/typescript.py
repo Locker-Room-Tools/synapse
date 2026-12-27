@@ -18,6 +18,7 @@ type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 @dataclass(frozen=True, slots=True)
 class TypeScriptCalls:
     VERSION: ClassVar[str] = "6.0.3"
+    CONFIGS: ClassVar[tuple[str, ...]] = ("tsconfig.json", "jsconfig.json")
     LANGUAGES: ClassVar[tuple[str, ...]] = ("typescript", "tsx", "javascript")
     SOURCE_SUFFIXES: ClassVar[tuple[str, ...]] = (".ts", ".tsx", ".js")
     node: Path
@@ -88,12 +89,13 @@ class TypeScriptCalls:
         if cancel.is_set():
             return {}, None
         self._check_tools(snapshot.root)
-        if "tsconfig.json" not in sources or snapshot != Snapshot.capture(
+        configs = set(self.CONFIGS).intersection(sources)
+        if configs != {snapshot.build} or snapshot != Snapshot.capture(
             snapshot.root,
             sources,
             provider="TypeScript",
             version=self.VERSION,
-            build="tsconfig.json",
+            build=snapshot.build,
             generation=snapshot.generation,
         ):
             raise ValueError("Invalid TypeScript snapshot")

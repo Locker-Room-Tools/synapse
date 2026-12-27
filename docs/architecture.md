@@ -69,7 +69,7 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Go | `go.mod` | Go packages and type checker |
 | Python | `pyrightconfig.json` | Pyright |
 | Rust | `Cargo.toml` | rust-analyzer |
-| TypeScript, TSX and checked JavaScript | `tsconfig.json` | TypeScript compiler |
+| TypeScript, TSX and checked JavaScript | `tsconfig.json` or `jsconfig.json` | TypeScript compiler |
 
 For one plain Java project the CLI can instead pass an
 [explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
@@ -344,7 +344,8 @@ applies the same contract to a trusted root tsconfig.
 The [TSX replay](../research/navigation/NATIVE-0.9-51.md) uses the
 same compiler for .ts and .tsx. Both input strategies count TSX files
 against the capture limit. The same applies to local `.js` inputs.
-The helper requires `allowJs` and `checkJs` for JavaScript and rejects
+The helper requires `allowJs` (on by default in `jsconfig.json`) and
+`checkJs` for JavaScript and rejects
 selected JS files with checking disabled. Each declaration still binds through the
 grammar for its indexed file. A call expression inside a JSX attribute
 can contribute a hop. A JSX tag, a callback passed as a value and an

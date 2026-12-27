@@ -912,7 +912,7 @@ pass the caller and destination handles from `synapse_orient`. For
 
 | Language ID | Prerequisites and activation | Inspect mode |
 | --- | --- | --- |
-| `typescript`, `tsx`, [`javascript`](#checked-javascript) | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `typescript`, `tsx`, [`javascript`](#checked-javascript) | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` or `jsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
@@ -997,7 +997,7 @@ shows why the server can still verify some paths in either case.
 Restart the server after changing the toolchain or its cache.
 
 The TypeScript backend supports self-contained TS, TSX and checked JavaScript projects with a
-single root `tsconfig.json`. Use the [offline installer](#offline-typescript-and-python-tools)
+single root `tsconfig.json` or `jsconfig.json`. Use the [offline installer](#offline-typescript-and-python-tools)
 and restart the server. Existing fixed layouts with `calls.cjs` and
 `node_modules/typescript` under `typescript/` still work when no managed
 slot is selected. Synapse never searches the project for a compiler.
@@ -1019,7 +1019,7 @@ can make a previously unused file necessary. A failed read then
 withholds verified paths until recovery.
 
 Missing helper support, links (including linked package binaries),
-nested tsconfigs, `jsconfig.json` and local `.jsx`, `.mjs`, `.cjs`, `.mts`
+nested project configs, both root configs together and local `.jsx`, `.mjs`, `.cjs`, `.mts`
 or `.cts` files leave the server structural at startup. The compiler runs in the background on larger trees. Verified
 paths can be unavailable during analysis or if the compiler rejects
 the configuration, references, ambient types or selected sources.
@@ -1052,15 +1052,18 @@ Restart the server after updating the helper.
 
 The compiler must check the JavaScript. For example, a project with
 `app.js` importing a named function from `lib.js` can use this root
-`tsconfig.json`. Merge the settings into an existing config only if you
-want JavaScript checking in that project.
+`jsconfig.json`. This enables JavaScript type checking for the project.
 
 ```json
 {
-  "compilerOptions": { "allowJs": true, "checkJs": true, "types": [] },
+  "compilerOptions": { "checkJs": true, "types": [] },
   "files": ["app.js"]
 }
 ```
+
+If you already use `tsconfig.json`, set both `allowJs` and `checkJs` to
+`true` there. Use only one root config. The compiler enables `allowJs`
+by default in `jsconfig.json`.
 
 In a [trusted workspace](#verified-paths-in-trusted-projects), ask the
 agent to follow a direct call from a named top-level function in `app.js`

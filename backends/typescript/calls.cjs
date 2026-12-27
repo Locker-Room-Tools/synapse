@@ -47,7 +47,9 @@ function createProject(ts, root, entriesByPath, read) {
             ts.matchFiles(name, extensions, excludes, includes, true, root, depth, entries, x => x),
         onUnRecoverableConfigFileDiagnostic: d => { throw Error(String(d.code)); },
     };
-    const config = ts.getParsedCommandLineOfConfigFile(root + "/tsconfig.json", {noEmit: true}, host);
+    const configs = ["tsconfig.json", "jsconfig.json"].filter(name => files.has(root + "/" + name));
+    if (configs.length !== 1) throw Error("Expected one root configuration");
+    const config = ts.getParsedCommandLineOfConfigFile(root + "/" + configs[0], {noEmit: true}, host);
     const opts = config.options;
     const includes = opts.configFile.configFileSpecs.validatedIncludeSpecs ?? [];
     const paths = Object.values(opts.paths ?? {}).flat();
@@ -57,7 +59,7 @@ function createProject(ts, root, entriesByPath, read) {
     }
     const localJs = [...files.keys()].some(name => name.endsWith(".js") && !dependency(name));
     if (config.errors.length || config.projectReferences?.length || opts.noCheck ||
-        ((localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
+        ((configs[0] === "jsconfig.json" || localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
         opts.types?.length || opts.typeRoots || opts.plugins?.length ||
         !config.fileNames.every(name => files.has(name)) || !includes.every(name => local(name)) ||
         ![opts.baseUrl, opts.rootDir, ...(opts.rootDirs ?? [])].every(name => !name || local(name)) ||

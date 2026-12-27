@@ -139,7 +139,11 @@ def test_list_invalid_selection_does_not_fall_back(
             ),
             "--java-helper",
         ),
-        ("javascript", ("tsconfig.json", "allowJs", "checkJs", 'mode="definition"'), "go.mod"),
+        (
+            "javascript",
+            ("tsconfig.json", "jsconfig.json", "allowJs", "checkJs", 'mode="definition"'),
+            "go.mod",
+        ),
         ("tsx", ("tsconfig.json", 'mode="path"', 'mode="definition"'), "go.mod"),
         ("go", ("go.mod", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
         ("python", ("pyrightconfig.json", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
