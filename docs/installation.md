@@ -968,6 +968,14 @@ restore. Build scripts and MSBuild evaluation can execute project code.
 The wheel does not install or download these tools. Agent configuration
 and tool selection stay the same.
 
+Roslyn can follow a direct call from a root `App.csproj` to a referenced
+`Library/Library.csproj` in the same workspace. Restore both projects for
+the same framework. If the root project uses SDK compile globs, exclude
+the library sources from its own compilation with
+`<Compile Remove="Library/**/*.cs" />` alongside the `ProjectReference`.
+A solution file alone does not select an entry project. If both projects
+are in sibling folders, opening the solution root gives structural navigation.
+
 In trusted C# projects, creating or removing a local file can change
 which sources MSBuild includes. Synapse [checks file names](../research/navigation/NATIVE-0.9-78.md)
 during refresh, so even unrelated additions can temporarily suspend

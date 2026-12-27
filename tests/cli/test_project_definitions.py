@@ -38,6 +38,13 @@ from synapse.core.workspace import data_root
             ("roslyn",),
         ),
         (
+            "csharp",
+            "Roslyn",
+            "Api.cs",
+            "class Api { static int start() => Library.leaf(); }\n",
+            ("roslyn",),
+        ),
+        (
             "rust",
             "rust-analyzer",
             "src/lib.rs",
@@ -60,17 +67,36 @@ def test_project_definition(
     source = root / file
     source.parent.mkdir(parents=True)
     source.write_text(body)
+    destination = source
     if language == "python":
         (root / "pyrightconfig.json").write_text(
             json.dumps({"pythonVersion": f"{sys.version_info.major}.{sys.version_info.minor}"})
         )
     elif language == "csharp":
-        (root / "App.csproj").write_text(
+        project = (
             '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
             "<TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
         )
+        restore_target = "App.csproj"
+        if file == "Api.cs":
+            restore_target = "App.slnx"
+            (root / restore_target).write_text(
+                '<Solution><Project Path="App.csproj" />'
+                '<Project Path="Library/Library.csproj" /></Solution>'
+            )
+            library = root / "Library"
+            library.mkdir()
+            (library / "Library.csproj").write_text(project)
+            destination = library / "Library.cs"
+            destination.write_text("public class Library {\npublic static int leaf() => 7; }\n")
+            project = project.replace(
+                "</Project>",
+                '<ItemGroup><Compile Remove="Library/**/*.cs" />'
+                '<ProjectReference Include="Library/Library.csproj" /></ItemGroup></Project>',
+            )
+        (root / "App.csproj").write_text(project)
         subprocess.run(
-            ["dotnet", "restore", "--source", str(root), "-p:NuGetAudit=false"],
+            ["dotnet", "restore", restore_target, "--source", str(root), "-p:NuGetAudit=false"],
             cwd=root,
             check=True,
             timeout=60,
@@ -123,8 +149,18 @@ def test_project_definition(
             assert "definition" in hit, hit
             target = hit["definition"]
             assert target["provider"] == provider and target["h"] == handles["leaf"]
-            assert target["file"] == file and target["line"] == 2
-            source.write_text(body.replace("leaf()", "0", 1))
+            assert target["file"] == destination.relative_to(root).as_posix()
+            assert target["line"] == 2
+            if destination != source:
+                path = await call(
+                    "synapse_inspect", symbols=[handles["start"], handles["leaf"]], mode="path"
+                )
+                assert path["status"] == "found" and path["coverage"]["provider"] == provider, path
+                assert path["coverage"]["scope"] == "verified-backend-calls"
+                assert [node["h"] for node in path["nodes"]] == [handles["start"], handles["leaf"]]
+                destination.write_text(destination.read_text().replace("leaf", "other"))
+            else:
+                source.write_text(body.replace("leaf()", "0", 1))
             miss = await call("synapse_inspect", **args)
             assert "definition_rejected" in miss and "definition" not in miss, miss
 

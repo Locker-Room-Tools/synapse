@@ -69,7 +69,7 @@ to verify calls within each build independently.
 
 | Language | Selected build and verifier | Tested boundary |
 | --- | --- | --- |
-| C# | [Roslyn](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [One restored SDK project and a matching helper](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L428-L501) |
+| C# | [Roslyn](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [One restored root SDK project and a matching helper](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L428-L501). [Direct calls into a referenced library](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py) can cross project boundaries within the root. |
 | Go | [Go module with go/packages](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [An interface declaration supplies no call edge](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_go.py#L78-L88) |
 | Python | [Pyright with pyrightconfig.json](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [A method can be the caller without being a supported destination](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/semantics/test_pyright.py#L255-L284) |
 | Rust | [Cargo with rust-analyzer](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/core/watch/project.py) | [A unique root and a lockfile are required](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/core/watch/test_project.py#L281-L312) |
