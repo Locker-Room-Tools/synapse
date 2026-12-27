@@ -19,15 +19,7 @@ from synapse.core.watch.supervisor import request_watch_stop
 from synapse.core.workspace import data_root
 
 
-@pytest.mark.slow
-def test_approved_pair_over_stdio(tmp_path: Path) -> None:
-    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
-    compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
-    if not helper or not compiler:
-        pytest.skip("Set SYNAPSE_TEST_GO_HELPER and SYNAPSE_TEST_TYPESCRIPT for live verification")
-    data = data_root()
-    (data / "bin").mkdir(parents=True)
-    shutil.copy2(helper, data / "bin/synapse-go")
+def _install_typescript(tmp_path: Path, compiler: str) -> Path:
     output = subprocess.check_output(
         [
             sys.executable,
@@ -45,7 +37,20 @@ def test_approved_pair_over_stdio(tmp_path: Path) -> None:
         timeout=60,
     )
     ts_helper = Path(output.strip())
-    assert ts_helper == data / "managed/typescript/v1/typescript/calls.cjs"
+    assert ts_helper == data_root() / "managed/typescript/v1/typescript/calls.cjs"
+    return ts_helper
+
+
+@pytest.mark.slow
+def test_approved_pair_over_stdio(tmp_path: Path) -> None:
+    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
+    compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
+    if not helper or not compiler:
+        pytest.skip("Set SYNAPSE_TEST_GO_HELPER and SYNAPSE_TEST_TYPESCRIPT for live verification")
+    data = data_root()
+    (data / "bin").mkdir(parents=True)
+    shutil.copy2(helper, data / "bin/synapse-go")
+    ts_helper = _install_typescript(tmp_path, compiler)
     root = tmp_path.resolve() / "project"
     root.mkdir()
     (root / "go.mod").write_text("module example.org/parcel\n\ngo 1.24.0\n")
@@ -634,6 +639,82 @@ def test_go_workspace_over_stdio(tmp_path: Path) -> None:
             asyncio.run(session(legacy=True))
         shutil.copy2(helper, binary)
         asyncio.run(session(legacy=False))
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_typescript_reference_over_stdio(tmp_path: Path) -> None:
+    compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
+    if not compiler:
+        pytest.skip("Set SYNAPSE_TEST_TYPESCRIPT for live verification")
+    _install_typescript(tmp_path, compiler)
+    root = tmp_path.resolve() / "project"
+    lib = root / "lib"
+    lib.mkdir(parents=True)
+    config = root / "tsconfig.json"
+    initial = '{"files":["main.ts"],"references":[{"path":"./lib"}]}'
+    config.write_text(initial)
+    (lib / "tsconfig.json").write_text(
+        '{"compilerOptions":{"composite":true,"outDir":"dist"},"files":["rates.ts"]}'
+    )
+    (lib / "rates.ts").write_text("export function price() { return 7; }")
+    line = "export function total() { return price(); }"
+    (root / "main.ts").write_text('import {price} from "./lib/rates";\n' + line)
+
+    async def session() -> None:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-I", "-m", "synapse", "serve", "--workspace", str(root)],
+            env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root), _SYNAPSE_PROBE="1"),
+            cwd=tmp_path,
+        )
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError, reply
+                (item,) = reply.content
+                assert isinstance(item, TextContent)
+                return dict(json.loads(item.text))
+
+            page = await call("synapse_orient", terms=["total", "price"])
+            fields = page["match_fields"]
+            handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            keys = [handles["total"], handles["price"]]
+            args = dict(symbols=keys[:1], mode="definition", line=2, column=line.index("price") + 1)
+            async with asyncio.timeout(30):
+                while (hit := await call("synapse_inspect", **args)).get(
+                    "definition_rejected"
+                ) == "pending":
+                    await asyncio.sleep(0.1)
+            assert hit["definition"]["h"] == keys[1]
+            assert hit["definition"]["file"] == "lib/rates.ts"
+            path = await call("synapse_inspect", symbols=keys, mode="path")
+            assert path["status"] == "found" and path["coverage"]["provider"] == "TypeScript"
+            config.write_text('{"files":["main.ts"]}')
+            assert "definition_rejected" in await call("synapse_inspect", **args)
+            assert (await call("synapse_inspect", symbols=keys, mode="path"))["status"] != "found"
+            config.write_text(initial)
+            async with asyncio.timeout(30):
+                while "definition" not in (restored := await call("synapse_inspect", **args)):
+                    await asyncio.sleep(0.1)
+            assert restored["definition"] == hit["definition"]
+            (lib / "rates.ts").write_text('export function price(): number { return "bad"; }')
+            async with asyncio.timeout(30):
+                while True:
+                    broken = await call("synapse_inspect", **args)
+                    assert "definition" not in broken, broken
+                    if broken.get("definition_rejected") not in {"pending", "stale"}:
+                        break
+                    await asyncio.sleep(0.1)
+            assert broken["definition_rejected"] == "analysis-failed", broken
+            assert not (lib / "dist").exists()
+
+    try:
+        asyncio.run(session())
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)

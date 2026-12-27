@@ -29,6 +29,10 @@ def unsupported_source(name: str) -> bool:
     return name.endswith((".mts", ".cts", ".jsx", ".mjs", ".cjs"))
 
 
+class NestedConfig(ValueError):
+    """Only whole-tree capture can validate a referenced TypeScript project."""
+
+
 class EntryLimit(ValueError):
     """Whole-tree mode counts only captured files, discovery counts every name."""
 
@@ -108,7 +112,7 @@ class Project:
                     if conflicting_config(
                         name, manifest, nested=parent != root, dependency=in_package
                     ):
-                        raise ValueError("Nested or ambiguous project")
+                        raise NestedConfig("Nested or ambiguous project")
                     if in_package:
                         dependency = True
                     elif unsupported_source(name):

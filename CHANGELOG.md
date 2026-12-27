@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Follow a direct TypeScript call into one referenced composite library
+  with an updated TypeScript helper, without building the library first.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

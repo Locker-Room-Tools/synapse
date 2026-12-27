@@ -50,27 +50,49 @@ function createProject(ts, root, entriesByPath, read) {
     const configs = ["tsconfig.json", "jsconfig.json"].filter(name => files.has(root + "/" + name));
     if (configs.length !== 1) throw Error("Expected one root configuration");
     const config = ts.getParsedCommandLineOfConfigFile(root + "/" + configs[0], {noEmit: true}, host);
-    const opts = config.options;
-    const includes = opts.configFile.configFileSpecs.validatedIncludeSpecs ?? [];
-    const paths = Object.values(opts.paths ?? {}).flat();
-    function local(name, base = root) {
-        const absolute = ts.getNormalizedAbsolutePath(name, base);
-        return absolute === root || absolute.startsWith(root + "/");
-    }
+    const nested = [...files.keys()].filter(name => name !== root + "/tsconfig.json" && name.endsWith("/tsconfig.json"));
+    const refs = config.projectReferences ?? [];
     const localJs = [...files.keys()].some(name => name.endsWith(".js") && !dependency(name));
-    if (config.errors.length || config.projectReferences?.length || opts.noCheck ||
-        ((configs[0] === "jsconfig.json" || localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
-        opts.types?.length || opts.typeRoots || opts.plugins?.length ||
-        !config.fileNames.every(name => files.has(name)) || !includes.every(name => local(name)) ||
-        ![opts.baseUrl, opts.rootDir, ...(opts.rootDirs ?? [])].every(name => !name || local(name)) ||
-        !paths.every(name => local(name, opts.baseUrl ?? opts.pathsBasePath))) {
-        throw Error("Unsupported or invalid project");
+    function validate(project, base) {
+        const opts = project.options;
+        const includes = opts.configFile.configFileSpecs.validatedIncludeSpecs ?? [];
+        const paths = Object.values(opts.paths ?? {}).flat();
+        function local(name, from = base) {
+            const absolute = ts.getNormalizedAbsolutePath(name, from);
+            return absolute === base || absolute.startsWith(base + "/");
+        }
+        if (project.errors.length || opts.noCheck ||
+            ((configs[0] === "jsconfig.json" || localJs || opts.allowJs) && !(opts.allowJs && opts.checkJs)) ||
+            opts.types?.length || opts.typeRoots || opts.plugins?.length ||
+            !project.fileNames.every(name => files.has(name) && local(name)) ||
+            !includes.every(name => local(name)) ||
+            ![opts.baseUrl, opts.rootDir, ...(opts.rootDirs ?? [])].every(name => !name || local(name)) ||
+            !paths.every(name => local(name, opts.baseUrl ?? opts.pathsBasePath))) {
+            throw Error("Unsupported or invalid project");
+        }
     }
-    const program = ts.createProgram({
-        rootNames: config.fileNames,
-        options: config.options,
+    validate(config, root);
+    let child;
+    if (refs.length || nested.length) {
+        if (configs[0] !== "tsconfig.json" || refs.length !== 1 || nested.length !== 1 ||
+            dependency(nested[0]) || ts.resolveProjectReferencePath(refs[0]) !== nested[0] ||
+            config.options.disableSourceOfProjectReferenceRedirect) {
+            throw Error("Expected one local project reference");
+        }
+        child = ts.getParsedCommandLineOfConfigFile(nested[0], {}, host);
+        validate(child, path.dirname(nested[0]));
+        if (!child.options.composite || child.options.noEmit || child.projectReferences?.length ||
+            config.fileNames.some(name => name.startsWith(path.dirname(nested[0]) + "/"))) {
+            throw Error("Expected a separate composite leaf project");
+        }
+    }
+    const compile = project => ts.createProgram({
+        rootNames: project.fileNames,
+        projectReferences: project.projectReferences,
+        options: project.options,
         host: {
             ...host,
+            useSourceOfProjectReferenceRedirect: () => true,
             useCaseSensitiveFileNames: () => true,
             getCanonicalFileName: name => name,
             getDefaultLibFileName: options => lib + "/" + ts.getDefaultLibFileName(options),
@@ -82,10 +104,19 @@ function createProject(ts, root, entriesByPath, read) {
             writeFile() { throw Error("Unexpected emit"); },
         },
     });
-    return {ts, root, files, dependency, standard, program};
+    const program = compile(config);
+    if (nested.length) {
+        const prefix = path.dirname(nested[0]) + "/";
+        for (const file of program.getSourceFiles()) {
+            if (file.fileName.startsWith(prefix) && !program.isSourceOfProjectReferenceRedirect(file.fileName)) {
+                throw Error("File outside referenced project");
+            }
+        }
+    }
+    return {ts, root, files, dependency, standard, program, child: child && compile(child)};
 }
 
-function inspect({ts, root, files, dependency, standard, program}, info = false) {
+function check({ts, files, dependency, standard}, program, info) {
     program.forEachResolvedModule(({resolvedModule}) => {
         const name = resolvedModule?.resolvedFileName;
         if (!files.has(name)) throw Error("Uncaptured module");
@@ -107,9 +138,17 @@ function inspect({ts, root, files, dependency, standard, program}, info = false)
     if (program.getOptionsDiagnostics().some(d => d.category === ts.DiagnosticCategory.Error)) {
         throw Error("Invalid compiler options");
     }
-    if (info) return "synapse-typescript/2";
+    if (info) return;
     const errors = ts.getPreEmitDiagnostics(program).filter(d => d.category === ts.DiagnosticCategory.Error);
     if (errors.length) throw Error("Unchecked project " + errors.map(d => d.code));
+}
+
+function inspect(project, info = false) {
+    const {ts, root, files, standard, program, child} = project;
+    // Source redirects skip diagnostics inside the referenced project.
+    if (child) check(project, child, info);
+    check(project, program, info);
+    if (info) return child ? "synapse-typescript/3" : "synapse-typescript/2";
 
     const checker = program.getTypeChecker();
     function span(node) {
@@ -171,7 +210,7 @@ function inspect({ts, root, files, dependency, standard, program}, info = false)
         const name = files.get(file.fileName);
         if (!name) throw Error("Uncaptured program file");
         programFiles.push(name);
-        if (!file.isDeclarationFile) visit(file);
+        if (!file.isDeclarationFile && !(child && program.isSourceOfProjectReferenceRedirect(file.fileName))) visit(file);
     }
     return {version: ts.version, calls, programFiles: programFiles.sort()};
 }
