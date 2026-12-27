@@ -55,6 +55,13 @@ from synapse.core.workspace import data_root
         (
             "csharp",
             "Roslyn",
+            "Api/Mixed.cs",
+            "class Api { static int start() => Library.leaf(); }\n",
+            ("roslyn", "pyright"),
+        ),
+        (
+            "csharp",
+            "Roslyn",
             "External.cs",
             "class Api { static int start() => Library.leaf(); }\n",
             ("roslyn",),
@@ -81,6 +88,9 @@ def test_project_definition(
     tools = os.getenv("SYNAPSE_TEST_PROJECT_TOOLS")
     if not tools:
         pytest.skip("Set SYNAPSE_TEST_PROJECT_TOOLS to staged Pyright, Roslyn and Rust tools")
+    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
+    if file == "Api/Mixed.cs" and not helper:
+        pytest.skip("Set SYNAPSE_TEST_GO_HELPER for Go and C#")
     for folder in folders:
         shutil.copytree(Path(tools) / folder, data_root() / folder)
     if language == "rust" and (Path(tools) / "lib").is_dir():
@@ -91,7 +101,7 @@ def test_project_definition(
     source.write_text(body)
     destination = source
     flags: list[str] = []
-    if language == "python" or file == "app/src/lib.rs":
+    if "pyright" in folders:
         (root / "pyrightconfig.json").write_text(
             json.dumps({"pythonVersion": f"{sys.version_info.major}.{sys.version_info.minor}"})
         )
@@ -100,7 +110,7 @@ def test_project_definition(
             '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
             "<TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
         )
-        entry = "Api/Api.csproj" if file == "Api/Api.cs" else "App.csproj"
+        entry = "Api/Api.csproj" if file.startswith("Api/") else "App.csproj"
         restore_target = entry
         if file != "App.cs":
             restore_target = "App.slnx"
@@ -125,7 +135,7 @@ def test_project_definition(
                 (library / "Library.csproj").write_text(project)
                 destination = library / "Library.cs"
             destination.write_text("public class Library {\npublic static int leaf() => 7; }\n")
-            if file == "Api/Api.cs":
+            if file.startswith("Api/"):
                 flags = ["--approve-manifest", entry]
                 reference = '<ProjectReference Include="../Library/Library.csproj" />'
             else:
@@ -164,7 +174,6 @@ def test_project_definition(
             )
             flags = ["--approve-manifest", "tsconfig.json", "--approve-manifest", "Cargo.toml"]
             flags.extend(["--approve-manifest", "pyrightconfig.json"])
-            (root / "billing.py").write_text("def bill(): return price()\ndef price(): return 7\n")
             (root / "tsconfig.json").write_text('{"files":["web.ts"]}')
             web = "export function render() { return label(); }"
             (root / "web.ts").write_text(web + "\nfunction label() { return 7; }\n")
@@ -184,6 +193,19 @@ def test_project_definition(
         subprocess.run(
             ["cargo", "generate-lockfile", "--offline"], cwd=root, check=True, timeout=30
         )
+
+    if file == "Api/Mixed.cs":
+        assert helper
+        (data_root() / "bin").mkdir()
+        shutil.copy2(helper, data_root() / "bin/synapse-go")
+        flags.extend(["--approve-manifest", "go.mod"])
+        (root / "go.mod").write_text("module example.org/parcel\n\ngo 1.24.0\n")
+        (root / "parcel.go").write_text(
+            "package parcel\nfunc GoStart() int { return GoLeaf() }\n"
+            "func GoLeaf() int { return 7 }\n"
+        )
+    if file in ("Api/Mixed.cs", "app/src/lib.rs"):
+        (root / "billing.py").write_text("def bill(): return price()\ndef price(): return 7\n")
 
     async def replay(missing: str | None = None) -> None:
         params = StdioServerParameters(
@@ -214,11 +236,16 @@ def test_project_definition(
             terms = ["start", "leaf"]
             if file == "app/src/lib.rs":
                 terms.extend(["render", "label", "bill", "price"])
+            elif file == "Api/Mixed.cs":
+                terms.extend(["GoStart", "GoLeaf", "bill", "price"])
             page = await call("synapse_orient", terms=terms)
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             if file == "app/src/lib.rs":
                 await _check_projects(root, call, handles, body, web, missing)
+                return
+            if file == "Api/Mixed.cs":
+                await _check_projects(root, call, handles, body, None, None)
                 return
             args = dict(
                 symbols=[handles["start"]], mode="definition", line=1, column=body.index("leaf") + 1
@@ -279,19 +306,17 @@ async def _check_projects(
     call: Callable[..., Awaitable[dict[str, Any]]],
     handles: dict[str, str],
     body: str,
-    web: str,
+    web: str | None,
     missing: str | None,
 ) -> None:
-    rust = (
-        [handles["start"], handles["leaf"]],
-        "rust-analyzer",
-        body.index("leaf") + 1,
-        "rates/src/lib.rs",
-    )
-    ts = ([handles["render"], handles["label"]], "TypeScript", web.index("label") + 1, "web.ts")
-
     async def verify(
-        keys: list[str], provider: str, column: int, target: str, *, restored: bool = False
+        keys: list[str],
+        provider: str,
+        column: int,
+        target: str,
+        line: int,
+        *,
+        restored: bool = False,
     ) -> None:
         # A previous failure can remain visible until the monitor observes the restored file.
         previous_failure = restored
@@ -305,7 +330,7 @@ async def _check_projects(
             assert "hops" not in path, path
             await asyncio.sleep(0.1)
         hit = await call(
-            "synapse_inspect", symbols=keys[:1], mode="definition", line=1, column=column
+            "synapse_inspect", symbols=keys[:1], mode="definition", line=line, column=column
         )
         if provider == missing:
             assert path["status"] == "unavailable" and "hops" not in path, path
@@ -317,22 +342,49 @@ async def _check_projects(
         assert path["coverage"]["scope"] == "verified-backend-calls"
         assert [node["h"] for node in path["nodes"]] == keys
         assert hit["definition"]["provider"] == provider and hit["definition"]["h"] == keys[1]
-        assert hit["definition"]["file"] == target and hit["definition"]["line"] == 2
+        assert hit["definition"]["file"] == target and hit["definition"]["line"] == line + 1
 
-    await verify(*rust)
-    await verify(*ts)
-    await verify([handles["bill"], handles["price"]], "Pyright", 20, "billing.py")
-    mixed = await call("synapse_inspect", symbols=[handles["start"], handles["label"]], mode="path")
+    start = [handles["start"], handles["leaf"]]
+    if web is None:
+        first = (start, "Roslyn", body.index("leaf") + 1, "Library/Library.cs", 1)
+        second = ([handles["GoStart"], handles["GoLeaf"]], "go/packages", 29, "parcel.go", 2)
+        checks = [("Api/Api.csproj", first, second), ("go.mod", second, first)]
+    else:
+        first = (start, "rust-analyzer", body.index("leaf") + 1, "rates/src/lib.rs", 1)
+        second = (
+            [handles["render"], handles["label"]],
+            "TypeScript",
+            web.index("label") + 1,
+            "web.ts",
+            1,
+        )
+        checks = [
+            ("app/Cargo.toml", first, second),
+            ("tsconfig.json", second, first),
+            ("Cargo.lock", first, second),
+        ]
+    await verify(*first)
+    await verify(*second)
+    billing = [handles["bill"], handles["price"]]
+    if web is None:
+        path = await call("synapse_inspect", symbols=billing, mode="path")
+        assert (
+            path["status"] == "found" and path["coverage"]["scope"] == "indexed-exact-scoped-calls"
+        ), path
+        assert "provider" not in path["coverage"]
+        hit = await call(
+            "synapse_inspect", symbols=billing[:1], mode="definition", line=1, column=20
+        )
+        assert hit.get("definition_rejected") == "unavailable" and "definition" not in hit, hit
+    else:
+        await verify(billing, "Pyright", 20, "billing.py", 1)
+    mixed = await call("synapse_inspect", symbols=[start[0], second[0][1]], mode="path")
     assert mixed["status"] == "unavailable"
     if missing:
         return
 
-    for manifest, affected, other in (
-        ("app/Cargo.toml", rust, ts),
-        ("tsconfig.json", ts, rust),
-        ("Cargo.lock", rust, ts),
-    ):
-        keys, _, column, _ = affected
+    for manifest, affected, other in checks:
+        keys, _, column, _, line = affected
         file = root / manifest
         original = file.read_bytes()
         if manifest == "Cargo.lock":
@@ -341,7 +393,7 @@ async def _check_projects(
             file.write_text("invalid manifest")
         while True:
             miss = await call(
-                "synapse_inspect", symbols=keys[:1], mode="definition", line=1, column=column
+                "synapse_inspect", symbols=keys[:1], mode="definition", line=line, column=column
             )
             assert "definition" not in miss, miss
             if miss.get("definition_rejected") not in {"pending", "stale"}:

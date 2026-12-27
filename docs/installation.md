@@ -1173,7 +1173,15 @@ SYNAPSE_TRUSTED_WORKSPACE="$root" synapse serve --workspace "$root" \
   --approve-manifest pyrightconfig.json
 ```
 
-Omit a flag to leave that family structural. Unknown names, duplicate families
+For a Go module and a nested C# project, use
+`--approve-manifest go.mod --approve-manifest Api/Api.csproj`.
+If the root also contains `pyrightconfig.json`, Python stays structural
+unless you approve it. A Python path can still be found with
+`coverage.scope="indexed-exact-scoped-calls"`. A verified path reports
+`verified-backend-calls` and the provider. A path crossing Go and C# is
+unavailable.
+
+Unknown names, duplicate families
 and unsafe paths exit with code 2 before stdio starts. Without matching trust
 the server stays structural. Remove all flags to restore automatic selection.
 Remove the grant to disable project analysis. Restart after changing settings.
@@ -1227,7 +1235,7 @@ unavailable. Unclaimed languages stay structural.
 Test in the configured client. `synapse doctor` starts a separate server
 without these arguments. The CLI tests cover
 [Go and TypeScript](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_serve_stdio.py)
-and [Rust, TypeScript and Python](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py).
+and [Go with C# and Rust with TypeScript and Python](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py).
 
 #### Optional tool directories
 
