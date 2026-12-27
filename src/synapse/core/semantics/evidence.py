@@ -175,7 +175,10 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
         return Binding(gap="stale")
     if fact.role == "inactive" and fact.targets:
         return Binding(gap="invalid")
-    if fact.role == "call" and (fact.owner is None or fact.owner.file != fact.site.file):
+    call_syntax = fact.role == "call" or (
+        fact.snapshot.provider == "TypeScript" and fact.role == "declaration"
+    )
+    if call_syntax and (fact.owner is None or fact.owner.file != fact.site.file):
         return Binding(gap="invalid")
     if not fact.targets and fact.role != "inactive":
         return Binding(gap="unavailable")
@@ -224,7 +227,7 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
         offset = fact.site.start
         line = source.count(b"\n", 0, offset) + 1
         column = offset - source.rfind(b"\n", 0, offset)
-        if fact.role == "call" and fact.owner is not None:
+        if call_syntax and fact.owner is not None:
             owner = _declaration(reads, fact.owner, source, callable_name=True)
             if isinstance(owner, Binding):
                 return owner

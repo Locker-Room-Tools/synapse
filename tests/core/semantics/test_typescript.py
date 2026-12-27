@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from synapse.core.semantics import Snapshot, TypeScriptCalls
+from synapse.core.semantics import CallBatch, Snapshot, TypeScriptCalls
 
 SOURCES = {
     "tsconfig.json": b"{}",
@@ -70,10 +70,26 @@ def test_physical_alias_and_unavailable(project: tuple[TypeScriptCalls, Snapshot
         assert query(snapshot, SOURCES, Event()) == {("main.ts", pos): ()}
 
 
+def test_method_declaration_never_becomes_a_path(project: tuple[TypeScriptCalls, Snapshot]) -> None:
+    query, snapshot = project
+    row = dict(site=SITE, declaration=dict(owner=OWNER, target=TARGET))
+    raw = json.dumps(dict(version=snapshot.version, calls=[row])).encode()
+    texts = {name: data.decode() for name, data in SOURCES.items()}
+    batch = query.decode(snapshot, SOURCES, texts, raw)
+    (fact,) = batch["main.ts", SOURCES["main.ts"].index(b"run")]
+    assert fact.role == "declaration" and fact.targets[0].file == "lib.ts"
+    paths = CallBatch.collect(snapshot, batch)
+    assert not paths.outgoing and not paths.incoming
+    assert paths.excluded == (("declaration", 1),)
+
+
 @pytest.mark.parametrize(
     "calls",
     [
         [CALL, CALL],
+        [CALL | {"declaration": dict(owner=OWNER, target=TARGET)}],
+        [dict(site=SITE, declaration=None)],
+        [dict(site=SITE, declaration=dict(owner=OWNER))],
         [CALL | {"site": SITE | {"text": "bad"}}],
         [CALL | {"target": TARGET | {"file": "other.ts"}}],
         [CALL | {"target": TARGET | {"start": 15}}],
