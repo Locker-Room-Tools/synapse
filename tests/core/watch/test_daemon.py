@@ -142,6 +142,7 @@ def test_start_detached_watch_uses_windows_process_flags(
     monkeypatch.setenv("SYNAPSE_DATA_DIR", str(tmp_path / "data-root"))
     monkeypatch.setattr(daemon, "watch_is_running", lambda path: False)
     monkeypatch.setattr("synapse.core.watch.daemon.sys.platform", "win32")
+    monkeypatch.setenv("PYTHONPATH", ".")
 
     class FakeProcess:
         pid = 4321
@@ -154,6 +155,7 @@ def test_start_detached_watch_uses_windows_process_flags(
 
     daemon.start_detached_watch(tmp_path)
 
+    assert isinstance(seen["env"], dict) and "PYTHONPATH" not in seen["env"]
     assert seen["creationflags"] == 0x00000008 | 0x00000200
     assert "start_new_session" not in seen
 
