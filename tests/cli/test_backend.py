@@ -300,6 +300,19 @@ def test_workspace_inventory_is_passive(
     )
 
 
+def test_rust_typescript_inventory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for name in ("Cargo.toml", "tsconfig.json"):
+        (tmp_path / name).touch()
+    args = ["backend", "list", "rust", "--workspace", str(tmp_path)]
+    assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "--approve-manifest Cargo.toml --approve-manifest tsconfig.json" in text
+    assert "Cargo.lock missing" in text
+    (tmp_path / "Cargo.lock").touch()
+    assert main(args) == 0
+    assert "Cargo.lock missing" not in capsys.readouterr().out
+
+
 def test_workspace_inventory_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -13,7 +13,17 @@ from tests.core.navigation.test_swift_definition import package as package
 PAIR = ("go.mod", "tsconfig.json")
 
 
-@pytest.mark.parametrize("names", [(), PAIR, PAIR[::-1], ("Api/Api.csproj",)])
+@pytest.mark.parametrize(
+    "names",
+    [
+        (),
+        PAIR,
+        PAIR[::-1],
+        ("tsconfig.json", "Cargo.toml"),
+        ("Cargo.toml", "tsconfig.json"),
+        ("Api/Api.csproj",),
+    ],
+)
 def test_serve_approval(names: tuple[str, ...]) -> None:
     flags = [arg for name in names for arg in ("--approve-manifest", name)]
     with (
@@ -37,6 +47,9 @@ def test_serve_approval(names: tuple[str, ...]) -> None:
         ("Api/Api.csproj",),
         ("tsconfig.json", "tsconfig.json"),
         (*PAIR, "go.mod"),
+        ("Cargo.toml",),
+        ("Cargo.toml", "Cargo.toml"),
+        (*PAIR, "Cargo.toml"),
         ("../go.mod", "tsconfig.json"),
         ("go.mod", "Cargo.toml"),
     ],

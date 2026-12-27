@@ -362,7 +362,7 @@ on line 4, use
 Check for `definition.h`, `file`, `line` and bounded `source`.
 Only a single current call with an indexed destination qualifies.
 The server uses the same [project and build](language-support.md#verified-paths)
-as path lookup. When both Go and TypeScript manifests are approved,
+as path lookup. When TypeScript and either Go or Rust are approved,
 the caller selects the provider.
 
 | Provider | `coverage.scope` | Limit |

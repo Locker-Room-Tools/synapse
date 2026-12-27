@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Verify Rust and TypeScript calls in the same trusted workspace with
+  `--approve-manifest Cargo.toml --approve-manifest tsconfig.json`.
+
 ## [0.21.0] - 2026-12-27
 
 ### Added

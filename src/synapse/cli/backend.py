@@ -325,11 +325,18 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
         if len(manifests) > 5:
             names += f", +{len(manifests) - 5} more"
         print(f"Multiple root manifests: {names}. Automatic selection is disabled.")
-        if provider in (None, "go", "typescript") and all(
-            _file(root / name) for name in ("go.mod", "tsconfig.json")
-        ):
-            print("  To approve both: --approve-manifest go.mod --approve-manifest tsconfig.json")
-        else:
+        pairs = [
+            name
+            for family, name in (("go", "go.mod"), ("rust", "Cargo.toml"))
+            if provider in (None, family, "typescript")
+            and _file(root / name)
+            and _file(root / "tsconfig.json")
+        ]
+        for name in pairs:
+            print(f"  To approve both: --approve-manifest {name} --approve-manifest tsconfig.json")
+        if "Cargo.toml" in pairs and not _file(root / "Cargo.lock"):
+            print("  Cargo.lock missing or linked. Check the lockfile before serving.")
+        if not pairs:
             print("  Choose a workspace with a single supported root manifest.")
     else:
         manifest = manifests[0]
@@ -402,6 +409,9 @@ def list_backends(args: Namespace) -> int:
             )
         if provider is None:
             print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
+            print(
+                "Rust + TypeScript: --approve-manifest Cargo.toml --approve-manifest tsconfig.json."
+            )
         if provider in (None, "typescript"):
             print("  For .js files, enable checkJs. In tsconfig.json also enable allowJs.")
             print(

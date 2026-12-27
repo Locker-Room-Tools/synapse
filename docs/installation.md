@@ -968,8 +968,8 @@ Synapse recognizes a [Go module](../research/navigation/NATIVE-0.9-26.md),
 [TypeScript project](../research/navigation/NATIVE-0.9-31.md) or
 [Python project](../research/navigation/NATIVE-0.9-33.md) when the local
 tools have already been provisioned. Multiple recognized root manifests
-keep structural navigation by default. Starting in 0.9.2, you can
-[approve Go and TypeScript together](#go-and-typescript-in-one-server).
+keep structural navigation by default. You can
+[approve TypeScript with Go or Rust](#typescript-with-go-or-rust-in-one-server).
 Rust requires a current lockfile and offline dependencies.
 Automatic C# selection requires one root `.csproj`, one target framework and
 existing restore assets. Synapse uses Debug and never runs a package
@@ -1153,16 +1153,26 @@ names do not qualify for this lookup.
 A selected JavaScript file with `@ts-nocheck`, disabled checking or compiler
 errors prevents verification. Ordinary structural inspection remains available.
 
-#### Go and TypeScript in one server
+<span id="go-and-typescript-in-one-server"></span>
 
-**Requires Synapse 0.9.2 or later.** Check for `--approve-manifest` in
-`synapse serve --help`. The 0.9.1 release lacks this option.
+#### TypeScript with Go or Rust in one server
 
-Use this when one directory contains both `go.mod` and `tsconfig.json`
-and you trust both builds. Install the [Go helper](#offline-go-helper)
-and [TypeScript tools](#offline-typescript-and-python-tools) outside the
-project. Set the exact canonical root in the host launching the server.
-For example, on POSIX, replace the path below with your approved root.
+Use this when a trusted root contains `tsconfig.json` alongside
+`Cargo.toml` or `go.mod`. Install the [TypeScript tools](#offline-typescript-and-python-tools)
+and the selected backend outside the project. Set the exact canonical
+root in the host launching the server. Choose one pair.
+
+For Rust (0.22.0 or later), use the Cargo workspace root with a current
+`Cargo.lock`, rust-analyzer and offline dependencies. Cargo build scripts
+can run project code. Only approve builds you trust.
+
+```sh
+root=/absolute/path/to/project
+SYNAPSE_TRUSTED_WORKSPACE="$root" synapse serve --workspace "$root" \
+  --approve-manifest Cargo.toml --approve-manifest tsconfig.json
+```
+
+For Go (0.9.2 or later), install the [Go helper](#offline-go-helper).
 
 ```sh
 root=/absolute/path/to/project
@@ -1171,7 +1181,8 @@ SYNAPSE_TRUSTED_WORKSPACE="$root" synapse serve --workspace "$root" \
 ```
 
 For a host-managed MCP entry with `command` set to `synapse`, use the
-same environment variable and this argument list.
+same environment variable and this argument list for Go. Substitute
+`Cargo.toml` for `go.mod` for Rust.
 
 ```json
 ["serve", "--workspace", "/absolute/path/to/project",
@@ -1179,14 +1190,14 @@ same environment variable and this argument list.
 ```
 
 Keep both settings under host control. Repository settings cannot opt in.
-For this pair, supply both names exactly once, in either order. A single
-Go or TypeScript name, duplicate, path or extra manifest exits with code 2 before stdio starts. Without
+Supply both names exactly once, in either order. A single name from the
+pair, a duplicate, a path or an extra manifest exits with code 2 before stdio starts. Without
 matching trust the server stays structural. To return to normal selection,
 remove both options and restart. Remove the grant too to disable analysis.
 
 Verify a known direct call in each language with `synapse_inspect` in
 `mode="path"`. Look for `coverage.scope` of `verified-backend-calls` and
-`coverage.provider` of `go/packages` or `TypeScript`. TypeScript also
+`coverage.provider` of `rust-analyzer`, `go/packages` or `TypeScript`. TypeScript also
 covers TSX and checked JavaScript. A missing manifest or failed tool check leaves that family's
 paths `unavailable` for the session. Fix the problem and restart. The
 other family can still verify calls. A path mixing owners, including a

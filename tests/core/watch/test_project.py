@@ -328,7 +328,9 @@ def test_invalid_selection_never_uses_available_fixed_tools(
     pointer = family / "active"
     with patch("synapse.core.watch.project._rust_workspace") as select:
         assert project_workspace(root) is select.return_value
-        select.assert_called_once_with(root, fixed, data_root() / "scip", managed=False)
+        select.assert_called_once_with(
+            root, fixed, data_root() / "scip", managed=False, paired=False
+        )
         select.reset_mock()
         for value in (b"", b"v2", b"v1\n", b"../v1", b"v1\x00", b"\xff", b"v1" * 100):
             pointer.write_bytes(value)
@@ -346,7 +348,7 @@ def test_invalid_selection_never_uses_available_fixed_tools(
         with patch("synapse.core.watch.project._manifest", wraps=_manifest) as manifest:
             assert project_workspace(root) is None
             manifest.assert_called_once_with(root)
-        select.assert_called_once_with(root, slot / name, slot / "scip", managed=True)
+        select.assert_called_once_with(root, slot / name, slot / "scip", managed=True, paired=False)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Requires symlinks")
