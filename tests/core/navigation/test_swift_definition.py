@@ -36,14 +36,17 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("SYNAPSE_NO_IGNORE_BOOTSTRAP", "1")
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     (root / "Package.swift").write_text(MANIFEST)
-    (root / "Order.swift").write_text(ORDER)
+    (root / "Order.swift").write_text(ORDER, encoding="utf-8")
     (root / "Route.swift").write_text("typealias Rates = East\n")
     for name, value in (("East", 11), ("West", 21)):
-        (root / f"{name}.swift").write_text(f"""struct {name} {{
+        (root / f"{name}.swift").write_text(
+            f"""struct {name} {{
     /* 📦 */ static func price() -> Int {{ {value} }}
     /* 📦 */ static func price(_ n: Int) -> Int {{ {value + 1} }}
 }}
-""")
+""",
+            encoding="utf-8",
+        )
     return root
 
 
