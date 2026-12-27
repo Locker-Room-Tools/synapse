@@ -73,6 +73,7 @@ export const releases = sections.flatMap(section => {
   const item = versions.get(tag);
   if (!item && !archive.has(tag)) return [];
   const markdown = section.slice(match[0].length)
+    .replaceAll('](https://synapse.lockertools.org/', '](' + import.meta.env.BASE_URL)
     .replace(/\]\((docs|plugins)\//g, '](' + repo + '/blob/main/$1/');
   return [release(tag, match[2], item?.prerelease ?? false, markdown, undefined, !item)];
 });
