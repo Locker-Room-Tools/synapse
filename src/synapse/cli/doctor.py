@@ -5,11 +5,11 @@ import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 import anyio
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.types import CallToolResult, TextContent
 
 from synapse.cli.adapters import (
     AgentAdapter,
@@ -51,9 +51,31 @@ class DoctorReport:
     checks: list[DoctorCheck]
 
 
+def _check_orientation(result: CallToolResult) -> DoctorCheck:
+    if result.isError:
+        return DoctorCheck("mcp_call", "fail", "synapse_orient returned a tool error")
+    if len(result.content) != 1 or not isinstance(result.content[0], TextContent):
+        return DoctorCheck("mcp_call", "fail", "expected one synapse_orient text result")
+    text = result.content[0].text
+    try:
+        page = json.loads(text)
+    except ValueError:
+        return DoctorCheck("mcp_call", "fail", "synapse_orient returned invalid JSON")
+    if not (
+        isinstance(page, dict)
+        and isinstance(page.get("payload_complete"), bool)
+        and isinstance(page.get("coverage"), dict)
+        and page["coverage"].get("scope") == "ranked-orientation"
+        and isinstance(page.get("matches"), list)
+        and isinstance(page.get("files"), list)
+    ):
+        return DoctorCheck("mcp_call", "fail", "invalid synapse_orient response")
+    return DoctorCheck("mcp_call", "ok", f"orientation returned {len(text)} chars")
+
+
 async def _probe_mcp(
     workspace_root: Path, profile: ToolProfile = ToolProfile.DEFAULT
-) -> tuple[list[str], int, str | None]:
+) -> tuple[list[str], DoctorCheck, str | None]:
     params = StdioServerParameters(
         command=sys.executable,
         args=[
@@ -81,11 +103,7 @@ async def _probe_mcp(
                 "synapse_orient",
                 {"terms": []},
             )
-    content: Any = getattr(result, "content", [])
-    if isinstance(content, list):
-        payload_chars = sum(len(getattr(item, "text", "")) for item in content)
-        return tool_names, payload_chars, instructions
-    return tool_names, 0, instructions
+    return tool_names, _check_orientation(result), instructions
 
 
 def _check_package() -> DoctorCheck:
@@ -232,7 +250,7 @@ def _structural_hint(root: Path) -> str:
 
 def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
     try:
-        tool_names, payload_chars, instructions = anyio.run(_probe_mcp, workspace_root)
+        tool_names, call_check, instructions = anyio.run(_probe_mcp, workspace_root)
     except Exception as exc:
         return [DoctorCheck("mcp", "fail", f"MCP probe failed: {exc}")]
     checks: list[DoctorCheck] = []
@@ -277,10 +295,7 @@ def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:
         checks.append(DoctorCheck("server_instructions", "ok", message))
     else:
         checks.append(DoctorCheck("server_instructions", "warn", "server instructions missing"))
-    if payload_chars > 0:
-        checks.append(DoctorCheck("mcp_call", "ok", f"orientation returned {payload_chars} chars"))
-    else:
-        checks.append(DoctorCheck("mcp_call", "fail", "orientation returned no content"))
+    checks.append(call_check)
     return checks
 
 

@@ -51,7 +51,9 @@ clients, use a [supported agent ID](installation.md#supported-agents).
 synapse install codex
 ```
 
-Check the connection with `synapse doctor --path . --agent codex`.
+From your repository, run `synapse doctor --path . --agent codex --scope user`.
+This checks the global installation and tests a fresh MCP server. It can
+build the index. Check the tools in your running client after restarting it.
 
 </div>
 

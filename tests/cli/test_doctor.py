@@ -46,11 +46,15 @@ def _stub_probe(
 ) -> None:
     async def fake_probe(
         _workspace_root: Path, _profile: ToolProfile = ToolProfile.DEFAULT
-    ) -> tuple[list[str], int, str | None]:
+    ) -> tuple[list[str], doctor.DoctorCheck, str | None]:
         if error is not None:
             raise error
         advertised = tools if tools is not None else expected_tools(ToolProfile.DEFAULT)
-        return sorted(advertised), 120, instructions
+        return (
+            sorted(advertised),
+            doctor.DoctorCheck("mcp_call", "ok", "orientation returned"),
+            instructions,
+        )
 
     monkeypatch.setattr(doctor, "_probe_mcp", fake_probe)
     monkeypatch.setattr(
@@ -435,3 +439,39 @@ def test_probe_ignores_workspace_python_module(
     finally:
         request_watch_stop(tmp_path)
         assert wait_for_watch_to_stop(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [(True, "private error detail"), (False, "not json"), (False, "{}")],
+)
+def test_doctor_rejects_nonempty_failed_orientation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: bool, text: str
+) -> None:
+    from mcp.client.session import ClientSession
+    from mcp.types import CallToolResult, TextContent
+
+    async def failed_call(*args: object, **kwargs: object) -> CallToolResult:
+        return CallToolResult(isError=error, content=[TextContent(type="text", text=text)])
+
+    monkeypatch.setattr(ClientSession, "call_tool", failed_call)
+    report = DoctorReport(str(tmp_path), None, doctor._check_mcp_probe(tmp_path))
+    assert _check_status(report, "mcp_tools") == "ok"
+    assert _check_status(report, "mcp_call") == "fail"
+    assert has_failures(report)
+    assert text not in report_to_json(report)
+
+
+def test_orientation_accepts_bounded_results_and_rejects_missing_content() -> None:
+    from mcp.types import CallToolResult, TextContent
+
+    page = {
+        "files": [],
+        "matches": [],
+        "payload_complete": False,
+        "coverage": {"scope": "ranked-orientation"},
+    }
+    block = TextContent(type="text", text=json.dumps(page))
+    assert doctor._check_orientation(CallToolResult(content=[block])).status == "ok"
+    assert doctor._check_orientation(CallToolResult(content=[block], isError=True)).status == "fail"
+    assert doctor._check_orientation(CallToolResult(content=[])).status == "fail"

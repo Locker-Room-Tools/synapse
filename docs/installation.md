@@ -491,8 +491,12 @@ The `server_instructions` check in `synapse doctor` and project setup
 reports the navigation capabilities advertised by that fresh server.
 Structural navigation is a healthy result. In an eligible
 [trusted project](#verified-paths-in-trusted-projects), the
-server can also advertise verified call paths. Doctor checks orientation
-and leaves paths untested. A path can remain unavailable even after a
+server can also advertise verified call paths.
+
+The `mcp_call` check verifies the response format of `synapse_orient`.
+An MCP error or malformed reply fails the check. An empty index can still
+return a valid response, so check `indexed_files` for missing source.
+Doctor leaves paths untested. A path can remain unavailable even after a
 successful build, for example with a [linked C# source](../research/navigation/NATIVE-0.9-95.md).
 For a specific call, check the status and `coverage.scope` of the
 `synapse_inspect` result with `mode="path"`. Use the same environment as
