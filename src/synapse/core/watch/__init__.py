@@ -14,6 +14,7 @@ from synapse.core.watch.project import (
     approved_workspace,
     is_csharp_entry,
     project_helper_paths,
+    project_manifest_family,
     project_manifests,
     project_workspace,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "javac_workspace",
     "kotlin_workspace",
     "project_helper_paths",
+    "project_manifest_family",
     "project_manifests",
     "project_workspace",
     "read_watch_status",

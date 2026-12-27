@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Check the workspace root, trust setting and manifest selection with
+  `synapse backend list [LANGUAGE] --workspace DIR` without starting an analyzer.
+
 ## [0.17.0] - 2026-12-27
 
 ### Added

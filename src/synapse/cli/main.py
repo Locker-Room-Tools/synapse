@@ -976,6 +976,12 @@ def build_parser() -> ArgumentParser:
         "list", help="Show local prerequisites, activation and queries without running tools"
     )
     backend_list.add_argument("language", nargs="?", choices=sorted(LANGUAGES), metavar="LANGUAGE")
+    backend_list.add_argument(
+        "--workspace",
+        type=Path,
+        metavar="DIR",
+        help="Check root manifests and trust without starting a server",
+    )
     backend_list.set_defaults(func=list_backends)
     install_backend = backend_commands.add_parser("install", help="Install a local helper")
     providers = install_backend.add_subparsers(required=True)
