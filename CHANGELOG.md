@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `synapse backend list [LANG] --workspace DIR` now suggests a next step for
+  C#, Go, Python, Rust and TypeScript projects, including how to verify a
+  saved call after passive file checks.
+
 ## [0.24.0] - 2026-12-28
 
 ### Added

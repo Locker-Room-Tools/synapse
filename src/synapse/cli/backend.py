@@ -229,29 +229,34 @@ def _file(path: Path, *, executable: bool = False) -> bool:
         return False
 
 
-def _project_files(data: Path, family: str) -> str:
+def _project_files(data: Path, family: str) -> tuple[str, str]:
     try:
         helper, bundle = project_helper_paths(data, family)
     except (OSError, RuntimeError, ValueError):
-        return f"invalid tool selection: check managed/{family}/active and its v1 or v2 directory"
-    checks = [
-        _status(str(helper.relative_to(data)), _file(helper, executable=family in {"go", "rust"}))
-    ]
+        fix = f"check managed/{family}/active and its v1 or v2 directory"
+        return f"invalid tool selection: {fix}", fix.capitalize() + "."
+    checks = {str(helper.relative_to(data)): _file(helper, executable=family in {"go", "rust"})}
     if family == "typescript":
         package = helper.parent if bundle else helper.parent / "node_modules/typescript"
-        checks.append(_status("typescript.js", _file(package / "lib/typescript.js")))
+        checks["typescript.js"] = _file(package / "lib/typescript.js")
     elif family == "rust":
         modules = (bundle or data) / "scip/node_modules"
         for package_name in ("@bufbuild/protobuf", "@scip-code/scip"):
-            checks.append(_status(package_name, _file(modules / package_name / "package.json")))
+            checks[package_name] = _file(modules / package_name / "package.json")
     elif family == "csharp" and bundle:
         host = bundle / "BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost.dll"
-        checks.append(_status("MSBuild host", _file(host)))
+        checks["MSBuild host"] = _file(host)
     elif family == "python":
-        checks.append(
-            _status("Pyright server", _file(helper.parent / "dist/pyright-langserver.js"))
+        checks["Pyright server"] = _file(helper.parent / "dist/pyright-langserver.js")
+    missing = [name for name, found in checks.items() if not found]
+    fix = ""
+    if missing:
+        fix = (
+            "Run synapse backend install typescript --package DIR with a trusted package."
+            if family == "typescript"
+            else f"Stage the {family} helper in the data directory. Missing: {', '.join(missing)}."
         )
-    return ", ".join(checks)
+    return ", ".join(_status(name, found) for name, found in checks.items()), fix
 
 
 def _java_tools() -> None:
@@ -309,7 +314,9 @@ PROJECT_BACKENDS = (
 )
 
 
-def _workspace_status(directory: Path, provider: str | None, agent: str | None = None) -> None:
+def _workspace_status(
+    directory: Path, provider: str | None, agent: str | None = None
+) -> dict[str, str]:
     try:
         root = directory.resolve(strict=True)
         manifests = sorted(project_manifests(root, include_go_work=agent is not None))
@@ -334,7 +341,11 @@ def _workspace_status(directory: Path, provider: str | None, agent: str | None =
                 "Expected one regular, unlinked root manifest per selected backend family."
             )
         print(render_mcp_config(root, agent_id=agent, manifests=entries), end="")
-        return
+        return {}
+
+    go_work = root / "go.work"
+    if provider == "go" and not selected and go_work.is_file():
+        manifests = selected = [go_work]
 
     grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
     trust = "unset" if not grant else "exact match" if grant == str(root) else "mismatch"
@@ -373,8 +384,28 @@ def _workspace_status(directory: Path, provider: str | None, agent: str | None =
             print("  Use --approve-manifest go.work with an updated Go helper.")
         elif manifest.name == "Cargo.toml" and not _file(root / "Cargo.lock"):
             print("  Cargo.lock missing or linked. Check the lockfile before serving.")
-        else:
-            print("  Check the tools below. Verify a saved call with inspect after starting serve.")
+
+    steps: dict[str, str] = {}
+    for family, _, expected, _ in PROJECT_BACKENDS:
+        if provider and family != provider:
+            continue
+        candidates = [p for p in selected if project_manifest_family(p.name) == family]
+        if not candidates and family == "go" and go_work.is_file():
+            candidates = [go_work]
+        if not candidates:
+            steps[family] = f"Select a workspace root containing {expected}."
+        elif len(candidates) > 1:
+            steps[family] = "Choose one root manifest for this family with --approve-manifest."
+        elif not _file(candidates[0]):
+            steps[family] = "Use a regular, unlinked root manifest."
+        elif family == "rust" and not _file(root / "Cargo.lock"):
+            steps[family] = "Restore a current, unlinked Cargo.lock beside Cargo.toml."
+        elif trust != "exact match":
+            steps[family] = "Set SYNAPSE_TRUSTED_WORKSPACE to the exact root only if trusted."
+        elif len(manifests) > 1 or candidates[0].name == "go.work":
+            entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
+            steps[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
+    return steps
 
 
 def list_backends(args: Namespace) -> int:
@@ -413,7 +444,7 @@ def list_backends(args: Namespace) -> int:
     data = data_root()
     print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
     if args.workspace is not None:
-        _workspace_status(args.workspace, provider)
+        steps = _workspace_status(args.workspace, provider)
     else:
         grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
         print(
@@ -428,8 +459,24 @@ def list_backends(args: Namespace) -> int:
         )
         for family, label, manifest, tools in projects:
             print(f"{label} | {manifest}")
-            print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
-            print("  " + _project_files(data, family))
+            paths = {tool: _tool(tool) for tool in tools}
+            print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
+            files, fix = _project_files(data, family)
+            print("  " + files)
+            if args.workspace is not None:
+                missing_tools = [t for t, found in paths.items() if not found]
+                if missing_tools:
+                    fix = f"Install or expose on PATH: {', '.join(missing_tools)}."
+                step = (
+                    steps.get(family)
+                    or fix
+                    or (
+                        'Only files checked. Start serve and use synapse_inspect mode="path" '
+                        'with caller and target handles. Require status="found" and '
+                        'coverage.scope="verified-backend-calls".'
+                    )
+                )
+                print(f"  Next: {step}")
         if provider in (None, "go"):
             print("  For sibling modules, use --workspace DIR --approve-manifest go.work.")
         if provider in (None, "csharp"):

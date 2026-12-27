@@ -933,7 +933,22 @@ full inventory. Check the canonical directory, the match against
 `SYNAPSE_TRUSTED_WORKSPACE` and the root manifest. Multiple candidates
 disable automatic selection. For a nested C# project, choose the entry
 explicitly when starting the server. An exact trust match does not prove
-that a backend loaded. Confirm with a saved definition or verified path.
+that a backend loaded.
+
+Read the `Next` line under each of the five manifest-based backends.
+It prioritizes root manifest issues (including a missing Rust lockfile),
+trust, explicit selection, then missing PATH tools and helper files.
+For example, if Go is on PATH but the helper is missing, stage the
+[Go helper](#offline-go-helper) in the displayed data directory.
+Rerun the command after addressing each issue. A language filter narrows
+the report but does not change automatic selection when serving.
+
+Even if all files are present, the command has checked no calls. Start
+the server and use `synapse_inspect` in `path` mode with the caller and
+target handles for a known saved call. Require both `status="found"` and
+`coverage.scope="verified-backend-calls"`. A structural path alone cannot
+confirm semantic analysis. Structural navigation remains available without
+granting trust.
 
 Choose the setup for your language. The first five rows use automatic
 selection with one supported root manifest in a trusted workspace.
