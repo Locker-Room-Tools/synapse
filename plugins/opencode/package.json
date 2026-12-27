@@ -1,6 +1,6 @@
 {
   "name": "synapse-opencode",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "Local Synapse MCP and code navigation skill for OpenCode",
   "license": "MIT",

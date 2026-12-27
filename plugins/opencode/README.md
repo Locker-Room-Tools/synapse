@@ -3,17 +3,36 @@
 `synapse-opencode` connects OpenCode to a local Synapse MCP server and
 adds the `synapse-code-context` skill for code navigation. The package
 contains no engine, grammars, npm dependencies or installation hooks.
-Tested on macOS with Synapse 0.9.2 and 0.9.3, OpenCode 2.3.0,
-Node.js 26.13.0 and npm 11.20.0.
+Plugin 0.2.2 targets OpenCode 2.3.0 and Synapse 0.10.0. The local
+installation below was checked on Apple silicon with Node.js 26.13.0
+and npm 11.20.0. The Linux workflow checks installation and offline navigation on amd64.
+
+## Install from npm
+
+Use OpenCode 2.3.0 with Synapse 0.10.0 on PATH. Check `synapse --version`
+in the environment that starts OpenCode. Once the package is published,
+run `opencode plugin add synapse-opencode@0.2.2` and restart OpenCode.
+Check `/mcp` for one connected Synapse server and `/skills` for
+`synapse-code-context`. Try a known method with `synapse_orient`, then
+open the returned handle with `synapse_inspect`.
+
+The plugin respects existing Synapse MCP entries. If you already ran
+`synapse install opencode`, keep that configuration unless you want
+to switch. Use only one plugin installation method. For an isolated
+managed engine, follow the archive instructions below.
 
 ## Install from a trusted archive
 
-Use a verified `synapse-opencode-<version>.tgz` with Node.js and npm.
-You can install it offline without a source checkout or registry access.
-Keep your existing Synapse CLI on PATH or explicitly install a managed
-engine after adding the package. Verify the archive SHA-256 against a
-trusted release record before installation. The engine requires Python
-3.12 or newer and includes C#.
+Use Node.js and npm. Build from a trusted checkout as described below,
+or download and unpack the `synapse-opencode-public` artifact from a successful
+manual OpenCode Linux workflow run on the trusted release commit.
+Verify the workflow source and commit separately. In the unpacked
+directory run `shasum -a 256 -c SHA256SUMS && shasum -a 512 -c SHA512SUMS`
+and check the hashes against the trusted release record. Set
+`archive="$PWD/synapse-opencode-0.2.2.tgz"`. Installation from the archive
+works offline. Keep Synapse 0.10.0 on PATH (check `synapse --version`) or
+explicitly install a managed engine after adding the package. The engine
+requires Python 3.12 or newer and includes C#.
 For other languages, provision the grammar cache separately.
 `synapse grammars install` is an explicit download. Skip it offline.
 A missing executable causes an MCP startup failure. A missing grammar
@@ -38,8 +57,11 @@ mkdir -p "$config/plugins" &&
 ```
 
 If you have no CLI, complete the managed setup below before restarting
-OpenCode. Then check for one Synapse connection and one
-`synapse-code-context` skill. The plugin uses the project directory.
+OpenCode. Restart in a trusted C# project. Check for one connected `synapse`
+server in `/mcp` and one `synapse-code-context` skill in `/skills`.
+Ask OpenCode to find a known method with `synapse_orient`, then open
+its handle with `synapse_inspect`. Check the returned file and source.
+The plugin uses the project directory.
 It yields to an existing `synapse` entry or any local entry with the
 exact command `["synapse", "serve"]`,
 including disabled entries. Wrappers, absolute paths and extra arguments
@@ -57,6 +79,18 @@ the trusted archive. Run one of these commands with OpenCode stopped.
 - `python3 -IBS "$engine" install --offline` uses cached wheels only.
 - `python3 -IBS "$engine" install --pypi` explicitly allows uv to fetch
   wheels from PyPI. It cannot download Python or build source packages.
+
+An empty npm cache works for the local archive. Offline engine setup needs
+a prepared uv cache with index metadata and wheels for the pinned engine
+and its dependencies matching the OS, CPU and Python version. If uv
+reports a missing package, set `UV_CACHE_DIR` to a trusted writable copy
+of that cache and retry `python3 -IBS "$engine" install --offline`.
+Setup never switches online automatically. Use `--pypi` only with explicit
+approval for network access. If you set `UV_OFFLINE=1`, it still applies.
+
+Read the original uv error before retrying. Stop on a hash mismatch and
+recheck the trusted archive, pin and cache. Do not bypass verification.
+If uv is missing, install it or restore it to PATH.
 
 Use the installed script. The checkout has no packaged pin. Setup uses
 the Codex and Claude release pin and SHA-256 for the engine wheel.
@@ -105,28 +139,32 @@ and user settings are independent.
 
 Set a new semantic version in `plugins/opencode/package.json` for each
 new release. Keep `private: true` in the repository manifest. From the
-checkout root run
+checkout root, use a fresh destination and run
 
 ```sh
-python3 plugins/opencode/pack.py .ai/packages
+python3 plugins/opencode/pack.py --public .ai/opencode-public &&
+  archive="$PWD/.ai/opencode-public/synapse-opencode-0.2.2.tgz" &&
+  (cd .ai/opencode-public &&
+    shasum -a 256 *.tgz > SHA256SUMS &&
+    shasum -a 512 *.tgz > SHA512SUMS &&
+    cat SHA256SUMS SHA512SUMS)
 ```
 
-The packer stages the canonical skill, runtime helpers, pin and license.
-It checks the release pin format and compares the offline npm archive
-with the staged file list before writing it. It refuses to overwrite a
-tarball. Direct `npm pack` in the source directory omits required files.
-Record the archive SHA-256 and retain the previous version. Nothing is
-published.
+Only `--public` removes the private flag in the staged manifest. The default
+build is private and uses the same filename. Keep the two outputs separate.
+The packer includes the canonical skill, runtime helpers, verified pin
+format and license. It checks the archive inventory and refuses to overwrite
+a tarball. Direct `npm pack` in the source directory omits required files.
 
 For the isolated macOS rehearsal use Python 3.12+, Git, OpenCode,
 Node.js, npm and uv. Use a fresh output directory and cache the build
 dependencies, PyPI wheels for the shared pin
 (`plugins/synapse/requirements.txt`) and the 0.9.0 rollback fixture,
 and their dependencies before going offline. The replay checks the
-staged manifest with `npm pack --dry-run` and exercises the local build.
+staged manifest with `npm pack --dry-run` and installs the public archive.
 
 ```sh
-python3 -m research.navigation.oc_04 .ai/oc05 --oc-05
+python3 -m research.navigation.oc_04 .ai/oc05 --public --oc-05
 ```
 
 ## Cold release check with PyPI access
@@ -137,12 +175,13 @@ OpenCode and uv caches. Only the explicit `install --pypi` step can
 connect externally. Use a fresh output directory.
 
 ```sh
-python3 -m research.navigation.oc_04 .ai/oc06 --oc-06-pypi
+python3 -m research.navigation.oc_04 .ai/oc06 --public --oc-06-pypi &&
+  cmp "$archive" .ai/oc06/synapse-opencode-0.2.2.tgz
 ```
 
 The check validates the reported engine version against the shared pin
-and rejects a mismatched version. It uses a disposable manifest
-for offline npm dry runs.
+and rejects a mismatched version. It runs an offline npm publication dry run
+on the same tarball.
 It also checks offline reinstallation, CLI coexistence, rollback and removal.
 Offline setup requires a populated uv cache. The engine wheel is pinned,
 but dependency versions can change between cold installations.
@@ -163,14 +202,31 @@ docker run --rm --init --network=none --cap-drop=ALL \
   --security-opt=no-new-privileges synapse-oc07:local
 ```
 
-Before any public release, recheck the exact name with
+Manual runs retain the tested public archive and both checksums as
+a workflow artifact. Pull requests run the checks without uploading.
+
+## Separate npm publication review
+
+Before any npm release, recheck the exact name with
 `npm view synapse-opencode --registry=https://registry.npmjs.org` and review
 [npm naming rules](https://docs.npmjs.com/package-name-guidelines/).
 An anonymous 404 does not reserve the name. Confirm maintainer rights,
 authentication and the approved release workflow. Review the release
 commit, repository URL, MIT license, package version, engine pin and
 file inventory. The repository manifest prevents accidental publication.
-Prepare the distribution manifest only in isolated staging. Repack twice
-and compare the bytes. Verify the SHA-256 and npm integrity value of the
-final archive and test installation, upgrade, rollback and removal with
-that archive. Repeat these checks after any change, including README edits.
+Record the verified hashes with the release commit outside the archive.
+Run the following offline check on the exact artifact and compare its
+integrity field with the SHA-512 digest encoded in base64.
+
+```sh
+npm publish "$archive" --dry-run --offline --ignore-scripts --json \
+  --registry=http://127.0.0.1:1
+openssl dgst -sha512 -binary "$archive" | openssl base64 -A
+```
+
+Registry access, name availability, maintainer permissions and approval
+for publication remain separate release gates. After explicit approval
+only, the maintainer command is
+`npm publish "$archive" --access public --ignore-scripts --registry=https://registry.npmjs.org`.
+The plugin workflow never runs it. Recheck the archive after any change,
+including README edits. Keep the last known good tarball for rollback.

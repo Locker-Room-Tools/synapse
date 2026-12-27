@@ -1,4 +1,4 @@
-"""OpenCode registration controls for the package lifecycle."""
+"""OpenCode registration controls for the OC-01 package lifecycle."""
 
 import json
 from pathlib import Path
@@ -37,4 +37,20 @@ def check_servers(run: Replay, root: Path, phase: str, expected: str, revision: 
             assert all(row["status"]["status"] == "connected" for row in servers), servers
             run.check_skill(root, revision)
             assert run.config.read_bytes() == before
+        if phase == "offline":
+            (package,) = config["plugins"]
+            run.run(root, run.binary, "plugin", "remove", package)
+            assert json.loads(run.config.read_text()) == {**config, "plugins": []}
+            with run.host(root, f"removed-{case}"):
+                run.plugin_state(root, active=False)
+                run.ready(root, next(iter(entries)))
+                assert [row["name"] for row in run.servers(root)] == list(entries)
+                assert not run.skills(root)
+                if case != "other":
+                    assert (
+                        run.roundtrip(root, f"removed-{case}", "Alpha.cs", 42, namespace)
+                        == expected
+                    )
+            run.run(root, run.binary, "plugin", "add", package)
+            assert json.loads(run.config.read_text()) == config
     run.config.write_bytes(original)

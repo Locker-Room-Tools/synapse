@@ -42,10 +42,7 @@ def reject_bad_packages(fixture: Path) -> None:
     spec.write_bytes(manifest)
 
 
-def cold_install(run: Replay, root: Path, command: list[str], pin: Path) -> None:
-    cache = run.path / "cold-uv"
-    assert not cache.exists()
-    run.env["UV_CACHE_DIR"] = str(cache)
+def install_pypi(run: Replay, root: Path, command: list[str]) -> str:
     assert "UV_OFFLINE" not in run.env
     # Only the explicit install gets external HTTPS. Keep filesystem restrictions.
     rules = (
@@ -66,8 +63,16 @@ def cold_install(run: Replay, root: Path, command: list[str], pin: Path) -> None
     )
     (run.path / "pypi.log").write_text(result.stderr)
     assert result.returncode == 0, result.stderr
-    assert ready(result.stdout), result.stdout
-    print(result.stdout, flush=True)
+    return result.stdout
+
+
+def cold_install(run: Replay, root: Path, command: list[str], pin: Path) -> None:
+    cache = run.path / "cold-uv"
+    assert not cache.exists()
+    run.env["UV_CACHE_DIR"] = str(cache)
+    stdout = install_pypi(run, root, command)
+    assert ready(stdout), stdout
+    print(stdout, flush=True)
     with run.host(root, "cold-pypi"):
         run.plugin_state(root, active=True)
         run.roundtrip(root, "cold-pypi", "Alpha.cs", 42)
