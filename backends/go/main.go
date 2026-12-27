@@ -1,4 +1,4 @@
-// Report compiler-selected local calls in one explicitly trusted offline Go module.
+// Report compiler-selected local calls in an explicitly trusted Go module or workspace.
 package main
 
 import (
@@ -16,13 +16,15 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 )
 
 type request struct {
-	Root  string
-	Build struct {
+	Root      string
+	Workspace bool
+	Build     struct {
 		GOOS, GOARCH string
 		Tags         []string
 	}
@@ -67,18 +69,70 @@ func (r request) checkInput(name string, describe bool) error {
 	return nil
 }
 
+// Workspace requests run against a private copy of captured inputs.
+func (r request) workspaceModules() ([]string, map[string]bool, error) {
+	data, err := os.ReadFile(filepath.Join(r.Root, "go.work"))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != r.Hashes["go.work"] {
+		return nil, nil, fmt.Errorf("missing or changed go.work")
+	}
+	work, err := modfile.ParseWork("go.work", data, nil)
+	if err != nil || len(work.Use) == 0 || len(work.Replace) != 0 {
+		return nil, nil, fmt.Errorf("unsupported Go workspace")
+	}
+	var patterns []string
+	modules := map[string]bool{}
+	for _, use := range work.Use {
+		dir := strings.TrimPrefix(use.Path, "./")
+		if !filepath.IsLocal(dir) || dir == "." || strings.ContainsAny(dir, `/\:*?[]`) || strings.Contains(dir, "...") {
+			return nil, nil, fmt.Errorf("expected a direct module directory")
+		}
+		name := dir + "/go.mod"
+		path := filepath.Join(r.Root, name)
+		if modules[name] || r.Hashes[name] == "" {
+			return nil, nil, fmt.Errorf("untracked or duplicate module %s", name)
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || resolved != path {
+			return nil, nil, fmt.Errorf("linked module %s", name)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != r.Hashes[name] {
+			return nil, nil, fmt.Errorf("changed module %s", name)
+		}
+		mod, err := modfile.Parse(name, raw, nil)
+		if err != nil || len(mod.Replace) != 0 {
+			return nil, nil, fmt.Errorf("unsupported module %s", name)
+		}
+		modules[name] = true
+		patterns = append(patterns, "./"+dir+"/...")
+	}
+	return patterns, modules, nil
+}
+
 func (r request) load(describe bool) (any, error) {
 	if !filepath.IsAbs(r.Root) || r.Build.GOOS == "" || r.Build.GOARCH == "" {
 		return nil, fmt.Errorf("missing module or target")
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
-		if err := r.checkInput(name, describe); err != nil {
+	patterns := []string{"./..."}
+	modulesInScope := map[string]bool{"go.mod": true}
+	work := "off"
+	if r.Workspace {
+		var err error
+		patterns, modulesInScope, err = r.workspaceModules()
+		if err != nil {
 			return nil, err
+		}
+		work = filepath.Join(r.Root, "go.work")
+	} else {
+		for _, name := range []string{"go.mod", "go.sum"} {
+			if err := r.checkInput(name, describe); err != nil {
+				return nil, err
+			}
 		}
 	}
 	cfg := &packages.Config{
 		Dir: r.Root, Mode: packages.LoadAllSyntax | packages.NeedModule,
-		Env:        append(os.Environ(), "GOOS="+r.Build.GOOS, "GOARCH="+r.Build.GOARCH),
+		Env:        append(os.Environ(), "GOWORK="+work, "GOOS="+r.Build.GOOS, "GOARCH="+r.Build.GOARCH),
 		BuildFlags: []string{"-mod=readonly", "-tags=" + strings.Join(r.Build.Tags, ",")},
 		ParseFile: func(fs *token.FileSet, filename string, src []byte) (*ast.File, error) {
 			if path := r.relative(filename); !describe && path != "" && fmt.Sprintf("%x", sha256.Sum256(src)) != r.Hashes[path] {
@@ -87,14 +141,14 @@ func (r request) load(describe bool) (any, error) {
 			return parser.ParseFile(fs, filename, src, parser.SkipObjectResolution)
 		},
 	}
-	pkgs, err := packages.Load(cfg, "./...")
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil || len(pkgs) == 0 {
 		return nil, fmt.Errorf("package load failed")
 	}
 	graph := map[string]selection{}
 	for _, p := range pkgs {
 		if p.IllTyped || len(p.Errors) > 0 || p.Module == nil || !p.Module.Main ||
-			r.relative(p.Module.GoMod) != "go.mod" || len(p.Syntax) != len(p.CompiledGoFiles) {
+			!modulesInScope[r.relative(p.Module.GoMod)] || len(p.Syntax) != len(p.CompiledGoFiles) {
 			return nil, fmt.Errorf("incomplete Go package %s", p.PkgPath)
 		}
 		files := []string{}
@@ -217,8 +271,8 @@ func (r request) load(describe bool) (any, error) {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--info" {
-		json.NewEncoder(os.Stdout).Encode(map[string]string{
-			"Protocol": "synapse-go/1", "Compiler": runtime.Version(),
+		json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"Workspace": true, "Protocol": "synapse-go/1", "Compiler": runtime.Version(),
 			"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH,
 		})
 		return

@@ -1,10 +1,11 @@
-"""Compiler-selected calls in an explicitly loaded local Go module."""
+"""Compiler-selected calls in an explicitly loaded local Go module or workspace."""
 
 import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 
 from synapse.core.index import hash_source
@@ -38,14 +39,44 @@ class GoProducer:
             snapshot.provider != "go/packages"
             or not isinstance(build, dict)
             or build.get("Compiler") != snapshot.version
-            or "go.mod" not in sources
+            or ("go.mod" in sources) == ("go.work" in sources)
         ):
             raise ValueError("Incomplete Go build")
         if tuple(sorted((f, hash_source(raw)) for f, raw in sources.items())) != snapshot.hashes:
             raise ValueError("Stale Go inputs")
+        if "go.work" in sources:
+            # Go may update go.work.sum even with -mod=readonly.
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                for name, raw in sources.items():
+                    path = root / name
+                    if Path(name).anchor or ".." in Path(name).parts:
+                        raise ValueError("Invalid workspace path")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("xb") as stream:
+                        stream.write(raw)
+                return self._export(snapshot, sources, cancel, build, root)
+        return self._export(snapshot, sources, cancel, build, snapshot.root)
+
+    def _export(
+        self,
+        snapshot: Snapshot,
+        sources: Mapping[str, bytes],
+        cancel: Event,
+        build: dict[str, object],
+        root: Path,
+    ) -> tuple[dict[tuple[str, int], tuple[Evidence, ...]], frozenset[str]]:
+        workspace = "go.work" in sources
         env = dict(os.environ, GOROOT=str(self.sdk)) if self.sdk is not None else None
         if self.describe:
-            query = json.dumps(dict(Root=str(snapshot.root), Build=build)).encode()
+            query = json.dumps(
+                dict(
+                    Root=str(root),
+                    Build=build,
+                    Workspace=workspace,
+                    Hashes=dict(snapshot.hashes) if workspace else {},
+                )
+            ).encode()
             raw = run_helper("Go", [self.helper], query, cancel, "--describe", env=env)
             if raw is None or cancel.is_set():
                 return {}, frozenset()
@@ -55,10 +86,11 @@ class GoProducer:
             ):
                 raise ValueError("Go build selection changed")
             build = description
-        if not isinstance(build.get("Packages"), dict) or not build["Packages"]:
+        packages = build.get("Packages")
+        if not isinstance(packages, dict) or not packages:
             raise ValueError("Incomplete Go build")
         active: set[str] = set()
-        for package in build["Packages"].values():
+        for package in packages.values():
             files = package.get("Files") if isinstance(package, dict) else None
             if not isinstance(files, list) or not files:
                 raise ValueError("Missing Go package files")
@@ -74,7 +106,7 @@ class GoProducer:
                 active.add(name)
 
         request = json.dumps(
-            dict(Root=str(snapshot.root), Build=build, Hashes=dict(snapshot.hashes))
+            dict(Root=str(root), Build=build, Workspace=workspace, Hashes=dict(snapshot.hashes))
         ).encode()
         response = run_helper("Go", [self.helper], request, cancel, env=env)
         if response is None:

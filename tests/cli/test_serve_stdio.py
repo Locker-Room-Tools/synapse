@@ -544,3 +544,86 @@ def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_go_workspace_over_stdio(tmp_path: Path) -> None:
+    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
+    if not helper:
+        pytest.skip("Set SYNAPSE_TEST_GO_HELPER to a workspace-capable Go helper")
+    tools = data_root() / "bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(helper, tools / ("synapse-go.exe" if os.name == "nt" else "synapse-go"))
+    root = tmp_path.resolve() / "project"
+    for module in ("api", "rates"):
+        (root / module).mkdir(parents=True)
+        (root / module / "go.mod").write_text(f"module example.org/{module}\n\ngo 1.24.0\n")
+    work = root / "go.work"
+    initial = "go 1.24.0\nuse (\n ./api\n ./rates\n)\n"
+    work.write_text(initial)
+    line = "func Total() int { return rates.Price() }"
+    (root / "api/order.go").write_text('package api\nimport "example.org/rates"\n' + line + "\n")
+    (root / "rates/price.go").write_text("package rates\nfunc Price() int { return 7 }\n")
+
+    async def session() -> None:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=[
+                "-I",
+                "-m",
+                "synapse",
+                "serve",
+                "--workspace",
+                str(root),
+                "--approve-manifest",
+                "go.work",
+            ],
+            env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root), _SYNAPSE_PROBE="1"),
+            cwd=tmp_path,
+        )
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError, reply
+                (item,) = reply.content
+                assert isinstance(item, TextContent)
+                return dict(json.loads(item.text))
+
+            page = await call("synapse_orient", terms=["Total", "Price"])
+            fields = page["match_fields"]
+            handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            keys = [handles["Total"], handles["Price"]]
+            async with asyncio.timeout(30):
+                while True:
+                    path = await call("synapse_inspect", symbols=keys, mode="path")
+                    if path["status"] == "found":
+                        break
+                    assert (
+                        path["coverage"].get("reason") == "pending" or path["status"] == "stale"
+                    ), path
+                    await asyncio.sleep(0.1)
+            assert path["coverage"]["provider"] == "go/packages"
+            args = dict(symbols=keys[:1], mode="definition", line=3, column=line.index("Price") + 1)
+            hit = await call("synapse_inspect", **args)
+            assert hit["definition"]["h"] == keys[1]
+            assert hit["definition"]["file"] == "rates/price.go"
+            work.write_text("go 1.24.0\nuse ./api\n")
+            assert "definition_rejected" in await call("synapse_inspect", **args)
+            assert (await call("synapse_inspect", symbols=keys, mode="path"))["status"] != "found"
+            work.write_text(initial)
+            async with asyncio.timeout(30):
+                while True:
+                    restored = await call("synapse_inspect", **args)
+                    if "definition" in restored:
+                        break
+                    await asyncio.sleep(0.1)
+            assert restored["definition"] == hit["definition"]
+            assert not (root / "go.work.sum").exists()
+
+    try:
+        asyncio.run(session())
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)

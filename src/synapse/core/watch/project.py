@@ -36,6 +36,7 @@ from synapse.core.workspace import data_root
 
 _MANIFEST_FAMILIES = {
     "go.mod": "go",
+    "go.work": "go",
     "Cargo.toml": "rust",
     **dict.fromkeys(TS_CONFIGS, "typescript"),
     "pyrightconfig.json": "python",
@@ -111,6 +112,8 @@ def _inputs(
     else:
         suffixes = (".go",)
         files = ("go.mod", "go.sum")
+        if manifest == "go.work":
+            files += ("go.work", "go.work.sum")
     sources: dict[str, bytes] = {}
     remaining = 8 * 1024 * 1024
     for folder, dirs, names in root.walk(on_error=_raise):
@@ -155,7 +158,7 @@ def _inputs(
                 continue
             if path.is_symlink() or not path.is_file():
                 raise ValueError("Unsupported project input")
-            if typescript or python:
+            if typescript or python or manifest == "go.work":
                 with path.open("rb") as stream:
                     raw = stream.read(remaining + 1)
                 remaining -= len(raw)
@@ -164,6 +167,8 @@ def _inputs(
             else:
                 raw = path.read_bytes()
             sources[path.relative_to(root).as_posix()] = raw
+    if manifest == "go.work" and ("go.work" not in sources or "go.mod" in sources):
+        raise ValueError("Expected a workspace root without a root module")
     if rust and "Cargo.lock" not in sources:
         raise ValueError("Missing Cargo.lock")
     if python and (manifest not in sources or not any(name.endswith(".py") for name in sources)):
@@ -228,13 +233,19 @@ def _go_sdk(root: Path, bundle: Path) -> Path | None:
 
 
 def _go_workspace(
-    root: Path, helper: Path, *, paired: bool = False, sdk: Path | None = None
+    root: Path,
+    helper: Path,
+    *,
+    manifest: str = "go.mod",
+    paired: bool = False,
+    sdk: Path | None = None,
 ) -> SemanticWorkspace | None:
     env = {"GOROOT": str(sdk)} if sdk is not None else {}
     info = json.loads(_probe(helper, "--info", cwd=helper.parent, env=env))
     if (
         not isinstance(info, dict)
         or info.get("Protocol") != "synapse-go/1"
+        or (manifest == "go.work" and info.get("Workspace") is not True)
         or not all(isinstance(info.get(k), str) and info[k] for k in ("GOOS", "GOARCH", "Compiler"))
     ):
         return None
@@ -275,7 +286,7 @@ def _go_workspace(
         provider="go/packages",
         version=info["Compiler"],
         path_languages=("go",),
-        inputs=lambda: (build, _inputs(root, "go.mod", paired=paired)),
+        inputs=lambda: (build, _inputs(root, manifest, paired=paired)),
         produce=GoProducer(helper, describe=True, sdk=sdk).export,
     )
 
@@ -515,7 +526,7 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
         return None
     try:
         manifest = _manifest(root)
-        if manifest is None:
+        if manifest is None or manifest == "go.work":
             return None
         return _provider(root, manifest)
     except (OSError, RuntimeError, ValueError):
@@ -537,7 +548,9 @@ def approved_workspace(
     ):
         return None
     scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
-    if not monitors and len(manifests) == 1 and is_csharp_entry(manifests[0]):
+    if not monitors and manifests == ("go.work",):
+        scopes = {"go.work": ("go",)}
+    elif not monitors and len(manifests) == 1 and is_csharp_entry(manifests[0]):
         scopes = {manifests[0]: ("csharp",)}
     elif not monitors and len(manifests) != len(scopes):
         return None
@@ -627,7 +640,7 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
             return None
         if family == "go":
             sdk = _go_sdk(root, bundle) if bundle is not None else None
-            return _go_workspace(root, helper, sdk=sdk, paired=paired)
+            return _go_workspace(root, helper, manifest=manifest, sdk=sdk, paired=paired)
         if family == "python":
             return _python_workspace(root, helper)
         if family == "typescript":
