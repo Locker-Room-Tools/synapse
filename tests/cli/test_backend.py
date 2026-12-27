@@ -262,3 +262,78 @@ def test_kotlin_install_requires_external_toolchain(monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv("KOTLIN_HOME", raising=False)
     assert main(["backend", "install", "kotlin"]) == 2
     assert not (data_root() / "backends/kotlin").exists()
+
+
+def test_workspace_inventory_is_passive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    (root / "go.mod").touch()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root.parent))
+    args = ["backend", "list", "go", "--workspace", str(root)]
+    with (
+        patch("subprocess.Popen", side_effect=AssertionError),
+        patch("socket.socket.connect", side_effect=AssertionError),
+    ):
+        assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "Trust: mismatch" in text and "Manifest: 'go.mod'" in text
+    assert "not verified" in text and "set, unchecked" not in text
+    assert os.environ["SYNAPSE_TRUSTED_WORKSPACE"] == str(root.parent)
+    assert list(root.iterdir()) == [root / "go.mod"]
+
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    assert main(args) == 0
+    assert "Trust: exact match" in capsys.readouterr().out
+    (root / "tsconfig.json").touch()
+    assert main(args) == 0
+    text = capsys.readouterr().out
+    assert (
+        "Multiple" in text and "--approve-manifest go.mod --approve-manifest tsconfig.json" in text
+    )
+
+
+def test_workspace_inventory_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    args = ["--workspace", str(root)]
+    assert main(["backend", "list", "go", *args]) == 0
+    text = capsys.readouterr().out
+    assert "Trust: unset" in text and "No supported root manifest" in text
+    (root / "jsconfig.json").touch()
+    assert main(["backend", "list", "javascript", *args]) == 0
+    assert "Manifest: 'jsconfig.json'" in capsys.readouterr().out
+    assert main(["backend", "list", "go", *args]) == 0
+    assert "does not select go" in capsys.readouterr().out
+    assert main(["backend", "list", "java", *args]) == 0
+    assert "explicit" in capsys.readouterr().out
+    assert main(["backend", "list", "--workspace", str(root / "absent")]) == 2
+    assert "workspace directory" in capsys.readouterr().err
+
+
+def test_workspace_rejects_linked_manifest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = tmp_path / "other"
+    real.touch()
+    try:
+        (tmp_path / "go.mod").symlink_to(real)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    assert main(["backend", "list", "go", "--workspace", str(tmp_path)]) == 0
+    assert "Symlink rejected" in capsys.readouterr().out
+
+
+def test_workspace_rust_lockfile(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "Cargo.toml").touch()
+    args = ["backend", "list", "rust", "--workspace", str(tmp_path)]
+    assert main(args) == 0
+    assert "Cargo.lock missing" in capsys.readouterr().out
+    (tmp_path / "Cargo.lock").touch()
+    assert main(args) == 0
+    assert "Cargo.lock missing" not in capsys.readouterr().out

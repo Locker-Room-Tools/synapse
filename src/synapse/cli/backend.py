@@ -14,7 +14,7 @@ from synapse.cli.backend_paths import find_java_executable, find_java_helper, fi
 from synapse.core.languages import LANGUAGES, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import TypeScriptCalls
-from synapse.core.watch import project_helper_paths
+from synapse.core.watch import project_helper_paths, project_manifest_family, project_manifests
 from synapse.core.workspace import data_root
 
 
@@ -303,6 +303,47 @@ PROJECT_BACKENDS = (
 )
 
 
+def _workspace_status(directory: Path, provider: str | None) -> None:
+    try:
+        root = directory.resolve(strict=True)
+        manifests = sorted(project_manifests(root))
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Cannot read workspace directory: {directory}") from exc
+
+    grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+    trust = "unset" if not grant else "exact match" if grant == str(root) else "mismatch"
+    print(f"Workspace: {root}")
+    print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
+    if trust != "exact match":
+        print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
+    if provider in ("java", "swift", "php", "kotlin"):
+        print("Manifest: explicit activation required. Use the serve options below.")
+    elif not manifests:
+        print("Manifest: No supported root manifest. Check the workspace directory.")
+    elif len(manifests) > 1:
+        names = ", ".join(ascii(path.name) for path in manifests[:5])
+        if len(manifests) > 5:
+            names += f", +{len(manifests) - 5} more"
+        print(f"Multiple root manifests: {names}. Automatic selection is disabled.")
+        if provider in (None, "go", "typescript") and all(
+            _file(root / name) for name in ("go.mod", "tsconfig.json")
+        ):
+            print("  To approve both: --approve-manifest go.mod --approve-manifest tsconfig.json")
+        else:
+            print("  Choose a workspace with a single supported root manifest.")
+    else:
+        manifest = manifests[0]
+        print(f"Manifest: {manifest.name!r}")
+        if manifest.is_symlink():
+            print("  Symlink rejected. Use a regular root manifest.")
+        elif provider and project_manifest_family(manifest.name) != provider:
+            print(f"  This manifest does not select {provider}. Check the project root.")
+        elif manifest.name == "Cargo.toml" and not _file(root / "Cargo.lock"):
+            print("  Cargo.lock missing or linked. Check the lockfile before serving.")
+        else:
+            print("  Check the tools below. Verify a saved call with inspect after starting serve.")
+
+
 def list_backends(args: Namespace) -> int:
     """Report passive host observations separately from project activation."""
     name = args.language
@@ -326,13 +367,20 @@ def list_backends(args: Namespace) -> int:
 
     provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
+    if args.workspace is not None and not args.workspace.is_dir():
+        raise ValueError(f"Cannot read workspace directory: {args.workspace}")
     if not projects and provider not in ("swift", "java", "kotlin", "php"):
         print("Structural navigation only.")
         return 0
     data = data_root()
     print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
-    grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
-    print(f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root.")
+    if args.workspace is not None:
+        _workspace_status(args.workspace, provider)
+    else:
+        grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
+        print(
+            f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root."
+        )
     print("Use synapse serve --workspace DIR. No server is started or queried here.")
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')

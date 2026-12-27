@@ -923,9 +923,17 @@ without a semantic backend show only structural support. The command shows
 which queries each backend supports and how to enable it. It does not
 download tools, run them, start a server or modify the workspace.
 `found` means a file was detected. Explicit tool paths can differ from
-PATH. Only the server can check trust, versions, project inputs and
+PATH. Only the server can verify activation, versions, project inputs and
 current evidence. For a verified path, check for `status="found"` and
 `coverage.scope="verified-backend-calls"` in the inspect response.
+
+To diagnose a specific project, run `synapse backend list go --workspace .`
+from its root. Replace `go` with another language ID or omit it for the
+full inventory. Check the canonical directory, the match against
+`SYNAPSE_TRUSTED_WORKSPACE` and the root manifest. Multiple candidates
+disable automatic selection. For a nested C# project, choose the entry
+explicitly when starting the server. An exact trust match does not prove
+that a backend loaded. Confirm with a saved definition or verified path.
 
 Choose the setup for your language. The first five rows use automatic
 selection with one supported root manifest in a trusted workspace.

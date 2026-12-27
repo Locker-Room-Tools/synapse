@@ -46,6 +46,11 @@ def _raise(error: OSError) -> None:
     raise error
 
 
+def project_manifest_family(manifest: str) -> str:
+    """Return the backend family of a known project manifest."""
+    return "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
+
+
 def project_manifests(root: Path, *, only: str | None = None) -> list[Path]:
     """List root candidates, including symlinks, without probing providers."""
     return [
@@ -602,7 +607,7 @@ def project_helper_paths(data: Path, family: str) -> tuple[Path, Path | None]:
 def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWorkspace | None:
     try:
         data = data_root()
-        family = "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
+        family = project_manifest_family(manifest)
         store = data / "managed" / family
         if store.is_relative_to(root) or root.is_relative_to(store):
             return None
