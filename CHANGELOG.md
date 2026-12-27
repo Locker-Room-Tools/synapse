@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `synapse doctor` and project setup now report a failed `mcp_call` when
   `synapse_orient` returns a tool error or an invalid orientation response.
+- Doctor probes and detached workspace watchers ignore inherited `PYTHONPATH`
+  so a local `synapse.py` cannot shadow the installed package through it.
 - The CLI quickstart checks user-scoped settings after global installation.
 
 ## [0.14.0] - 2026-12-27

@@ -431,6 +431,8 @@ def test_probe_ignores_workspace_python_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "0")
     monkeypatch.setenv("PYTHONPATH", ".")
     (tmp_path / "synapse.py").write_text("raise RuntimeError('workspace module imported')\n")
     try:

@@ -76,6 +76,8 @@ def _check_orientation(result: CallToolResult) -> DoctorCheck:
 async def _probe_mcp(
     workspace_root: Path, profile: ToolProfile = ToolProfile.DEFAULT
 ) -> tuple[list[str], DoctorCheck, str | None]:
+    env = dict(os.environ, _SYNAPSE_PROBE="1")
+    env.pop("PYTHONPATH", None)
     params = StdioServerParameters(
         command=sys.executable,
         args=[
@@ -88,7 +90,7 @@ async def _probe_mcp(
             "--profile",
             profile.value,
         ],
-        env=dict(os.environ, _SYNAPSE_PROBE="1"),
+        env=env,
     )
     with anyio.fail_after(20):
         async with (

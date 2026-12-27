@@ -80,6 +80,8 @@ def start_detached_watch(
 
     log_path = logs_dir(root) / "watch.log"
     env = {**os.environ, AUTO_WATCH_ENV: "1" if automatic else "0"}
+    # -P still honors PYTHONPATH entries relative to the child workspace.
+    env.pop("PYTHONPATH", None)
     try:
         with log_path.open("a", encoding="utf-8") as log_handle:
             if sys.platform == "win32":
