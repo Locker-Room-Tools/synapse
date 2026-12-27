@@ -3,14 +3,14 @@
 `@locker-room-tools/synapse-opencode` connects OpenCode to a local Synapse MCP server and
 adds the `synapse-code-context` skill for code navigation. The package
 contains no engine, grammars, npm dependencies or installation hooks.
-Plugin 0.2.2 targets OpenCode 2.3.0 and Synapse 0.10.0. The local
+Plugin 0.2.3 targets OpenCode 2.3.0 and Synapse 0.15.0. The local
 installation below was checked on Apple silicon with Node.js 26.13.0
 and npm 11.20.0. The Linux workflow checks installation and offline navigation on amd64.
 
 ## Install from npm
 
-Use OpenCode 2.3.0 with Synapse 0.10.0 on PATH. Check `synapse --version`
-in the environment that starts OpenCode. Run `opencode plugin add @locker-room-tools/synapse-opencode@0.2.2` and restart OpenCode.
+Use OpenCode 2.3.0 with Synapse 0.15.0 on PATH. Check `synapse --version`
+in the environment that starts OpenCode. For languages other than C#, run `synapse grammars install` first. Run `opencode plugin add @locker-room-tools/synapse-opencode@0.2.3` and restart OpenCode.
 Check `/mcp` for one connected Synapse server and `/skills` for
 `synapse-code-context`. Try a known method with `synapse_orient`, then
 open the returned handle with `synapse_inspect`.
@@ -32,8 +32,8 @@ manual OpenCode Linux workflow run on the trusted release commit.
 Verify the workflow source and commit separately. In the unpacked
 directory run `shasum -a 256 -c SHA256SUMS && shasum -a 512 -c SHA512SUMS`
 and check the hashes against the trusted release record. Set
-`archive="$PWD/locker-room-tools-synapse-opencode-0.2.2.tgz"`. Installation from the archive
-works offline. Keep Synapse 0.10.0 on PATH (check `synapse --version`) or
+`archive="$PWD/locker-room-tools-synapse-opencode-0.2.3.tgz"`. Installation from the archive
+works offline. Keep Synapse 0.15.0 on PATH (check `synapse --version`) or
 explicitly install a managed engine after adding the package. The engine
 requires Python 3.12 or newer and includes C#.
 For other languages, provision the grammar cache separately.
@@ -146,7 +146,7 @@ checkout root, use a fresh destination and run
 
 ```sh
 python3 plugins/opencode/pack.py --public .ai/opencode-public &&
-  archive="$PWD/.ai/opencode-public/locker-room-tools-synapse-opencode-0.2.2.tgz" &&
+  archive="$PWD/.ai/opencode-public/locker-room-tools-synapse-opencode-0.2.3.tgz" &&
   (cd .ai/opencode-public &&
     shasum -a 256 *.tgz > SHA256SUMS &&
     shasum -a 512 *.tgz > SHA512SUMS &&
@@ -179,7 +179,7 @@ connect externally. Use a fresh output directory.
 
 ```sh
 python3 -m research.navigation.oc_04 .ai/oc06 --public --oc-06-pypi &&
-  cmp "$archive" .ai/oc06/locker-room-tools-synapse-opencode-0.2.2.tgz
+  cmp "$archive" .ai/oc06/locker-room-tools-synapse-opencode-0.2.3.tgz
 ```
 
 The check validates the reported engine version against the OpenCode pin
