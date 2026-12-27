@@ -196,7 +196,9 @@ def test_project_definition(
                 assert path["coverage"]["scope"] == "verified-backend-calls"
                 assert [node["h"] for node in path["nodes"]] == [handles["start"], handles["leaf"]]
                 if flags:
-                    (root / flags[1]).unlink()
+                    manifest = root / flags[1]
+                    assert reference in manifest.read_text()
+                    manifest.write_text(project.replace(reference, ""))
                 else:
                     destination.write_text(destination.read_text().replace("leaf", "other"))
             else:
