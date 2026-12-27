@@ -65,7 +65,7 @@ from synapse.core.lifecycle import (
     repair_running_watch,
     workspace_status_payload,
 )
-from synapse.core.semantics import PhpPackage, SwiftPackage
+from synapse.core.semantics import ClangPackage, PhpPackage, SwiftPackage
 from synapse.core.watch import SemanticWorkspace, is_csharp_entry, javac_workspace, kotlin_workspace
 from synapse.core.watch.daemon import (
     WatchDaemonError,
@@ -562,6 +562,38 @@ def _handle_serve(args: Namespace) -> int:
     sources = args.kotlin_source
     kotlin = sources or args.kotlin_plugin or any(item is not None for item in mixed)
     php_dirs = args.php_source_dir or []
+    if args.clangd or args.clang_source:
+        if (
+            not args.workspace
+            or not args.clangd
+            or not args.clang_source
+            or args.phpantom
+            or args.php_source
+            or php_dirs
+            or java
+            or kotlin
+            or approved
+            or hasattr(args, "swift_sourcekit_lsp")
+        ):
+            raise ValueError("Use --workspace, --clangd PATH and repeated --clang-source FILE.")
+        root = require_workspace_path(args.workspace)
+        try:
+            clangd = ClangPackage.capture(root, args.clangd, tuple(args.clang_source))
+        except (OSError, RuntimeError, ValueError):
+            print(
+                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, --clangd, "
+                "grammar and --clang-source files on POSIX.",
+                file=sys.stderr,
+            )
+            clangd = None
+        run(
+            workspace_path=root,
+            profile=ToolProfile(args.profile),
+            approved_manifests=(),
+            available_update=updates.startup_notice(),
+            clangd=clangd,
+        )
+        return 0
     if args.phpantom or args.php_source or php_dirs:
         if (
             not args.workspace
@@ -1058,6 +1090,18 @@ def build_parser() -> ArgumentParser:
         help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
         "outside the package. Requires --workspace "
         "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    serve_parser.add_argument(
+        "--clangd",
+        type=Path,
+        metavar="PATH",
+        help="External clangd for saved C or C++ definitions in a trusted POSIX workspace.",
+    )
+    serve_parser.add_argument(
+        "--clang-source",
+        action="append",
+        metavar="FILE",
+        help="Approve one .c or .cpp file and repeat for up to seven sibling .h or .hpp files.",
     )
     serve_parser.add_argument(
         "--phpantom",

@@ -418,6 +418,22 @@ is `saved-java-definition`. Retry briefly for `definition_rejected="pending"`.
 Other rejections leave the target unresolved. Use ordinary inspection for
 source if the mode is absent. Use `mode="path"` to check a proposed target.
 
+#### Opening a clangd header definition
+
+With [clangd enabled](language-support.md#clangd-header-definitions),
+pass the handle of the function containing the direct call. For
+`int total(int n) { return price(n); }` on line 2, the first UTF-8
+byte of `price` is column 27.
+
+```json
+{"symbols":["<total>"],"mode":"definition","line":2,"column":27}
+```
+
+Check `coverage.scope="saved-clangd-definition"` and use `definition.h`
+to inspect the header function. Missing approvals can yield
+`definition_rejected="unavailable"`. A changed input yields `stale`.
+This lookup adds no graph edges.
+
 #### Opening a saved PHP definition
 
 Enable [PHPantom](language-support.md#php-saved-file-definitions) and

@@ -30,6 +30,7 @@ from synapse.core.navigation.inspection import (
 from synapse.core.navigation.orient import OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
 from synapse.core.navigation.saved import (
+    inspect_clang_use,
     inspect_php_use,
     inspect_swift_definition,
     inspect_swift_use,
@@ -52,6 +53,7 @@ __all__ = [
     "inspect_java_call_target",
     "inspect_java_use",
     "inspect_kotlin_use",
+    "inspect_clang_use",
     "inspect_php_use",
     "inspect_swift_definition",
     "inspect_swift_use",

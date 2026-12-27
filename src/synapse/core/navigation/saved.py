@@ -1,4 +1,4 @@
-"""Explicit saved-file Swift and PHP definition lookup. Never publish graph edges."""
+"""Explicit saved-file Swift, clangd and PHP definition lookup. Never publish graph edges."""
 
 import asyncio
 import json
@@ -12,10 +12,10 @@ from synapse.core.index import (
     read_verified_source_window,
 )
 from synapse.core.languages import GrammarNotInstalledError
-from synapse.core.models import Symbol
+from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import serialize
 from synapse.core.navigation.render import render_definition
-from synapse.core.semantics import PhpPackage, SwiftPackage, bind
+from synapse.core.semantics import ClangPackage, PhpPackage, SwiftPackage, bind
 from synapse.core.workspace import db_file_path
 
 
@@ -51,6 +51,12 @@ async def inspect_swift_use(
     return render_definition(item, "saved-swift-definition")
 
 
+async def inspect_clang_use(package: ClangPackage, selector: str, line: int, column: int) -> str:
+    """Resolve a saved direct call to a function in an approved sibling header."""
+    item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
+    return render_definition(json.loads(item), "saved-clangd-definition")
+
+
 async def inspect_php_use(package: PhpPackage, selector: str, line: int, column: int) -> str:
     """Resolve a saved static method use inside an approved PHP symbol."""
     item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
@@ -58,7 +64,13 @@ async def inspect_php_use(package: PhpPackage, selector: str, line: int, column:
 
 
 async def _definition(
-    root: Path, backend: Path | PhpPackage, key: str, line: int, column: int, *, by_symbol: bool
+    root: Path,
+    backend: Path | PhpPackage | ClangPackage,
+    key: str,
+    line: int,
+    column: int,
+    *,
+    by_symbol: bool,
 ) -> str:
     try:
         package = SwiftPackage.capture(root, backend) if isinstance(backend, Path) else backend
@@ -69,11 +81,13 @@ async def _definition(
     except (OSError, RuntimeError):
         return _gap("unavailable")
     language = "php" if isinstance(package, PhpPackage) else "swift"
+    if isinstance(package, ClangPackage):
+        language = package.language
     snap = package.snapshot
     hashes = dict(snap.hashes)
 
     def fresh(reads: ReadProjections) -> bool:
-        if language == "php":
+        if not isinstance(package, SwiftPackage):
             return reads.content_hashes_by_path(list(hashes)) == hashes
         return reads.all_content_hashes() == hashes
 
@@ -106,7 +120,9 @@ async def _definition(
             if not handle or binding.gap != "unverified-site":
                 return _gap(binding.gap or "unbound")
             target = reads.get_symbols_by_handles([handle])[handle]
-            if target.language != language:
+            if target.language != language or (
+                isinstance(package, ClangPackage) and target.kind != SymbolKind.FUNCTION
+            ):
                 return _gap("unbound")
             window = read_verified_source_window(
                 root,

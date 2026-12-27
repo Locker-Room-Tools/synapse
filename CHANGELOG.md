@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Follow a saved direct C or C++ function call into an approved sibling
+  header with clangd on POSIX. Use `serve --clangd PATH` and repeat
+  `--clang-source FILE` for the caller and headers.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added
