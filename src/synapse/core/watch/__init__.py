@@ -17,6 +17,7 @@ from synapse.core.watch.project import (
     project_manifest_family,
     project_manifests,
     project_workspace,
+    valid_manifest_selection,
 )
 from synapse.core.watch.reconcile import ReconcileResult, reconcile_workspace
 from synapse.core.watch.semantic import PathOwners, SemanticWorkspace
@@ -48,6 +49,7 @@ __all__ = [
     "ensure_watch_daemon",
     "gradle_workspace",
     "is_csharp_entry",
+    "valid_manifest_selection",
     "javac_workspace",
     "kotlin_workspace",
     "project_helper_paths",

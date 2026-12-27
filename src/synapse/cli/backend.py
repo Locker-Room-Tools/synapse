@@ -14,7 +14,12 @@ from synapse.cli.backend_paths import find_java_executable, find_java_helper, fi
 from synapse.core.languages import LANGUAGES, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import TypeScriptCalls
-from synapse.core.watch import project_helper_paths, project_manifest_family, project_manifests
+from synapse.core.watch import (
+    project_helper_paths,
+    project_manifest_family,
+    project_manifests,
+    valid_manifest_selection,
+)
 from synapse.core.workspace import data_root
 
 
@@ -325,19 +330,20 @@ def _workspace_status(directory: Path, provider: str | None) -> None:
         if len(manifests) > 5:
             names += f", +{len(manifests) - 5} more"
         print(f"Multiple root manifests: {names}. Automatic selection is disabled.")
-        pairs = [
-            name
-            for family, name in (("go", "go.mod"), ("rust", "Cargo.toml"))
-            if provider in (None, family, "typescript")
-            and _file(root / name)
-            and _file(root / "tsconfig.json")
-        ]
-        for name in pairs:
-            print(f"  To approve both: --approve-manifest {name} --approve-manifest tsconfig.json")
-        if "Cargo.toml" in pairs and not _file(root / "Cargo.lock"):
+        entries = tuple(path.name for path in manifests if _file(path))
+        if (
+            entries
+            and valid_manifest_selection(entries)
+            and all(not name.endswith(".csproj") for name in entries)
+        ):
+            print(
+                "  To approve these projects with --workspace DIR: "
+                + " ".join(f"--approve-manifest {name}" for name in entries)
+            )
+        else:
+            print("  Use --workspace DIR and --approve-manifest once per selected backend family.")
+        if "Cargo.toml" in entries and not _file(root / "Cargo.lock"):
             print("  Cargo.lock missing or linked. Check the lockfile before serving.")
-        if not pairs:
-            print("  Choose a workspace with a single supported root manifest.")
     else:
         manifest = manifests[0]
         print(f"Manifest: {manifest.name!r}")
@@ -408,9 +414,8 @@ def list_backends(args: Namespace) -> int:
                 "  For a nested C# project, use --workspace DIR --approve-manifest Api/Api.csproj."
             )
         if provider is None:
-            print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
             print(
-                "Rust + TypeScript: --approve-manifest Cargo.toml --approve-manifest tsconfig.json."
+                "Repeat --approve-manifest with --workspace DIR for each selected backend family."
             )
         if provider in (None, "typescript"):
             print("  For .js files, enable checkJs. In tsconfig.json also enable allowJs.")

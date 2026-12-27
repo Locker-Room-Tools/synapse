@@ -80,6 +80,18 @@ def is_csharp_entry(name: str) -> bool:
     )
 
 
+def valid_manifest_selection(manifests: tuple[str, ...]) -> bool:
+    """Allow one explicit entry per provider family."""
+    families: set[str] = set()
+    for name in manifests:
+        if not isinstance(name, str) or (
+            name not in _MANIFEST_FAMILIES and not is_csharp_entry(name)
+        ):
+            return False
+        families.add(project_manifest_family(name))
+    return len(families) == len(manifests)
+
+
 def _manifest(root: Path, *, only: str | None = None) -> str | None:
     if only and is_csharp_entry(only):
         path = root / only
@@ -483,7 +495,7 @@ def _typescript_workspace(
     )
 
 
-def _python_workspace(root: Path, server: Path) -> SemanticWorkspace | None:
+def _python_workspace(root: Path, server: Path, *, paired: bool) -> SemanticWorkspace | None:
     package = server.parent
     cli = package / "index.js"
     for path in (cli, package / "package.json", package / "dist/pyright-langserver.js"):
@@ -492,7 +504,7 @@ def _python_workspace(root: Path, server: Path) -> SemanticWorkspace | None:
     node = _host_tool(root, "node").resolve()
     query = PyrightCalls(node, server)
     manifest = "pyrightconfig.json"
-    query.preflight(root, _inputs(root, manifest))
+    query.preflight(root, _inputs(root, manifest, paired=paired))
     if (
         _probe(node, str(cli), "--version", cwd=package).decode().strip()
         != f"pyright {query.VERSION}"
@@ -503,7 +515,7 @@ def _python_workspace(root: Path, server: Path) -> SemanticWorkspace | None:
         provider="Pyright",
         version=query.VERSION,
         path_languages=("python",),
-        inputs=lambda: (sys.executable, _inputs(root, manifest)),
+        inputs=lambda: (sys.executable, _inputs(root, manifest, paired=paired)),
         produce=query,
     )
 
@@ -553,17 +565,9 @@ def approved_workspace(
         os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
         or not root.is_absolute()
         or not isinstance(manifests, tuple)
-        or not all(isinstance(name, str) for name in manifests)
+        or not (manifests or monitors)
+        or not valid_manifest_selection(manifests)
     ):
-        return None
-    scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
-    if not monitors and sorted(manifests) == ["Cargo.toml", "tsconfig.json"]:
-        scopes = {"Cargo.toml": ("rust",), "tsconfig.json": TS_LANGUAGES}
-    elif not monitors and manifests == ("go.work",):
-        scopes = {"go.work": ("go",)}
-    elif not monitors and len(manifests) == 1 and is_csharp_entry(manifests[0]):
-        scopes = {manifests[0]: ("csharp",)}
-    elif not monitors and len(manifests) != len(scopes):
         return None
     try:
         if root.resolve(strict=True) != root or not root.is_dir():
@@ -575,11 +579,10 @@ def approved_workspace(
                 identity, root.stat()
             )
 
-        claims: list[tuple[tuple[str, ...], str | SemanticWorkspace]] = [
-            (languages, name) for name, languages in scopes.items() if name in manifests
-        ]
-        if len(claims) != len(manifests):  # Unknown or repeated manifest.
-            return None
+        claims: list[tuple[tuple[str, ...], str | SemanticWorkspace]] = []
+        for name in manifests:
+            family = project_manifest_family(name)
+            claims.append((TS_LANGUAGES if family == "typescript" else (family,), name))
         for monitor in monitors:
             if (
                 monitor.root != root
@@ -653,7 +656,7 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
             sdk = _go_sdk(root, bundle) if bundle is not None else None
             return _go_workspace(root, helper, manifest=manifest, sdk=sdk, paired=paired)
         if family == "python":
-            return _python_workspace(root, helper)
+            return _python_workspace(root, helper, paired=paired)
         if family == "typescript":
             package = helper.parent / "node_modules/typescript"
             if bundle:
