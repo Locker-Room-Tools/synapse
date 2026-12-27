@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `synapse backend list LANGUAGE` shows setup and query support for one language.
+  The inventory now correctly lists Java definitions as available through MCP.
 - The native OpenCode plugin `@locker-room-tools/synapse-opencode` registers the local Synapse MCP server and code navigation skill. See the [installation guide](plugins/opencode/README.md).
 
 ## [0.10.0] - 2026-12-27

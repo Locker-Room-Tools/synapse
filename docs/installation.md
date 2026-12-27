@@ -889,7 +889,10 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 ### Verified paths in trusted projects
 
 Run `synapse backend list` in the same environment as your server to
-check local grammars, helper files and host tools. The command shows
+check local grammars, helper files and host tools. Add a language ID to
+focus on one setup, for example `synapse backend list java`,
+`synapse backend list swift` or `synapse backend list tsx`. Languages
+without a semantic backend show only structural support. The command shows
 which queries each backend supports and how to enable it. It does not
 download tools, run them, start a server or modify the workspace.
 `found` means a file was detected. Explicit tool paths can differ from

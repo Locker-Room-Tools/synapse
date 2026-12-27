@@ -121,3 +121,41 @@ def test_list_invalid_selection_does_not_fall_back(
     assert "invalid tool selection: check managed/python/active" in text
     assert "langserver.index.js=found" not in text
     assert "Swift (SourceKit-LSP)" in text
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "excluded"),
+    [
+        ("java", ('mode="definition"', 'mode="path"', "--java-source-dir"), "embedding host"),
+        ("swift", ('mode="definition"', "--swift-sourcekit-lsp"), 'mode="path"'),
+        ("kotlin", ("embedding host only",), "synapse serve"),
+        ("tsx", ("tsconfig.json", 'mode="path"'), "go.mod"),
+        ("php", ("Structural navigation only",), "Semantic backends"),
+    ],
+)
+def test_language_setup(
+    language: str,
+    expected: tuple[str, ...],
+    excluded: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("go",))
+
+    def check_tool(tool: str) -> bool:
+        assert tool in {"tsx": ("node",), "kotlin": ("kotlinc",)}.get(language, ())
+        return False
+
+    monkeypatch.setattr("synapse.cli.backend._tool", check_tool)
+    assert main(["backend", "list", language]) == 0
+    text = capsys.readouterr().out
+    assert f"Grammar detected: {language}\n" in text
+    assert "grammars install" not in text
+    assert all(value in text for value in expected)
+    assert excluded not in text
+
+
+def test_unknown_language() -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["backend", "list", "typo"])
+    assert error.value.code == 2

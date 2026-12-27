@@ -51,6 +51,7 @@ from synapse.cli.installer import (
     uninstall_mcp_server,
 )
 from synapse.core.indexing import IndexStats, index_workspace
+from synapse.core.languages import LANGUAGES
 from synapse.core.languages.grammars import GrammarNotInstalledError
 from synapse.core.lifecycle import (
     WorkspaceNotReadyError,
@@ -878,9 +879,11 @@ def build_parser() -> ArgumentParser:
 
     backend = subparsers.add_parser("backend", help="Manage local semantic helpers")
     backend_commands = backend.add_subparsers(required=True)
-    backend_commands.add_parser(
+    backend_list = backend_commands.add_parser(
         "list", help="Show local prerequisites, activation and queries without running tools"
-    ).set_defaults(func=list_backends)
+    )
+    backend_list.add_argument("language", nargs="?", choices=sorted(LANGUAGES), metavar="LANGUAGE")
+    backend_list.set_defaults(func=list_backends)
     install_backend = backend_commands.add_parser("install", help="Build a local helper")
     install_backend.add_argument("provider", choices=["java"], help="Build with trusted JAVA_HOME")
     install_backend.set_defaults(func=install_java)

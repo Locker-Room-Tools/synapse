@@ -113,11 +113,10 @@ def _project_files(data: Path, family: str) -> str:
     return ", ".join(checks)
 
 
-def _explicit_tools() -> None:
+def _java_tools() -> None:
     jdk = _jdk_tools() is not None
     helper = _java_helper()
     installed = find_java_helper() is not None
-    print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
     print("Java (javac) | verified call paths and fixed call definitions | explicit sources")
     print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
     print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
@@ -127,9 +126,15 @@ def _explicit_tools() -> None:
         "  serve: --java-source-dir DIR or repeated --java-source FILE"
         " (overrides: --java-executable PATH --java-helper PATH)"
     )
+
+
+def _swift_tools() -> None:
     print("Swift (SourceKit-LSP) | saved definitions only | isolated SwiftPM package on POSIX")
     print("  " + _status("sourcekit-lsp on PATH", find_sourcekit_lsp() is not None))
     print("  Install a Swift toolchain if needed. Use --swift-sourcekit-lsp [PATH].")
+
+
+def _kotlin_tools() -> None:
     print("Kotlin (kotlinc) | top-level to static Java call paths | embedding host only")
     print(
         "  "
@@ -138,46 +143,71 @@ def _explicit_tools() -> None:
     )
 
 
-def list_backends(_args: Namespace) -> int:
+PROJECT_BACKENDS = (
+    ("csharp", "C# (Roslyn)", "restored *.csproj", ("dotnet",)),
+    ("go", "Go", "go.mod", ("go",)),
+    ("python", "Python (Pyright)", "pyrightconfig.json", ("node",)),
+    ("rust", "Rust (rust-analyzer)", "Cargo.toml + Cargo.lock", ("cargo", "rustc", "node")),
+    ("typescript", "TypeScript / TSX", "tsconfig.json", ("node",)),
+)
+
+
+def list_backends(args: Namespace) -> int:
     """Report passive host observations separately from project activation."""
-    missing = set(missing_grammars())
-    print(f"Structural navigation ({len(LANGUAGES)} entries): indexed symbols and source")
+    name = args.language
+    languages = LANGUAGES if name is None else {name: LANGUAGES[name]}
+    missing = set(missing_grammars()).intersection(
+        spec.tree_sitter_name for spec in languages.values()
+    )
+    scope = name or f"{len(languages)} entries"
+    print(f"Structural navigation ({scope}): indexed symbols and source")
     for absent, label in ((False, "Grammar detected"), (True, "Grammar missing")):
         names = [
-            name for name, spec in LANGUAGES.items() if (spec.tree_sitter_name in missing) == absent
+            name for name, spec in languages.items() if (spec.tree_sitter_name in missing) == absent
         ]
         print(f"  {label}: {', '.join(names) or 'none'}")
     if missing:
         print("  To download missing grammars explicitly: synapse grammars install")
     print(
         "  Structural calls and paths: "
-        + ", ".join(name for name, spec in LANGUAGES.items() if spec.call_usage_kinds)
+        + (", ".join(name for name, spec in languages.items() if spec.call_usage_kinds) or "none")
     )
 
+    provider = "typescript" if name == "tsx" else name
+    projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
+    if not projects and provider not in ("swift", "java", "kotlin"):
+        print("Structural navigation only.")
+        return 0
     data = data_root()
     print("\nSemantic backends: file checks only. Versions, eligibility and readiness untested.")
     grant = "set, unchecked" if os.environ.get("SYNAPSE_TRUSTED_WORKSPACE") else "unset"
     print(f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root.")
-    print("Use synapse serve --workspace DIR. No server is started or queried here.")
-    print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
-    print(
-        f"\nVerified call paths | automatic selection with one trusted root manifest | data: {data}"
-    )
-    for family, label, manifest, tools in (
-        ("csharp", "C# (Roslyn)", "restored *.csproj", ("dotnet",)),
-        ("go", "Go", "go.mod", ("go",)),
-        ("python", "Python (Pyright)", "pyrightconfig.json", ("node",)),
-        ("rust", "Rust (rust-analyzer)", "Cargo.toml + Cargo.lock", ("cargo", "rustc", "node")),
-        ("typescript", "TypeScript / TSX", "tsconfig.json", ("node",)),
-    ):
-        print(f"{label} | {manifest}")
-        print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
-        print("  " + _project_files(data, family))
-    print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
-    print("Install missing PATH tools and stage helpers under the data directory.")
+    if provider != "kotlin":
+        print("Use synapse serve --workspace DIR. No server is started or queried here.")
+    if projects or provider == "java":
+        print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
+    if projects:
+        print(
+            f"\nVerified call paths | one trusted root manifest selects the backend | data: {data}"
+        )
+        for family, label, manifest, tools in projects:
+            print(f"{label} | {manifest}")
+            print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
+            print("  " + _project_files(data, family))
+        if provider is None:
+            print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
+        print("Install missing PATH tools and stage helpers under the data directory.")
+    if provider is None:
+        print("\nExplicit activation")
+    if provider in (None, "java", "swift"):
+        print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
+    if provider in (None, "java"):
+        _java_tools()
+    if provider in (None, "swift"):
+        _swift_tools()
+    if provider in (None, "kotlin"):
+        _kotlin_tools()
+    if provider is None:
+        print("Other registered languages have structural navigation only.")
     print("See https://synapse.lockertools.org/docs/installation/#optional-tool-directories")
-    print("\nExplicit activation")
-    _explicit_tools()
-    print("Java and Kotlin fixed-target lookup by position requires an embedding host.")
-    print("Other registered languages have structural navigation only.")
     return 0
