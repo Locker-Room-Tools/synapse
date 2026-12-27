@@ -28,15 +28,38 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_only_explicit_pair_and_exact_grant(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_independent_manifest_scopes(root: Path) -> None:
+    entries = (*PAIR, "Cargo.toml", "pyrightconfig.json", "App.csproj")
+    for name in entries[2:]:
+        (root / name).touch()
+    with patch("synapse.core.watch.project._provider", return_value=None) as probe:
+        for names in (entries, entries[::-1]):
+            group = approved_workspace(root, names)
+            assert group and set(group.owners) == {
+                "go",
+                "rust",
+                "python",
+                "csharp",
+                "typescript",
+                "tsx",
+                "javascript",
+            }
+            assert {call.args[1] for call in probe.call_args_list} == set(entries)
+            probe.reset_mock()
+        group = approved_workspace(root, ("go.mod",))
+        assert group and group.owners == {"go": None}
+        probe.assert_called_once_with(root, "go.mod", paired=True)
+
+
+def test_only_valid_selection_and_exact_grant(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with patch("synapse.core.watch.project._provider") as probe:
         assert project_workspace(root) is None
         for invalid in (
             (),
-            ("go.mod",),
+            ("go.mod", "go.work"),
             ("go.mod", "go.mod"),
             ("../go.mod", "tsconfig.json"),
-            (*PAIR, "Cargo.toml"),
+            (*PAIR, "jsconfig.json"),
         ):
             assert approved_workspace(root, invalid) is None
         for grant in ("", str(root.parent), str(root / "child")):
@@ -81,7 +104,7 @@ def test_approved_csharp_entry_is_exact_and_rechecked(
         assert project_workspace(root) is None
         for invalid in ("../App.csproj", "/App.csproj", "Api/../Api/Api.csproj"):
             assert approved_workspace(root, (invalid,)) is None
-        assert approved_workspace(root, (entry, "go.mod")) is None
+        assert approved_workspace(root, (entry, "Other.csproj")) is None
         assert approved_workspace(root, (None,)) is None  # type: ignore[arg-type]
         monkeypatch.setenv(TRUST, str(root.parent))
         assert approved_workspace(root, (entry,)) is None

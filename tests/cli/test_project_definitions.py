@@ -64,7 +64,7 @@ from synapse.core.workspace import data_root
             "rust-analyzer",
             "app/src/lib.rs",
             "pub fn start() -> i32 { rates::leaf() }\n",
-            ("bin", "scip"),
+            ("bin", "scip", "pyright"),
         ),
         (
             "rust",
@@ -91,11 +91,11 @@ def test_project_definition(
     source.write_text(body)
     destination = source
     flags: list[str] = []
-    if language == "python":
+    if language == "python" or file == "app/src/lib.rs":
         (root / "pyrightconfig.json").write_text(
             json.dumps({"pythonVersion": f"{sys.version_info.major}.{sys.version_info.minor}"})
         )
-    elif language == "csharp":
+    if language == "csharp":
         project = (
             '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
             "<TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
@@ -141,7 +141,7 @@ def test_project_definition(
             check=True,
             timeout=60,
         )
-    else:
+    elif language == "rust":
         if file == "app/src/lib.rs":
             compiler = os.getenv("SYNAPSE_TEST_TYPESCRIPT")
             if not compiler:
@@ -163,6 +163,8 @@ def test_project_definition(
                 cwd=tmp_path,
             )
             flags = ["--approve-manifest", "tsconfig.json", "--approve-manifest", "Cargo.toml"]
+            flags.extend(["--approve-manifest", "pyrightconfig.json"])
+            (root / "billing.py").write_text("def bill(): return price()\ndef price(): return 7\n")
             (root / "tsconfig.json").write_text('{"files":["web.ts"]}')
             web = "export function render() { return label(); }"
             (root / "web.ts").write_text(web + "\nfunction label() { return 7; }\n")
@@ -211,12 +213,12 @@ def test_project_definition(
 
             terms = ["start", "leaf"]
             if file == "app/src/lib.rs":
-                terms.extend(["render", "label"])
+                terms.extend(["render", "label", "bill", "price"])
             page = await call("synapse_orient", terms=terms)
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             if file == "app/src/lib.rs":
-                await _check_pair(root, call, handles, body, web, missing)
+                await _check_projects(root, call, handles, body, web, missing)
                 return
             args = dict(
                 symbols=[handles["start"]], mode="definition", line=1, column=body.index("leaf") + 1
@@ -272,7 +274,7 @@ def test_project_definition(
         assert wait_for_watch_to_stop(root)
 
 
-async def _check_pair(
+async def _check_projects(
     root: Path,
     call: Callable[..., Awaitable[dict[str, Any]]],
     handles: dict[str, str],
@@ -319,6 +321,7 @@ async def _check_pair(
 
     await verify(*rust)
     await verify(*ts)
+    await verify([handles["bill"], handles["price"]], "Pyright", 20, "billing.py")
     mixed = await call("synapse_inspect", symbols=[handles["start"], handles["label"]], mode="path")
     assert mixed["status"] == "unavailable"
     if missing:

@@ -969,7 +969,7 @@ Synapse recognizes a [Go module](../research/navigation/NATIVE-0.9-26.md),
 [Python project](../research/navigation/NATIVE-0.9-33.md) when the local
 tools have already been provisioned. Multiple recognized root manifests
 keep structural navigation by default. You can
-[approve TypeScript with Go or Rust](#typescript-with-go-or-rust-in-one-server).
+[select projects by manifest](#select-projects-by-manifest).
 Rust requires a current lockfile and offline dependencies.
 Automatic C# selection requires one root `.csproj`, one target framework and
 existing restore assets. Synapse uses Debug and never runs a package
@@ -1155,12 +1155,33 @@ errors prevents verification. Ordinary structural inspection remains available.
 
 <span id="go-and-typescript-in-one-server"></span>
 
-#### TypeScript with Go or Rust in one server
+#### Select projects by manifest
 
-Use this when a trusted root contains `tsconfig.json` alongside
-`Cargo.toml` or `go.mod`. Install the [TypeScript tools](#offline-typescript-and-python-tools)
-and the selected backend outside the project. Set the exact canonical
-root in the host launching the server. Choose one pair.
+From 0.23.0, use `--workspace` and repeat `--approve-manifest` for the
+projects you trust. Install each backend outside the checkout. Project tools
+can execute build scripts. Keep the exact canonical root grant in the host.
+
+Choose at most one entry per family. Go accepts `go.mod` or `go.work`,
+Rust accepts `Cargo.toml`, TypeScript and JavaScript share `tsconfig.json`
+or `jsconfig.json`, and Python uses `pyrightconfig.json`. These files must
+be at the root. C# accepts a workspace-relative `.csproj` path.
+
+```sh
+root=/absolute/path/to/project
+SYNAPSE_TRUSTED_WORKSPACE="$root" synapse serve --workspace "$root" \
+  --approve-manifest Cargo.toml --approve-manifest tsconfig.json \
+  --approve-manifest pyrightconfig.json
+```
+
+Omit a flag to leave that family structural. Unknown names, duplicate families
+and unsafe paths exit with code 2 before stdio starts. Without matching trust
+the server stays structural. Remove all flags to restore automatic selection.
+Remove the grant to disable project analysis. Restart after changing settings.
+
+##### TypeScript with Go or Rust in one server
+
+Install the [TypeScript tools](#offline-typescript-and-python-tools) and the
+selected backend.
 
 For Rust (0.22.0 or later), use the Cargo workspace root with a current
 `Cargo.lock`, rust-analyzer and offline dependencies. Cargo build scripts
@@ -1189,12 +1210,6 @@ same environment variable and this argument list for Go. Substitute
  "--approve-manifest", "go.mod", "--approve-manifest", "tsconfig.json"]
 ```
 
-Keep both settings under host control. Repository settings cannot opt in.
-Supply both names exactly once, in either order. A single name from the
-pair, a duplicate, a path or an extra manifest exits with code 2 before stdio starts. Without
-matching trust the server stays structural. To return to normal selection,
-remove both options and restart. Remove the grant too to disable analysis.
-
 Verify a known direct call in each language with `synapse_inspect` in
 `mode="path"`. Look for `coverage.scope` of `verified-backend-calls` and
 `coverage.provider` of `rust-analyzer`, `go/packages` or `TypeScript`. TypeScript also
@@ -1202,7 +1217,7 @@ covers TSX and checked JavaScript. A path mixing owners, including a waypoint, i
 unavailable. Unclaimed languages stay structural.
 
 - If a manifest or tool is missing at startup, fix it and restart the
-  server. The other provider can still verify calls.
+  server. Other providers can still verify calls.
 - If an active Rust or TypeScript project stops working after an edit,
   restore the invalid manifest or missing `Cargo.lock`. The same server
   can recover. A request immediately after the fix may still report
@@ -1212,7 +1227,7 @@ unavailable. Unclaimed languages stay structural.
 Test in the configured client. `synapse doctor` starts a separate server
 without these arguments. The CLI tests cover
 [Go and TypeScript](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_serve_stdio.py)
-and [Rust and TypeScript](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py).
+and [Rust, TypeScript and Python](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/cli/test_project_definitions.py).
 
 #### Optional tool directories
 

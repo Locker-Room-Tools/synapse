@@ -66,7 +66,12 @@ from synapse.core.lifecycle import (
     workspace_status_payload,
 )
 from synapse.core.semantics import ClangPackage, PhpPackage, SwiftPackage
-from synapse.core.watch import SemanticWorkspace, is_csharp_entry, javac_workspace, kotlin_workspace
+from synapse.core.watch import (
+    SemanticWorkspace,
+    javac_workspace,
+    kotlin_workspace,
+    valid_manifest_selection,
+)
 from synapse.core.watch.daemon import (
     WatchDaemonError,
     ensure_watch_daemon,
@@ -545,16 +550,18 @@ def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
 
 def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
+    if approved and not valid_manifest_selection(approved):
+        raise ValueError("Use --approve-manifest once per supported backend family.")
     if (
-        approved is not None
-        and approved not in (("go.mod", "tsconfig.json"), ("Cargo.toml", "tsconfig.json"))
-        and not (args.workspace and approved == ("go.work",))
-        and (not args.workspace or len(approved) != 1 or not is_csharp_entry(approved[0]))
-    ):
-        raise ValueError(
-            "Use --approve-manifest with go.work or a relative .csproj and --workspace, "
-            "or approve tsconfig.json together with go.mod or Cargo.toml."
+        approved
+        and not args.workspace
+        and (
+            len(approved) == 1
+            or "go.work" in approved
+            or any(name.endswith(".csproj") for name in approved)
         )
+    ):
+        raise ValueError("Use --workspace with this --approve-manifest selection.")
     monitors: tuple[SemanticWorkspace, ...] = ()
     directories = args.java_source_dir or []
     selection = args.java_source or directories
@@ -1079,8 +1086,8 @@ def build_parser() -> ArgumentParser:
         "--approve-manifest",
         action="append",
         metavar="NAME",
-        help="Select go.work or a relative .csproj with --workspace, or approve tsconfig.json "
-        "together with go.mod or Cargo.toml. Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
+        help="Repeat with --workspace for each trusted project manifest, once per backend family. "
+        "Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
     )
     serve_parser.add_argument(
         "--swift-sourcekit-lsp",

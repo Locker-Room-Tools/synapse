@@ -313,6 +313,18 @@ def test_rust_typescript_inventory(tmp_path: Path, capsys: pytest.CaptureFixture
     assert "Cargo.lock missing" not in capsys.readouterr().out
 
 
+def test_multiple_backend_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["backend", "list", "--workspace", str(tmp_path)]
+    names = ("go.mod", "jsconfig.json", "pyrightconfig.json")
+    for name in names:
+        (tmp_path / name).touch()
+    assert main(args) == 0
+    assert " ".join(f"--approve-manifest {name}" for name in names) in capsys.readouterr().out
+    (tmp_path / "tsconfig.json").touch()
+    assert main(args) == 0
+    assert "--approve-manifest jsconfig.json" not in capsys.readouterr().out
+
+
 def test_workspace_inventory_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Select Go, Rust, TypeScript or JavaScript, Python and C# projects together
+  with repeated `serve --approve-manifest` options in one trusted workspace.
+  Each backend verifies calls independently within its own project.
+
 ## [0.22.0] - 2026-12-27
 
 ### Added

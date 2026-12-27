@@ -75,7 +75,7 @@ For one plain Java project the CLI can instead pass an
 [explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
 to the server. This disables automatic selection even when setup fails.
 
-A host can explicitly [approve TypeScript with Go or Rust](installation.md#typescript-with-go-or-rust-in-one-server).
+A host can explicitly [select projects by manifest](installation.md#select-projects-by-manifest).
 Each monitor publishes independently. One monitor must own the entire
 verified path, including any waypoint. See [trusted project setup](installation.md#verified-paths-in-trusted-projects)
 and the [provider lifecycle](provider-lifecycle.md).
@@ -490,11 +490,8 @@ shutdown. For a caller-managed lifetime, use
 A mismatched grant, foreign monitor or replaced root invalidates selection.
 
 With supplied monitors, omit `approved_manifests` to run only those
-monitors. The only supported companion names are `go.mod` and
-`tsconfig.json`, each at most once. Without supplied monitors, the
-[CLI pairs](installation.md#typescript-with-go-or-rust-in-one-server) and default
-single-project selection are unchanged. No Java tools or source lists
-are discovered from the checkout.
+monitors. To add project backends, pass one [manifest per family](installation.md#select-projects-by-manifest).
+No Java tools or source lists are discovered from the checkout.
 
 Overlapping claims block each conflicting monitor's entire language
 scope before companion tools are probed. A missing companion stays
@@ -537,7 +534,7 @@ select a single workspace-relative C# entry project with
 The selector reads the entry project's adjacent restore assets, rechecks
 the approved path on refresh and captures inputs across the trusted root.
 A host can also
-[approve TypeScript with Go or Rust](installation.md#typescript-with-go-or-rust-in-one-server)
+[select projects by manifest](installation.md#select-projects-by-manifest)
 under the same exact root grant. Each provider has its own monitor.
 Paths spanning owners are unavailable, and unclaimed languages stay
 structural. The host provisions tools outside the
