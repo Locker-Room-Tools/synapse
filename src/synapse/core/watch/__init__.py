@@ -12,6 +12,7 @@ from synapse.core.watch.java import gradle_workspace, javac_workspace
 from synapse.core.watch.kotlin import kotlin_workspace
 from synapse.core.watch.project import (
     approved_workspace,
+    is_csharp_entry,
     project_helper_paths,
     project_manifests,
     project_workspace,
@@ -45,6 +46,7 @@ __all__ = [
     "current_writer_provenance",
     "ensure_watch_daemon",
     "gradle_workspace",
+    "is_csharp_entry",
     "javac_workspace",
     "kotlin_workspace",
     "project_helper_paths",

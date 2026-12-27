@@ -57,7 +57,22 @@ def project_manifests(root: Path, *, only: str | None = None) -> list[Path]:
     ]
 
 
+def is_csharp_entry(name: str) -> bool:
+    """Require a portable workspace-relative path before probing a host selection."""
+    path = Path(name)
+    return (
+        path.suffix == ".csproj"
+        and not path.anchor
+        and not {"..", ".git"}.intersection(path.parts)
+        and not any(char in name for char in ("\\", ":", "\x00"))
+        and path.as_posix() == name
+    )
+
+
 def _manifest(root: Path, *, only: str | None = None) -> str | None:
+    if only and is_csharp_entry(only):
+        path = root / only
+        return only if path.resolve(strict=False) == path and path.is_file() else None
     entries = project_manifests(root, only=only)
     return entries[0].name if len(entries) == 1 and not entries[0].is_symlink() else None
 
@@ -370,8 +385,10 @@ def _restored_build(root: Path, project: str, raw: bytes, *, directory_digest: s
     raise ValueError("Expected one restored target framework")
 
 
-def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspace | None:
-    assets = "obj/project.assets.json"
+def _csharp_workspace(
+    root: Path, project: str, helper: Path, *, approved: bool
+) -> SemanticWorkspace | None:
+    assets = (Path(project).parent / "obj/project.assets.json").as_posix()
     path = root / assets
     if path.resolve(strict=True) != path or not path.is_file():
         return None
@@ -388,7 +405,7 @@ def _csharp_workspace(root: Path, project: str, helper: Path) -> SemanticWorkspa
 
     def inputs() -> tuple[str, dict[str, bytes]]:
         names = hashlib.sha256()
-        sources = _inputs(root, project, observe_names=names.update)
+        sources = _inputs(root, project, paired=approved, observe_names=names.update)
         build = _restored_build(root, project, sources[assets], directory_digest=names.hexdigest())
         return build, sources
 
@@ -507,13 +524,17 @@ def approved_workspace(
     monitors: tuple[SemanticWorkspace, ...] = (),
 ) -> PathOwners | None:
     """Reserve explicitly approved scopes before probing tools on one trusted root."""
-    scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
     if (
         os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
         or not root.is_absolute()
         or not isinstance(manifests, tuple)
-        or (not monitors and len(manifests) != len(scopes))
+        or not all(isinstance(name, str) for name in manifests)
     ):
+        return None
+    scopes = {"go.mod": ("go",), "tsconfig.json": TS_LANGUAGES}
+    if not monitors and len(manifests) == 1 and is_csharp_entry(manifests[0]):
+        scopes = {manifests[0]: ("csharp",)}
+    elif not monitors and len(manifests) != len(scopes):
         return None
     try:
         if root.resolve(strict=True) != root or not root.is_dir():
@@ -622,7 +643,7 @@ def _provider(root: Path, manifest: str, *, paired: bool = False) -> SemanticWor
                 root, helper, package / "lib/typescript.js", manifest, paired=paired
             )
         if family == "csharp":
-            return _csharp_workspace(root, manifest, helper)
+            return _csharp_workspace(root, manifest, helper, approved=paired)
         return _rust_workspace(root, helper, (bundle or data) / "scip", managed=bundle is not None)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         return None

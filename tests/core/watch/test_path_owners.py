@@ -45,6 +45,49 @@ def test_only_explicit_pair_and_exact_grant(root: Path, monkeypatch: pytest.Monk
         probe.assert_not_called()
 
 
+def test_approved_csharp_entry_is_exact_and_rechecked(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = "Api/Api.csproj"
+    project = root / entry
+    project.parent.mkdir()
+    project.touch()
+    with patch("synapse.core.watch.project._provider", return_value=None) as probe:
+        assert project_workspace(root) is None
+        for invalid in ("../App.csproj", "/App.csproj", "Api/../Api/Api.csproj"):
+            assert approved_workspace(root, (invalid,)) is None
+        assert approved_workspace(root, (entry, "go.mod")) is None
+        assert approved_workspace(root, (None,)) is None  # type: ignore[arg-type]
+        monkeypatch.setenv(TRUST, str(root.parent))
+        assert approved_workspace(root, (entry,)) is None
+        probe.assert_not_called()
+        monkeypatch.setenv(TRUST, str(root))
+        group = approved_workspace(root, (entry,))
+        assert group and group.owners == {"csharp": None}
+        probe.assert_called_once_with(root, entry, paired=True)
+        assert _inputs(root, entry, paired=True) == {entry: b""}
+        project.unlink()
+        with pytest.raises(ValueError):
+            _inputs(root, entry, paired=True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Requires symlinks")
+@pytest.mark.parametrize("linked_directory", [True, False])
+def test_linked_csharp_entry_cannot_select_an_external_project(
+    root: Path, linked_directory: bool
+) -> None:
+    (root.parent / "App.csproj").touch()
+    if linked_directory:
+        (root / "Api").symlink_to(root.parent, target_is_directory=True)
+    else:
+        (root / "Api").mkdir()
+        (root / "Api/App.csproj").symlink_to(root.parent / "App.csproj")
+    with patch("synapse.core.watch.project._provider") as probe:
+        group = approved_workspace(root, ("Api/App.csproj",))
+        assert group and group.owners == {"csharp": None}
+        probe.assert_not_called()
+
+
 def test_overlap_blocks_both_before_probing(root: Path) -> None:
     with (
         patch("synapse.core.watch.project.TS_LANGUAGES", ("go", "tsx")),

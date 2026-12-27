@@ -962,7 +962,7 @@ tools have already been provisioned. Multiple recognized root manifests
 keep structural navigation by default. Starting in 0.9.2, you can
 [approve Go and TypeScript together](#go-and-typescript-in-one-server).
 Rust requires a current lockfile and offline dependencies.
-C# requires one root `.csproj`, one target framework and
+Automatic C# selection requires one root `.csproj`, one target framework and
 existing restore assets. Synapse uses Debug and never runs a package
 restore. Build scripts and MSBuild evaluation can execute project code.
 The wheel does not install or download these tools. Agent configuration
@@ -973,8 +973,23 @@ Roslyn can follow a direct call from a root `App.csproj` to a referenced
 the same framework. If the root project uses SDK compile globs, exclude
 the library sources from its own compilation with
 `<Compile Remove="Library/**/*.cs" />` alongside the `ProjectReference`.
-A solution file alone does not select an entry project. If both projects
-are in sibling folders, opening the solution root gives structural navigation.
+A solution file alone does not select an entry project.
+
+For sibling projects, open the trusted solution root and explicitly select
+the API project. For example, `Api/Api.csproj` can reference
+`../Library/Library.csproj` with `ProjectReference`. Restore both projects
+before starting the server. Keep their sources inside the trusted root.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace . \
+  --approve-manifest Api/Api.csproj
+```
+
+Use one relative path with forward slashes and no links or parent traversal.
+This selects the entry project and its project references. Synapse does not
+parse the solution or run restore. Check a direct static call using
+`synapse_inspect` in `definition` or `path` mode. If an input leaves the
+workspace or restore assets are missing, use structural navigation.
 
 In trusted C# projects, creating or removing a local file can change
 which sources MSBuild includes. Synapse [checks file names](../research/navigation/NATIVE-0.9-78.md)
@@ -1129,8 +1144,8 @@ same environment variable and this argument list.
 ```
 
 Keep both settings under host control. Repository settings cannot opt in.
-Supply both names exactly once, in either order. A single name, duplicate,
-path or other manifest exits with code 2 before stdio starts. Without
+For this pair, supply both names exactly once, in either order. A single
+Go or TypeScript name, duplicate, path or extra manifest exits with code 2 before stdio starts. Without
 matching trust the server stays structural. To return to normal selection,
 remove both options and restart. Remove the grant too to disable analysis.
 

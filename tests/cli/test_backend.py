@@ -148,7 +148,11 @@ def test_list_invalid_selection_does_not_fall_back(
         ("go", ("go.mod", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
         ("python", ("pyrightconfig.json", 'mode="path"', 'mode="definition"'), "tsconfig.json"),
         ("rust", ("Cargo.toml", 'mode="path"', 'mode="definition"'), "go.mod"),
-        ("csharp", ("*.csproj", 'mode="path"', 'mode="definition"'), "Cargo.toml"),
+        (
+            "csharp",
+            ("*.csproj", "--approve-manifest Api/Api.csproj", 'mode="path"', 'mode="definition"'),
+            "Cargo.toml",
+        ),
         ("ruby", ("Structural navigation only",), "Semantic backends"),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],

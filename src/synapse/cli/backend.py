@@ -344,6 +344,10 @@ def list_backends(args: Namespace) -> int:
             print(f"{label} | {manifest}")
             print("  " + ", ".join(_status(t + " on PATH", _tool(t)) for t in tools))
             print("  " + _project_files(data, family))
+        if provider in (None, "csharp"):
+            print(
+                "  For a nested C# project, use --workspace DIR --approve-manifest Api/Api.csproj."
+            )
         if provider is None:
             print("Go + TypeScript: --approve-manifest go.mod --approve-manifest tsconfig.json.")
         if provider in (None, "typescript"):
