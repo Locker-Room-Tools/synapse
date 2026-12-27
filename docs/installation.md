@@ -908,11 +908,11 @@ pass the caller and destination handles from `synapse_orient`. For
 
 | Language ID | Prerequisites and activation | Inspect mode |
 | --- | --- | --- |
-| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-go-or-typescript-call) |
-| `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path` |
-| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-go-or-typescript-call) |
-| `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path` |
-| `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path` |
+| `typescript`, `tsx` | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
 | `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |

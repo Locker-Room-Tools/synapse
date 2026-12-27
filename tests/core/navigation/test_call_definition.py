@@ -17,6 +17,24 @@ from synapse.core.workspace import db_path
 @pytest.mark.parametrize(
     ("provider", "languages", "file", "raw"),
     [
+        (
+            "Pyright",
+            ("python",),
+            "app.py",
+            b"# app\ndef run(): return leaf()\ndef leaf(): return 7\n",
+        ),
+        (
+            "Roslyn",
+            ("csharp",),
+            "App.cs",
+            b"class App {\nstatic int run() => leaf();\nstatic int leaf() => 7; }\n",
+        ),
+        (
+            "rust-analyzer",
+            ("rust",),
+            "lib.rs",
+            b"// app\nfn run() -> i32 { leaf() }\nfn leaf() -> i32 { 7 }\n",
+        ),
         ("go/packages", ("go",), "app.go", b"package app\nfunc run() { leaf() }\nfunc leaf() {}\n"),
         (
             "TypeScript",

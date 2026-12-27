@@ -347,9 +347,9 @@ reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
 restrictions. Other failures include `unknown-symbol`, `missing-grammar`
 and `over-budget`. Use ordinary inspection to investigate gaps.
 
-#### Opening a Go or TypeScript call
+#### Opening a verified call by position
 
-Start `synapse serve --workspace DIR` with a trusted [Go or TypeScript
+Start `synapse serve --workspace DIR` with a trusted [project
 backend](installation.md#optional-tool-directories). When the server
 advertises `mode="definition"`, pass the containing symbol and the first
 byte of the called name. For a line containing exactly `return leaf()`
@@ -360,11 +360,21 @@ on line 4, use
 ```
 
 Check for `definition.h`, `file`, `line` and bounded `source`.
-The scope is `saved-go-definition` for Go and `saved-typescript-definition`
-for both TS and TSX. With both manifests approved, the caller selects
-the provider. Only a single current call with an indexed destination
-qualifies. Retry briefly for `definition_rejected="pending"`. Other
-rejections leave the target unresolved. Ordinary inspection still works.
+Only a single current call with an indexed destination qualifies.
+The server uses the same [project and build](language-support.md#verified-paths)
+as path lookup. When both Go and TypeScript manifests are approved,
+the caller selects the provider.
+
+| Provider | `coverage.scope` | Limit |
+| --- | --- | --- |
+| `go/packages` | `saved-go-definition` | An interface declaration alone cannot identify the implementation. |
+| `TypeScript` | `saved-typescript-definition` | TS and TSX share a project. Local JS or JSX prevents activation. |
+| `Pyright` | `saved-python-definition` | Direct calls to supported functions only. A method can be a caller without being a supported target. |
+| `Roslyn` | `saved-csharp-definition` | A virtual method slot cannot establish the runtime target. |
+| `rust-analyzer` | `saved-rust-definition` | Direct calls in the selected Cargo build. Calls inside closures are excluded. |
+
+Retry briefly for `definition_rejected="pending"`. Other rejections leave
+the target unresolved. Ordinary inspection still works.
 
 #### Opening a saved Kotlin definition
 

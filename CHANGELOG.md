@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Open a saved Go, TypeScript or TSX call target with `synapse_inspect`
-  in definition mode. Use the caller handle and the one-based line and
+- Open a saved Go, C#, Python, Rust, TypeScript or TSX call target with
+  `synapse_inspect` in definition mode. Use the caller handle and the one-based line and
   UTF-8 byte column of the call in a trusted workspace.
 
 ## [0.12.0] - 2026-12-27
