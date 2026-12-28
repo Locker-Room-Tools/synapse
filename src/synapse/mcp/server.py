@@ -16,14 +16,14 @@ from packaging.version import Version
 from synapse.core.cache import cache_policy, collect_cache
 from synapse.core.navigation import definition_languages
 from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage
-from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
+from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
 from synapse.core.watch.supervisor import WatchAlreadyRunning
 from synapse.core.workspace import db_file_path, read_metadata
 from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, specs_for_profile
-from synapse.mcp.workspace import PluginWorkspace, configure_workspace
+from synapse.mcp.workspace import PluginWorkspace, configure_workspace, select_workspace
 
 mcp = FastMCP("synapse", instructions=SERVER_INSTRUCTIONS)
 
@@ -106,12 +106,17 @@ def register_tools(
                     if isinstance(saved[1], ClangPackage):
                         scope = f"Direct {saved[1].language} calls into approved headers"
                     description = f"{description}\n\n{getdoc(func)} {scope} only."
+                elif isinstance(bound, PluginWorkspace) and bound.granted_root is not None:
+                    func = DefinitionInspection(navigation, bound.granted_root).synapse_inspect
+                    description = (
+                        f"{description}\n\n{getdoc(func)} Requires a supported path provider."
+                    )
                 elif (
                     isinstance(bound, (SemanticWorkspace, PathOwners))
                     and grant == str(bound.root)
                     and (languages := definition_languages(bound))
                 ):
-                    func = DefinitionInspection(navigation, bound.root, bound).synapse_inspect
+                    func = DefinitionInspection(navigation, bound.root).synapse_inspect
                     scopes: dict[tuple[str, ...], str] = {
                         ("java",): "Fixed Java method calls",
                         ("kotlin",): "Top-level Kotlin calls",
@@ -169,22 +174,19 @@ def run(
     if workspace_path is None and os.getenv("_SYNAPSE_PLUGIN_CWD"):
         # The client launched inside its plugin cache, outside the user's project.
         instructions = "Pass the absolute project root as workspace_path on every call.\n"
-        instructions += (
-            VERIFIED_PATH_INSTRUCTIONS
-            if os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-            else SERVER_INSTRUCTIONS
-        )
-        server = FastMCP("synapse", instructions=instructions)
         with ExitStack() as lifetime:
-            register_tools(
-                server,
-                profile,
-                workspace=PluginWorkspace(
-                    lifetime,
-                    approved_manifests=approved_manifests,
-                    approved_monitors=approved_monitors,
-                ),
+            plugin = PluginWorkspace(
+                lifetime,
+                approved_manifests=approved_manifests,
+                approved_monitors=approved_monitors,
             )
+            instructions += (
+                VERIFIED_PATH_INSTRUCTIONS
+                if plugin.granted_root is not None
+                else SERVER_INSTRUCTIONS
+            )
+            server = FastMCP("synapse", instructions=instructions)
+            register_tools(server, profile, workspace=plugin)
             server.run(transport="stdio")
         return
     workspace_root = configure_workspace(workspace_path)
@@ -192,13 +194,7 @@ def run(
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    workspace = (
-        project_workspace(workspace_root)
-        if approved_manifests is None and not approved_monitors
-        else approved_workspace(
-            workspace_root, approved_manifests or (), monitors=approved_monitors
-        )
-    )
+    workspace = select_workspace(workspace_root, approved_manifests, approved_monitors)
     if approved_manifests:
         if workspace is None:
             print(

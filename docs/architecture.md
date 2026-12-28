@@ -104,8 +104,8 @@ and runtime dispatch are outside this lookup.
 
 Verified paths ship as an **experimental option**. The structural watcher
 maintains the index while a separate monitor analyzes approved inputs in
-the background. Among MCP requests, only `synapse_inspect(mode="path")`
-uses verified calls. Ordinary inspection remains available during refresh.
+the background. Path inspection and [definition lookup](tools.md#opening-a-verified-call-by-position)
+can use published evidence. Ordinary inspection remains available during refresh.
 
 ### Admission and fallback
 
@@ -506,14 +506,16 @@ passes a caller-owned `SemanticWorkspace` to `register_tools` on first
 registration. The caller declares the provider's `path_languages` and owns the
 watch context. Registration alone starts no work.
 
-Only `synapse_inspect(mode="path")` can use this binding. Core checks
+For `synapse_inspect(mode="path")`, core checks
 the resolved root and the indexed language of the endpoints and optional
 intermediate symbol within one read session. A different root or a
 selection wholly outside the provider's languages keeps structural
 routing. Partial overlap yields `unavailable`. TS and TSX can share a
 single TypeScript generation. For matching requests, pending
 or stale evidence and provider misses cannot trigger structural fallback.
-Orientation and other inspection modes keep their structural behavior.
+For `mode="definition"`, the caller selects the provider in the granted
+root. Missing or stale evidence yields `definition_rejected`. Orientation
+and ordinary inspection keep their structural behavior.
 
 The [stdio control](../research/navigation/NATIVE-0.9-25.md) places
 the watch context around a test server's stdio loop. On ordinary client
@@ -545,10 +547,11 @@ nor navigation downloads project dependencies.
 For a Codex plugin server launched inside the plugin cache, the
 [session](../src/synapse/mcp/workspace.py) captures the host's grant
 without treating it as the current directory. Each tool must receive
-an absolute workspace path. The first regular orientation or path
-inspection for the exact canonical root selects the provider once,
-under a lock. Only the monitor schedules analysis. A failed selection
-stays structural until restart. The server closes its monitor on stdio
+an absolute workspace path. A canonical grant enables the definition
+schema without probing tools. The first regular orientation, path or
+definition request for that root selects the provider once under a lock.
+Only the monitor schedules analysis. A failed selection leaves structural
+navigation available until restart. The server closes its monitor on stdio
 exit. Unrelated requests never select a provider or receive its evidence.
 
 The [installed selector](../research/navigation/NATIVE-0.9-64.md)

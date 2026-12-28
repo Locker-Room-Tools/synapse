@@ -356,7 +356,9 @@ and `over-budget`. Use ordinary inspection to investigate gaps.
 #### Opening a verified call by position
 
 Start `synapse serve --workspace DIR` with a trusted [project
-backend](installation.md#optional-tool-directories). When the server
+backend](installation.md#optional-tool-directories) or use the
+[Codex plugin](installation.md#codex-project-selection) with the same
+grant and include the absolute `workspace_path` on every call. When the server
 advertises `mode="definition"`, pass the containing symbol and the first
 byte of the called name. For a line containing exactly `return leaf()`
 on line 4, use

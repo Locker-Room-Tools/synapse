@@ -1,7 +1,7 @@
 """Default workspace context for MCP tools."""
 
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Lock
 
@@ -9,6 +9,18 @@ from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace
 from synapse.core.workspace import detect_workspace_root, require_workspace_path
 
 _workspace_root: Path | None = None
+
+
+def select_workspace(
+    root: Path,
+    manifests: tuple[str, ...] | None,
+    monitors: tuple[SemanticWorkspace, ...],
+) -> SemanticWorkspace | PathOwners | None:
+    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+        return None
+    if manifests is None and not monitors:
+        return project_workspace(root)
+    return approved_workspace(root, manifests or (), monitors=monitors)
 
 
 class PluginWorkspace:
@@ -24,21 +36,23 @@ class PluginWorkspace:
         self._lifetime = lifetime
         self._approved = approved_manifests
         self._monitors = approved_monitors
-        self._grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+        self.granted_root: Path | None = None
+        grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
+        if grant and Path(grant).is_absolute():
+            with suppress(OSError, RuntimeError, ValueError):
+                root = require_workspace_path(grant)
+                if str(root) == grant:
+                    self.granted_root = root
         self._lock = Lock()
         self._selected = False
         self._workspace: SemanticWorkspace | PathOwners | None = None
 
     def select(self, root: Path) -> SemanticWorkspace | PathOwners | None:
-        if self._grant != str(root):
+        if self.granted_root is None or str(self.granted_root) != str(root):
             return None
         with self._lock:
             if not self._selected:
-                workspace = (
-                    project_workspace(root)
-                    if self._approved is None and not self._monitors
-                    else approved_workspace(root, self._approved or (), monitors=self._monitors)
-                )
+                workspace = select_workspace(root, self._approved, self._monitors)
                 if workspace is not None:
                     self._lifetime.enter_context(workspace.watch())
                 self._workspace = workspace

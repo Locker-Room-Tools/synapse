@@ -186,6 +186,11 @@ class NavigationTools:
     workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None
     inline_java: bool = False
 
+    def path_workspace(self, root: Path) -> SemanticWorkspace | PathOwners | None:
+        if isinstance(self.workspace, PluginWorkspace):
+            return self.workspace.select(root)
+        return self.workspace
+
     def synapse_orient(
         self,
         terms: list[str] | None = None,
@@ -264,12 +269,9 @@ class NavigationTools:
         root = _navigation_workspace(workspace_path)
         index = SymbolIndex(db_path(root), read_only=True)
         if self.workspace is not None and mode == "path":
-            workspace = (
-                self.workspace.select(root)
-                if isinstance(self.workspace, PluginWorkspace)
-                else self.workspace
+            return inspect_symbols(
+                index, request, workspace_root=root, workspace=self.path_workspace(root)
             )
-            return inspect_symbols(index, request, workspace_root=root, workspace=workspace)
         if self.inline_java and isinstance(self.workspace, SemanticWorkspace):
             return inspect_symbols(index, request, workspace_root=root, inline_java=self.workspace)
         return inspect_symbols(index, request, workspace_root=root)
@@ -279,9 +281,7 @@ class NavigationTools:
 class DefinitionInspection:
     navigation: NavigationTools
     root: Path
-    backend: (
-        Path | ClangPackage | DartPackage | LuaPackage | PhpPackage | SemanticWorkspace | PathOwners
-    )
+    backend: Path | ClangPackage | DartPackage | LuaPackage | PhpPackage | None = None
 
     async def synapse_inspect(
         self,
@@ -311,12 +311,13 @@ class DefinitionInspection:
             raise ValueError(
                 "Definition lookup requires one symbol, positive line and column, no focus"
             )
-        if _workspace_root(workspace_path) != self.root:
+        if str(_workspace_root(workspace_path)) != str(self.root):
             raise ValueError("Definition lookup requires the host-approved workspace")
         ensure_navigation_ready(self.root)
-        if isinstance(self.backend, (SemanticWorkspace, PathOwners)):
+        if self.backend is None:
             index = SymbolIndex(db_path(self.root), read_only=True)
-            return inspect_call_use(index, self.backend, symbols[0], line, column)
+            workspace = self.navigation.path_workspace(self.root) or PathOwners(self.root, {})
+            return inspect_call_use(index, workspace, symbols[0], line, column)
         if isinstance(self.backend, ClangPackage):
             return await inspect_clang_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, DartPackage):

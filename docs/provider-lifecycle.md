@@ -37,12 +37,12 @@ paths unavailable, even when the other provider is ready.
 | Server launch | When selection happens |
 | --- | --- |
 | [Configured or auto-detected workspace](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py) | Once at startup. The selected monitor starts before the stdio loop. A path request for another root cannot switch it. |
-| [Plugin launched without a workspace](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/workspace.py) | The server captures the grant at startup. The first indexed [orientation](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/tools.py) or [path request](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/tools.py) for that root tries selection once. An early cold preview or ordinary source read skips it. |
+| [Plugin launched without a workspace](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/workspace.py) | The server captures the grant at startup. The first indexed [orientation, path or definition request](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/tools.py) for that root tries selection once. An early cold preview or ordinary source read skips it. |
 
 If selection fails, paths stay structural for that session. Restart the
 server after fixing the grant, manifest or tool installation. The
 [plugin lifetime tests](https://github.com/Locker-Room-Tools/synapse/blob/main/tests/mcp/test_backend_path.py)
-cover both entry points, concurrent requests and a failed first selection.
+cover all three entry points, concurrent requests and a failed first selection.
 
 ## What a path request sees
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
+import anyio
 import pytest
 from mcp.server.fastmcp import FastMCP
 from packaging.version import Version
@@ -59,6 +60,27 @@ def test_plugin_cache_is_never_the_default_project(
 
     monkeypatch.setattr(FastMCP, "run", check_stdio)
     server.run()
+
+
+@pytest.mark.parametrize("plugin", [False, True])
+def test_noncanonical_grant_never_probes_or_advertises_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plugin: bool
+) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", f"{root}/.")
+    monkeypatch.setenv("_SYNAPSE_PLUGIN_CWD", "1")
+    monkeypatch.setattr(
+        "synapse.mcp.workspace.project_workspace", lambda root: pytest.fail("probe")
+    )
+
+    def check_stdio(instance: FastMCP, *, transport: str) -> None:
+        assert "mode=definition" not in (instance.instructions or "")
+        tools = {tool.name: tool for tool in anyio.run(instance.list_tools)}
+        mode = tools["synapse_inspect"].inputSchema["properties"]["mode"]
+        assert "definition" not in mode["enum"]
+
+    monkeypatch.setattr(FastMCP, "run", check_stdio)
+    server.run(None if plugin else root)
 
 
 def test_server_rejects_a_missing_workspace_before_starting(
