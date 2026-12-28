@@ -17,7 +17,7 @@ from synapse.core.workspace import db_path
 
 
 def published_overload(
-    root: Path, *, pair: bool = False
+    root: Path, *, pair: bool = False, qualified: bool = False, generation: str = "one"
 ) -> tuple[SymbolIndex, InspectRequest, SemanticWorkspace, str]:
     file = "Fees.cs"
     source = (
@@ -30,6 +30,10 @@ def published_overload(
     ).encode()
     if pair:
         source = source.replace(b"Pick(amount)", b'Pick(amount) + Pick("a")')
+    if qualified:
+        source = source.replace(b"Pick(amount)", b"Fees.Pick(amount)").replace(
+            b'Pick("a")', b'Fees.Pick("a")'
+        )
     (root / file).write_bytes(source)
     assert not index_workspace(root).failed_files
     index = SymbolIndex(db_path(root), read_only=True)
@@ -45,7 +49,7 @@ def published_overload(
         produce=lambda *_: pytest.fail("ordinary inspection started analysis"),
     )
     snap = Snapshot.capture(
-        root, {file: source}, provider="Roslyn", version="1", build="test", generation="one"
+        root, {file: source}, provider="Roslyn", version="1", build="test", generation=generation
     )
     start = source.index(b"Pick(amount)")
     dest = source.index(b"Pick(int")
@@ -186,3 +190,28 @@ def test_follow_call_sites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     (root / "Fees.cs").write_text("// moved")
     assert "definition_rejected" in follow(second["id"])
+
+
+def test_qualified_choices_expire_on_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    previous = ""
+    for generation in ("one", "two"):
+        index, req, host, target = published_overload(
+            root, pair=True, qualified=True, generation=generation
+        )
+        page = json.loads(inspect_symbols(index, req, workspace_root=root, workspace=host))
+        first, second = page["call_sites"]
+        assert first["name"] == second["name"] == "Fees.Pick"
+        if previous:
+            rejected = inspect_symbols(
+                index, InspectRequest((previous,)), workspace_root=root, workspace=host
+            )
+            assert json.loads(rejected)["definition_rejected"] == "stale"
+        hit = inspect_symbols(
+            index, InspectRequest((first["id"],)), workspace_root=root, workspace=host
+        )
+        assert json.loads(hit)["definition"]["h"] == target
+        previous = first["id"]
