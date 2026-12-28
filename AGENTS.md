@@ -144,7 +144,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   one to three plain selectors and optional `focus="source"`. Omit line and continuation tokens.
   Repeated sibling lists may use `{"from": i}` to reference `symbols[i].siblings`.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
-  references), or structure. Omit it with line, continuation and snippet requests.
+  references), or structure. Omit it with line or snippet. A lone `src.next` accepts `focus="source"`.
   `mode="di"` takes one TypeScript service token or matching interface on
   POSIX, without focus or coordinates. Follow candidate class handles and
   check `coverage.skipped`. Registration evidence is always non-exhaustive.

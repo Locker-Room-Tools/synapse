@@ -173,7 +173,7 @@ marker is absent.
   keep inline lists unless they set `InspectRequest.share_siblings=True`.
 - In ordinary inspection, each selected symbol includes the definition
   (qualified name, kind, `file` index, `lines`, signature), a bounded source
-  slice (`src`, at most 40 lines, with `truncated` and `shortened` flags),
+  slice (`src`, normally 40 lines, up to 80, with `truncated` and `shortened` flags),
   `parent`, `children` (capped at 12 with `children_total`), `siblings`
   (up to 10 same-file peers as `{h, n, l}`, with
   `siblings_omitted` counting the rest), and four relation groups — `callers`, `callees`, `refs_in`,
@@ -571,14 +571,15 @@ where a definition is called, pass a single handle.
 | `impact` | Incoming calls and neutral references kept in separate fields | 24 incoming groups |
 | `structure` | Children and same-file declarations, placing imports last | 24 children, 10 siblings |
 
-Batches keep the ordinary section ceilings. The selected priority applies
-to all anchors. Focus changes which evidence is kept under pressure and may
+Batches start with the ordinary section ceilings. Complete bodies of up to
+80 lines can use spare space with default or source focus. The selected
+priority applies to all anchors. Focus changes which evidence is kept under pressure and may
 displace other sections. The overall limit remains 9,600 characters.
 Check the returned counts, coverage and `src.next`. Impact covers one
 hop only. It cannot establish runtime reachability or transitive effects.
 
-Omit `focus` when passing `line` or a continuation token. Combining either
-with a non-default focus returns an argument error.
+Omit `focus` with `line`. A single `src.next` accepts `focus="source"` and
+returns the same window as the token alone. Omit focus for mixed batches with tokens.
 
 #### Reading site rows
 
@@ -693,7 +694,11 @@ after what was *actually* returned, so shortened windows chain without overlap
 or gaps. Mixing a token with fresh handles shares the budget and may shorten or
 omit the continuation (counted in `coverage.continuation_omitted`); the token is
 stateless and stays valid — resend it alone for the largest window. Ordinary
-head slices default to 40 lines (80 for one symbol with `focus="source"`).
+head slices start at 40 lines (80 for one symbol with `focus="source"`).
+With default or source focus, Synapse uses spare space to finish bodies of
+up to 80 lines, smallest additions first. This preserves the selected relations
+and hierarchy. A default inspection with an inline Java batch reserves that
+space for verified calls. Follow `src.next` only if the answer still needs it.
 
 Tokens are validated, never trusted. The 64-bit fingerprint binds each token to
 the symbol's stored span, the **exact window start line**, and the file's stored
@@ -854,7 +859,7 @@ nothing about that language.
   coverage. Evidence-producing languages omit the key, so a normal payload is unchanged.
 - `hypotheses_total` / `hypotheses_omitted` — exact, not a truncated list
 - source state, one cause per field and never conflated:
-  - `source_truncated` — the definition outgrew the initial 40- or 80-line slice
+  - `source_truncated` — the definition outgrew the initial slice and remains incomplete
   - `source_shortened` — the wire budget removed lines the fixed slice would have held
   - `source_omitted` — the budget removed the slice entirely
   - `source_stale` — the file changed on disk after indexing; the head slice is

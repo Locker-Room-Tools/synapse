@@ -228,7 +228,7 @@ class NavigationTools:
 
         Source and one-hop evidence for normally 2-3 anchors.
         siblings={"from":i} reuses symbols[i].siblings (zero-based).
-        focus=impact favors callers and refs_in. Omit focus with line or src.next.
+        focus=impact favors callers and refs_in. Omit focus with line.
         mode=path finds exact/scoped calls [start,end] or [start,via,end].
         Check limits_hit. Misses are inconclusive.
         Add focus=source for POSIX caller excerpts via src[hop.src].
@@ -243,7 +243,7 @@ class NavigationTools:
         [file index, use line, resolution, confidence, usage kind]. null means unknown.
         Resolution is exact|scoped|unique-name|ambiguous|unresolved.
 
-        Pass a src.next continuation token alone for more source.
+        Pass a src.next continuation token alone. Optional focus=source.
         Check continuation_rejected, missing and coverage.
         Results bounded server-side, not proof of completeness.
         Treat source as read.

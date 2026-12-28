@@ -145,7 +145,9 @@ def test_all_windows_preserve_parser_rows_and_blank_boundaries(
         request = InspectRequest(symbols=(key,), line=line)
         return inspect_symbols(index, request, workspace_root=tmp_path)
 
-    head = json.loads(inspect(HANDLE))["symbols"][0]["src"]
+    assert json.loads(inspect(HANDLE))["symbols"][0]["src"]["text"].split("\n") == lines[1:]
+    fixed = InspectRequest((HANDLE,), focus="structure")
+    head = json.loads(inspect_symbols(index, fixed, workspace_root=tmp_path))["symbols"][0]["src"]
     assert head["text"].split("\n") == lines[1:41]
     page = json.loads(inspect(head["next"]))["continuations"][0]
     assert page["lines"] == [42, 42]

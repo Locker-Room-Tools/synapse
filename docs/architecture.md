@@ -911,7 +911,8 @@ package's internal decomposition, not separate import targets.
   thing budget pressure removes. Inspection resolves 1–8 compact handles or
   stable IDs, retrieves one hop of incoming/outgoing relations in batched reads,
   groups references by far endpoint **and** call evidence, bounds source slices
-  by default at 40 lines and relation groups at 12 per direction with visible
+  initially at 40 lines (up to 80 when a complete body fits after evidence
+  selection) and relation groups at 12 per direction with visible
   totals and omitted counts. Unresolved incoming references remain hypotheses.
   An optional focus changes projection order and defers reductions to selected
   sections. A single anchor can double the relevant section cap under the
