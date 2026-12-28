@@ -490,6 +490,14 @@ def _workspace_status(
     print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
     if trust != "exact match":
         print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
+    projects, partial = _csharp_choices(root) if provider == "csharp" else ([], False)
+    if projects or partial:
+        print("C# entries (excluding .git, bin, obj and node_modules):")
+        for project in projects:
+            print(f"  {project}")
+        if partial:
+            print("  Partial list: discovery limit reached or directory unreadable.")
+        return {"csharp": "Preview one entry with --project PATH --mcp-config AGENT."}, {}
     if provider in ("java", "swift", "php", "kotlin", "c", "cpp", "dart", "lua"):
         print("Manifest: explicit activation required. Use the serve options below.")
     elif not manifests:
@@ -543,16 +551,6 @@ def _workspace_status(
         elif len(manifests) > 1 or candidates[0].name == "go.work":
             entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
             launches[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
-    if provider == "csharp":
-        projects, partial = _csharp_choices(root)
-        if projects or partial:
-            print("C# entries (excluding .git, bin, obj and node_modules):")
-            for project in projects:
-                print(f"  {project}")
-            if partial:
-                print("  Partial list: discovery limit reached or directory unreadable.")
-            launches.pop(provider, None)
-            steps[provider] = "Preview one entry with --project PATH --mcp-config AGENT."
     return steps, launches
 
 
@@ -643,9 +641,7 @@ def list_backends(args: Namespace) -> int:
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
     if projects:
-        print(
-            f"\nVerified call paths | one trusted root manifest selects the backend | data: {data}"
-        )
+        print(f"\nVerified call paths | one manifest per trusted backend | data: {data}")
         for family, label, manifest, tools in projects:
             print(f"{label} | {manifest}")
             paths = {tool: _tool(tool) for tool in tools}
@@ -669,11 +665,10 @@ def list_backends(args: Namespace) -> int:
                 print(f"  Next: {step}")
         if provider in (None, "go"):
             print("  For sibling modules, use --workspace DIR --approve-manifest go.work.")
-        if provider in (None, "csharp"):
-            print(
-                "  For a nested C# project, use --workspace DIR --approve-manifest Api/Api.csproj."
-            )
+        if provider == "csharp" and args.workspace is None:
+            print("  For nested C#, use serve --workspace DIR --approve-manifest Api/Api.csproj.")
         if provider is None:
+            print("  For nested C# projects, use synapse backend list csharp --workspace DIR.")
             print(
                 "Repeat --approve-manifest with --workspace DIR for each selected backend family."
             )
