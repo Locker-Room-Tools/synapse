@@ -104,13 +104,13 @@ def clients(work: Path) -> None:
 
 
 def cleanup(tmp: tempfile.TemporaryDirectory[str]) -> None:
-    # Windows can briefly retain Codex's Git pack index after the client exits.
+    # Windows can briefly deny access to Codex's Git files after the client exits.
     for delay in (0.5, 0.5, 1, 2, 4, 8):
         try:
             tmp.cleanup()
             return
         except PermissionError as exc:
-            if getattr(exc, "winerror", None) != 5:
+            if getattr(exc, "winerror", None) not in (5, 32):
                 raise
             time.sleep(delay)
     tmp.cleanup()
