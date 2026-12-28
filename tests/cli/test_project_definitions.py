@@ -95,7 +95,25 @@ def test_project_definition(
     if file == "Api/Mixed.cs" and not helper:
         pytest.skip("Set SYNAPSE_TEST_GO_HELPER for Go and C#")
     for folder in folders:
-        shutil.copytree(Path(tools) / folder, data_root() / folder)
+        if folder == "pyright":
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-m",
+                    "synapse",
+                    "backend",
+                    "install",
+                    "python",
+                    "--package",
+                    str((Path(tools) / folder).resolve()),
+                ],
+                cwd=tmp_path,
+                check=True,
+                timeout=60,
+            )
+        else:
+            shutil.copytree(Path(tools) / folder, data_root() / folder)
     if language == "rust" and (Path(tools) / "lib").is_dir():
         shutil.copytree(Path(tools) / "lib", data_root() / "lib")
     root = tmp_path.resolve() / "project"

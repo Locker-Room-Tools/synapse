@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Install a trusted local Pyright package with `synapse backend install python --package DIR`.
+- See external server paths and missing host tools with `synapse backend list`.
+
 - Install a trusted local Go helper with `synapse backend install go --helper FILE --sha256 DIGEST`.
 - Install a trusted local Roslyn build with `synapse backend install csharp --package DIR`.
 

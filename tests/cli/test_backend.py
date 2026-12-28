@@ -105,6 +105,9 @@ def test_list_never_probes_or_activates(
     assert f"managed/go/v2/synapse-go{suffix}=found" in text
     assert "JAVA_HOME java + javac=found" in text and "SynapseJavac.class=found" in text
     assert ("sourcekit-lsp on PATH=found" in text) == (os.name == "posix")
+    if os.name == "posix":
+        assert str(tools / "sourcekit-lsp") in text
+    assert "Install LLVM with clangd" in text
     assert 'mode="definition"' in text and "JAVA_HOME java=found" in text
     assert "typescript/calls.cjs=found, typescript.js=missing" in text
     assert set(tmp_path.rglob("*")) == before
@@ -1056,3 +1059,49 @@ def test_kotlin_prerequisites_and_invalid_plugin(
     assert main(args) == 2
     assert "Invalid Kotlin helper JAR" in capsys.readouterr().err
     assert plugin.read_bytes() == b"old"
+
+
+def test_pyright_install_checks_bundle_before_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    package = tmp_path / "trusted pyright"
+    package.mkdir()
+    args = ["backend", "install", "python", "--package", str(package)]
+    store = data_root() / "managed/python"
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert main(args) == 2
+    assert "Node.js" in capsys.readouterr().err
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / "node"))
+    metadata = package / "package.json"
+    metadata.write_text('{"name":"pyright","version":"1.1.414"}')
+    with patch("subprocess.run") as probe:
+        assert main(args) == 2
+        for name in (
+            "index.js",
+            "langserver.index.js",
+            "dist/pyright.js",
+            "dist/pyright-langserver.js",
+            "dist/vendor.js",
+            "dist/pyright-internal.js",
+            "dist/typeshed-fallback/stdlib/builtins.pyi",
+        ):
+            path = package / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+        valid = metadata.read_bytes()
+        metadata.write_text('{"name":"pyright","version":"0"}')
+        assert main(args) == 2
+        probe.assert_not_called()
+        metadata.write_bytes(valid)
+        probe.return_value.stdout = b"pyright 1.1.414"
+        assert main(args) == 0
+        assert main(args) == 0
+        assert probe.call_args.kwargs["cwd"].is_relative_to(store)
+        (package / "index.js").write_bytes(b"new")
+        probe.return_value.stdout = b"pyright 0"
+        assert main(args) == 2
+        assert (store / "active").read_bytes() == b"v1"
+        assert (store / "v1/index.js").read_bytes() == b"fixture"
+        assert not (store / "v2").exists()

@@ -189,11 +189,15 @@ class PyrightCalls:
                 or path.resolve().is_relative_to(root)
             ):
                 raise ValueError("Expected external Pyright tools")
-        package = json.loads((self.server.parent / "package.json").read_bytes())
+        self.check_package(self.server.parent)
+
+    @classmethod
+    def check_package(cls, directory: Path) -> None:
+        package = json.loads((directory / "package.json").read_bytes())
         if (
             not isinstance(package, dict)
             or package.get("name") != "pyright"
-            or package.get("version") != self.VERSION
+            or package.get("version") != cls.VERSION
         ):
             raise ValueError("Unexpected Pyright version")
 
