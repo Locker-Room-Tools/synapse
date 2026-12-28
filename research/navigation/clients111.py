@@ -103,22 +103,36 @@ def clients(work: Path) -> None:
         print(f"{name} loaded both plugin tools")
 
 
+def cleanup(tmp: tempfile.TemporaryDirectory[str]) -> None:
+    # Windows can briefly retain Codex's Git pack index after the client exits.
+    for delay in (0.5, 0.5, 1, 2, 4, 8):
+        try:
+            tmp.cleanup()
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) != 5:
+                raise
+            time.sleep(delay)
+    tmp.cleanup()
+
+
 def main() -> None:
     tmp = tempfile.TemporaryDirectory()
+    failure = None
     try:
         work = Path(tmp.name).resolve()
         smoke(work)
         clients(work)
+    except BaseException as exc:
+        failure = exc
+        raise
     finally:
-        # Windows can briefly retain Codex's Git pack index after the client exits.
-        for attempt in range(6):
-            try:
-                tmp.cleanup()
-                break
-            except PermissionError as exc:
-                if getattr(exc, "winerror", None) != 5 or attempt == 5:
-                    raise
-                time.sleep(0.5)
+        try:
+            cleanup(tmp)
+        except OSError as error:
+            if failure is None:
+                raise
+            failure.add_note(f"Cleanup of {tmp.name} also failed: {error}")
 
 
 if __name__ == "__main__":
