@@ -13,7 +13,7 @@ from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
 from synapse.core.navigation import definition_languages
-from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage
+from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage
 from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
@@ -33,7 +33,7 @@ _registered: WeakKeyDictionary[
         set[str],
         SemanticWorkspace | PathOwners | PluginWorkspace | None,
         bool,
-        tuple[Path, Path | ClangPackage | LuaPackage | PhpPackage] | None,
+        tuple[Path, Path | ClangPackage | DartPackage | LuaPackage | PhpPackage] | None,
     ],
 ] = WeakKeyDictionary()
 
@@ -45,6 +45,7 @@ def register_tools(
     workspace: SemanticWorkspace | PathOwners | PluginWorkspace | None = None,
     inline_java: bool = False,
     swift: tuple[Path, Path] | None = None,
+    dart: DartPackage | None = None,
     lua: LuaPackage | None = None,
     php: PhpPackage | None = None,
     clangd: ClangPackage | None = None,
@@ -59,9 +60,9 @@ def register_tools(
 
     if isinstance(workspace, SemanticWorkspace) and not workspace.path_languages:
         raise ValueError("A path provider requires a language")
-    if sum(x is not None for x in (php, clangd, lua, swift)) > 1:
+    if sum(x is not None for x in (php, clangd, dart, lua, swift)) > 1:
         raise ValueError("Choose one saved definition provider")
-    package = php or clangd or lua
+    package = php or clangd or dart or lua
     requested = (package.snapshot.root, package) if package is not None else swift
     names, bound, enabled, saved = _registered.setdefault(
         server, (set(), workspace, inline_java, requested)
@@ -87,6 +88,8 @@ def register_tools(
                         if isinstance(saved[1], PhpPackage)
                         else "Swift package"
                     )
+                    if isinstance(saved[1], DartPackage):
+                        scope = "Dart prefixed calls in approved files"
                     if isinstance(saved[1], LuaPackage):
                         scope = "Lua dot calls in approved files"
                     if isinstance(saved[1], ClangPackage):
@@ -126,6 +129,7 @@ def run(
     approved_manifests: tuple[str, ...] | None = None,
     approved_monitors: tuple[SemanticWorkspace, ...] = (),
     sourcekit_lsp: Path | None = None,
+    dart: DartPackage | None = None,
     lua: LuaPackage | None = None,
     php: PhpPackage | None = None,
     clangd: ClangPackage | None = None,
@@ -135,9 +139,9 @@ def run(
     The host supplies unstarted monitors and explicitly names any companion manifests.
     A SourceKit-LSP path enables saved Swift lookup only with an explicit, trusted root.
     """
-    package = php or clangd or lua
+    package = php or clangd or dart or lua
     if package is not None and (
-        sum(x is not None for x in (php, clangd, lua)) > 1
+        sum(x is not None for x in (php, clangd, dart, lua)) > 1
         or workspace_path is None
         or Path(workspace_path) != package.snapshot.root
         or sourcekit_lsp is not None
@@ -211,7 +215,14 @@ def run(
         else FastMCP("synapse", instructions=instructions)
     )
     register_tools(
-        server, profile, workspace=workspace, swift=swift, php=php, clangd=clangd, lua=lua
+        server,
+        profile,
+        workspace=workspace,
+        swift=swift,
+        php=php,
+        clangd=clangd,
+        dart=dart,
+        lua=lua,
     )
     stop = Event()
     policy = cache_policy()

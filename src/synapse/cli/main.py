@@ -65,7 +65,7 @@ from synapse.core.lifecycle import (
     repair_running_watch,
     workspace_status_payload,
 )
-from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage, SwiftPackage
+from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage, SwiftPackage
 from synapse.core.watch import (
     SemanticWorkspace,
     javac_workspace,
@@ -570,13 +570,20 @@ def _handle_serve(args: Namespace) -> int:
     sources = args.kotlin_source
     kotlin = sources or args.kotlin_plugin or any(item is not None for item in mixed)
     php_dirs = args.php_source_dir or []
-    lua = bool(args.lua_ls or args.lua_source)
-    if lua or args.clangd or args.clang_source:
-        binary, files = (args.lua_ls, args.lua_source) if lua else (args.clangd, args.clang_source)
-        tool, source = ("--lua-ls", "--lua-source") if lua else ("--clangd", "--clang-source")
+    selected = [
+        (provider, tool, source, binary, files)
+        for provider, tool, source, binary, files in (
+            (DartPackage, "--dart", "--dart-source", args.dart, args.dart_source),
+            (LuaPackage, "--lua-ls", "--lua-source", args.lua_ls, args.lua_source),
+            (ClangPackage, "--clangd", "--clang-source", args.clangd, args.clang_source),
+        )
+        if binary or files
+    ]
+    if selected:
+        provider, tool, source, binary, files = selected[0]
         if (
             not args.workspace
-            or (lua and (args.clangd or args.clang_source))
+            or len(selected) != 1
             or not binary
             or not files
             or args.phpantom
@@ -590,7 +597,6 @@ def _handle_serve(args: Namespace) -> int:
             raise ValueError(f"Use --workspace, {tool} PATH and repeated {source} FILE.")
         root = require_workspace_path(args.workspace)
         try:
-            provider = LuaPackage if lua else ClangPackage
             package = provider.capture(root, binary, tuple(files))
         except (OSError, RuntimeError, ValueError):
             print(
@@ -605,6 +611,7 @@ def _handle_serve(args: Namespace) -> int:
             approved_manifests=(),
             available_update=updates.startup_notice(),
             clangd=package if isinstance(package, ClangPackage) else None,
+            dart=package if isinstance(package, DartPackage) else None,
             lua=package if isinstance(package, LuaPackage) else None,
         )
         return 0
@@ -1122,6 +1129,18 @@ def build_parser() -> ArgumentParser:
         help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
         "outside the package. Requires --workspace "
         "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    serve_parser.add_argument(
+        "--dart",
+        type=Path,
+        metavar="PATH",
+        help="Dart SDK executable for saved definitions in a trusted POSIX workspace.",
+    )
+    serve_parser.add_argument(
+        "--dart-source",
+        action="append",
+        metavar="FILE",
+        help="Approve one root-level Dart file. Repeat for up to eight files.",
     )
     serve_parser.add_argument(
         "--lua-ls",

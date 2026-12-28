@@ -30,6 +30,7 @@ from synapse.core.navigation import (
     OrientRequest,
     inspect_call_use,
     inspect_clang_use,
+    inspect_dart_use,
     inspect_lua_use,
     inspect_php_use,
     inspect_swift_use,
@@ -37,7 +38,7 @@ from synapse.core.navigation import (
     orient_workspace,
 )
 from synapse.core.provenance import runtime_provenance
-from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage
+from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage
 from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import watch_status_payload
 from synapse.core.workspace import db_path, require_workspace_path
@@ -277,7 +278,9 @@ class NavigationTools:
 class DefinitionInspection:
     navigation: NavigationTools
     root: Path
-    backend: Path | ClangPackage | LuaPackage | PhpPackage | SemanticWorkspace | PathOwners
+    backend: (
+        Path | ClangPackage | DartPackage | LuaPackage | PhpPackage | SemanticWorkspace | PathOwners
+    )
 
     async def synapse_inspect(
         self,
@@ -315,6 +318,8 @@ class DefinitionInspection:
             return inspect_call_use(index, self.backend, symbols[0], line, column)
         if isinstance(self.backend, ClangPackage):
             return await inspect_clang_use(self.backend, symbols[0], line, column)
+        if isinstance(self.backend, DartPackage):
+            return await inspect_dart_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, LuaPackage):
             return await inspect_lua_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, PhpPackage):

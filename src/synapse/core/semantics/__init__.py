@@ -2,6 +2,7 @@
 
 from synapse.core.semantics.calls import CallBatch
 from synapse.core.semantics.clangd import ClangPackage
+from synapse.core.semantics.dart import DartPackage
 from synapse.core.semantics.evidence import (
     BatchManifest,
     Binding,
@@ -15,7 +16,7 @@ from synapse.core.semantics.evidence import (
 from synapse.core.semantics.go import GoProducer
 from synapse.core.semantics.java import JavacCalls
 from synapse.core.semantics.kotlin import KotlinCalls, KotlinJavaBuild
-from synapse.core.semantics.lua import LuaPackage
+from synapse.core.semantics.modules import LuaPackage
 from synapse.core.semantics.php import PhpPackage
 from synapse.core.semantics.pyright import PyrightCalls
 from synapse.core.semantics.roslyn import RoslynCalls, RoslynPoint, UnsupportedInputs
@@ -30,6 +31,7 @@ __all__ = [
     "Binding",
     "CallBatch",
     "ClangPackage",
+    "DartPackage",
     "Evidence",
     "Gap",
     "GoProducer",

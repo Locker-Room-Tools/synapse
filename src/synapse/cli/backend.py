@@ -375,7 +375,7 @@ def _workspace_status(
     print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
     if trust != "exact match":
         print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
-    if provider in ("java", "swift", "php", "kotlin", "c", "cpp", "lua"):
+    if provider in ("java", "swift", "php", "kotlin", "c", "cpp", "dart", "lua"):
         print("Manifest: explicit activation required. Use the serve options below.")
     elif not manifests:
         print("Manifest: No supported root manifest. Check the workspace directory.")
@@ -462,7 +462,16 @@ def list_backends(args: Namespace) -> int:
     projects = [row for row in PROJECT_BACKENDS if provider is None or row[0] == provider]
     if args.workspace is not None and not args.workspace.is_dir():
         raise ValueError(f"Cannot read workspace directory: {args.workspace}")
-    if not projects and provider not in ("swift", "java", "kotlin", "php", "c", "cpp", "lua"):
+    if not projects and provider not in (
+        "swift",
+        "java",
+        "kotlin",
+        "php",
+        "c",
+        "cpp",
+        "dart",
+        "lua",
+    ):
         print("Structural navigation only.")
         return 0
     data = data_root()
@@ -522,12 +531,16 @@ def list_backends(args: Namespace) -> int:
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
-    if projects or provider in ("java", "swift", "php", "c", "cpp", "lua"):
+    if projects or provider in ("java", "swift", "php", "c", "cpp", "dart", "lua"):
         print('synapse_inspect mode="definition": one caller handle, line and UTF-8 byte column.')
     if provider in (None, "java"):
         _java_tools()
     if provider in (None, "swift"):
         _swift_tools()
+    if provider in (None, "dart"):
+        print("Dart (Dart SDK) | prefixed calls in approved root-level files on POSIX")
+        print("  " + _status("dart on PATH", _tool("dart")))
+        print("  Use --dart PATH and repeat --dart-source FILE for caller and target.")
     if provider in (None, "lua"):
         print("Lua (LuaLS) | dot calls in approved root-level files on POSIX")
         print("  " + _status("lua-language-server on PATH", _tool("lua-language-server")))
