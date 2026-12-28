@@ -47,13 +47,12 @@ Decode endpoints by `group_fields`, sites and hypotheses by `site_fields`.
 
 ## 4. Follow relations
 
-Follow returned handles only to close a specific open facet.
-For `call_sites`, choose by source order and pass one returned `id` alone
-in `symbols`. If it is stale, inspect the caller again for fresh IDs.
-Do not inspect the same handle twice for the same evidence. For an unseen
-use, try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
-Add `mode="snippet"` for a Python call. If ambiguous, choose `column`
-from `columns` (1-based UTF-8 bytes) or use the line window. Refresh sites after edits.
+Follow handles for a specific open facet. Do not inspect the same handle twice
+for the same evidence. For source-ordered `call_sites`, pass one `id` alone
+in `symbols`. Reinspect the caller for stale IDs.
+For unseen uses try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
+Add `mode="snippet"` for Python calls. Choose `column` from `columns`
+(1-based UTF-8 bytes) or use the line window. Refresh sites after edits.
 
 ## 5. Close gaps
 
@@ -65,13 +64,13 @@ facet and report verified or unresolved.
 
 ## 6. Shell fallback
 
-Use shell only when Synapse cannot establish the required evidence.
+Use shell only for evidence gaps.
 
 - read beyond a truncated source slice when no continuation token was
   offered;
 - find an exact configuration string or local value;
 - inspect generated files or unsupported syntax;
-- close a dynamic-dispatch gap that indexed relations cannot establish.
+- close a dynamic-dispatch gap.
 
 Never:
 
@@ -105,8 +104,7 @@ instead of completing the chain by assumption.
 
 Treat each requested risk as its own ledger facet with its own closing
 attempt: inspect the guard, probe, or recovery path it depends on
-before selecting it. Prefer a verified chain over a striking claim you
-could not verify.
+before selecting it.
 
 ## 9. Synthesize and stop
 
