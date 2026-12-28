@@ -37,7 +37,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens_for_chars,
     serialize,
 )
-from synapse.core.navigation.call_definition import inline_java_calls, published_call
+from synapse.core.navigation.call_definition import inline_java_calls, inspect_site, published_call
 from synapse.core.navigation.call_path import _missing_path, inspect_call_path
 from synapse.core.navigation.continuation import (
     continuation_token,
@@ -776,6 +776,17 @@ def inspect_symbols(
     token_budget = clamp(request.token_budget, INSPECT_MIN_TOKEN_BUDGET, PUBLIC_MAX_TOKEN_BUDGET)
 
     with index.read_session() as reads:
+        if any(key.startswith("u_") and "@" in key for key in request.symbols):
+            if (
+                len(request.symbols) != 1
+                or request.mode != "default"
+                or request.focus != "default"
+                or request.line is not None
+            ):
+                raise ValueError("Pass one call site alone without options")
+            if workspace is not None and workspace.root != workspace_root:
+                workspace = None
+            return inspect_site(reads, workspace, request.symbols[0])
         if request.mode == "di":
             return inspect_registrations(reads, workspace_root, request.symbols[0], token_budget)
         if request.mode == "path":

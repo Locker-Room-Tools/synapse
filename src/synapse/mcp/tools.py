@@ -299,7 +299,8 @@ class DefinitionInspection:
         mode: InspectMode | Literal["definition"] = "default",
         column: _Coordinate = None,
     ) -> str:
-        """mode=definition resolves a saved identifier in the approved workspace.
+        """For call_sites in source order, pass one returned id alone in symbols.
+        mode=definition resolves a saved identifier in the approved workspace.
         Pass one containing symbol, line and column (1-based UTF-8 bytes), no focus.
         Check definition or definition_rejected. No editor buffers.
         """

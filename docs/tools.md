@@ -362,8 +362,20 @@ the call by one-based line and UTF-8 byte column. Read `provider`, `h`, `file`,
 `line`, `source` and `truncated` for the verified destination. The original
 `callees` row still describes the structural ambiguity.
 
+For two or three visible invocations of the same ambiguous name, a ready
+Roslyn monitor can provide `call_sites` in source order. For example, in
+`Pick(amount) + Pick("a")`, use the second entry's `id` to follow the
+string call. Copy it verbatim as the only item in `symbols`.
+
+```json
+{"symbols":["<second call_sites id>"]}
+```
+
+Check `definition` or `definition_rejected`. A site ID belongs to one workspace
+and analysis generation. Inspect the caller again after edits or a restart.
+
 Synapse keeps the source and relations first. If space is tight, the monitor
-is busy or the evidence is unavailable, the field is absent. Use the
+is busy or the evidence is unavailable, these fields are absent. Use the
 position lookup below if you still need the destination.
 
 #### Opening a verified call by position

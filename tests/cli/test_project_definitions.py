@@ -37,7 +37,8 @@ from synapse.core.workspace import data_root
             "App.cs",
             "class App { static int start() => leaf();\nstatic int leaf() => 7;\n"
             "static int pick(int n) => n;\nstatic int pick(string n) => 0;\n"
-            "static int quote() => /* café */ pick(7); }\n",
+            "static int quote() => /* café */ pick(7);\n"
+            'static int pair() => /* café */ pick(1) + pick("x"); }\n',
             ("roslyn",),
         ),
         (
@@ -260,7 +261,7 @@ def test_project_definition(
 
             terms = ["start", "leaf"]
             if file == "App.cs":
-                terms.append("quote")
+                terms.extend(["quote", "pair"])
             if file == "app/src/lib.rs":
                 terms.extend(["render", "label", "bill", "price"])
             elif file == "Api/Mixed.cs":
@@ -307,8 +308,20 @@ def test_project_definition(
                     assert page["symbols"][0]["callees"][0][4][0][2] == "ambiguous"
 
                 await overload(3)
+                async with asyncio.timeout(45):
+                    while True:
+                        page = await call("synapse_inspect", symbols=[handles["pair"]])
+                        if "call_sites" in page:
+                            break
+                        await asyncio.sleep(0.1)
+                first, second = page["call_sites"]
+                for choice, expected in ((first, 3), (second, 4)):
+                    result = await call("synapse_inspect", symbols=[choice["id"]])
+                    assert result["definition"]["line"] == expected
                 source.write_text(body.replace("pick(7)", 'pick("a")'))
                 await overload(4)
+                stale = await call("synapse_inspect", symbols=[second["id"]])
+                assert stale["definition_rejected"] == "stale" and "definition" not in stale
             if destination != source:
                 path = await call(
                     "synapse_inspect", symbols=[handles["start"], handles["leaf"]], mode="path"

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections import Counter
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
@@ -114,12 +115,16 @@ def _inspect_use(
     line: int,
     column: int,
     provider: str,
+    *,
+    site_id: str | None = None,
 ) -> str:
     kotlin = provider == "kotlinc"
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(host.root):
         item: dict[str, object] = {"gap": "untrusted"}
     elif (snapshot := host.current()) is None:
         item = {"gap": host.failure_reason}
+    elif site_id is not None and site_id != _site_id(snapshot, caller, line, column):
+        item = {"gap": "stale"}
     else:
         item = json.loads(
             _inspect_call_target(
@@ -313,8 +318,33 @@ def _target_source(
     )
 
 
+def _site_id(snapshot: Snapshot, caller: str, line: int, column: int) -> str:
+    """Bind the saved position to the same approved root and publication."""
+    key = f"{snapshot.root}\0{snapshot.generation}\0{caller}\0{line}\0{column}"
+    return f"u_{caller[2:]}@{line}.{column}:{symbol_handle(key)[2:]}"
+
+
+def inspect_site(
+    reads: ReadProjections, workspace: "SemanticWorkspace | PathOwners | None", site_id: str
+) -> str:
+    from synapse.core.watch import PathOwners
+
+    match = re.fullmatch(
+        r"u_([A-Za-z0-9_-]{22})@([1-9][0-9]{0,8})\.([1-9][0-9]{0,8}):[A-Za-z0-9_-]{22}", site_id
+    )
+    if not match:
+        return render_definition({"gap": "invalid-site"}, "saved-call-definition")
+    host = workspace.owners.get("csharp") if isinstance(workspace, PathOwners) else workspace
+    if not host or host.provider != "Roslyn" or host.path_languages != ("csharp",):
+        return render_definition({"gap": "unavailable"}, "saved-call-definition")
+    digest, line, column = match.groups()
+    return _inspect_use(
+        reads, host, "s_" + digest, int(line), int(column), host.provider, site_id=site_id
+    )
+
+
 def published_call(reads: ReadProjections, raw: str, batch: CallBatch) -> str | None:
-    """Add one visible ambiguous invocation without changing any structural evidence."""
+    """Show a single overload directly or offer a choice in source order."""
     page = json.loads(raw)
     if len(page.get("symbols", ())) != 1:
         return None
@@ -324,45 +354,58 @@ def published_call(reads: ReadProjections, raw: str, batch: CallBatch) -> str | 
     if not src or not src.get("text") or entry.get("out_omitted") or len(groups) != 1:
         return None
     group = groups[0]
-    if group[0] is not None or len(group) != 5 or len(group[4]) != 1:
+    if group[0] is not None or len(group) != 5 or not group[4]:
         return None
-    file, line, resolution, _, usage = group[4][0]
-    if (
-        file != entry["f"]
-        or resolution != "ambiguous"
-        or usage != "invocation"
-        or line is None
-        or not src["lines"][0] <= line <= src["lines"][1]
-    ):
-        return None
+    lines = []
+    for file, line, resolution, _, usage in group[4]:
+        if (
+            file != entry["f"]
+            or resolution != "ambiguous"
+            or usage != "invocation"
+            or line is None
+            or not src["lines"][0] <= line <= src["lines"][1]
+        ):
+            return None
+        lines.append(line)
     caller = entry["h"]
     owner = reads.get_symbols_by_handles([caller]).get(caller)
     if not owner or owner.language != "csharp":
         return None
-    facts = batch.candidates(owner, False, 1)
-    if not facts:
+    facts = batch.candidates(owner, False, len(lines))
+    if not facts or len(facts) != len(lines):
         return None
-    (fact,) = facts
-    bound = bind(reads, fact, batch.snapshot)
-    site = bound.call_site
-    if (
-        bound.gap
-        or not bound.handle
-        or bound.owner_handle != caller
-        or not site
-        or site.start_line != line
-        or not site.start_byte_col
-        or site.to_name != group[1]
-    ):
-        return None
-    hit = _target_source(reads, fact, batch.snapshot, bound.handle, 5)
-    if isinstance(hit, str) or len(serialize(hit).encode()) > _TARGET_BYTES:
-        return None
-    page["published_calls"] = [
-        dict(
-            use=[line, site.start_byte_col], provider=batch.snapshot.provider, role=fact.role, **hit
-        )
-    ]
+    choices = []
+    for fact, line in zip(sorted(facts, key=lambda x: x.site.start), sorted(lines), strict=True):
+        bound = bind(reads, fact, batch.snapshot)
+        site = bound.call_site
+        if (
+            bound.gap
+            or not bound.handle
+            or bound.owner_handle != caller
+            or not site
+            or site.start_line != line
+            or not site.start_byte_col
+            or site.to_name != group[1]
+        ):
+            return None
+        column = site.start_byte_col
+        if len(lines) > 1:
+            choices.append(
+                dict(
+                    name=site.to_name,
+                    use=[line, column],
+                    id=_site_id(batch.snapshot, caller, line, column),
+                )
+            )
+            continue
+        hit = _target_source(reads, fact, batch.snapshot, bound.handle, 5)
+        if isinstance(hit, str) or len(serialize(hit).encode()) > _TARGET_BYTES:
+            return None
+        page["published_calls"] = [
+            dict(use=[line, column], provider=batch.snapshot.provider, role=fact.role, **hit)
+        ]
+        return _fit_calls(page)
+    page["call_sites"] = choices
     return _fit_calls(page)
 
 

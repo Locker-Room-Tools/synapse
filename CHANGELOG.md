@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Follow a specific C# overload by passing a returned `call_sites` ID to
+  ordinary inspection. Two calls on the same line can be selected in source
+  order without computing UTF-8 byte columns.
+
 ## [0.37.0] - 2026-12-28
 
 ### Added
