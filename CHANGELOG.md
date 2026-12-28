@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Inspect Dart functions and methods with their bodies. Methods no longer
+  appear a second time as standalone functions.
+
 ## [0.28.0] - 2026-12-28
 
 ### Added
