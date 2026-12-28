@@ -44,6 +44,37 @@ def test_register_tools_exposes_exactly_the_profile_surface() -> None:
     assert _registered_names(server) == DEFAULT_TOOLS
 
 
+@pytest.mark.parametrize("profile", [ToolProfile.DEFAULT, ToolProfile.FULL])
+def test_navigation_rejects_unknown_keys_before_workspace_access(
+    profile: ToolProfile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult, TextContent
+
+    from synapse.mcp import tools
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("Unexpected workspace access")
+
+    monkeypatch.setattr(tools, "_navigation_workspace", unexpected)
+    server = FastMCP("synapse-test")
+    register_tools(server, profile)
+    schemas = {tool.name: tool.inputSchema for tool in anyio.run(server.list_tools)}
+    handler = server._mcp_server.request_handlers[CallToolRequest]
+    for name, key, expected, args in (
+        ("synapse_orient", "query", "terms", {}),
+        ("synapse_inspect", "include", "symbols", {"symbols": ["py:caller"]}),
+    ):
+        assert schemas[name]["additionalProperties"] is False
+        params = CallToolRequestParams(name=name, arguments={**args, key: "private-value"})
+        reply = anyio.run(handler, CallToolRequest(params=params)).root
+        assert isinstance(reply, CallToolResult) and reply.isError
+        block = reply.content[0]
+        assert isinstance(block, TextContent)
+        assert key in block.text and expected in block.text and "private-value" not in block.text
+    if profile == ToolProfile.FULL:
+        assert "query" in schemas["synapse_search_symbols"]["properties"]
+
+
 def test_register_tools_state_does_not_leak_across_server_instances() -> None:
     """A fresh server must never inherit a collected server's registration state.
 
@@ -156,13 +187,18 @@ def test_inspect_options_on_the_mcp_request_handler(
         compact = {"symbols": selectors, "mode": "compact"}
         assert not anyio.run(call, compact).isError
         assert passed[-1] == (None, "default", "compact")
+        assert not anyio.run(call, {**compact, "focus": "source"}).isError
+        assert passed[-1] == (None, "source", "compact")
         for extra in (
             {"symbols": ["a", "b", "c", "d"]},
             {"line": 2},
-            {"focus": "source"},
+            {"focus": "structure"},
             {"column": 1},
         ):
             assert anyio.run(call, {**compact, **extra}).isError
+    for size in range(4, 9):
+        oversized = {"symbols": list("abcdefgh"[:size]), "mode": "compact", "focus": "source"}
+        assert anyio.run(call, oversized).isError
     for selectors in (["a", "b"], ["a", "b", "c"]):
         path_args = {"symbols": selectors, "mode": "path"}
         assert not anyio.run(call, {**path_args, "focus": "source"}).isError

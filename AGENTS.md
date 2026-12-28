@@ -141,7 +141,7 @@ This file is the contract for any human or AI agent contributing to THIS reposit
   For ambiguous calls, `column` selects the callee's one-based UTF-8 byte
   position. If the position is unknown, use the ordinary line window.
   For source and one-hop evidence without hierarchy, `mode="compact"` takes
-  one to three plain selectors. Omit focus, line and continuation tokens.
+  one to three plain selectors and optional `focus="source"`. Omit line and continuation tokens.
   Repeated sibling lists may use `{"from": i}` to reference `symbols[i].siblings`.
   Optional `focus` prioritizes source, callers, callees, impact (incoming calls and
   references), or structure. Omit it with line, continuation and snippet requests.
