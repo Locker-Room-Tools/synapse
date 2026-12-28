@@ -1,4 +1,4 @@
-"""Read-only backend inventory and explicit helper installation."""
+"""Local backend inventory, helper installation and trusted client launch."""
 
 import json
 import os
@@ -358,6 +358,61 @@ def _workspace_config(directory: Path, provider: str | None, agent: str) -> tupl
             "Expected one regular, unlinked root manifest per selected backend family."
         )
     return root, render_mcp_config(root, agent_id=agent, manifests=entries)
+
+
+CLIENT_COMMANDS = {"codex": "codex", "claude-code": "claude", "opencode": "opencode"}
+
+
+def start_backend(args: Namespace) -> int:
+    """Preview or launch an installed client with a process-scoped workspace grant."""
+    root, manifests, _ = _workspace_selection(args.workspace, None, include_go_work=True)
+    if manifests != [root / "go.mod"] or not _file(manifests[0]):
+        raise ValueError(
+            "Expected a single unlinked go.mod at the root. "
+            "For other projects use synapse backend list --workspace DIR --mcp-config AGENT."
+        )
+    data = data_root().resolve()
+    if data.is_relative_to(root):
+        raise ValueError("Keep the Synapse data directory outside the workspace.")
+    try:
+        helper, _ = project_helper_paths(data, "go", workspace=root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Check the Go tool selection under {data / 'managed/go'}.") from exc
+    if not _file(helper, executable=True):
+        raise ValueError(f"Stage an executable Go helper at {helper}.")
+
+    def executable(name: str) -> str:
+        tool = shutil.which(name)
+        if (
+            not tool
+            or not Path(tool).is_absolute()
+            or Path(tool).is_relative_to(root)
+            or Path(tool).resolve().is_relative_to(root)
+        ):
+            raise ValueError(f"Put a trusted {name} executable outside the workspace on PATH.")
+        return tool
+
+    client = executable(CLIENT_COMMANDS[args.agent])
+    sdk = executable("go")
+    print(f"Client: {client}")
+    print(f"Go: {sdk}")
+    print(f"Go helper: {helper}")
+    print(f"Working directory and SYNAPSE_TRUSTED_WORKSPACE: {root}")
+    print("The client and its children may run project tools. No MCP settings will be edited.")
+    print("Requires an installed Synapse integration. Backend not verified.")
+    if not args.trust:
+        print("Preview only. Repeat with --trust to launch the client for this workspace.")
+        return 0
+    print("To revoke, exit the client and restart without the grant.", flush=True)
+    try:
+        return subprocess.run(
+            [client],
+            cwd=root,
+            env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root)),
+            check=False,
+        ).returncode
+    except OSError as exc:
+        raise ValueError(f"Cannot start {client}: {exc}") from exc
 
 
 def _workspace_status(

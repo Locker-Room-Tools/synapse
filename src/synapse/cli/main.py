@@ -28,11 +28,13 @@ from synapse.cli.adapters import (
     resolve_project_skill_path,
 )
 from synapse.cli.backend import (
+    CLIENT_COMMANDS,
     install_java,
     install_kotlin,
     install_typescript,
     kotlin_home,
     list_backends,
+    start_backend,
 )
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
@@ -1066,6 +1068,15 @@ def build_parser() -> ArgumentParser:
     )
     _lua_options(backend_list)
     backend_list.set_defaults(func=list_backends)
+    start = backend_commands.add_parser(
+        "start", allow_abbrev=False, help="Preview a trusted Go session with an installed client"
+    )
+    start.add_argument("agent", choices=CLIENT_COMMANDS)
+    start.add_argument("--workspace", type=Path, default=Path("."), metavar="DIR")
+    start.add_argument(
+        "--trust", action="store_true", help="Allow project tools and launch the client now"
+    )
+    start.set_defaults(func=start_backend)
     install_backend = backend_commands.add_parser("install", help="Install a local helper")
     providers = install_backend.add_subparsers(required=True)
     providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(

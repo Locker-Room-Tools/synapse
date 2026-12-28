@@ -948,6 +948,39 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 ### Verified paths in trusted projects
 
+#### Start one trusted Go session
+
+If you already use the Synapse plugin in Codex, Claude Code or OpenCode,
+you can enable Go navigation for one client process without editing MCP
+settings. Install the [Go helper](#offline-go-helper) and put the Go SDK
+and client on PATH outside your project. Start in a project with a single
+root `go.mod` and no other supported root manifest.
+
+```sh
+synapse backend start codex --workspace .
+```
+
+Check the client, Go executable, helper and absolute project root in the
+preview. It runs no project tools. If you trust this project and its build
+inputs, repeat the command with explicit approval.
+
+```sh
+synapse backend start codex --workspace . --trust
+```
+
+Use `claude-code` or `opencode` instead of `codex` for those clients.
+The launcher sets `SYNAPSE_TRUSTED_WORKSPACE` for the client and its
+descendants, including other threads in that process. It leaves the parent
+shell and client configuration unchanged. Exit the client and restart it
+normally without that variable to return to structural navigation.
+
+Starting the client does not verify a call. Ask the agent to
+[open a known call](tools.md#opening-a-verified-call-by-position) and check
+the returned file, line and `go/packages` provider. If the project has a
+`go.work` or multiple manifests, use [explicit selection](#select-projects-by-manifest).
+
+#### Check backend prerequisites
+
 Run `synapse backend list` in the same environment as your server to
 check local grammars, helper files and host tools. Add a language ID to
 focus on one setup, for example `synapse backend list java`,
