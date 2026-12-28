@@ -39,6 +39,11 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     [
         (),
         ("../rates.lua",),
+        ("cli/../rates.lua",),
+        ("/cli/order.lua",),
+        ("cli//order.lua",),
+        ("cli/./order.lua",),
+        ("cli/order.lua", "CLI/ORDER.lua"),
         ("rates.lua", "RATES.lua"),
         (".luarc.lua",),
         tuple(f"file{i}.lua" for i in range(9)),
@@ -58,6 +63,19 @@ def test_approval(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         LuaPackage.capture(project, BINARY, FILES)
 
 
+def test_nested_approval_rechecks_directory(project: Path) -> None:
+    folder = project / "cli"
+    folder.mkdir()
+    (project / "order.lua").rename(folder / "order.lua")
+    files = ("cli/order.lua", "rates.lua")
+    package = LuaPackage.capture(project, BINARY, files)
+    folder.rename(project / "original")
+    folder.symlink_to(project / "original", target_is_directory=True)
+    assert package.current() is None
+    with pytest.raises(OSError):
+        LuaPackage.capture(project, BINARY, files)
+
+
 def test_only_call_field(project: Path) -> None:
     (project / "order.lua").write_text("local p = r.price\nr.price()\nr:price()\n")
     package = LuaPackage.capture(project, BINARY, FILES)
@@ -67,18 +85,24 @@ def test_only_call_field(project: Path) -> None:
     assert package.select("order.lua", 3, 3) is None
 
 
-def test_bind_declaration_only(project: Path) -> None:
+@pytest.mark.parametrize("caller_file", ["order.lua", "cli/tools/order.lua"])
+def test_bind_declaration_only(project: Path, caller_file: str) -> None:
+    if caller_file != "order.lua":
+        (project / caller_file).parent.mkdir(parents=True)
+        (project / "order.lua").rename(project / caller_file)
+        (project / "cli/ignored.lua").write_text("return {}")
+    files = (caller_file, "rates.lua")
     (project / "rates.lua").write_text(
         "local r = {}\nfunction r.price(n) return r.price(n) end\nreturn r\n"
     )
     index_workspace(project)
-    package = LuaPackage.capture(project, BINARY, FILES)
+    package = LuaPackage.capture(project, BINARY, files)
     with SymbolIndex(db_file_path(project), read_only=True).read_session() as reads:
-        (caller,) = reads.list_symbols_for_file("order.lua")
+        (caller,) = reads.list_symbols_for_file(caller_file)
 
     async def lookup(column: int, *, edit: bool = False) -> str:
         async def answer(root: Path, *args: object, **kwargs: object) -> object:
-            assert {p.name for p in root.iterdir()} == set(FILES)
+            assert {p.relative_to(root).as_posix() for p in root.rglob("*.lua")} == set(files)
             if edit:
                 (project / "rates.lua").write_text("return {}")
             return [

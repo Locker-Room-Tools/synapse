@@ -219,12 +219,15 @@ the following from its root using the real absolute path to the executable.
 ```sh
 SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
   --lua-ls /opt/luals/bin/lua-language-server \
-  --lua-source order.lua --lua-source rates.lua
+  --lua-source cli/order.lua --lua-source rates.lua
 ```
 
-Approve up to eight root-level UTF-8 files (4 MiB total). Use simple
-filenames with ASCII letters, digits, underscores or hyphens and the
-`.lua` suffix. Only these files are copied to the temporary project.
+Approve up to eight UTF-8 files (4 MiB total) relative to the workspace
+root. Use `/` between directories. Each directory and the filename before
+`.lua` may contain ASCII letters, digits, underscores and hyphens.
+Synapse preserves these paths in a temporary project. Approving
+`cli/order.lua` excludes its siblings unless you list them separately.
+Absolute paths, `.` and `..` components and symlinks are rejected.
 Include modules needed by the lookup. Project configuration and custom
 module paths are omitted. Restart the server after changing the inputs.
 
