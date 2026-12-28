@@ -353,6 +353,19 @@ reads up to 8 MiB in total (256 KiB per module) and returns up to 12 rows.
 restrictions. Other failures include `unknown-symbol`, `missing-grammar`
 and `over-budget`. Use ordinary inspection to investigate gaps.
 
+#### Reading a verified C# overload
+
+Inspect one method with the default options. If its only visible invocation
+is ambiguous and an approved Roslyn monitor already has a current result,
+the response can include one entry in `published_calls`. Its `use` identifies
+the call by one-based line and UTF-8 byte column. Read `provider`, `h`, `file`,
+`line`, `source` and `truncated` for the verified destination. The original
+`callees` row still describes the structural ambiguity.
+
+Synapse keeps the source and relations first. If space is tight, the monitor
+is busy or the evidence is unavailable, the field is absent. Use the
+position lookup below if you still need the destination.
+
 #### Opening a verified call by position
 
 Start `synapse serve --workspace DIR` with a trusted [project

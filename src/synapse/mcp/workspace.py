@@ -58,6 +58,15 @@ class PluginWorkspace:
         self._selected = False
         self._workspace: SemanticWorkspace | PathOwners | None = None
 
+    def selected(self, root: Path) -> SemanticWorkspace | PathOwners | None:
+        """Reuse only an already selected monitor for optional inspection evidence."""
+        if self.granted_root != root or not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self._workspace
+        finally:
+            self._lock.release()
+
     def select(self, root: Path) -> SemanticWorkspace | PathOwners | None:
         if self.granted_root is None or str(self.granted_root) != str(root):
             return None

@@ -125,6 +125,27 @@ class SemanticWorkspace:
                 self._check()
             return self._calls
 
+    def peek_calls(self) -> CallBatch | None:
+        """For optional hints only. Validate the same batch before returning evidence."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self._calls
+        finally:
+            self._lock.release()
+
+    def confirm_calls(self, batch: CallBatch) -> bool:
+        """Drop optional evidence if the monitor is busy or its inputs changed."""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if self._calls is not batch:
+                return False
+            self._check()
+            return self._calls is batch
+        finally:
+            self._lock.release()
+
     def at(self, file: str, offset: int) -> tuple[Evidence, ...]:
         with self._lock:
             if self._published is not None:
