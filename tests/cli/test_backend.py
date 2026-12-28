@@ -995,6 +995,12 @@ def test_roslyn_install_checks_build_host_before_activation(
         assert (store / "active").read_bytes() == b"v1"
         assert (store / "v1/Dependency.dll").read_bytes() == b"original"
         probe.return_value = "Roslyn"
+        with patch.object(Path, "replace", side_effect=PermissionError("busy selection")):
+            assert main(args) == 2
+        assert "busy selection" in capsys.readouterr().err
+        assert (store / "active").read_bytes() == b"v1"
+        assert (store / "v1/Dependency.dll").read_bytes() == b"original"
+        assert not (store / "v2").exists()
         assert main(args) == 0
         assert (store / "active").read_bytes() == b"v2"
         assert (store / "v2/Dependency.dll").read_bytes() == b"new"
