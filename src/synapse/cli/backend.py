@@ -20,6 +20,7 @@ from synapse.core.watch import (
     project_helper_paths,
     project_manifest_family,
     project_manifests,
+    roslyn_provider,
     stage_go_sdk,
     valid_manifest_selection,
 )
@@ -43,6 +44,93 @@ def _jdk_tools() -> tuple[Path, Path] | None:
     except (OSError, RuntimeError):
         return None
     return None
+
+
+def _activate_bundle(store: Path, stage: Path) -> Path:
+    for slot in (store / "v1", store / "v2"):
+        if not slot.exists(follow_symlinks=False):
+            pointer = stage.parent / "active"
+            pointer.write_bytes(slot.name.encode())
+            stage.rename(slot)
+            pointer.replace(store / "active")
+            return slot
+    raise ValueError(f"No free slot in {store}. Keep the active version.")
+
+
+def _check_roslyn_files(stage: Path) -> None:
+    for name in (
+        "RoslynProject",
+        "BuildHost-netcore/Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost",
+    ):
+        config = json.loads((stage / f"{name}.runtimeconfig.json").read_bytes())
+        if not isinstance(config["runtimeOptions"], dict) or not config["runtimeOptions"]:
+            raise ValueError(f"Invalid runtime options for {name}")
+        manifest = json.loads((stage / f"{name}.deps.json").read_bytes())
+        libraries = manifest["targets"][manifest["runtimeTarget"]["name"]]
+        base = stage / name
+        assets = {Path(key).name for lib in libraries.values() for key in lib.get("runtime", {})}
+        if base.name + ".dll" not in assets:
+            raise ValueError(f"Incomplete dependency manifest for {name}")
+        for asset in sorted(assets):
+            path = base.parent / asset
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f"Missing or empty {asset}")
+
+
+def install_csharp(args: Namespace) -> int:
+    source: Path = args.package
+    if not source.is_absolute() or not source.is_dir():
+        raise ValueError("Provide the absolute path to a trusted Roslyn Release directory.")
+    dotnet = shutil.which("dotnet")
+    if not dotnet or not Path(dotnet).is_absolute():
+        raise ValueError("Install the .NET SDK on PATH first.")
+    data = data_root()
+    store = data / "managed/csharp"
+    try:
+        current, active = project_helper_paths(data, "csharp")
+        source = source.resolve(strict=True)
+        if store.is_relative_to(source):
+            raise ValueError("The package must not contain the tool directory.")
+        store.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with TemporaryDirectory(dir=store) as tmp:
+            stage = Path(tmp) / "bundle"
+            shutil.copytree(source, stage, symlinks=True)
+            if any(p.is_symlink() or p.is_junction() for p in stage.rglob("*")):
+                raise ValueError("Use a Roslyn package without links.")
+            _check_roslyn_files(stage)
+            if roslyn_provider(Path(dotnet), stage / current.name) is None:
+                raise ValueError("Incompatible Roslyn helper protocol.")
+            if active and _same_bundle(stage, active):
+                print(current)
+                return 0
+            slot = _activate_bundle(store, stage)
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as exc:
+        raise ValueError(
+            f"Roslyn installation failed. Check the .NET SDK and Release output. {exc}"
+        ) from exc
+    print(slot / current.name)
+    return 0
+
+
+def _same_bundle(stage: Path, active: Path) -> bool:
+    def files(root: Path) -> dict[Path, bytes]:
+        return {
+            p.relative_to(root): sha256(p.read_bytes()).digest()
+            for p in root.rglob("*")
+            if p.is_file()
+        }
+
+    return not any(p.is_symlink() or p.is_junction() for p in active.rglob("*")) and files(
+        stage
+    ) == files(active)
 
 
 def install_go(args: Namespace) -> int:
@@ -76,16 +164,7 @@ def install_go(args: Namespace) -> int:
             ):
                 print(current)
                 return 0
-            slot = next(
-                (p for p in (store / "v1", store / "v2") if not p.exists(follow_symlinks=False)),
-                None,
-            )
-            if slot is None:
-                raise ValueError(f"No free Go slot in {store}. Active selection: {active}.")
-            pointer = Path(tmp) / "active"
-            pointer.write_bytes(slot.name.encode())
-            stage.rename(slot)
-            pointer.replace(store / "active")
+            slot = _activate_bundle(store, stage)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError(f"Go helper installation failed: {exc}") from exc
     print(slot / current.name)
@@ -309,6 +388,8 @@ def _project_files(data: Path, family: str, *, workspace: Path | None = None) ->
     fix = ""
     if missing and family == "go":
         fix = f"Run synapse backend install go --helper FILE --sha256 DIGEST for {helper.name}."
+    elif missing and family == "csharp":
+        fix = f"Run synapse backend install csharp --package DIR. Missing: {missing[0]}."
     elif missing:
         fix = (
             "Run synapse backend install typescript --package DIR with a trusted package."
@@ -616,6 +697,10 @@ def _workspace_status(
             steps[family] = "Use a regular, unlinked root manifest."
         elif family == "rust" and not _file(root / "Cargo.lock"):
             steps[family] = "Restore a current, unlinked Cargo.lock beside Cargo.toml."
+        elif family == "csharp" and not _file(root / "obj/project.assets.json"):
+            steps[family] = (
+                "Missing or linked obj/project.assets.json. Run dotnet restore only if trusted."
+            )
         elif trust != "exact match":
             steps[family] = "Set SYNAPSE_TRUSTED_WORKSPACE to the exact root only if trusted."
         elif len(manifests) > 1 or candidates[0].name == "go.work":
@@ -718,7 +803,7 @@ def list_backends(args: Namespace) -> int:
             print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
             files, fix = _project_files(data, family)
             print("  " + files)
-            if args.workspace is None and family == "go" and fix:
+            if args.workspace is None and family in ("go", "csharp") and fix:
                 print("  Next: " + fix)
             if args.workspace is not None:
                 missing_tools = [t for t, found in paths.items() if not found]
@@ -751,7 +836,7 @@ def list_backends(args: Namespace) -> int:
                 "  Run synapse backend install typescript --package DIR"
                 f" with trusted TypeScript {TypeScriptCalls.VERSION}."
             )
-        if provider not in ("typescript", "go"):
+        if provider not in ("typescript", "go", "csharp"):
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")

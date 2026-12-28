@@ -6,11 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.39.0] - 2026-12-28
-
 ### Added
 
 - Install a trusted local Go helper with `synapse backend install go --helper FILE --sha256 DIGEST`.
+- Install a trusted local Roslyn build with `synapse backend install csharp --package DIR`.
+
+## [0.39.0] - 2026-12-28
+
+### Added
 
 - Inspection now flags malformed symbol handles and explains how to retry
   without losing valid results from the same request.

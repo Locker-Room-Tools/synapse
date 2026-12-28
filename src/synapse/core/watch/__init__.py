@@ -17,6 +17,7 @@ from synapse.core.watch.project import (
     project_manifest_family,
     project_manifests,
     project_workspace,
+    roslyn_provider,
     stage_go_sdk,
     valid_manifest_selection,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "project_manifest_family",
     "project_manifests",
     "project_workspace",
+    "roslyn_provider",
     "stage_go_sdk",
     "read_watch_status",
     "reconcile_workspace",
