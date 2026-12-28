@@ -675,13 +675,61 @@ def test_backend_start_refuses_incomplete_or_ambiguous_setup(
     pointer.parent.mkdir(parents=True)
     pointer.write_bytes(b"v1")
     assert main(args) == 2
-    assert "Go tool selection" in capsys.readouterr().err
+    assert "managed/go/active" in capsys.readouterr().err
     (root / "tsconfig.json").touch()
     assert main(args) == 2
     assert "go.mod" in capsys.readouterr().err
     manifest.unlink()
     assert main(args) == 2
-    assert "go.mod" in capsys.readouterr().err
+    assert "backend install typescript" in capsys.readouterr().err
+    (root / "tsconfig.json").unlink()
+    (root / "App.csproj").touch()
+    assert main(args) == 2
+    assert "dotnet restore" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("manifest", "runtime", "helper"),
+    [
+        ("App.csproj", "dotnet", "roslyn/RoslynProject.dll"),
+        ("tsconfig.json", "node", "typescript/calls.cjs"),
+        ("jsconfig.json", "node", "typescript/calls.cjs"),
+    ],
+)
+def test_backend_start_checks_project_files_before_launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    manifest: str,
+    runtime: str,
+    helper: str,
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / manifest).touch()
+    tools = data_root()
+    path = tools / helper
+    path.parent.mkdir(parents=True)
+    path.touch()
+    args = ["backend", "start", "codex", "--workspace", str(root)]
+    if runtime == "dotnet":
+        (root / "obj").mkdir()
+        (root / "obj/project.assets.json").touch()
+    else:
+        assert main(args) == 2
+        assert "backend install typescript" in capsys.readouterr().err
+        compiler = path.parent / "node_modules/typescript/lib/typescript.js"
+        compiler.parent.mkdir(parents=True)
+        compiler.touch()
+    suffix = ".exe" if os.name == "nt" else ""
+    for tool in ("codex", runtime):
+        (tools / (tool + suffix)).touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected launch"))
+    assert main(args) == 0
+    preview = capsys.readouterr().out
+    assert manifest in preview and runtime in preview and path.name in preview
+    assert "not verified" in preview
 
 
 @pytest.mark.parametrize("name", ["codex", "go"])
@@ -699,3 +747,22 @@ def test_backend_start_rejects_workspace_executables(
     monkeypatch.setenv("PATH", os.pathsep.join(map(str, (root, tools))))
     assert main(["backend", "start", "codex", "--workspace", str(root)]) == 2
     assert f"trusted {name} executable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("go.work",),
+        ("go.mod", "go.work"),
+        ("Cargo.toml",),
+        ("App.csproj", "Library.csproj"),
+        ("tsconfig.json", "jsconfig.json"),
+    ],
+)
+def test_backend_start_requires_one_supported_root(
+    tmp_path: Path, names: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in names:
+        (tmp_path / name).touch()
+    assert main(["backend", "start", "codex", "--workspace", str(tmp_path)]) == 2
+    assert "--mcp-config" in capsys.readouterr().err

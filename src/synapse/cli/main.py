@@ -1069,7 +1069,9 @@ def build_parser() -> ArgumentParser:
     _lua_options(backend_list)
     backend_list.set_defaults(func=list_backends)
     start = backend_commands.add_parser(
-        "start", allow_abbrev=False, help="Preview a trusted Go session with an installed client"
+        "start",
+        allow_abbrev=False,
+        help="Preview a Go, C# or TypeScript session with an installed client",
     )
     start.add_argument("agent", choices=CLIENT_COMMANDS)
     start.add_argument("--workspace", type=Path, default=Path("."), metavar="DIR")

@@ -948,20 +948,32 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 ### Verified paths in trusted projects
 
-#### Start one trusted Go session
+#### Start one trusted client session
 
 If you already use the Synapse plugin in Codex, Claude Code or OpenCode,
-you can enable Go navigation for one client process without editing MCP
-settings. Install the [Go helper](#offline-go-helper) and put the Go SDK
-and client on PATH outside your project. Start in a project with a single
-root `go.mod` and no other supported root manifest.
+you can enable navigation for one client process without editing MCP
+settings. Start in a project with exactly one supported root manifest.
+Install the client and runtime on PATH outside your project.
+
+| Root manifest | Prerequisites | Expected definition provider |
+| --- | --- | --- |
+| `go.mod` | Go SDK and [Go helper](#offline-go-helper) | `go/packages` |
+| One `*.csproj` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target project | `Roslyn` |
+| `tsconfig.json` or `jsconfig.json` | Node.js and [TypeScript tools](#offline-typescript-and-python-tools) | `TypeScript` |
+
+Preview the selected project, helper files, runtime, client and absolute
+workspace path. The preview runs no project tools.
 
 ```sh
 synapse backend start codex --workspace .
 ```
 
-Check the client, Go executable, helper and absolute project root in the
-preview. It runs no project tools. If you trust this project and its build
+If C# restore output is missing, review the project before running
+`dotnet restore`. For a missing TypeScript compiler, install a trusted local
+package with `synapse backend install typescript --package DIR`.
+The launcher never runs these setup steps for you.
+
+If you trust this project and its build
 inputs, repeat the command with explicit approval.
 
 ```sh
@@ -976,7 +988,7 @@ normally without that variable to return to structural navigation.
 
 Starting the client does not verify a call. Ask the agent to
 [open a known call](tools.md#opening-a-verified-call-by-position) and check
-the returned file, line and `go/packages` provider. If the project has a
+the returned file, line and provider against the table above. If the project has a
 `go.work` or multiple manifests, use [explicit selection](#select-projects-by-manifest).
 
 #### Check backend prerequisites
