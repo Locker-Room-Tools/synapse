@@ -234,7 +234,8 @@ class NavigationTools:
         Add focus=source for POSIX caller excerpts via src[hop.src].
         Check source_rejected and coverage.source_omitted.
         Prefer mode=compact for 1-3 known symbols after a path miss or to verify source
-        and relations. Use default for hierarchy or siblings.
+        and relations. In compact mode omit focus, line and src.next.
+        Use default for hierarchy or siblings.
         mode=di takes one TS service token for registerSingleton candidates (POSIX).
         callers/callees/refs_in/refs_out use group_fields
         [handle, name, file index, declaration line, sites, omitted count if nonzero].
