@@ -16,7 +16,9 @@ from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.workspace import db_path
 
 
-def published_overload(root: Path) -> tuple[SymbolIndex, InspectRequest, SemanticWorkspace, str]:
+def published_overload(
+    root: Path, *, pair: bool = False
+) -> tuple[SymbolIndex, InspectRequest, SemanticWorkspace, str]:
     file = "Fees.cs"
     source = (
         "static class Fees\n{\n"
@@ -26,6 +28,8 @@ def published_overload(root: Path) -> tuple[SymbolIndex, InspectRequest, Semanti
         + "".join(f"        amount += {i};\n" for i in range(1, 53))
         + "        return /* café */ Pick(amount);\n    }\n}\n"
     ).encode()
+    if pair:
+        source = source.replace(b"Pick(amount)", b'Pick(amount) + Pick("a")')
     (root / file).write_bytes(source)
     assert not index_workspace(root).failed_files
     index = SymbolIndex(db_path(root), read_only=True)
@@ -56,6 +60,20 @@ def published_overload(root: Path) -> tuple[SymbolIndex, InspectRequest, Semanti
     )
     host._requested = snap
     host._published = {(file, start): (fact,)}
+    if pair:
+        second = source.rindex(b"Pick")
+        other = source.index(b"Pick(string")
+        host._published = {
+            **host._published,
+            (file, second): (
+                replace(
+                    fact,
+                    site=Location(file, second, second + 4, ()),
+                    symbol="Fees.Pick(string)",
+                    targets=(Location(file, other, other + 4, ()),),
+                ),
+            ),
+        }
     host._calls = CallBatch.collect(snap, host._published)
     return index, req, host, methods[4]
 
@@ -119,3 +137,52 @@ def test_saved_change_drops_overload(tmp_path: Path, monkeypatch: pytest.MonkeyP
     file.write_bytes(b"// moved\n" + file.read_bytes())
     raw = inspect_symbols(index, req, workspace_root=root)
     assert inspect_symbols(index, req, workspace_root=root, workspace=host) == raw
+
+
+def test_follow_call_sites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    index, req, host, target = published_overload(root, pair=True)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    owners = PathOwners(root, {"csharp": host})
+
+    def follow(key: str) -> dict[str, object]:
+        return dict(
+            json.loads(
+                inspect_symbols(
+                    index, InspectRequest((key,)), workspace_root=root, workspace=owners
+                )
+            )
+        )
+
+    page = json.loads(inspect_symbols(index, req, workspace_root=root, workspace=owners))
+    tight = replace(req, token_budget=630)
+    assert inspect_symbols(index, tight, workspace_root=root, workspace=owners) == inspect_symbols(
+        index, tight, workspace_root=root
+    )
+    first, second = page["call_sites"]
+    with pytest.raises(ValueError, match="one call site"):
+        inspect_symbols(
+            index,
+            InspectRequest((first["id"], second["id"])),
+            workspace_root=root,
+            workspace=owners,
+        )
+    assert [first["use"], second["use"]] == [[59, 28], [59, 43]]
+    assert first["id"] != second["id"]
+    one, two = follow(first["id"])["definition"], follow(second["id"])["definition"]
+    assert isinstance(one, dict) and one["h"] == target and one["line"] == 4
+    assert isinstance(two, dict) and two["h"] != target and two["line"] == 3
+    assert "definition_rejected" in follow(first["id"].replace(".28:", ".43:"))
+    assert "definition_rejected" in follow("u_bad@invalid")
+    foreign = root / "other"
+    foreign.mkdir()
+    other, _, monitor, _ = published_overload(foreign, pair=True)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(foreign))
+    rejected = inspect_symbols(
+        other, InspectRequest((second["id"],)), workspace_root=foreign, workspace=monitor
+    )
+    assert json.loads(rejected)["definition_rejected"] == "stale"
+    assert follow(first["id"])["definition_rejected"] == "untrusted"
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    (root / "Fees.cs").write_text("// moved")
+    assert "definition_rejected" in follow(second["id"])
