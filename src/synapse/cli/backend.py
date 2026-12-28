@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
-from synapse.core.languages import LANGUAGES, missing_grammars
+from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import LuaPackage, TypeScriptCalls
 from synapse.core.watch import (
@@ -443,12 +443,17 @@ def list_backends(args: Namespace) -> int:
                 "Use backend list lua --workspace DIR --mcp-config AGENT "
                 "--lua-ls PATH and repeated --lua-source FILE."
             )
-        root = require_workspace_path(args.workspace)
+        try:
+            root = require_workspace_path(args.workspace)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Cannot read workspace directory: {args.workspace}") from exc
         try:
             package = LuaPackage.capture(root, args.lua_ls, tuple(args.lua_source))
+        except GrammarNotInstalledError:
+            raise
         except (OSError, RuntimeError, ValueError) as exc:
             raise ValueError(
-                "Check SYNAPSE_TRUSTED_WORKSPACE, --lua-ls, grammar and --lua-source on POSIX."
+                "Check SYNAPSE_TRUSTED_WORKSPACE, --lua-ls and --lua-source on POSIX."
             ) from exc
         flags = (
             "--lua-ls",
@@ -567,6 +572,8 @@ def list_backends(args: Namespace) -> int:
         print("Lua (LuaLS) | dot calls in approved workspace-relative files on POSIX")
         print("  " + _status("lua-language-server on PATH", _tool("lua-language-server")))
         print("  Use --lua-ls PATH and repeat --lua-source FILE for caller and target.")
+        print("  To preview a client entry, pass the same Lua flags to")
+        print("  synapse backend list lua --workspace DIR --mcp-config AGENT")
     if provider in (None, "c", "cpp"):
         print("C/C++ (clangd) | direct calls into sibling headers on POSIX")
         print("  " + _status("clangd on PATH", _tool("clangd")))
