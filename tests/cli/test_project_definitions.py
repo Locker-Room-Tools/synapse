@@ -207,7 +207,7 @@ def test_project_definition(
 
     command = sys.executable
     server_args = ["-m", "synapse", "serve", "--workspace", str(root), *flags]
-    if file == "app/src/lib.rs":
+    if file in ("Api/Api.cs", "app/src/lib.rs"):
         config = subprocess.check_output(
             [
                 sys.executable,
@@ -216,6 +216,7 @@ def test_project_definition(
                 "synapse",
                 "backend",
                 "list",
+                *(["csharp", "--project", "Api/Api.csproj"] if file == "Api/Api.cs" else []),
                 "--workspace",
                 str(root),
                 "--mcp-config",
@@ -226,6 +227,8 @@ def test_project_definition(
         )
         entry = json.loads(config)["mcpServers"]["synapse"]
         command, server_args = entry["command"], entry["args"]
+        if file == "Api/Api.cs":
+            assert server_args[-4:] == ["--workspace", str(root), *flags]
 
     async def replay(missing: str | None = None) -> None:
         params = StdioServerParameters(
