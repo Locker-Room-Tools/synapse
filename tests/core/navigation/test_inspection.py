@@ -9,7 +9,7 @@ import pytest
 
 from synapse.core.index import ReadProjections, SymbolIndex, symbol_handle
 from synapse.core.models import Confidence, ResolutionMethod, Symbol, SymbolKind
-from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.navigation import InspectFocus, InspectRequest, inspect_symbols
 from synapse.core.navigation.budget import CHARS_PER_TOKEN
 from tests.core.navigation.builders import (
     add_file,
@@ -509,8 +509,9 @@ def test_inspection_only_loads_selected_callee_groups(
 
 
 @pytest.mark.parametrize("extra", [(), ("py:service",), ("py:service", "py:helper")])
+@pytest.mark.parametrize("focus", ["default", "source"])
 def test_compact_keeps_evidence_and_skips_structure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], focus: InspectFocus
 ) -> None:
     index, workspace = _service_index(tmp_path)
     keys = (symbol_handle("py:method"), *extra)
@@ -523,7 +524,7 @@ def test_compact_keeps_evidence_and_skips_structure(
         pytest.fail("Compact mode should not read file rosters")
 
     monkeypatch.setattr(ReadProjections, "top_level_symbols_by_paths", unexpected)
-    request = InspectRequest(keys, mode="compact")
+    request = InspectRequest(keys, mode="compact", focus=focus)
     raw = inspect_symbols(index, request, workspace_root=workspace)
     assert len(raw) <= request.token_budget * CHARS_PER_TOKEN
     compact = decode_inspection(raw)

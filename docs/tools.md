@@ -15,12 +15,15 @@ tools before broad text search or reading whole files.
 The advertised tool surface is selected at server start: `synapse serve --profile default`
 (the default) exposes exactly the two navigation tools — `synapse_orient` and
 `synapse_inspect` — which keeps the static `tools/list` schema cost minimal (measured at
-roughly 730 estimated tokens for the whole surface, gated at 800). `--profile full`
+roughly 790 estimated tokens for the whole surface, gated at 800). `--profile full`
 additionally exposes `synapse_ensure_workspace` and the administrative, configuration,
 and primitive projection tools documented below (19 tools total). `synapse doctor`
 validates the default surface exactly.
 
 ## The navigation contract
+
+Both navigation tools reject unknown arguments before opening the workspace.
+Use `terms` for searches with `synapse_orient`. An empty call requests the repository map.
 
 Synapse supplies compact structural evidence; the agent supplies semantic interpretation,
 query expansion, investigation planning, and synthesis. Neither tool accepts a
@@ -157,7 +160,8 @@ marker is absent.
   after a path miss you can inspect both endpoints and an optional via
   symbol together. Compact mode skips parents, children, siblings and
   class peers. Omit `mode` when you need that structure.
-  Omit `focus`, `line` and `column`, and send continuations separately.
+  To prioritize source, add `focus="source"`. No other non-default focus is supported.
+  Omit `line` and `column`, and send continuations separately.
   Check `coverage.scope` (`compact-one-hop`), omissions, stale source and
   missing selectors as in ordinary inspection.
 - **Breaking:** In a batch, `siblings` can be a list or `{"from": i}`.

@@ -6,9 +6,11 @@ from contextlib import ExitStack, nullcontext, suppress
 from inspect import getdoc
 from pathlib import Path
 from threading import Event, Thread
+from typing import Any
 from weakref import WeakKeyDictionary
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.utilities.func_metadata import FuncMetadata
 from packaging.version import Version
 
 from synapse.core.cache import cache_policy, collect_cache
@@ -36,6 +38,15 @@ _registered: WeakKeyDictionary[
         tuple[Path, Path | ClangPackage | DartPackage | LuaPackage | PhpPackage] | None,
     ],
 ] = WeakKeyDictionary()
+
+
+class _NavigationMetadata(FuncMetadata):
+    def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        fields = self.arg_model.model_fields
+        for key in data:
+            if key not in fields:
+                raise ValueError(f"Unknown argument {key!r}. Expected one of {', '.join(fields)}.")
+        return super().pre_parse_json(data)
 
 
 def register_tools(
@@ -110,7 +121,15 @@ def register_tools(
             elif func is synapse_orient and isinstance(workspace, PluginWorkspace):
                 func = NavigationTools(workspace).synapse_orient
             # Normalize docstring indentation on Python versions before 3.13.
-            server.tool(description=description, structured_output=spec.structured_output)(func)
+            # FastMCP skips input schema validation and its generated models ignore extra keys.
+            tool = server._tool_manager.add_tool(
+                func, description=description, structured_output=spec.structured_output
+            )
+            if spec.func in (synapse_orient, synapse_inspect):
+                tool.parameters["additionalProperties"] = False
+                tool.fn_metadata = _NavigationMetadata.model_validate(
+                    tool.fn_metadata, from_attributes=True
+                )
             names.add(spec.func.__name__)
 
 
