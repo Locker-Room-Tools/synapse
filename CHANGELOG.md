@@ -6,11 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-28
+
 ### Added
 
 - Open a saved Dart function through an import prefix with
   `synapse_inspect` in definition mode. Use `synapse backend list dart` to
   check setup for a trusted POSIX workspace and an external Dart SDK.
+  Follow the [Dart setup guide](https://synapse.lockertools.org/docs/language-support/#dart-saved-file-definitions)
+  to approve up to eight root-level files. Restart the server after edits.
 
 ### Fixed
 
