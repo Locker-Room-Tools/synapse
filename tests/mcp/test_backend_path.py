@@ -311,3 +311,44 @@ def test_client_project_requires_grant_and_respects_explicit_manifests(
         approved.assert_not_called()
         select_workspace(root, ("go.mod",), ())
         approved.assert_called_once_with(root, ("go.mod",), monitors=())
+
+
+def test_ordinary_inspect_reuses_selected_roslyn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.core.navigation.test_published_call import published_overload
+
+    root = tmp_path.resolve()
+    _, req, host, target = published_overload(root)
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    monkeypatch.setattr("synapse.mcp.tools._navigation_workspace", Path)
+    server = FastMCP("published")
+
+    def read() -> str:
+        result = anyio.run(
+            server.call_tool,
+            "synapse_inspect",
+            dict(symbols=list(req.symbols), workspace_path=str(root)),
+        )
+        assert not isinstance(result, dict)
+        (item,) = result
+        assert isinstance(item, TextContent)
+        return item.text
+
+    with (
+        ExitStack() as lifetime,
+        patch("synapse.mcp.workspace.select_workspace", return_value=host) as select,
+        patch.object(host, "watch", return_value=ExitStack()),
+    ):
+        plugin = PluginWorkspace(lifetime)
+        register_tools(server, ToolProfile.DEFAULT, workspace=plugin)
+        raw = read()
+        assert "published_calls" not in json.loads(raw)
+        select.assert_not_called()
+        assert plugin.select(root) is host
+        assert json.loads(read())["published_calls"][0]["h"] == target
+        with plugin._lock:
+            assert read() == raw
+        host.invalidate()
+        assert read() == raw
+        select.assert_called_once()

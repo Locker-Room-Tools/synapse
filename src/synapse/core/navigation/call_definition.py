@@ -266,7 +266,18 @@ def _bound_target(
         return _gap(
             "owner-conflict" if reads.reference_at(file, line, column) else "unindexed-site"
         )
-    target = reads.get_symbols_by_handles([bound.handle]).get(bound.handle)
+    return _target_source(reads, fact, request, bound.handle, max_lines, kotlin_target)
+
+
+def _target_source(
+    reads: ReadProjections,
+    fact: Evidence,
+    request: Snapshot,
+    handle: str,
+    max_lines: int,
+    kotlin_target: bool = False,
+) -> dict[str, object] | str:
+    target = reads.get_symbols_by_handles([handle]).get(handle)
     if not target:
         return _gap("unsupported-site")
     if fact.role == "declaration" and target.kind != SymbolKind.METHOD:
@@ -294,12 +305,65 @@ def _bound_target(
         return _gap("stale" if window.stale else "unavailable")
     src = window.slice
     return dict(
-        h=bound.handle,
+        h=handle,
         file=target.file_path,
         line=src.start_line,
         source=src.text,
         truncated=src.truncated,
     )
+
+
+def published_call(reads: ReadProjections, raw: str, batch: CallBatch) -> str | None:
+    """Add one visible ambiguous invocation without changing any structural evidence."""
+    page = json.loads(raw)
+    if len(page.get("symbols", ())) != 1:
+        return None
+    entry = page["symbols"][0]
+    src = entry.get("src")
+    groups = entry.get("callees", ())
+    if not src or not src.get("text") or entry.get("out_omitted") or len(groups) != 1:
+        return None
+    group = groups[0]
+    if group[0] is not None or len(group) != 5 or len(group[4]) != 1:
+        return None
+    file, line, resolution, _, usage = group[4][0]
+    if (
+        file != entry["f"]
+        or resolution != "ambiguous"
+        or usage != "invocation"
+        or line is None
+        or not src["lines"][0] <= line <= src["lines"][1]
+    ):
+        return None
+    caller = entry["h"]
+    owner = reads.get_symbols_by_handles([caller]).get(caller)
+    if not owner or owner.language != "csharp":
+        return None
+    facts = batch.candidates(owner, False, 1)
+    if not facts:
+        return None
+    (fact,) = facts
+    bound = bind(reads, fact, batch.snapshot)
+    site = bound.call_site
+    if (
+        bound.gap
+        or not bound.handle
+        or bound.owner_handle != caller
+        or not site
+        or site.start_line != line
+        or not site.start_byte_col
+        or site.to_name != group[1]
+    ):
+        return None
+    hit = _target_source(reads, fact, batch.snapshot, bound.handle, 5)
+    if isinstance(hit, str) or len(serialize(hit).encode()) > _TARGET_BYTES:
+        return None
+    page["published_calls"] = [
+        dict(
+            use=[line, site.start_byte_col], provider=batch.snapshot.provider, role=fact.role, **hit
+        )
+    ]
+    return _fit_calls(page)
 
 
 def inline_java_calls(reads: ReadProjections, raw: str, batch: CallBatch) -> str | None:
@@ -383,7 +447,12 @@ def inline_java_calls(reads: ReadProjections, raw: str, batch: CallBatch) -> str
             return None
         calls.append(dict(use=[line, column], **hit))
     page["javac_calls"] = calls
+    return _fit_calls(page)
+
+
+def _fit_calls(page: dict[str, object]) -> str | None:
     budget = page["budget"]
+    assert isinstance(budget, dict)
     result = serialize(page)
     while budget["estimated_tokens"] != estimate_tokens(result):
         budget["estimated_tokens"] = estimate_tokens(result)

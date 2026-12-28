@@ -274,7 +274,14 @@ class NavigationTools:
             )
         if self.inline_java and isinstance(self.workspace, SemanticWorkspace):
             return inspect_symbols(index, request, workspace_root=root, inline_java=self.workspace)
-        return inspect_symbols(index, request, workspace_root=root)
+        if self.workspace is None:
+            return inspect_symbols(index, request, workspace_root=root)
+        workspace = (
+            self.workspace.selected(root)
+            if isinstance(self.workspace, PluginWorkspace)
+            else self.workspace
+        )
+        return inspect_symbols(index, request, workspace_root=root, workspace=workspace)
 
 
 @dataclass(frozen=True, slots=True)

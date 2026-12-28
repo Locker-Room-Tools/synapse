@@ -37,7 +37,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens_for_chars,
     serialize,
 )
-from synapse.core.navigation.call_definition import inline_java_calls
+from synapse.core.navigation.call_definition import inline_java_calls, published_call
 from synapse.core.navigation.call_path import _missing_path, inspect_call_path
 from synapse.core.navigation.continuation import (
     continuation_token,
@@ -791,37 +791,57 @@ def inspect_symbols(
             if request.mode == "snippet":
                 return inspect_snippet(*args, column=request.column)
             return inspect_line_window(*args)
-        batch = None
         if (
-            inline_java is not None
-            and (workspace is None or workspace is inline_java)
-            and request.mode == "default"
-            and request.focus == "default"
-            and len(request.symbols) == 1
-            and inline_java.root == workspace_root
-            and inline_java.path_languages == ("java",)
-            and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
+            (workspace is None and inline_java is None)
+            or request.mode != "default"
+            or request.focus != "default"
+            or len(request.symbols) != 1
+            or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(workspace_root)
         ):
-            batch = inline_java.calls()
+            return _inspect_in_session(reads, request, workspace_root, token_budget)
+
+        from synapse.core.watch import PathOwners
+
+        if inline_java is not None:
+            host = inline_java if workspace is None or workspace is inline_java else None
+            language, provider = "java", "javac"
+        else:
+            host = (
+                workspace.owners.get("csharp") if isinstance(workspace, PathOwners) else workspace
+            )
+            language, provider = "csharp", "Roslyn"
+        if (
+            host is None
+            or host.root != workspace_root
+            or host.path_languages != (language,)
+            or (inline_java is None and host.provider != provider)
+        ):
+            return _inspect_in_session(reads, request, workspace_root, token_budget)
+        batch = host.calls() if inline_java is not None else host.peek_calls()
         raw = _inspect_in_session(
-            reads, request, workspace_root, token_budget, reserve_inline=batch is not None
+            reads,
+            request,
+            workspace_root,
+            token_budget,
+            reserve_inline=inline_java is not None and batch is not None,
         )
         if (
             batch is None
             or batch.snapshot.root != workspace_root
-            or batch.snapshot.provider != "javac"
+            or batch.snapshot.provider != provider
         ):
             return raw
         try:
-            staged = inline_java_calls(reads, raw, batch)
+            render = inline_java_calls if inline_java is not None else published_call
+            staged = render(reads, raw, batch)
         except (OSError, ValueError, sqlite3.Error):
             return raw
-    if (
-        staged
-        and inline_java is not None
-        and inline_java.current() == batch.snapshot
-        and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
-    ):
+    if not staged:
+        return raw
+    current = (
+        host.current() == batch.snapshot if inline_java is not None else host.confirm_calls(batch)
+    )
+    if current and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root):
         return staged
     return raw
 

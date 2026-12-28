@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Ordinary inspection of a single C# method can include the overload selected
+  by an already running Roslyn monitor. The optional target uses spare space
+  after source and structural evidence have been rendered.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added
