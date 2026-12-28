@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview a Go session with `synapse backend start codex --workspace .`.
+  Add `--trust` to launch Codex, Claude Code or OpenCode with a workspace
+  grant for that process. Requires an existing Synapse integration.
+
 ## [0.33.0] - 2026-12-28
 
 ### Fixed

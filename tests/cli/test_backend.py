@@ -612,3 +612,90 @@ def test_lua_config(
     with patch("synapse.cli.main.run") as run:
         assert main(argv[2:]) == 0
         assert list(run.call_args.kwargs["lua"].files) == ["cli/order.lua", "-rates.lua"]
+
+
+@pytest.mark.parametrize(
+    ("agent", "binary"), [("codex", "codex"), ("claude-code", "claude"), ("opencode", "opencode")]
+)
+def test_backend_start_scopes_go_trust_to_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    agent: str,
+    binary: str,
+) -> None:
+    root = tmp_path / "project with spaces"
+    root.mkdir()
+    (root / "go.mod").touch()
+    tools = data_root() / "bin"
+    tools.mkdir(parents=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    client = tools / (binary + suffix)
+    for name in (binary, "go", "synapse-go"):
+        path = tools / (name + suffix)
+        path.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    launches: list[str] = []
+
+    def launch(
+        command: list[str], *, cwd: Path, env: dict[str, str], check: bool
+    ) -> subprocess.CompletedProcess[str]:
+        assert list(map(Path, command)) == [client] and cwd == root
+        assert env["PATH"] == str(tools) and not check
+        launches.append(env["SYNAPSE_TRUSTED_WORKSPACE"])
+        return subprocess.CompletedProcess(command, 7)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    args = ["backend", "start", agent, "--workspace", str(root)]
+    assert main(args) == 0
+    preview = capsys.readouterr().out
+    assert str(root) in preview and str(client).lower() in preview.lower() and "--trust" in preview
+    assert not launches
+    assert main([*args, "--trust"]) == 7
+    assert launches == [str(root)]
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
+    assert list(root.iterdir()) == [root / "go.mod"]
+
+
+def test_backend_start_refuses_incomplete_or_ambiguous_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    manifest = root / "go.mod"
+    manifest.touch()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected launch"))
+    args = ["backend", "start", "codex", "--workspace", str(root), "--trust"]
+    assert main(args) == 2
+    assert "synapse-go" in capsys.readouterr().err
+    pointer = data_root() / "managed/go/active"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_bytes(b"v1")
+    assert main(args) == 2
+    assert "Go tool selection" in capsys.readouterr().err
+    (root / "tsconfig.json").touch()
+    assert main(args) == 2
+    assert "go.mod" in capsys.readouterr().err
+    manifest.unlink()
+    assert main(args) == 2
+    assert "go.mod" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["codex", "go"])
+def test_backend_start_rejects_workspace_executables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "go.mod").touch()
+    tools = data_root() / "bin"
+    tools.mkdir(parents=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    for tool in ("synapse-go", "go", "codex"):
+        ((root if tool == name else tools) / (tool + suffix)).touch(mode=0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (root, tools))))
+    assert main(["backend", "start", "codex", "--workspace", str(root)]) == 2
+    assert f"trusted {name} executable" in capsys.readouterr().err
