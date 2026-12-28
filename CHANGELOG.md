@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inspection now flags malformed symbol handles and explains how to retry
+  without losing valid results from the same request.
+
 ## [0.38.0] - 2026-12-28
 
 ### Added

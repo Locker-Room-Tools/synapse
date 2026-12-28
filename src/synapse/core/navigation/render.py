@@ -1,8 +1,20 @@
 """Shared payload plumbing for the two navigation response shapes."""
 
-from synapse.core.index import symbol_handle
+from collections.abc import Sequence
+
+from synapse.core.index import HANDLE_LENGTH, HANDLE_PREFIX, is_symbol_handle, symbol_handle
 from synapse.core.models import Symbol
 from synapse.core.navigation.budget import INSPECT_DEFAULT_TOKEN_BUDGET, enforce_budget
+
+
+def handle_hint(missing: Sequence[str]) -> dict[str, str]:
+    for key in missing:
+        if key.startswith(HANDLE_PREFIX) and not is_symbol_handle(key):
+            return {
+                "handle_hint": f"Malformed handle. Copy the {HANDLE_LENGTH}-character h "
+                "from the prior result. Retry only the missing symbol."
+            }
+    return {}
 
 
 def render_definition(item: dict[str, object], scope: str) -> str:

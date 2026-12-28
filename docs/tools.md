@@ -187,7 +187,10 @@ marker is absent.
   or only non-test paths, inspection can replace the last retained caller with the first
   omitted caller from the other category at the same resolution and confidence. This
   path heuristic leaves the leading caller and neutral references in place.
-- Unknown handles or IDs are listed in `missing`, never guessed. Outgoing
+- Unknown handles or IDs are listed in `missing`, never guessed. If a
+  missing `s_` handle is malformed, `handle_hint` prompts you to copy the
+  full handle from the earlier result. Retry only the missing symbol.
+  A rejected line window can carry the same hint. Outgoing
   references whose target is unresolved keep their target name and stored
   resolution instead of a handle.
 

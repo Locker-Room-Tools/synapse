@@ -9,6 +9,7 @@ from synapse.core.index import (
     symbol_handle,
 )
 from synapse.core.navigation.budget import DropStep, enforce_budget
+from synapse.core.navigation.render import handle_hint
 
 LINE_RADIUS = 4
 
@@ -32,7 +33,10 @@ def inspect_line_window(
 
     def rejected(reason: str) -> str:
         def assemble(meta: dict[str, object]) -> dict[str, object]:
-            return _rejected_window(meta, reason)
+            payload = _rejected_window(meta, reason)
+            if reason == "unknown-symbol":
+                payload.update(handle_hint([key]))
+            return payload
 
         return enforce_budget(assemble, (), assemble, token_budget=token_budget)
 
