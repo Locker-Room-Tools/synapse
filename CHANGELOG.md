@@ -6,19 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Install trusted local Pyright and rust-analyzer bundles with
+  `synapse backend install python --package DIR` and `synapse backend install rust --package DIR`.
+- See external server paths and missing host tools with `synapse backend list`.
+
+### Fixed
+
+- Allow five seconds for the initial rust-analyzer version check after installation.
+
 ## [0.40.0] - 2026-12-28
 
 ### Added
-
-- Install a trusted local Pyright package with `synapse backend install python --package DIR`.
-- See external server paths and missing host tools with `synapse backend list`.
 
 - Install a trusted local Go helper with `synapse backend install go --helper FILE --sha256 DIGEST`.
 - Install a trusted local Roslyn build with `synapse backend install csharp --package DIR`.
 
 ### Fixed
-
-- Allow five seconds for the initial rust-analyzer version check after installation.
 
 - Reinstalling an identical TypeScript package and helper now reuses the active slot.
 - Java and Kotlin installers check the built helper protocol before replacing an

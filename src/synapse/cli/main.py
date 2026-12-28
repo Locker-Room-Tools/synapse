@@ -1105,6 +1105,16 @@ def build_parser() -> ArgumentParser:
         help="Absolute Pyright package directory. Runs node index.js --version.",
     )
     python.set_defaults(func=install_package, family="python")
+    rust = providers.add_parser(
+        "rust", help="Install a trusted local rust-analyzer and SCIP bundle"
+    )
+    rust.add_argument(
+        "--package",
+        required=True,
+        type=Path,
+        help="Absolute directory containing bin and scip. Runs analyzer and decoder checks.",
+    )
+    rust.set_defaults(func=install_package, family="rust")
     go = providers.add_parser("go", help="Install a trusted local Go helper")
     go.add_argument(
         "--helper", required=True, type=Path, help="Absolute executable path. Runs --info."

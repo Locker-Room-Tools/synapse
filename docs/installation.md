@@ -1388,7 +1388,7 @@ directory. The examples use `v1`. Each family can use its own slot.
 | Active file | Required contents of the selected directory |
 | --- | --- |
 | `managed/go/active` | `managed/go/v1/synapse-go` built for the host platform (`.exe` on Windows) |
-| `managed/rust/active` | `managed/rust/v1/rust-analyzer` and `managed/rust/v1/scip/node_modules` with the SCIP and protobuf packages |
+| `managed/rust/active` | `managed/rust/v1/bin/rust-analyzer` and `managed/rust/v1/scip/node_modules` with the SCIP and protobuf packages |
 | `managed/csharp/active` | Complete Roslyn output with `RoslynProject.dll` and `BuildHost-netcore/` directly under `managed/csharp/v1/` |
 | `managed/typescript/active` | `managed/typescript/v1/typescript/` containing the complete TypeScript package and Synapse's `calls.cjs` |
 | `managed/python/active` | Complete Pyright 1.1.414 package with `langserver.index.js`, `index.js`, `package.json` and `dist/` directly under `managed/python/v1/` |
@@ -1613,37 +1613,30 @@ grant for the test fixture separate from any project grant.
 
 #### Offline Rust tools
 
-Stage rust-analyzer and both decoder packages in the same
-[tool directory](#optional-tool-directories). The [offline
-trial](../research/navigation/NATIVE-0.9-101.md) used rust-analyzer
-1.92.0, matching rustc, Cargo and rust-src, and Node.js 26.13.0.
-On macOS arm64 the server inherited the toolchain's `bin` on PATH
-and `$(rustc --print sysroot)/lib` on DYLD_LIBRARY_PATH.
+Install Node.js, Cargo and rustc on the host. Prepare a trusted local
+directory without links using the [tested toolchain](../research/navigation/NATIVE-0.9-101.md).
+Include these files and unpacked packages relative to that directory.
 
-For the Codex plugin on macOS, setting that variable in the parent
-shell alone left the test crate on structural paths. The tested analyzer
-looks for its matching `librustc_driver-*.dylib` in `../lib` relative to
-the binary. To [keep each slot independent](../research/navigation/NATIVE-0.9-110.md#rust-on-macos),
-put the binary in `bin/rust-analyzer` and its matching library from
-the same toolchain in `lib/` inside each slot. Use this executable file
-as the slot's top-level `rust-analyzer` on that platform.
+- `bin/rust-analyzer` from build `1.92.0 (ded5c06c 2025-12-08)`
+- `lib/` with any required sibling libraries, including the matching
+  [macOS driver](../research/navigation/NATIVE-0.9-110.md#rust-on-macos)
+  `librustc_driver-*.dylib` for the tested arm64 build
+- `scip/node_modules/@scip-code/scip/` version 0.10.0
+- `scip/node_modules/@bufbuild/protobuf/` version 2.17.0
 
-```sh
-#!/bin/sh
-exec "${0%/*}/bin/rust-analyzer" "$@"
+```console
+synapse backend install rust --package /absolute/path/to/rust-tools
+synapse backend list rust
 ```
 
-Check `coverage.provider` for `rust-analyzer` on a known call. A
-structural path can still exist if the library failed to load.
+The installer runs the analyzer, decoder and toolchain checks before
+selecting the copy. Existing slots with a top-level analyzer still work.
+A timeout on first launch leaves the previous selection intact. Check
+the binary and its libraries, then retry. Restart the server and verify
+`coverage.provider` is `rust-analyzer` on a known call in a trusted crate.
+A structural path alone cannot confirm the analyzer loaded.
 
-Extract the contents under each approved npm archive's `package/`
-prefix into the following directories in the slot.
-
-- `scip/node_modules/@scip-code/scip/` for version 0.10.0
-- `scip/node_modules/@bufbuild/protobuf/` for version 2.17.0
-
-Check the whole directory and verify a call on a disposable trusted
-crate before activation. Keep the project's Cargo home separate.
+Keep the project's Cargo home separate.
 In a trusted project, run `cargo metadata --format-version=1 --frozen`
 with the server's environment to check the lockfile and cached
 dependencies. A missing crate can prevent verification even when

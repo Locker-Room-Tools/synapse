@@ -94,6 +94,7 @@ def test_project_definition(
     helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
     if file == "Api/Mixed.cs" and not helper:
         pytest.skip("Set SYNAPSE_TEST_GO_HELPER for Go and C#")
+    rust_package = tmp_path.resolve() / "rust-tools"
     for folder in folders:
         if folder == "pyright":
             subprocess.run(
@@ -113,9 +114,27 @@ def test_project_definition(
                 timeout=60,
             )
         else:
-            shutil.copytree(Path(tools) / folder, data_root() / folder)
-    if language == "rust" and (Path(tools) / "lib").is_dir():
-        shutil.copytree(Path(tools) / "lib", data_root() / "lib")
+            target = rust_package if language == "rust" else data_root()
+            shutil.copytree(Path(tools) / folder, target / folder)
+    if language == "rust":
+        if (Path(tools) / "lib").is_dir():
+            shutil.copytree(Path(tools) / "lib", rust_package / "lib")
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "synapse",
+                "backend",
+                "install",
+                "rust",
+                "--package",
+                str(rust_package),
+            ],
+            cwd=tmp_path,
+            check=True,
+            timeout=60,
+        )
     root = tmp_path.resolve() / "project"
     source = root / file
     source.parent.mkdir(parents=True)
@@ -361,7 +380,7 @@ def test_project_definition(
     try:
         if file == "app/src/lib.rs":
             for provider_name, directory in (
-                ("rust-analyzer", "bin"),
+                ("rust-analyzer", "managed/rust"),
                 ("TypeScript", "managed/typescript"),
             ):
                 staged = data_root() / directory
