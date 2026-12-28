@@ -571,6 +571,87 @@ def test_explicit_kotlin_over_stdio(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
+def test_go_definition_from_plugin_cache(tmp_path: Path) -> None:
+    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
+    if not helper:
+        pytest.skip("Set SYNAPSE_TEST_GO_HELPER for live verification")
+    tools = data_root() / "bin"
+    tools.mkdir(parents=True)
+    shutil.copy2(helper, tools / ("synapse-go.exe" if os.name == "nt" else "synapse-go"))
+    cache = tmp_path / "plugin-cache"
+    cache.mkdir()
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    (root / "go.mod").write_text("module example.org/parcel\n\ngo 1.24.0\n")
+    line = "func Total() int { return Price() }"
+    (root / "parcel.go").write_text(f"package parcel\n{line}\nfunc Price() int {{ return 7 }}\n")
+
+    async def session(*, plugin: bool, trusted: bool = True) -> dict[str, Any] | None:
+        env = dict(os.environ, _SYNAPSE_PROBE="1")
+        env.pop("SYNAPSE_TRUSTED_WORKSPACE", None)
+        env.pop("_SYNAPSE_PLUGIN_CWD", None)
+        args = ["-I", "-m", "synapse", "serve"]
+        if trusted:
+            env["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
+        if plugin:
+            env["_SYNAPSE_PLUGIN_CWD"] = "1"
+        else:
+            args.extend(["--workspace", str(root)])
+        params = StdioServerParameters(command=sys.executable, args=args, env=env, cwd=cache)
+        async with (
+            asyncio.timeout(30),
+            stdio_client(params) as streams,
+            ClientSession(*streams) as client,
+        ):
+            hello = await client.initialize()
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == {"synapse_orient", "synapse_inspect"}
+            mode = tools["synapse_inspect"].inputSchema["properties"]["mode"]
+            assert ("definition" in json.dumps(mode)) == trusted
+            assert ("mode=definition" in (hello.instructions or "")) == trusted
+            assert "Other modes remain structural" not in (hello.instructions or "")
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, dict(workspace_path=str(root), **kwargs))
+                assert not reply.isError, reply
+                (item,) = reply.content
+                assert isinstance(item, TextContent)
+                return dict(json.loads(item.text))
+
+            page = await call("synapse_orient", terms=["Total", "Price"])
+            fields = page["match_fields"]
+            handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
+            caller = [handles["Total"]]
+            if not trusted:
+                plain = await call("synapse_inspect", symbols=caller)
+                assert line in plain["symbols"][0]["src"]["text"]
+                return None
+            while True:
+                result = await call(
+                    "synapse_inspect",
+                    symbols=caller,
+                    mode="definition",
+                    line=2,
+                    column=line.index("Price") + 1,
+                )
+                if result.get("definition_rejected") != "pending":
+                    break
+                await asyncio.sleep(0.1)
+            assert result["coverage"]["scope"] == "saved-go-definition"
+            target = dict(result["definition"])
+            assert target["h"] == handles["Price"] and target["line"] == 3
+            return target
+
+    try:
+        fixed = asyncio.run(session(plugin=False))
+        assert asyncio.run(session(plugin=True)) == fixed
+        asyncio.run(session(plugin=True, trusted=False))
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
 def test_go_workspace_over_stdio(tmp_path: Path) -> None:
     helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
     if not helper:

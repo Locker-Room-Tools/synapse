@@ -150,9 +150,9 @@ with the provider name, version and supported `path_languages`.
   establishes membership, including files with no calls. Use `None` for
   unknown membership.
 
-Keep analysis off the structural watcher. Only path inspection consumes
-verified calls. Preserve `stale` and `unavailable` instead of silently
-substituting structural hops. No new MCP tool is needed.
+Keep analysis off the structural watcher. Path inspection and supported
+definition lookups consume verified calls. Preserve `stale` and `unavailable`
+without substituting structural hops. No new MCP tool is needed.
 
 ## Reproduce the checks
 

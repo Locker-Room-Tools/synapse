@@ -48,5 +48,6 @@ Additional administrative and primitive tools are available with --profile full.
 
 VERIFIED_PATH_INSTRUCTIONS = SERVER_INSTRUCTIONS + (
     "\n\nPath coverage.scope distinguishes verified-backend-calls from structural paths. "
-    "Unavailable or stale paths prove nothing. Other modes remain structural."
+    "When advertised, mode=definition uses saved evidence in the approved workspace. "
+    "Unavailable or stale paths and definition_rejected leave the target unresolved."
 )

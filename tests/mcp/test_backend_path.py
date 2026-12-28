@@ -5,10 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import anyio
 import pytest
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
 from synapse.core.index import ReadProjections, symbol_handle
@@ -97,7 +99,11 @@ def test_plugin_activates_only_the_granted_root_and_releases_it(
     register_tools(plain, ToolProfile.DEFAULT)
     with ExitStack() as lifetime:
         register_tools(server, ToolProfile.DEFAULT, workspace=PluginWorkspace(lifetime))
-        assert anyio.run(plain.list_tools) == anyio.run(server.list_tools)
+        tools = {tool.name: tool for tool in anyio.run(server.list_tools)}
+        assert set(tools) == {"synapse_orient", "synapse_inspect"}
+        assert "definition" in json.dumps(
+            tools["synapse_inspect"].inputSchema["properties"]["mode"]
+        )
         structural = path(plain, other, foreign.symbols)
         assert path(server, other, foreign.symbols) == structural
         assert not selected
@@ -110,6 +116,55 @@ def test_plugin_activates_only_the_granted_root_and_releases_it(
         assert path(server, root, request.symbols)["coverage"]["scope"] == "verified-backend-calls"
         assert path(server, other, foreign.symbols) == structural
         assert selected == [root]
+    assert host.current() is None
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_plugin_definition_selects_only_on_an_approved_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    root = tmp_path.resolve()
+    _, host, request = setup_project(root)
+    monkeypatch.setattr(host, "_provider", "rust-analyzer")
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    monkeypatch.setenv("_SYNAPSE_PLUGIN_CWD", "1")
+    monkeypatch.setattr("synapse.mcp.tools.ensure_navigation_ready", Path)
+    server = FastMCP("plugin")
+    args = dict(symbols=[request.symbols[0]], mode="definition", line=1, column=12)
+
+    def lookup(workspace: Path) -> dict[str, Any]:
+        result = anyio.run(
+            server.call_tool, "synapse_inspect", dict(args, workspace_path=str(workspace))
+        )
+        assert not isinstance(result, dict)
+        (item,) = result
+        assert isinstance(item, TextContent)
+        return dict(json.loads(item.text))
+
+    with (
+        ExitStack() as lifetime,
+        patch(
+            "synapse.mcp.workspace.project_workspace", return_value=host if available else None
+        ) as select,
+    ):
+        register_tools(server, ToolProfile.DEFAULT, workspace=PluginWorkspace(lifetime))
+        anyio.run(server.list_tools)
+        with pytest.raises(ToolError, match="absolute project root"):
+            lookup(Path("."))
+        with pytest.raises(ToolError, match="host-approved workspace"):
+            lookup(root.parent)
+        select.assert_not_called()
+        first = lookup(root)
+        if available:
+            ready(host)
+            assert lookup(root)["definition"]["line"] == 2
+            with patch.object(host, "current", side_effect=[host.current(), None]):
+                stale = lookup(root)
+            assert stale["definition_rejected"] == "stale" and "definition" not in stale
+        else:
+            assert first["definition_rejected"] == "unavailable" and "definition" not in first
+            assert path(server, root, request.symbols)["status"] == "found"
+        select.assert_called_once_with(root)
     assert host.current() is None
 
 

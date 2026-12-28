@@ -145,8 +145,12 @@ root of one project whose build tools you allow to run. Restart Codex
 to change or remove the grant. It applies across threads in that process.
 The agent must still pass the root explicitly.
 
-Only a matching request can start that project's monitor. Other roots
-stay structural. Check `coverage.scope` for `verified-backend-calls`.
+With a grant, the plugin advertises [definition lookup](tools.md#opening-a-verified-call-by-position)
+before it checks for a provider. The first indexed orientation, path or
+definition request for that root selects the monitor. Other roots stay
+structural and reject definition requests. If no provider is available,
+expect `definition_rejected` and use ordinary inspection for source.
+For paths, check `coverage.scope` for `verified-backend-calls`.
 An unavailable first result may mean the monitor is still working.
 If an optional tool was missing at selection time, install it and
 restart the client.
