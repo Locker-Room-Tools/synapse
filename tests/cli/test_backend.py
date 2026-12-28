@@ -790,6 +790,8 @@ def test_csharp_project_preview(
         listing = capsys.readouterr().out
         assert "Api layer/Api.csproj" in listing and "Library/Library.csproj" in listing
         assert "--project" in listing and "Generated.csproj" not in listing
+        assert "Check the workspace directory" not in listing
+        assert "one trusted root manifest" not in listing
         args.extend(["--mcp-config", agent])
         assert main(args) == 2
         assert not capsys.readouterr().out
