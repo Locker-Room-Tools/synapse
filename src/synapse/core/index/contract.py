@@ -10,7 +10,7 @@ packaging, forcing daemon restarts and rebuilds for changes that alter no invari
 nobody could read a diff and say why. A package version is not usable either, since two
 development builds share one version while implementing different contracts.
 
-Contract 44 invariants:
+Contract 45 invariants:
   - shared writers use the same reference extraction rules as the registering client;
   - Go generic reference sites survive incremental file replacement;
   - Go range variables track the slice element type of a direct method result;
@@ -83,8 +83,9 @@ Contract 44 invariants:
   - Dart new expressions use the grammar's type_identifier node;
   - Python import proofs track registration decorators and literal attribute patches;
   - Python from-imports track package submodules and dotted patch targets;
-  - literal top-level sys.modules test patches veto matching import proofs.
+  - literal top-level sys.modules test patches veto matching import proofs;
+  - Dart functions and methods include adjacent bodies without duplicate declarations.
 """
 
 SCHEMA_VERSION = 8
-INDEX_WRITER_CONTRACT_VERSION = 44
+INDEX_WRITER_CONTRACT_VERSION = 45

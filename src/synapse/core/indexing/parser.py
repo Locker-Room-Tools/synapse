@@ -590,7 +590,7 @@ def _extract_symbols(
         # A file-scoped declaration (C# `namespace X;`) syntactically ends at its
         # semicolon but scopes everything after it, so widen it to its parent. Without
         # this, nothing nests inside it and qualified names lose their namespace.
-        end_node = definition_node
+        end_node = end[0] if (end := captures.get("range.end")) else definition_node
         if definition_node.type in file_scoped_types and definition_node.parent is not None:
             end_node = definition_node.parent
         start_node = definition_node

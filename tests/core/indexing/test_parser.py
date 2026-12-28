@@ -824,6 +824,28 @@ def test_parse_file_extracts_dart_symbols(tmp_path: Path) -> None:
     assert greet.container_id == greeter.id
 
 
+def test_dart_ranges_include_only_the_matching_body(tmp_path: Path) -> None:
+    source = (
+        b"external int missing();\n"
+        b"abstract class Shop { int quote(); int cost() /* note */ => rates.price(); }\n"
+        b"int total() {\n  int tax() => 3;\n  return rates.price() + tax();\n}\n"
+        b"int next() => 2;"
+    )
+    parsed = parser.parse_source(tmp_path / "main.dart", "dart", source, workspace_root=tmp_path)
+    assert [
+        (str(s.kind), source[s.start_byte : s.end_byte])
+        for s in parsed.symbols
+        if s.kind != SymbolKind.CLASS
+    ] == [
+        ("function", b"int missing()"),
+        ("method", b"int quote()"),
+        ("method", b"int cost() /* note */ => rates.price();"),
+        ("function", b"int total() {\n  int tax() => 3;\n  return rates.price() + tax();\n}"),
+        ("function", b"int tax() => 3;"),
+        ("function", b"int next() => 2;"),
+    ]
+
+
 def test_dart_new_expressions_capture_constructed_types(tmp_path: Path) -> None:
     source = (
         b"void main() { new Foo(); new Map<A, B>(); new pkg.Builder<T>.named();"
