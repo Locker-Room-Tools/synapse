@@ -6,11 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-28
+
 ### Added
 
 - Follow Lua dot calls across directories with LuaLS. Pass workspace-relative
   files such as `--lua-source cli/order.lua --lua-source rates.lua` to
   `synapse serve`. The eight-file limit and explicit approvals still apply.
+  See [LuaLS setup](https://synapse.lockertools.org/docs/language-support/#lua-saved-file-definitions)
+  for prerequisites and path restrictions.
 
 ## [0.29.0] - 2026-12-28
 
