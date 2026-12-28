@@ -16,6 +16,7 @@ from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import (
     LuaPackage,
+    PyrightCalls,
     TypeScriptCalls,
     has_kotlin_declarations,
     javac_version,
@@ -82,17 +83,49 @@ def _check_roslyn_files(stage: Path) -> None:
                 raise ValueError(f"Missing or empty {asset}")
 
 
-def install_csharp(args: Namespace) -> int:
+def _check_pyright(stage: Path, node: str) -> None:
+    PyrightCalls.check_package(stage)
+    for name in (
+        "index.js",
+        "langserver.index.js",
+        "dist/pyright.js",
+        "dist/pyright-langserver.js",
+        "dist/vendor.js",
+        "dist/pyright-internal.js",
+        "dist/typeshed-fallback/stdlib/builtins.pyi",
+    ):
+        path = stage / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing or empty {name}")
+    result = subprocess.run(
+        [node, "index.js", "--version"],
+        cwd=stage,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        timeout=30,
+        check=True,
+    )
+    if result.stdout.strip() != f"pyright {PyrightCalls.VERSION}".encode():
+        raise ValueError("Incompatible Pyright CLI.")
+
+
+def install_package(args: Namespace) -> int:
     source: Path = args.package
+    family: str = args.family
+    name, tool, requirement = (
+        ("Roslyn", "dotnet", "the .NET SDK")
+        if family == "csharp"
+        else ("Pyright", "node", "Node.js")
+    )
     if not source.is_absolute() or not source.is_dir():
-        raise ValueError("Provide the absolute path to a trusted Roslyn Release directory.")
-    dotnet = shutil.which("dotnet")
-    if not dotnet or not Path(dotnet).is_absolute():
-        raise ValueError("Install the .NET SDK on PATH first.")
+        raise ValueError(f"Provide the absolute path to a trusted {name} directory.")
+    runtime = shutil.which(tool)
+    if not runtime or not Path(runtime).is_absolute():
+        raise ValueError(f"Install {requirement} on PATH first.")
     data = data_root()
-    store = data / "managed/csharp"
+    store = data / "managed" / family
     try:
-        current, active = project_helper_paths(data, "csharp")
+        current, active = project_helper_paths(data, family)
         source = source.resolve(strict=True)
         if store.is_relative_to(source):
             raise ValueError("The package must not contain the tool directory.")
@@ -101,10 +134,13 @@ def install_csharp(args: Namespace) -> int:
             stage = Path(tmp) / "bundle"
             shutil.copytree(source, stage, symlinks=True)
             if any(p.is_symlink() or p.is_junction() for p in stage.rglob("*")):
-                raise ValueError("Use a Roslyn package without links.")
-            _check_roslyn_files(stage)
-            if roslyn_provider(Path(dotnet), stage / current.name) is None:
-                raise ValueError("Incompatible Roslyn helper protocol.")
+                raise ValueError(f"Use a {name} package without links.")
+            if family == "python":
+                _check_pyright(stage, runtime)
+            else:
+                _check_roslyn_files(stage)
+                if roslyn_provider(Path(runtime), stage / current.name) is None:
+                    raise ValueError("Incompatible Roslyn helper protocol.")
             if active and _same_bundle(stage, active):
                 print(current)
                 return 0
@@ -119,7 +155,7 @@ def install_csharp(args: Namespace) -> int:
         AttributeError,
     ) as exc:
         raise ValueError(
-            f"Roslyn installation failed. Check the .NET SDK and Release output. {exc}"
+            f"{name} installation failed. Check {requirement} and the package. {exc}"
         ) from exc
     print(slot / current.name)
     return 0
@@ -400,6 +436,11 @@ def _project_files(data: Path, family: str, *, workspace: Path | None = None) ->
     fix = ""
     if missing and family == "go":
         fix = f"Run synapse backend install go --helper FILE --sha256 DIGEST for {helper.name}."
+    elif missing and family == "python":
+        fix = (
+            "Run synapse backend install python --package DIR "
+            f"with Pyright {PyrightCalls.VERSION}. Missing: {', '.join(missing)}."
+        )
     elif missing and family == "csharp":
         fix = f"Run synapse backend install csharp --package DIR. Missing: {missing[0]}."
     elif missing:
@@ -428,10 +469,18 @@ def _java_tools() -> None:
     )
 
 
+def _external_tool(name: str, package: str) -> None:
+    path = find_sourcekit_lsp() if name == "sourcekit-lsp" else shutil.which(name)
+    if path and Path(path).is_absolute():
+        print(f"  {name} on PATH=found ({str(path)!r})")
+    else:
+        print(f"  {name} on PATH=missing. Install {package} on the host.")
+
+
 def _swift_tools() -> None:
     print("Swift (SourceKit-LSP) | saved definitions only | isolated SwiftPM package on POSIX")
-    print("  " + _status("sourcekit-lsp on PATH", find_sourcekit_lsp() is not None))
-    print("  Install a Swift toolchain if needed. Use --swift-sourcekit-lsp [PATH].")
+    _external_tool("sourcekit-lsp", "a Swift toolchain")
+    print("  Use --swift-sourcekit-lsp [PATH].")
 
 
 def _kotlin_tools() -> None:
@@ -822,7 +871,7 @@ def list_backends(args: Namespace) -> int:
             print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
             files, fix = _project_files(data, family)
             print("  " + files)
-            if args.workspace is None and family in ("go", "csharp") and fix:
+            if args.workspace is None and family in ("go", "csharp", "python") and fix:
                 print("  Next: " + fix)
             if args.workspace is not None:
                 missing_tools = [t for t, found in paths.items() if not found]
@@ -855,7 +904,7 @@ def list_backends(args: Namespace) -> int:
                 "  Run synapse backend install typescript --package DIR"
                 f" with trusted TypeScript {TypeScriptCalls.VERSION}."
             )
-        if provider not in ("typescript", "go", "csharp"):
+        if provider not in ("typescript", "go", "csharp", "python"):
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")
@@ -867,21 +916,21 @@ def list_backends(args: Namespace) -> int:
         _swift_tools()
     if provider in (None, "dart"):
         print("Dart (Dart SDK) | prefixed calls in approved root-level files on POSIX")
-        print("  " + _status("dart on PATH", _tool("dart")))
+        _external_tool("dart", "the Dart SDK")
         print("  Use --dart PATH and repeat --dart-source FILE for caller and target.")
     if provider in (None, "lua"):
         print("Lua (LuaLS) | dot calls in approved workspace-relative files on POSIX")
-        print("  " + _status("lua-language-server on PATH", _tool("lua-language-server")))
+        _external_tool("lua-language-server", "Lua Language Server")
         print("  Use --lua-ls PATH and repeat --lua-source FILE for caller and target.")
         print("  To preview a client entry, pass the same Lua flags to")
         print("  synapse backend list lua --workspace DIR --mcp-config AGENT")
     if provider in (None, "c", "cpp"):
         print("C/C++ (clangd) | direct calls into sibling headers on POSIX")
-        print("  " + _status("clangd on PATH", _tool("clangd")))
+        _external_tool("clangd", "LLVM with clangd")
         print("  Use --clangd PATH and repeat --clang-source FILE for source and headers.")
     if provider in (None, "php"):
         print("PHP (PHPantom) | static method definitions | one Composer PSR-4 mapping on POSIX")
-        print("  " + _status("phpantom_lsp on PATH", _tool("phpantom_lsp")))
+        _external_tool("phpantom_lsp", "PHPantom")
         print("  Use --phpantom PATH with --php-source-dir DIR or repeat --php-source FILE.")
     if provider in (None, "kotlin"):
         _kotlin_tools()

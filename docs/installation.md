@@ -1703,10 +1703,21 @@ command leaves client settings and trust unchanged. For a trusted project,
 restart the client and [verify a saved call](provider-troubleshooting.md#verify-a-repair-with-a-control).
 The installer's TSX example only checks the compiler.
 
-For Python, put the Pyright 1.1.414 package contents directly in a fresh
-Python slot. Keep the bundled stubs and the complete `dist/` directory.
-Check the inventory, select the slot and restart the server. Python
-imports and the server interpreter must be available separately.
+For Python, install Node.js on the host and use a trusted, unpacked Pyright
+1.1.414 package. Point to the directory containing `package.json`, both entry
+points and the complete `dist/` directory, including bundled stubs.
+
+```console
+synapse backend install python --package /absolute/path/to/pyright
+synapse backend list python
+```
+
+The installer checks the package files and runs `node index.js --version`
+before selecting the local copy. It does not install project imports or grant
+workspace trust. Restart the server after installation and
+[verify a saved call](provider-troubleshooting.md#verify-a-repair-with-a-control)
+in an approved project. For external servers such as clangd and SourceKit-LSP,
+`synapse backend list` shows the executable found on PATH without starting it.
 
 ## Uninstall
 
