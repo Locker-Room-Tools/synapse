@@ -373,8 +373,8 @@ def test_under_cap_body_shortened_by_budget_is_not_also_called_truncated(
 
 
 def test_over_cap_body_without_budget_pressure_is_only_truncated(tmp_path: Path) -> None:
-    """A 60-line body outgrows the fixed 40-line slice with no budget involved."""
-    workspace, index = _with_body(tmp_path, 60)
+    """An 81-line body is beyond the automatic completion limit."""
+    workspace, index = _with_body(tmp_path, 81)
 
     payload = _inspect(index, workspace, (symbol_handle("py:body"),), token_budget=4000)
 
@@ -383,6 +383,23 @@ def test_over_cap_body_without_budget_pressure_is_only_truncated(tmp_path: Path)
     assert entry["src"]["truncated"] is True
     assert "shortened" not in entry["src"]
     assert len(str(entry["src"]["text"]).splitlines()) == 40
+
+
+def test_complete_body_uses_only_spare_budget(tmp_path: Path) -> None:
+    workspace, index = _with_body(tmp_path, 80)
+    keys = (symbol_handle("py:body"),)
+    roomy = _inspect(index, workspace, keys)
+    assert _source_state(roomy) == set()
+    assert roomy["symbols"][0]["src"] == {
+        "lines": [1, 80],
+        "text": _sized_body(80).rstrip(),
+        "truncated": False,
+    }
+    tight = _inspect(index, workspace, keys, token_budget=1200)
+    assert _source_state(tight) == {"source_truncated"}
+    head = tight["symbols"][0]["src"]
+    assert head["lines"] == [1, 40] and head["remaining_lines"] == 40
+    assert _inspect(index, workspace, (head["next"],))["continuations"][0]["lines"] == [41, 80]
 
 
 def test_over_cap_body_under_budget_pressure_reports_both_causes(tmp_path: Path) -> None:

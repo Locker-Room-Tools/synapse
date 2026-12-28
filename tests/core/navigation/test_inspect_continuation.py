@@ -173,6 +173,46 @@ def test_continuation_only_call_returns_the_whole_remaining_body(tmp_path: Path)
     assert coverage["continuation_requested"] == 1
 
 
+def test_source_focus_on_a_lone_continuation_preserves_validation(tmp_path: Path) -> None:
+    index, workspace, _ = _long_symbol_index(tmp_path)
+    token = _inspect(index, workspace, (LONG_ID,))["symbols"][0]["src"]["next"]
+    request = InspectRequest((token,), focus="source")
+    assert json.loads(inspect_symbols(index, request, workspace_root=workspace)) == _inspect(
+        index, workspace, (token,)
+    )
+    with pytest.raises(ValueError, match="src.next"):
+        InspectRequest((token,), focus="callers")
+    (workspace / LONG_FILE).write_text("edited")
+    stale = json.loads(inspect_symbols(index, request, workspace_root=workspace))
+    assert stale["continuation_rejected"] == [{"token": token, "reason": "stale"}]
+    assert "continuations" not in stale
+
+
+@pytest.mark.parametrize("focused", [False, True])
+def test_batch_finishes_cheaper_tail_first_without_reordering(
+    tmp_path: Path, focused: bool
+) -> None:
+    workspace = _workspace(tmp_path)
+    index = build_index(tmp_path)
+    path = "items.py"
+    lines = ["x"] * 40 + ["a" * 100] * 20 + ["y"] * 40 + ['"β'] * 12
+    data = "\n".join(lines).encode()
+    (workspace / path).write_bytes(data)
+    symbols = [
+        make_symbol("a", "first", path, line=1, end_line=60),
+        make_symbol("b", "second", path, line=61, end_line=112),
+    ]
+    add_file(index, path, symbols, content_hash=hash_source(data))
+    request = InspectRequest(("a", "b"), focus="source" if focused else "default", token_budget=650)
+    raw = inspect_symbols(index, request, workspace_root=workspace)
+    assert len(raw) <= 650 * CHARS_PER_TOKEN
+    page = json.loads(raw)
+    first, second = page["symbols"]
+    assert first["src"]["remaining_lines"] == 20
+    assert second["src"] == {"lines": [61, 112], "text": "\n".join(lines[60:]), "truncated": False}
+    assert page["coverage"]["source_truncated"] == [first["h"]]
+
+
 def test_exact_fit_final_window_reports_no_more(tmp_path: Path) -> None:
     """A window ending exactly on end_line is complete: more=false, no next."""
     index, workspace, content_hash = _long_symbol_index(tmp_path)

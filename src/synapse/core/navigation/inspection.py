@@ -147,12 +147,13 @@ class InspectRequest:
             raise ValueError("snippet requires a one-based call line")
         if self.focus not in get_args(InspectFocus):
             raise ValueError("invalid inspection focus")
-        if self.focus != "default" and (
-            self.line is not None or any(looks_like_continuation(key) for key in self.symbols)
-        ):
-            raise ValueError(
-                "focus requires ordinary symbol inspection without line or continuation"
-            )
+        if self.focus != "default":
+            if self.line is not None:
+                raise ValueError("omit focus with line")
+            if any(looks_like_continuation(key) for key in self.symbols) and (
+                self.focus != "source" or len(self.symbols) != 1
+            ):
+                raise ValueError("pass src.next alone with optional source focus")
         if self.line is None:
             return
         if type(self.line) is not int or self.line < 1:
@@ -185,6 +186,7 @@ class _Selected:
     siblings: list[Symbol] = field(default_factory=list)
     siblings_discovered: int = 0
     src: SourceSlice | None = None
+    full_source: str | None = None
     src_max: int = MAX_SOURCE_LINES
     src_dropped: bool = False
     src_missing: bool = False
@@ -545,15 +547,28 @@ def _build_selected(
         kept_groups.extend(kept_outgoing)
         item.content_hash = content_hashes.get(symbol.file_path, "")
         if item.content_hash:
+            span = symbol.end_line - symbol.start_line + 1
+            # Verify once. Reserve the ordinary head before spending spare space on a tail.
+            finishable = (
+                focus in ("default", "source") and item.src_max < span <= 2 * MAX_SOURCE_LINES
+            )
             verified = read_verified_source_window(
                 workspace_root,
                 symbol,
                 start_line=symbol.start_line,
-                max_lines=item.src_max,
+                max_lines=span if finishable else item.src_max,
                 content_hash=item.content_hash,
             )
             item.src = verified.slice
             item.src_stale = verified.stale
+            if finishable and item.src is not None and item.src.end_line == symbol.end_line:
+                item.full_source = item.src.text
+                item.src = SourceSlice(
+                    symbol.start_line,
+                    symbol.start_line + item.src_max - 1,
+                    "\n".join(item.src.text.split("\n", item.src_max)[: item.src_max]),
+                    truncated=True,
+                )
         # A symbol without a stored file hash cannot be verified; failing closed
         # (unavailable) beats serving bytes that may not match the stored span.
         item.src_missing = item.src is None and not item.src_stale
@@ -771,7 +786,9 @@ def inspect_symbols(
             and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
         ):
             batch = inline_java.calls()
-        raw = _inspect_in_session(reads, request, workspace_root, token_budget)
+        raw = _inspect_in_session(
+            reads, request, workspace_root, token_budget, reserve_inline=batch is not None
+        )
         if (
             batch is None
             or batch.snapshot.root != workspace_root
@@ -817,7 +834,12 @@ def _relation_savings_bound(row: Relation | _Group, payload: dict[str, object]) 
 
 
 def _inspect_in_session(
-    reads: ReadProjections, request: InspectRequest, workspace_root: Path, token_budget: int
+    reads: ReadProjections,
+    request: InspectRequest,
+    workspace_root: Path,
+    token_budget: int,
+    *,
+    reserve_inline: bool = False,
 ) -> str:
     pending = reads.get_meta(PENDING_REFRESH_KEY) is not None
     compact = request.mode == "compact"
@@ -1018,11 +1040,51 @@ def _inspect_in_session(
     baseline = enforce_budget(
         assemble, steps, minimal, token_budget=token_budget, shrink_key="symbols"
     )
-    if compact:
-        return baseline
-    result = _add_class_peers(reads, selected, baseline, token_budget, assembled)
-    if request.share_siblings and len(selected) > 1 and assembled is not None:
-        return _share_siblings(assembled, result)
+    result = baseline
+    if not compact:
+        result = _add_class_peers(reads, selected, baseline, token_budget, assembled)
+        if request.share_siblings and len(selected) > 1 and assembled is not None:
+            result = _share_siblings(assembled, result)
+    if (
+        reserve_inline
+        or assembled is None
+        or not any(item.full_source is not None for item in selected)
+    ):
+        return result
+    return _finish_sources(selected, assembled, result, token_budget)
+
+
+def _finish_sources(
+    selected: list[_Selected], payload: dict[str, object], result: str, token_budget: int
+) -> str:
+    """Complete the cheapest tails first without displacing any existing evidence."""
+    coverage, entries, budget = payload["coverage"], payload["symbols"], payload["budget"]
+    assert isinstance(coverage, dict) and isinstance(entries, list) and isinstance(budget, dict)
+    pending = coverage.get("source_truncated", [])
+    cap = token_budget * CHARS_PER_TOKEN
+    full = {item.handle: item.full_source for item in selected}
+    candidates = []
+    for entry in entries:
+        src = entry.get("src")
+        text = full.get(entry["h"])
+        if text is None or len(text) > cap or not src or "next" not in src or src.get("shortened"):
+            continue
+        complete = {"lines": entry["lines"], "truncated": False, "text": text}
+        candidates.append((len(serialize(complete)) - len(serialize(src)), entry, complete))
+
+    for _, entry, complete in sorted(candidates, key=lambda row: row[0]):
+        remaining = [h for h in pending if h != entry["h"]]
+        if remaining:
+            coverage["source_truncated"] = remaining
+        else:
+            del coverage["source_truncated"]
+        entry["src"] = complete
+        budget["estimated_tokens"] = estimate_tokens_for_chars(len(serialize(payload)))
+        candidate = serialize(payload)
+        if len(candidate) > cap:
+            break
+        result = candidate
+        pending = remaining
     return result
 
 
