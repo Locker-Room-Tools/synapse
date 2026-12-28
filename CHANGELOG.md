@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-28
+
 ### Fixed
 
 - Codex plugin sessions with an exact workspace grant can now use
