@@ -6,11 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-28
+
 ### Added
 
 - Preview a [LuaLS client configuration](https://synapse.lockertools.org/docs/language-support/#lua-saved-file-definitions)
   with `synapse backend list lua --mcp-config AGENT` in a trusted workspace.
   The preview preserves explicit file approvals without launching LuaLS.
+
+### Changed
+
+- Clarify that `synapse_inspect` compact mode takes one to three symbols.
+  Omit `focus`, `line` and source continuation tokens in this mode.
 
 ## [0.30.0] - 2026-12-28
 
