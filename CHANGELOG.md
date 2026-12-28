@@ -6,10 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-28
+
 ### Added
 
 - Open saved Lua dot-call definitions with an explicitly configured LuaLS
-  server on POSIX. Approve the caller and modules with `--lua-source`.
+  server on POSIX. Use [LuaLS setup](https://synapse.lockertools.org/docs/language-support/#lua-saved-file-definitions)
+  to approve up to eight root-level files in a trusted workspace. Run
+  `synapse backend list lua` to check prerequisites. Use `synapse_inspect`
+  with `mode="definition"` at the call site to open the selected method.
 
 ## [0.27.0] - 2026-12-28
 
