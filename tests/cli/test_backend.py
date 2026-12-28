@@ -159,7 +159,11 @@ def test_list_invalid_selection_does_not_fall_back(
         ("c", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
         ("cpp", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
         ("dart", ('mode="definition"', "--dart PATH", "--dart-source FILE"), 'mode="path"'),
-        ("lua", ('mode="definition"', "--lua-ls PATH", "--lua-source FILE"), 'mode="path"'),
+        (
+            "lua",
+            ('mode="definition"', "--lua-ls PATH", "--lua-source FILE", "--mcp-config AGENT"),
+            'mode="path"',
+        ),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],
 )
@@ -410,6 +414,14 @@ def test_workspace_rust_lockfile(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert "Cargo.lock missing" not in capsys.readouterr().out
 
 
+def _preview_args(agent: str, text: str) -> list[str]:
+    if agent == "codex":
+        return list(tomllib.loads(text)["mcp_servers"]["synapse"]["args"])
+    if agent == "opencode":
+        return list(json.loads(text)["mcp"]["synapse"]["command"][1:])
+    return list(json.loads(text)["mcpServers"]["synapse"]["args"])
+
+
 @pytest.mark.parametrize("agent", ["claude-code", "opencode", "codex"])
 def test_manifest_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, agent: str
@@ -430,12 +442,7 @@ def test_manifest_config(
     text = capsys.readouterr().out
     assert "SYNAPSE_TRUSTED_WORKSPACE" not in text
     assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
-    if agent == "codex":
-        argv = tomllib.loads(text)["mcp_servers"]["synapse"]["args"]
-    elif agent == "opencode":
-        argv = json.loads(text)["mcp"]["synapse"]["command"][1:]
-    else:
-        argv = json.loads(text)["mcpServers"]["synapse"]["args"]
+    argv = _preview_args(agent, text)
     assert argv == [
         "-m",
         "synapse",
@@ -554,8 +561,9 @@ def test_files_alone_do_not_verify_calls(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX LuaLS")
+@pytest.mark.parametrize("agent", ["claude-code", "opencode", "codex"])
 def test_lua_config(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, agent: str
 ) -> None:
     from unittest.mock import patch
 
@@ -567,7 +575,7 @@ def test_lua_config(
     binary = tmp_path.resolve() / "lua server"
     binary.touch(mode=0o700)
     workspace = ["--workspace", str(root)]
-    preview = ["--mcp-config", "codex"]
+    preview = ["--mcp-config", agent]
     lua = ["--lua-ls", str(binary), "--lua-source=cli/order.lua", "--lua-source=-rates.lua"]
     command = ["backend", "list", "lua", *workspace]
     args = [*command, *preview, *lua]
@@ -575,6 +583,10 @@ def test_lua_config(
     assert main(args) == 2
     assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    for path in (root / "missing", root / "-rates.lua"):
+        assert main(["backend", "list", "lua", "--workspace", str(path), *preview, *lua]) == 2
+        result = capsys.readouterr()
+        assert "Cannot read workspace directory" in result.err and not result.out
     for bad in (
         command + preview,
         command + lua,
@@ -584,11 +596,18 @@ def test_lua_config(
     ):
         assert main(bad) == 2
     assert not capsys.readouterr().out
+    with patch("synapse.core.languages.grammars.downloaded_languages", return_value=[]):
+        from synapse.core.languages import get_installed_language
+
+        get_installed_language.cache_clear()
+        assert main(args) == 2
+        result = capsys.readouterr()
+        assert "synapse grammars install" in result.err and not result.out
     with patch("subprocess.Popen", side_effect=AssertionError):
         assert main(args) == 0
     text = capsys.readouterr().out
     assert "SYNAPSE_TRUSTED_WORKSPACE" not in text
-    argv = tomllib.loads(text)["mcp_servers"]["synapse"]["args"]
+    argv = _preview_args(agent, text)
     assert argv == ["-m", "synapse", "serve", *workspace, *lua]
     with patch("synapse.cli.main.run") as run:
         assert main(argv[2:]) == 0
