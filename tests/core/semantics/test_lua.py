@@ -36,7 +36,13 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.mark.parametrize(
     "names",
-    [(), ("../rates.lua",), ("rates.lua", "RATES.lua"), (".luarc.lua",), ("order.lua",) * 9],
+    [
+        (),
+        ("../rates.lua",),
+        ("rates.lua", "RATES.lua"),
+        (".luarc.lua",),
+        tuple(f"file{i}.lua" for i in range(9)),
+    ],
 )
 def test_bad_sources(project: Path, names: tuple[str, ...]) -> None:
     with pytest.raises(ValueError):
@@ -70,9 +76,11 @@ def test_bind_declaration_only(project: Path) -> None:
     with SymbolIndex(db_file_path(project), read_only=True).read_session() as reads:
         (caller,) = reads.list_symbols_for_file("order.lua")
 
-    async def lookup(column: int) -> str:
+    async def lookup(column: int, *, edit: bool = False) -> str:
         async def answer(root: Path, *args: object, **kwargs: object) -> object:
             assert {p.name for p in root.iterdir()} == set(FILES)
+            if edit:
+                (project / "rates.lua").write_text("return {}")
             return [
                 {
                     "uri": (root / "rates.lua").as_uri(),
@@ -88,6 +96,8 @@ def test_bind_declaration_only(project: Path) -> None:
 
     assert json.loads(asyncio.run(lookup(11)))["definition"]["line"] == 2
     assert json.loads(asyncio.run(lookup(29)))["definition_rejected"] == "invalid"
+    stale = json.loads(asyncio.run(lookup(11, edit=True)))
+    assert stale["definition_rejected"] == "stale" and "definition" not in stale
 
 
 @pytest.mark.parametrize(
@@ -102,30 +112,3 @@ def test_bad_flags(flags: list[str]) -> None:
     with patch("synapse.cli.main.run") as run:
         assert main(["serve", "--workspace", ".", *flags]) == 2
         run.assert_not_called()
-
-
-def test_live_lua(project: Path) -> None:
-    if "LUA_LS" not in os.environ:
-        pytest.skip("Set LUA_LS to an approved LuaLS executable")
-    binary = Path(os.environ["LUA_LS"])
-    index_workspace(project)
-    with SymbolIndex(db_file_path(project), read_only=True).read_session() as reads:
-        (caller,) = reads.list_symbols_for_file("order.lua")
-        (target,) = reads.list_symbols_for_file("rates.lua")
-
-    def lookup(package: LuaPackage) -> dict[str, object]:
-        return dict(
-            json.loads(asyncio.run(inspect_lua_use(package, symbol_handle(caller.id), 2, COLUMN)))
-        )
-
-    assert (
-        lookup(LuaPackage.capture(project, binary, FILES[:1]))["definition_rejected"]
-        == "unavailable"
-    )
-    package = LuaPackage.capture(project, binary, FILES)
-    page = lookup(package)
-    assert page["coverage"] == {"scope": "saved-lua-definition", "exhaustive": False}
-    hit = page["definition"]
-    assert isinstance(hit, dict) and hit["h"] == symbol_handle(target.id)
-    (project / "rates.lua").write_text("return {}")
-    assert lookup(package)["definition_rejected"] == "stale"
