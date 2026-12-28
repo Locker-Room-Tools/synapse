@@ -451,8 +451,14 @@ column 14. Both coordinates start at one.
 
 Check `coverage.scope="saved-lua-definition"` and `definition.provider="LuaLS"`.
 Pass `definition.h` to ordinary inspection to read the method. If the
-result is `unavailable`, check the approved module list. A stale snapshot
-requires a restart. The lookup adds no call edges.
+result is `unavailable`, check the approved module list. The lookup adds
+no call edges.
+
+If an approved file changes, restart the MCP server to capture the new
+source. If the first lookup still returns `stale`, let the watcher finish
+its next scan. Find the caller again and retry with its current handle
+and coordinates. You can keep the restarted server running while the
+index catches up.
 
 #### Opening a saved PHP definition
 
