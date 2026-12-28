@@ -28,8 +28,17 @@ class AccessDenied(PermissionError):
     winerror = 5
 
 
-def test_cleanup_recovers_after_six_denials(cleanup: Mock, delays: list[float]) -> None:
-    cleanup.side_effect = [AccessDenied("locked pack.idx")] * 6 + [None]
+class SharingViolation(PermissionError):
+    winerror = 32
+
+
+@pytest.mark.parametrize(
+    "error", [AccessDenied("locked pack.idx"), SharingViolation("locked FETCH_HEAD")]
+)
+def test_cleanup_recovers_after_six_denials(
+    cleanup: Mock, delays: list[float], error: PermissionError
+) -> None:
+    cleanup.side_effect = [error] * 6 + [None]
     clients111.main()
     assert cleanup.call_count == 7
     assert delays == [0.5, 0.5, 1, 2, 4, 8]
