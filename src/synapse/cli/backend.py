@@ -237,9 +237,9 @@ def _file(path: Path, *, executable: bool = False) -> bool:
         return False
 
 
-def _project_files(data: Path, family: str) -> tuple[str, str]:
+def _project_files(data: Path, family: str, *, workspace: Path | None = None) -> tuple[str, str]:
     try:
-        helper, bundle = project_helper_paths(data, family)
+        helper, bundle = project_helper_paths(data, family, workspace=workspace)
     except (OSError, RuntimeError, ValueError):
         fix = f"check managed/{family}/active and its v1 or v2 directory"
         return f"invalid tool selection: {fix}", fix.capitalize() + "."
@@ -366,20 +366,27 @@ CLIENT_COMMANDS = {"codex": "codex", "claude-code": "claude", "opencode": "openc
 def start_backend(args: Namespace) -> int:
     """Preview or launch an installed client with a process-scoped workspace grant."""
     root, manifests, _ = _workspace_selection(args.workspace, None, include_go_work=True)
-    if manifests != [root / "go.mod"] or not _file(manifests[0]):
+    entries, usable = _manifest_entries(manifests)
+    if (
+        not usable
+        or len(entries) != 1
+        or entries[0] == "go.work"
+        or (family := project_manifest_family(entries[0])) not in {"go", "csharp", "typescript"}
+    ):
         raise ValueError(
-            "Expected a single unlinked go.mod at the root. "
+            "Use one unlinked root manifest (go.mod, *.csproj, tsconfig.json or jsconfig.json). "
             "For other projects use synapse backend list --workspace DIR --mcp-config AGENT."
+        )
+    if family == "csharp" and not _file(root / "obj/project.assets.json"):
+        raise ValueError(
+            "Missing or linked obj/project.assets.json. Run dotnet restore in the trusted project."
         )
     data = data_root().resolve()
     if data.is_relative_to(root):
         raise ValueError("Keep the Synapse data directory outside the workspace.")
-    try:
-        helper, _ = project_helper_paths(data, "go", workspace=root)
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise ValueError(f"Check the Go tool selection under {data / 'managed/go'}.") from exc
-    if not _file(helper, executable=True):
-        raise ValueError(f"Stage an executable Go helper at {helper}.")
+    files, fix = _project_files(data, family, workspace=root)
+    if fix:
+        raise ValueError(f"{fix} Data directory: {data}")
 
     def executable(name: str) -> str:
         tool = shutil.which(name)
@@ -393,10 +400,12 @@ def start_backend(args: Namespace) -> int:
         return tool
 
     client = executable(CLIENT_COMMANDS[args.agent])
-    sdk = executable("go")
+    _, label, _, tools = next(row for row in PROJECT_BACKENDS if row[0] == family)
+    runtimes = [executable(tool) for tool in tools]
     print(f"Client: {client}")
-    print(f"Go: {sdk}")
-    print(f"Go helper: {helper}")
+    print(f"Project: {entries[0]} ({label})")
+    print(f"Runtime: {', '.join(runtimes)}")
+    print(f"Helpers under {data}: {files}")
     print(f"Working directory and SYNAPSE_TRUSTED_WORKSPACE: {root}")
     print("The client and its children may run project tools. No MCP settings will be edited.")
     print("Requires an installed Synapse integration. Backend not verified.")
