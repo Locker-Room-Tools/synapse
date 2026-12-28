@@ -17,6 +17,7 @@ from synapse.core.watch.project import (
     project_manifest_family,
     project_manifests,
     project_workspace,
+    stage_go_sdk,
     valid_manifest_selection,
 )
 from synapse.core.watch.reconcile import ReconcileResult, reconcile_workspace
@@ -56,6 +57,7 @@ __all__ = [
     "project_manifest_family",
     "project_manifests",
     "project_workspace",
+    "stage_go_sdk",
     "read_watch_status",
     "reconcile_workspace",
     "run_watch_foreground",
