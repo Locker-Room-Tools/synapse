@@ -6,10 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-28
+
 ### Changed
 
 - **Breaking:** `synapse_orient` and `synapse_inspect` reject unknown arguments
-  instead of silently ignoring them. Replace `query` with `terms` on orientation.
+  instead of silently ignoring them. For example, replace `{"query":"parse"}`
+  with `{"terms":["parse"]}` in `synapse_orient`.
 - Compact inspection accepts `focus="source"` for one to three symbols.
 - Inspection uses spare response space to finish source bodies up to 80 lines
   without removing other evidence. A lone `src.next` accepts `focus="source"`.
