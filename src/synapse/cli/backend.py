@@ -59,7 +59,11 @@ def _activate_bundle(store: Path, stage: Path) -> Path:
             pointer = stage.parent / "active"
             pointer.write_bytes(slot.name.encode())
             stage.rename(slot)
-            pointer.replace(store / "active")
+            try:
+                pointer.replace(store / "active")
+            except OSError:
+                slot.rename(stage)
+                raise
             return slot
     raise ValueError(f"No free slot in {store}. Keep the active version.")
 

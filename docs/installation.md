@@ -1405,11 +1405,28 @@ covered macOS arm64. Project restore and trust requirements still apply.
    containing exactly `v1` or `v2` without a newline. A new server
    uses that directory. To roll back, select the previous directory.
 3. Keep every selected directory intact until its last server exits.
-   The TypeScript installer can populate a free slot. Cleanup is manual.
+   The Go, C#, TypeScript, Python and Rust installers use a free slot.
+   Cleanup of previous versions is manual.
 
 An absent active file selects the fixed layout. A broken selection or
 failed startup check leaves structural navigation available. The host
 still needs to grant trust to the exact workspace.
+
+#### Recover a backend update
+
+Run `synapse backend list <language>` and check which directory it reports.
+A rejected package or failed selection leaves the previous helper selected.
+Correct the package or file permissions and retry the install. If both slots
+are occupied after an interruption, stop the clients using that helper.
+Read `active` and move only the **inactive** directory outside the managed
+directory before retrying. If the selection is invalid, restore the last
+known working selection first. Keep the indexes and trust settings intact.
+
+Restart the clients and verify a known call in the approved project.
+The global CLI and plugin runtime can have different versions. If the
+client still reports a shared watcher mismatch, follow the
+[plugin recovery steps](#plugin-updates-and-recovery) for every active
+workspace using that data directory.
 
 #### Optional Go SDK path
 

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A failed switch to a new backend now releases the unused slot so you can retry the update.
 - Allow five seconds for the initial rust-analyzer version check after installation.
 
 ## [0.40.0] - 2026-12-28
