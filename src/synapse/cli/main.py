@@ -1152,7 +1152,7 @@ def build_parser() -> ArgumentParser:
         "--lua-source",
         action="append",
         metavar="FILE",
-        help="Approve one root-level Lua file. Repeat for up to eight files.",
+        help="Approve a workspace-relative Lua file. Repeat for up to eight files.",
     )
     serve_parser.add_argument(
         "--clangd",

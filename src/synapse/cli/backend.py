@@ -542,7 +542,7 @@ def list_backends(args: Namespace) -> int:
         print("  " + _status("dart on PATH", _tool("dart")))
         print("  Use --dart PATH and repeat --dart-source FILE for caller and target.")
     if provider in (None, "lua"):
-        print("Lua (LuaLS) | dot calls in approved root-level files on POSIX")
+        print("Lua (LuaLS) | dot calls in approved workspace-relative files on POSIX")
         print("  " + _status("lua-language-server on PATH", _tool("lua-language-server")))
         print("  Use --lua-ls PATH and repeat --lua-source FILE for caller and target.")
     if provider in (None, "c", "cpp"):

@@ -48,14 +48,20 @@ def test_lua_activation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trust: 
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX LuaLS")
-def test_lua_stdio_recovery(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("caller_file", "module"), [("order.lua", "rates"), ("cli/order.lua", "lib.rates")]
+)
+def test_lua_stdio_recovery(tmp_path: Path, caller_file: str, module: str) -> None:
     if "LUA_LS" not in os.environ:
         pytest.skip("Set LUA_LS to an approved LuaLS executable")
     root = tmp_path.resolve() / "shop"
     root.mkdir()
     line = 'function total(n) local label = "📦" return rates.price(n) end'
-    (root / "order.lua").write_text(f'local rates = require "rates"\n{line}\n', encoding="utf-8")
-    target = root / "rates.lua"
+    (root / caller_file).parent.mkdir(exist_ok=True)
+    (root / caller_file).write_text(f'local rates = require "{module}"\n{line}\n', encoding="utf-8")
+    target_file = module.replace(".", "/") + ".lua"
+    target = root / target_file
+    target.parent.mkdir(exist_ok=True)
     target.write_text("local r = {}\nfunction r.price(n) return n * 2 end\nreturn r\n")
     (root / "other.lua").write_text("local t = {}\nfunction t.price(n) return 0 end\nreturn t\n")
 
@@ -70,12 +76,12 @@ def test_lua_stdio_recovery(tmp_path: Path) -> None:
             "--lua-ls",
             os.environ["LUA_LS"],
             "--lua-source",
-            "order.lua",
+            caller_file,
             "--lua-source",
             "other.lua",
         ]
         if expected is not None:
-            args.extend(["--lua-source", "rates.lua"])
+            args.extend(["--lua-source", target_file])
         params = StdioServerParameters(
             command=sys.executable,
             args=args,
@@ -113,7 +119,7 @@ def test_lua_stdio_recovery(tmp_path: Path) -> None:
                 await asyncio.sleep(0.5)
                 page = await call("synapse_inspect", **request)
             hit = page["definition"]
-            assert (hit["provider"], hit["file"], hit["line"]) == ("LuaLS", "rates.lua", expected)
+            assert (hit["provider"], hit["file"], hit["line"]) == ("LuaLS", target_file, expected)
             opened = await call("synapse_inspect", symbols=[hit["h"]])
             assert "return n * 2" in opened["symbols"][0]["src"]["text"]
             if expected == 2:

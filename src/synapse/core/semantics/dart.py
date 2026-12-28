@@ -36,6 +36,7 @@ def _prefixes(raw: bytes) -> set[bytes]:
 class DartPackage(RootModules):
     language = "dart"
     provider = "Dart SDK"
+    source_pattern = r"[A-Za-z0-9_-]+\.dart"
 
     @classmethod
     def capture(cls, root: Path, binary: Path, sources: tuple[str, ...]) -> Self:

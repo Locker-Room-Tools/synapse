@@ -49,6 +49,13 @@ def test_reject_external_inputs(project: Path, directive: str) -> None:
         DartPackage.capture(project, BINARY, FILES)
 
 
+def test_nested_sources_remain_unsupported(project: Path) -> None:
+    (project / "lib").mkdir()
+    (project / "rates.dart").rename(project / "lib/rates.dart")
+    with pytest.raises(ValueError):
+        DartPackage.capture(project, BINARY, ("main.dart", "lib/rates.dart"))
+
+
 def test_activation(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     args = ["serve", "--workspace", str(project), "--dart", str(BINARY)]
     with patch("synapse.cli.main.run") as run:

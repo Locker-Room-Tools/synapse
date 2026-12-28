@@ -1,4 +1,4 @@
-"""Point lookups in isolated sets of approved sibling modules."""
+"""Point lookups in isolated sets of approved modules."""
 
 import re
 from dataclasses import dataclass
@@ -16,6 +16,7 @@ from synapse.core.semantics.lsp import call_location, decode_definition, request
 class RootModules:
     language: ClassVar[str]
     provider: ClassVar[str]
+    source_pattern: ClassVar[str]
     snapshot: Snapshot
     binary: Path
     files: dict[str, bytes]
@@ -33,7 +34,7 @@ class RootModules:
         files: dict[str, bytes] = {}
         remaining = 4 * 1024 * 1024
         for name in sources:
-            if not re.fullmatch(rf"[A-Za-z0-9_-]+\.{cls.language}", name):
+            if not re.fullmatch(cls.source_pattern, name):
                 raise ValueError
             raw = read_source(root, name, remaining)
             raw.decode()
@@ -70,7 +71,9 @@ class RootModules:
             root = Path(work).resolve() / "project"
             root.mkdir()
             for name, data in saved.files.items():
-                (root / name).write_bytes(data)
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
             raw = await request_definition(
                 root,
                 self.binary,
@@ -91,6 +94,7 @@ class RootModules:
 class LuaPackage(RootModules):
     language = "lua"
     provider = "LuaLS"
+    source_pattern = r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.lua"
 
     def arguments(self, home: Path) -> tuple[str, ...]:
         return (f"--logpath={home}", f"--metapath={home / 'meta'}")
