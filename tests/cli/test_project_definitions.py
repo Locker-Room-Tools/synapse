@@ -35,7 +35,9 @@ from synapse.core.workspace import data_root
             "csharp",
             "Roslyn",
             "App.cs",
-            "class App { static int start() => leaf();\nstatic int leaf() => 7; }\n",
+            "class App { static int start() => leaf();\nstatic int leaf() => 7;\n"
+            "static int pick(int n) => n;\nstatic int pick(string n) => 0;\n"
+            "static int quote() => /* café */ pick(7); }\n",
             ("roslyn",),
         ),
         (
@@ -257,6 +259,8 @@ def test_project_definition(
                 return dict(json.loads(part.text))
 
             terms = ["start", "leaf"]
+            if file == "App.cs":
+                terms.append("quote")
             if file == "app/src/lib.rs":
                 terms.extend(["render", "label", "bill", "price"])
             elif file == "Api/Mixed.cs":
@@ -288,6 +292,23 @@ def test_project_definition(
             assert target["provider"] == provider and target["h"] == handles["leaf"]
             assert target["file"] == destination.relative_to(root).as_posix()
             assert target["line"] == 2
+            if file == "App.cs":
+
+                async def overload(line: int) -> None:
+                    async with asyncio.timeout(45):
+                        while True:
+                            page = await call("synapse_inspect", symbols=[handles["quote"]])
+                            if "published_calls" in page:
+                                break
+                            await asyncio.sleep(0.1)
+                    (verified,) = page["published_calls"]
+                    assert verified["provider"] == "Roslyn" and verified["line"] == line
+                    assert verified["use"] == [5, body.splitlines()[4].encode().index(b"pick") + 1]
+                    assert page["symbols"][0]["callees"][0][4][0][2] == "ambiguous"
+
+                await overload(3)
+                source.write_text(body.replace("pick(7)", 'pick("a")'))
+                await overload(4)
             if destination != source:
                 path = await call(
                     "synapse_inspect", symbols=[handles["start"], handles["leaf"]], mode="path"
