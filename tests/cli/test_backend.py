@@ -518,6 +518,11 @@ def test_project_next_step(
     monkeypatch.setenv("PATH", str(root))
     assert "workspace root" in next_step()
     (root / manifest).touch()
+    if language == "csharp":
+        assert "dotnet restore" in next_step()
+        assert not (root / "obj").exists()
+        (root / "obj").mkdir()
+        (root / "obj/project.assets.json").touch()
     if language == "rust":
         assert "Cargo.lock" in next_step()
         (root / "Cargo.lock").touch()
@@ -926,3 +931,61 @@ def test_go_install_checks_digest_before_execution_and_preserves_selection(
         assert (store / "active").read_text() == slot
         installed = store / slot / ("synapse-go.exe" if os.name == "nt" else "synapse-go")
         assert installed.read_bytes() == (b"first" if slot == "v1" else b"second")
+
+
+def test_roslyn_install_checks_build_host_before_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    package = tmp_path / "Release output"
+    package.mkdir()
+    args = ["backend", "install", "csharp", "--package", str(package)]
+    store = data_root() / "managed/csharp"
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert main(args) == 2
+    assert ".NET SDK" in capsys.readouterr().err
+    dotnet = tmp_path / "dotnet"
+    monkeypatch.setattr("shutil.which", lambda name: str(dotnet))
+    host = package / "BuildHost-netcore"
+    host.mkdir()
+    for folder, name in (
+        (package, "RoslynProject"),
+        (host, "Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost"),
+    ):
+        (folder / f"{name}.dll").write_bytes(b"assembly")
+        config = folder / f"{name}.runtimeconfig.json"
+        config.write_text('{"runtimeOptions":{"tfm":"net11.0"}}')
+        runtime: dict[str, dict[str, str]] = {f"{name}.dll": {}, "lib/Dependency.dll": {}}
+        manifest = {
+            "runtimeTarget": {"name": "net11.0"},
+            "targets": {"net11.0": {"lib": {"runtime": runtime}}},
+        }
+        (folder / f"{name}.deps.json").write_text(json.dumps(manifest))
+    (package / "Dependency.dll").write_bytes(b"original")
+    with patch("synapse.cli.backend.roslyn_provider", return_value="Roslyn") as probe:
+        assert main(args) == 2
+        assert "Dependency.dll" in capsys.readouterr().err
+        probe.assert_not_called()
+        (host / "Dependency.dll").write_bytes(b"dependency")
+        assert main(args) == 0
+        assert main(args) == 0
+        assert probe.call_args.args[0] == dotnet
+        assert probe.call_args.args[1].is_relative_to(store)
+        assert not (store / "v2").exists()
+        host_config = next(host.glob("*.runtimeconfig.json"))
+        valid = host_config.read_bytes()
+        host_config.write_text("{}")
+        assert main(args) == 2
+        assert probe.call_count == 2
+        assert not (store / "v2").exists()
+        host_config.write_bytes(valid)
+        (package / "Dependency.dll").write_bytes(b"new")
+        probe.return_value = None
+        assert main(args) == 2
+        assert (store / "active").read_bytes() == b"v1"
+        assert (store / "v1/Dependency.dll").read_bytes() == b"original"
+        probe.return_value = "Roslyn"
+        assert main(args) == 0
+        assert (store / "active").read_bytes() == b"v2"
+        assert (store / "v2/Dependency.dll").read_bytes() == b"new"

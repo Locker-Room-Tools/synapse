@@ -1559,6 +1559,23 @@ together. The prebuilt helper needs no local NuGet feed. Each project
 still needs its own explicit restore with the SDK and dependencies it
 uses.
 
+Install from the absolute path to the trusted Release directory. The
+installer runs `dotnet RoslynProject.dll --info` from a staged copy to
+check SDK discovery and protocol compatibility. Use only a build you
+trust. Synapse checks the helper and BuildHost runtime files before
+switching the active slot.
+
+```sh
+synapse backend install csharp --package /absolute/path/to/release
+synapse backend list csharp --workspace .
+```
+
+Installation leaves the workspace, trust settings and client configuration
+unchanged. Restart the client to pick up a new selection. An identical
+package reuses the active slot. If both slots are occupied, the installer
+stops without deleting either copy. Restore the project separately after
+reviewing its build files.
+
 To build locally, start at the root of the matching approved Synapse
 source distribution outside the project. Set `FEED` to an absolute
 directory containing the [18 tested NuGet archives](../research/navigation/NATIVE-0.9-99.md#offline-package-feed).

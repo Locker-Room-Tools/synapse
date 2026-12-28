@@ -496,6 +496,19 @@ def _restored_build(root: Path, project: str, raw: bytes, *, directory_digest: s
     raise ValueError("Expected one restored target framework")
 
 
+def roslyn_provider(dotnet: Path, helper: Path) -> str | None:
+    """Check SDK discovery and protocol without opening a project."""
+    info = json.loads(_probe(dotnet, str(helper), "--info", cwd=helper.parent))
+    if (
+        not isinstance(info, dict)
+        or info.get("protocol") != RoslynCalls.protocol
+        or not isinstance(info.get("provider"), str)
+        or not info["provider"]
+    ):
+        return None
+    return str(info["provider"])
+
+
 def _csharp_workspace(
     root: Path, project: str, helper: Path, *, approved: bool
 ) -> SemanticWorkspace | None:
@@ -505,13 +518,8 @@ def _csharp_workspace(
         return None
     _restored_build(root, project, path.read_bytes())
     dotnet = _host_tool(root, "dotnet").resolve()
-    info = json.loads(_probe(dotnet, str(helper), "--info", cwd=helper.parent))
-    if (
-        not isinstance(info, dict)
-        or info.get("protocol") != RoslynCalls.protocol
-        or not isinstance(info.get("provider"), str)
-        or not info["provider"]
-    ):
+    provider = roslyn_provider(dotnet, helper)
+    if provider is None:
         return None
 
     def inputs() -> tuple[str, dict[str, bytes]]:
@@ -523,7 +531,7 @@ def _csharp_workspace(
     return SemanticWorkspace(
         root,
         provider="Roslyn",
-        version=info["provider"],
+        version=provider,
         path_languages=("csharp",),
         inputs=inputs,
         produce=RoslynCalls(dotnet, helper, project, describe=True).export,
