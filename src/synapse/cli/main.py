@@ -960,6 +960,21 @@ def _handle_doctor(args: Namespace) -> int:
     return 1 if has_failures(report) else 0
 
 
+def _lua_options(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "--lua-ls",
+        type=Path,
+        metavar="PATH",
+        help="External LuaLS executable for saved Lua definitions in a trusted POSIX workspace.",
+    )
+    parser.add_argument(
+        "--lua-source",
+        action="append",
+        metavar="FILE",
+        help="Approve a workspace-relative Lua file. Repeat for up to eight files.",
+    )
+
+
 def build_parser() -> ArgumentParser:
     """Build the Synapse CLI parser."""
     parser = ArgumentParser(prog="synapse")
@@ -1047,8 +1062,9 @@ def build_parser() -> ArgumentParser:
         "--mcp-config",
         choices=adapter_choices(),
         metavar="AGENT",
-        help="Print a workspace MCP config for matching root manifests without granting trust",
+        help="Print MCP config for root manifests or Lua files without granting trust",
     )
+    _lua_options(backend_list)
     backend_list.set_defaults(func=list_backends)
     install_backend = backend_commands.add_parser("install", help="Install a local helper")
     providers = install_backend.add_subparsers(required=True)
@@ -1142,18 +1158,7 @@ def build_parser() -> ArgumentParser:
         metavar="FILE",
         help="Approve one root-level Dart file. Repeat for up to eight files.",
     )
-    serve_parser.add_argument(
-        "--lua-ls",
-        type=Path,
-        metavar="PATH",
-        help="External LuaLS executable for saved Lua definitions in a trusted POSIX workspace.",
-    )
-    serve_parser.add_argument(
-        "--lua-source",
-        action="append",
-        metavar="FILE",
-        help="Approve a workspace-relative Lua file. Repeat for up to eight files.",
-    )
+    _lua_options(serve_parser)
     serve_parser.add_argument(
         "--clangd",
         type=Path,

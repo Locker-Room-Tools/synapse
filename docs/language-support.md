@@ -222,6 +222,21 @@ SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
   --lua-source cli/order.lua --lua-source rates.lua
 ```
 
+To print a Codex entry instead of starting the server, run this from
+the same trusted root using the Python environment your client will use.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse backend list lua \
+  --workspace "$(pwd -P)" --mcp-config codex \
+  --lua-ls /opt/luals/bin/lua-language-server \
+  --lua-source cli/order.lua --lua-source rates.lua
+```
+
+The preview checks the executable path and grammar and reads the selected
+files without starting LuaLS or changing client settings. Review the entry
+and merge it into the client configuration. Set `SYNAPSE_TRUSTED_WORKSPACE`
+separately in the host. The printed entry contains no trust grant.
+
 Approve up to eight UTF-8 files (4 MiB total) relative to the workspace
 root. Use `/` between directories. Each directory and the filename before
 `.lua` may contain ASCII letters, digits, underscores and hyphens.

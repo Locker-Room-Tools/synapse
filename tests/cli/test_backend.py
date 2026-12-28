@@ -551,3 +551,45 @@ def test_files_alone_do_not_verify_calls(
     assert (
         "--approve-manifest go.work" in capsys.readouterr().out.split("Next: ")[1].splitlines()[0]
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX LuaLS")
+def test_lua_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve() / "two projects"
+    (root / "cli").mkdir(parents=True)
+    (root / "cli/order.lua").touch()
+    (root / "-rates.lua").touch()
+    (root / "go.mod").touch()
+    binary = tmp_path.resolve() / "lua server"
+    binary.touch(mode=0o700)
+    workspace = ["--workspace", str(root)]
+    preview = ["--mcp-config", "codex"]
+    lua = ["--lua-ls", str(binary), "--lua-source=cli/order.lua", "--lua-source=-rates.lua"]
+    command = ["backend", "list", "lua", *workspace]
+    args = [*command, *preview, *lua]
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    assert main(args) == 2
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    for bad in (
+        command + preview,
+        command + lua,
+        ["backend", "list", "go", *workspace, *preview, *lua],
+        args + ["--lua-source", "../bad.lua"],
+        args + ["--lua-source", "missing.lua"],
+    ):
+        assert main(bad) == 2
+    assert not capsys.readouterr().out
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in text
+    argv = tomllib.loads(text)["mcp_servers"]["synapse"]["args"]
+    assert argv == ["-m", "synapse", "serve", *workspace, *lua]
+    with patch("synapse.cli.main.run") as run:
+        assert main(argv[2:]) == 0
+        assert list(run.call_args.kwargs["lua"].files) == ["cli/order.lua", "-rates.lua"]
