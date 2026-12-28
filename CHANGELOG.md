@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview a [LuaLS client configuration](https://synapse.lockertools.org/docs/language-support/#lua-saved-file-definitions)
+  with `synapse backend list lua --mcp-config AGENT` in a trusted workspace.
+  The preview preserves explicit file approvals without launching LuaLS.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

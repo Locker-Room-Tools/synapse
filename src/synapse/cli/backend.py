@@ -14,14 +14,14 @@ from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
-from synapse.core.semantics import TypeScriptCalls
+from synapse.core.semantics import LuaPackage, TypeScriptCalls
 from synapse.core.watch import (
     project_helper_paths,
     project_manifest_family,
     project_manifests,
     valid_manifest_selection,
 )
-from synapse.core.workspace import data_root
+from synapse.core.workspace import data_root, require_workspace_path
 
 
 def _java_helper() -> Path:
@@ -435,6 +435,28 @@ def list_backends(args: Namespace) -> int:
     """Report passive host observations separately from project activation."""
     name = args.language
     provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
+    if args.lua_ls or args.lua_source or (name == "lua" and args.mcp_config):
+        if not (
+            name == "lua" and args.workspace and args.mcp_config and args.lua_ls and args.lua_source
+        ):
+            raise ValueError(
+                "Use backend list lua --workspace DIR --mcp-config AGENT "
+                "--lua-ls PATH and repeated --lua-source FILE."
+            )
+        root = require_workspace_path(args.workspace)
+        try:
+            package = LuaPackage.capture(root, args.lua_ls, tuple(args.lua_source))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(
+                "Check SYNAPSE_TRUSTED_WORKSPACE, --lua-ls, grammar and --lua-source on POSIX."
+            ) from exc
+        flags = (
+            "--lua-ls",
+            str(package.binary),
+            *(f"--lua-source={path}" for path in package.files),
+        )
+        print(render_mcp_config(root, agent_id=args.mcp_config, serve_args=flags), end="")
+        return 0
     if args.mcp_config:
         if args.workspace is None:
             raise ValueError("--mcp-config requires --workspace DIR.")
