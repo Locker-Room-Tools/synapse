@@ -1,6 +1,6 @@
 [project]
 name = "locker-room-tools-synapse-mcp"
-version = "0.38.0"
+version = "0.39.0"
 description = "Local-first AST-based code context engine exposed over MCP."
 readme = "README.md"
 license = "MIT"
