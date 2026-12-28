@@ -398,25 +398,25 @@ def _host_tool(root: Path, name: str) -> Path:
     return path
 
 
-def _rust_workspace(
-    root: Path, analyzer: Path, decoder: Path, *, managed: bool = False, paired: bool = False
-) -> SemanticWorkspace | None:
+def rust_tools(
+    root: Path, analyzer: Path, decoder: Path, *, managed: bool
+) -> tuple[Path, str, str]:
     for package in ("@bufbuild/protobuf", "@scip-code/scip"):
         path = decoder / "node_modules" / package / "package.json"
         if path.resolve(strict=True) != path:
-            return None
+            raise ValueError("Invalid SCIP decoder package")
     node = _host_tool(root, "node")
     rustc = _host_tool(root, "rustc")
     cargo = _host_tool(root, "cargo")
     # First launch after copying the analyzer and its driver can exceed two seconds on macOS.
     version = _probe(analyzer, "--version", cwd=decoder, timeout=5).decode().strip()
     if managed and version != "rust-analyzer 1.92.0 (ded5c06c 2025-12-08)":
-        return None
+        raise ValueError("Expected rust-analyzer 1.92.0 (ded5c06c 2025-12-08)")
     if not version.startswith("rust-analyzer ") or not version.removeprefix("rust-analyzer "):
-        return None
+        raise ValueError("Invalid rust-analyzer version")
     help_text = _probe(analyzer, "--help", cwd=decoder)
     if b"rust-analyzer scip" not in help_text or b"--config-path" not in help_text:
-        return None
+        raise ValueError("Expected rust-analyzer with SCIP and --config-path")
     _probe(
         node,
         "--input-type=module",
@@ -432,7 +432,14 @@ def _rust_workspace(
         (line[6:].strip() for line in compiler.splitlines() if line.startswith("host: ")), ""
     )
     if not target:
-        return None
+        raise ValueError("Missing rustc host target")
+    return node, version, target
+
+
+def _rust_workspace(
+    root: Path, analyzer: Path, decoder: Path, *, managed: bool = False, paired: bool = False
+) -> SemanticWorkspace | None:
+    node, version, target = rust_tools(root, analyzer, decoder, managed=managed)
     build = json.dumps(
         dict(
             cargo=dict(
@@ -737,6 +744,8 @@ def project_helper_paths(
     else:
         name = "synapse-go" if family == "go" else "rust-analyzer"
         helper = (bundle or data / "bin") / (name + (".exe" if os.name == "nt" else ""))
+        if family == "rust" and bundle and not helper.exists(follow_symlinks=False):
+            helper = bundle / "bin" / helper.name
     return helper, bundle
 
 

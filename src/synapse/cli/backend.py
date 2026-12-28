@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 from argparse import Namespace
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +27,7 @@ from synapse.core.watch import (
     project_manifest_family,
     project_manifests,
     roslyn_provider,
+    rust_tools,
     stage_go_sdk,
     valid_manifest_selection,
 )
@@ -112,11 +113,11 @@ def _check_pyright(stage: Path, node: str) -> None:
 def install_package(args: Namespace) -> int:
     source: Path = args.package
     family: str = args.family
-    name, tool, requirement = (
-        ("Roslyn", "dotnet", "the .NET SDK")
-        if family == "csharp"
-        else ("Pyright", "node", "Node.js")
-    )
+    name, tool, requirement = {
+        "csharp": ("Roslyn", "dotnet", "the .NET SDK"),
+        "python": ("Pyright", "node", "Node.js"),
+        "rust": ("Rust", "node", "Node.js, rustc and Cargo"),
+    }[family]
     if not source.is_absolute() or not source.is_dir():
         raise ValueError(f"Provide the absolute path to a trusted {name} directory.")
     runtime = shutil.which(tool)
@@ -135,13 +136,31 @@ def install_package(args: Namespace) -> int:
             shutil.copytree(source, stage, symlinks=True)
             if any(p.is_symlink() or p.is_junction() for p in stage.rglob("*")):
                 raise ValueError(f"Use a {name} package without links.")
-            if family == "python":
+            entry = Path(current.name)
+            if family == "rust":
+                if (stage / entry).exists():
+                    raise ValueError("Place rust-analyzer only in bin/ inside the package.")
+                entry = "bin" / entry
+                for package, version in (
+                    ("@bufbuild/protobuf", "2.17.0"),
+                    ("@scip-code/scip", "0.10.0"),
+                ):
+                    manifest = stage / "scip/node_modules" / package / "package.json"
+                    info = json.loads(manifest.read_bytes())
+                    if info.get("name") != package or info.get("version") != version:
+                        raise ValueError(f"Expected {package} {version}")
+                rust_tools(stage, stage / entry, stage / "scip", managed=True)
+            elif family == "python":
                 _check_pyright(stage, runtime)
             else:
                 _check_roslyn_files(stage)
                 if roslyn_provider(Path(runtime), stage / current.name) is None:
                     raise ValueError("Incompatible Roslyn helper protocol.")
-            if active and _same_bundle(stage, active):
+            if (
+                active
+                and os.access(current, os.X_OK if family == "rust" else os.R_OK)
+                and _same_bundle(stage, active)
+            ):
                 print(current)
                 return 0
             slot = _activate_bundle(store, stage)
@@ -157,17 +176,18 @@ def install_package(args: Namespace) -> int:
         raise ValueError(
             f"{name} installation failed. Check {requirement} and the package. {exc}"
         ) from exc
-    print(slot / current.name)
+    print(slot / entry)
     return 0
 
 
 def _same_bundle(stage: Path, active: Path) -> bool:
     def files(root: Path) -> dict[Path, bytes]:
-        return {
-            p.relative_to(root): sha256(p.read_bytes()).digest()
-            for p in root.rglob("*")
-            if p.is_file()
-        }
+        hashes = {}
+        for path in root.rglob("*"):
+            if path.is_file():
+                with path.open("rb") as stream:
+                    hashes[path.relative_to(root)] = file_digest(stream, "sha256").digest()
+        return hashes
 
     return not any(p.is_symlink() or p.is_junction() for p in active.rglob("*")) and files(
         stage
@@ -441,6 +461,8 @@ def _project_files(data: Path, family: str, *, workspace: Path | None = None) ->
             "Run synapse backend install python --package DIR "
             f"with Pyright {PyrightCalls.VERSION}. Missing: {', '.join(missing)}."
         )
+    elif missing and family == "rust":
+        fix = f"Run synapse backend install rust --package DIR. Missing: {', '.join(missing)}."
     elif missing and family == "csharp":
         fix = f"Run synapse backend install csharp --package DIR. Missing: {missing[0]}."
     elif missing:
@@ -871,7 +893,7 @@ def list_backends(args: Namespace) -> int:
             print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
             files, fix = _project_files(data, family)
             print("  " + files)
-            if args.workspace is None and family in ("go", "csharp", "python") and fix:
+            if args.workspace is None and family in ("go", "csharp", "python", "rust") and fix:
                 print("  Next: " + fix)
             if args.workspace is not None:
                 missing_tools = [t for t, found in paths.items() if not found]
@@ -904,7 +926,7 @@ def list_backends(args: Namespace) -> int:
                 "  Run synapse backend install typescript --package DIR"
                 f" with trusted TypeScript {TypeScriptCalls.VERSION}."
             )
-        if provider not in ("typescript", "go", "csharp", "python"):
+        if provider not in ("typescript", "go", "csharp", "python", "rust"):
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")

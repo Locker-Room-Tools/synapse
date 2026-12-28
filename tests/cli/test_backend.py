@@ -1105,3 +1105,47 @@ def test_pyright_install_checks_bundle_before_activation(
         assert (store / "active").read_bytes() == b"v1"
         assert (store / "v1/index.js").read_bytes() == b"fixture"
         assert not (store / "v2").exists()
+
+
+def test_rust_install_preserves_layout_and_previous_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    package = tmp_path / "rust"
+    name = "rust-analyzer.exe" if os.name == "nt" else "rust-analyzer"
+    binary = package / "bin" / name
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    binary.chmod(0o700)
+    (package / "lib").mkdir()
+    (package / "lib/driver").write_bytes(b"driver")
+    args = ["backend", "install", "rust", "--package", str(package)]
+    store = data_root() / "managed/rust"
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
+    with patch("synapse.cli.backend.rust_tools") as probe:
+        assert main(args) == 2
+        for dep, version in (("@bufbuild/protobuf", "2.17.0"), ("@scip-code/scip", "0.10.0")):
+            manifest = package / "scip/node_modules" / dep / "package.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"name": dep, "version": version}))
+        valid = manifest.read_bytes()
+        manifest.write_text("{}")
+        assert main(args) == 2
+        probe.assert_not_called()
+        manifest.write_bytes(valid)
+        assert main(args) == main(args) == 0
+        installed = store / "v1/bin" / name
+        assert str(installed) in capsys.readouterr().out
+        assert installed.read_bytes() == b"fixture"
+        assert (store / "v1/lib/driver").read_bytes() == b"driver"
+        binary.write_bytes(b"updated")
+        probe.side_effect = subprocess.TimeoutExpired(name, 5)
+        assert main(args) == 2
+        assert "timed out" in capsys.readouterr().err
+        assert (store / "active").read_bytes() == b"v1"
+        assert installed.read_bytes() == b"fixture"
+        assert not (store / "v2").exists()
+        probe.side_effect = None
+        assert main(args) == 0
+        assert (store / "active").read_bytes() == b"v2"
