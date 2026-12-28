@@ -332,3 +332,81 @@ def test_backend_published_before_structural_refresh(tmp_path: Path) -> None:
             inspect_backend_path(index, req, workspace_root=tmp_path, workspace=host)
         )
         assert fresh["status"] == "found" and host.current() == generation
+
+
+def test_sibling_go_projects_bind_by_file_and_revoke_independently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.navigation import definition_languages, inspect_call_use
+    from synapse.core.watch import PathOwners
+
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    source = b"package sample\nfunc Start() { Via() }\nfunc Via() { Finish() }\nfunc Finish() {}\n"
+
+    def monitor(directory: str) -> SemanticWorkspace:
+        file = f"{directory}/flow.go"
+        (root / directory).mkdir()
+        (root / file).write_bytes(source)
+
+        def produce(snap: Snapshot, data: Mapping[str, bytes], cancel: Event) -> Batch:
+            def location(name: bytes, declaration: bool) -> Location:
+                start = source.index(b"func " + name) + 5 if declaration else source.index(name)
+                return Location(file, start, start + len(name), ())
+
+            batch: Batch = {}
+            for caller, target in ((b"Start", b"Via"), (b"Via", b"Finish")):
+                site = location(target, False)
+                batch[file, site.start] = (
+                    Evidence(
+                        snap,
+                        site,
+                        "call",
+                        target.decode(),
+                        (location(target, True),),
+                        location(caller, True),
+                    ),
+                )
+            return batch
+
+        return SemanticWorkspace(
+            root,
+            provider="go/packages",
+            version="1",
+            path_languages=("go",),
+            inputs=lambda: ("build", {file: (root / file).read_bytes()}),
+            produce=produce,
+        )
+
+    hosts = {name: monitor(name) for name in ("alpha", "beta")}
+    group = PathOwners(root, {}, go_modules=hosts)
+    assert definition_languages(group) == ("go",)
+    assert not index_workspace(root).failed_files
+    index = SymbolIndex(db_path(root), read_only=True)
+    with index.read_session() as reads:
+        ids = {
+            (name, s.name): symbol_handle(s.id)
+            for name in hosts
+            for s in reads.list_symbols_for_file(f"{name}/flow.go")
+        }
+
+    def path(start: str, via: str, end: str) -> dict[str, Any]:
+        keys = (ids[start, "Start"], ids[via, "Via"], ids[end, "Finish"])
+        req = InspectRequest(keys, mode="path")
+        result: dict[str, Any] = json.loads(
+            inspect_symbols(index, req, workspace_root=root, workspace=group)
+        )
+        return result
+
+    with group.watch(events=False):
+        for name, host in hosts.items():
+            ready(host)
+            hit = json.loads(inspect_call_use(index, group, ids[name, "Start"], 2, 16))
+            assert hit["definition"]["h"] == ids[name, "Via"]
+            assert path(name, name, name)["status"] == "found"
+        for gap in (path("alpha", "alpha", "beta"), path("beta", "alpha", "beta")):
+            assert gap["status"] == "unavailable" and "hops" not in gap
+        before = path("beta", "beta", "beta")
+        (root / "alpha/flow.go").unlink()
+        assert path("alpha", "alpha", "alpha")["status"] == "unavailable"
+        assert path("beta", "beta", "beta") == before
