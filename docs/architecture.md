@@ -533,6 +533,10 @@ recognizes a single root manifest for Go, Rust, C#, TypeScript or Python. A root
 multiple recognized manifests stays structural by default. A host can
 select a single workspace-relative C# entry project with
 `--approve-manifest Api/Api.csproj`. The workspace root stays fixed.
+For installed clients, `backend start --project Api/Api.csproj --trust`
+passes `SYNAPSE_CSHARP_PROJECT` alongside the exact workspace grant to the
+child process. The server uses this selection only without explicit server
+manifests or monitors. An invalid selection disables automatic discovery.
 The selector reads the entry project's adjacent restore assets, rechecks
 the approved path on refresh and captures inputs across the trusted root.
 A host can also

@@ -3,7 +3,7 @@
     "synapse": {
       "command": "./launch",
       "cwd": ".",
-      "env_vars": ["SYNAPSE_TRUSTED_WORKSPACE"],
+      "env_vars": ["SYNAPSE_TRUSTED_WORKSPACE", "SYNAPSE_CSHARP_PROJECT"],
       "startup_timeout_sec": 270
     }
   }

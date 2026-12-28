@@ -1078,6 +1078,7 @@ def build_parser() -> ArgumentParser:
     )
     start.add_argument("agent", choices=CLIENT_COMMANDS)
     start.add_argument("--workspace", type=Path, default=Path("."), metavar="DIR")
+    start.add_argument("--project", metavar="PATH", help="Select one workspace-relative .csproj")
     start.add_argument(
         "--trust", action="store_true", help="Allow project tools and launch the client now"
     )

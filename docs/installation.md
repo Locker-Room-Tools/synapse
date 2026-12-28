@@ -952,7 +952,7 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 If you already use the Synapse plugin in Codex, Claude Code or OpenCode,
 you can enable navigation for one client process without editing MCP
-settings. Start in a project with exactly one supported root manifest.
+settings. Use one supported root manifest or select a C# entry explicitly.
 Install the client and runtime on PATH outside your project.
 
 | Root manifest | Prerequisites | Expected definition provider |
@@ -967,6 +967,22 @@ workspace path. The preview runs no project tools.
 ```sh
 synapse backend start codex --workspace .
 ```
+
+For a C# project that references a sibling library, start at the repository
+root. Use the same entry for the preview and the trusted launch.
+
+```sh
+synapse backend list csharp --workspace .
+synapse backend start codex --workspace . --project Api/Api.csproj
+# After reviewing the preview and trusting the workspace:
+synapse backend start codex --workspace . --project Api/Api.csproj --trust
+```
+
+This requires a server running Synapse 0.35.0 or later. Update the Codex or
+Claude Code plugin along with the CLI. For OpenCode, use the updated
+`synapse` on PATH. An older managed runtime may ignore the selection and
+open a different root project. Explicit server manifest flags take precedence.
+The launcher checks for `obj/project.assets.json` beside the selected project.
 
 If C# restore output is missing, review the project before running
 `dotnet restore`. For a missing TypeScript compiler, install a trusted local
@@ -1284,8 +1300,7 @@ linked directories, `.git`, `bin`, `obj` and `node_modules`. A partial list
 means the scan reached its limit or could not read a directory. You can
 still supply a known relative path with forward slashes. The preview
 passes `--approve-manifest Api/Api.csproj` to the server. Restore both
-projects before verification. The general inventory and `backend start`
-still check root manifests only.
+projects before verification. The general inventory still checks root manifests only.
 
 Choose at most one entry per family. Go accepts `go.mod` or `go.work`,
 Rust accepts `Cargo.toml`, TypeScript and JavaScript share `tsconfig.json`
