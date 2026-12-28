@@ -295,7 +295,11 @@ def inspect_call_path(
         elif not languages.issubset(workspace.path_languages):
             return _missing_path("unavailable", token_budget)
         elif isinstance(workspace, PathOwners):
-            claims = {workspace.owners[lang] for lang in languages}
+            claims = {
+                workspace.owner_for(node.language, node.file_path)
+                for node in (start, via, end)
+                if node is not None
+            }
             if len(claims) != 1 or None in claims:
                 return _missing_path("unavailable", token_budget)
             (workspace,) = claims

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from os.path import samestat
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -224,19 +224,40 @@ class PathOwners:
 
     root: Path
     owners: Mapping[str, SemanticWorkspace | None]
+    go_modules: Mapping[str, SemanticWorkspace | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for language, host in self.owners.items():
             if host is not None and (host.root != self.root or language not in host.path_languages):
                 raise ValueError("Invalid path owner")
+        modules = dict(self.go_modules)
+        if modules and ("go" in self.owners or len(modules) != 2):
+            raise ValueError("Expected two independent Go modules without a root Go owner")
+        for directory, host in modules.items():
+            if directory in {"", ".", "..", ".git"} or any(c in directory for c in "/\\:\0"):
+                raise ValueError("Expected a direct child module directory")
+            if host is not None and (host.root != self.root or host.path_languages != ("go",)):
+                raise ValueError("Invalid Go module owner")
+        if modules and None not in modules.values() and len(set(modules.values())) != 2:
+            raise ValueError("Go modules require separate monitors")
+        object.__setattr__(self, "go_modules", MappingProxyType(modules))
         object.__setattr__(self, "owners", MappingProxyType(dict(self.owners)))
+
+    def owner_for(self, language: str, file_path: str) -> SemanticWorkspace | None:
+        if language == "go" and self.go_modules:
+            parts = file_path.split("/")
+            if len(parts) < 2 or {"", ".", ".."}.intersection(parts) or "\\" in file_path:
+                return None
+            return self.go_modules.get(parts[0])
+        return self.owners.get(language)
 
     @property
     def path_languages(self) -> tuple[str, ...]:
-        return tuple(self.owners)
+        return (*self.owners, "go") if self.go_modules else tuple(self.owners)
 
     @contextmanager
     def watch(self, *, events: bool = True) -> Iterator[None]:
-        monitors = tuple(dict.fromkeys(host for host in self.owners.values() if host is not None))
+        hosts = (*self.owners.values(), *self.go_modules.values())
+        monitors = tuple(dict.fromkeys(host for host in hosts if host is not None))
         with _watch_all(monitors, events):
             yield

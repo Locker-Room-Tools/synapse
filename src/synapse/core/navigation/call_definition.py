@@ -46,11 +46,16 @@ def definition_languages(workspace: "SemanticWorkspace | PathOwners") -> tuple[s
     from synapse.core.watch import PathOwners
 
     if isinstance(workspace, PathOwners):
-        return tuple(
+        languages = tuple(
             lang
             for lang, host in workspace.owners.items()
             if host is not None and lang in definition_languages(host)
         )
+        if any(
+            host and "go" in definition_languages(host) for host in workspace.go_modules.values()
+        ):
+            return (*languages, "go")
+        return languages
     languages = _LANGUAGES.get(workspace.provider, ())
     if workspace.provider == "TypeScript" and workspace.path_languages == ("typescript", "tsx"):
         return workspace.path_languages
@@ -64,7 +69,7 @@ def inspect_call_use(
     line: int,
     column: int,
 ) -> str:
-    """Select the approved monitor by caller language, never by target spelling."""
+    """Select the approved monitor by caller language and file, never by target spelling."""
     from synapse.core.watch import PathOwners
 
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(workspace.root):
@@ -74,7 +79,7 @@ def inspect_call_use(
             owner = _owner(reads, caller)
             if not owner:
                 return render_definition({"gap": "unknown-caller"}, "saved-call-definition")
-            host = workspace.owners.get(owner.language)
+            host = workspace.owner_for(owner.language, owner.file_path)
         else:
             host = workspace
         if not host or not definition_languages(host):

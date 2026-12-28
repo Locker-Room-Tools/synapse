@@ -289,3 +289,35 @@ def test_overlap_blocks_whole_claim_before_probe_but_keeps_other_owners(root: Pa
         duplicate = approved_workspace(root, (), monitors=(java, _monitor(root, "java")))
         assert duplicate and duplicate.owners == {"java": None}
         probe.assert_not_called()
+
+
+def test_sibling_go_owners_reserve_unavailable_modules(root: Path) -> None:
+    alpha = _monitor(root, "go")
+    beta = _monitor(root, "go")
+    modules = {"alpha": alpha, "beta": beta}
+    group = PathOwners(root, {}, go_modules=modules)
+    modules.clear()
+    assert group.path_languages == ("go",)
+    assert group.owner_for("go", "alpha/sub/file.go") is alpha
+    assert group.owner_for("go", "beta/sub/file.go") is beta
+    assert group.owner_for("python", "alpha/file.py") is None
+    for path in ("alpha", "alpha2/file.go", "alpha/../beta/file.go", "alpha/sub\\file.go"):
+        assert group.owner_for("go", path) is None
+    missing = PathOwners(root, {}, go_modules={"alpha": None, "beta": beta})
+    assert missing.owner_for("go", "alpha/file.go") is None
+    assert missing.owner_for("go", "beta/file.go") is beta
+
+
+def test_sibling_go_owners_require_disjoint_claims(root: Path) -> None:
+    a, b = _monitor(root, "go"), _monitor(root, "go")
+    with pytest.raises(ValueError):
+        PathOwners(root, {"go": None}, go_modules={"a": a, "b": b})
+    for invalid in (
+        {"a": a},
+        {"a": a, "b": a},
+        {"a": a, "a/b": b},
+        {"a": a, "b": _monitor(root.parent, "go")},
+        {"a": a, "b": _monitor(root, "python")},
+    ):
+        with pytest.raises(ValueError):
+            PathOwners(root, {}, go_modules=invalid)
