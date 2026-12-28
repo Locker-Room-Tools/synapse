@@ -19,7 +19,8 @@ synapse backend install kotlin
 synapse backend list kotlin
 ```
 
-The installer prints the absolute plugin path and its lowercase SHA-256
+The installer checks the declaration protocol in the new JAR before
+replacing the installed plugin. It prints the absolute plugin path and its lowercase SHA-256
 on separate lines. Use them as `PLUGIN` and `PLUGIN_SHA` below. Rebuild
 the plugin after upgrading from a version without Kotlin source lookup.
 

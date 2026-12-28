@@ -24,6 +24,13 @@ def _file(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def javac_version(raw: bytes, expected: str = _PROTOCOL) -> str:
+    protocol, _, version = raw.decode().strip().partition("\t")
+    if protocol != expected or not version or not version.isprintable():
+        raise ValueError("Unsupported javac helper")
+    return version
+
+
 def _decode(
     snapshot: Snapshot, sources: Mapping[str, bytes], raw: bytes, protocol: str = _PROTOCOL
 ) -> Batch:
@@ -178,10 +185,7 @@ class JavacCalls:
     def version(self) -> str:
         with TemporaryDirectory() as tmp:
             raw = self._run(Path(tmp), Event())
-        protocol, _, version = (raw or b"").decode().strip().partition("\t")
-        if protocol != self._protocol or not version or not version.isprintable():
-            raise ValueError("Unsupported javac helper")
-        return version
+        return javac_version(raw or b"", self._protocol)
 
     def export(
         self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event

@@ -127,7 +127,8 @@ entry point for that snapshot. A `gap` leaves the target unresolved.
 Follow the [Java backend guide](../backends/java/README.md#verify-a-java-call-from-the-cli)
 to install the Java grammar and grant access to one workspace. Set
 `JAVA_HOME` to a trusted full JDK and run `synapse backend install java`
-to build the bundled helper offline. The server finds the installed helper and uses
+to build the bundled helper offline. The installer checks the javac helper
+protocol before replacing the installed class. The server finds the installed helper and uses
 `JAVA_HOME` unless you override the paths. Select one compilation using
 repeated `--java-source` options or one `--java-source-dir src`. Restart
 to pick up new files. The CLI setup excludes external classpaths and
