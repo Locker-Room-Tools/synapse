@@ -424,6 +424,7 @@ def test_rust_probes_require_external_tools_and_exact_grant(
         host = project_workspace(root)
         assert host and host.root == root and host.path_languages == ("rust",)
         assert all(call.kwargs["cwd"] == base / "scip" for call in probe.call_args_list)
+        assert [c.kwargs.get("timeout", 2) for c in probe.call_args_list[-5:]] == [5, 2, 2, 2, 2]
 
 
 @pytest.mark.parametrize("managed", [False, True])
