@@ -231,14 +231,14 @@ class PathOwners:
             if host is not None and (host.root != self.root or language not in host.path_languages):
                 raise ValueError("Invalid path owner")
         modules = dict(self.go_modules)
-        if modules and ("go" in self.owners or len(modules) != 2):
-            raise ValueError("Expected two independent Go modules without a root Go owner")
+        if modules and ("go" in self.owners or len(modules) > 2):
+            raise ValueError("Expected at most two independent Go modules without a root Go owner")
         for directory, host in modules.items():
             if directory in {"", ".", "..", ".git"} or any(c in directory for c in "/\\:\0"):
                 raise ValueError("Expected a direct child module directory")
             if host is not None and (host.root != self.root or host.path_languages != ("go",)):
                 raise ValueError("Invalid Go module owner")
-        if modules and None not in modules.values() and len(set(modules.values())) != 2:
+        if len(modules) == 2 and None not in modules.values() and len(set(modules.values())) != 2:
             raise ValueError("Go modules require separate monitors")
         object.__setattr__(self, "go_modules", MappingProxyType(modules))
         object.__setattr__(self, "owners", MappingProxyType(dict(self.owners)))

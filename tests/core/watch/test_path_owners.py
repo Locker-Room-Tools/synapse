@@ -313,7 +313,7 @@ def test_sibling_go_owners_require_disjoint_claims(root: Path) -> None:
     with pytest.raises(ValueError):
         PathOwners(root, {"go": None}, go_modules={"a": a, "b": b})
     for invalid in (
-        {"a": a},
+        {"a": a, "b": b, "c": None},
         {"a": a, "b": a},
         {"a": a, "a/b": b},
         {"a": a, "b": _monitor(root.parent, "go")},
@@ -321,3 +321,116 @@ def test_sibling_go_owners_require_disjoint_claims(root: Path) -> None:
     ):
         with pytest.raises(ValueError):
             PathOwners(root, {}, go_modules=invalid)
+
+
+def test_sibling_go_grants_are_explicit_and_disjoint(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries = ("alpha/go.mod", "beta/go.mod")
+    (root / "alpha").mkdir()
+    (root / entries[0]).touch()
+    with patch("synapse.core.watch.project._provider", return_value=_monitor(root, "go")) as probe:
+        for bad in (
+            ("alpha/go.mod", "ALPHA/go.mod"),
+            ("../go.mod",),
+            ("./go.mod",),
+            (".git/go.mod",),
+            ("alpha/beta/go.mod",),
+            ("alpha\\beta/go.mod",),
+            ("C:/go.mod",),
+            ("alpha/go.mod", "go.mod"),
+            ("go.work", "beta/go.mod"),
+            (*entries, "gamma/go.mod"),
+            (*entries, "tsconfig.json"),
+        ):
+            assert approved_workspace(root, bad) is None
+        assert approved_workspace(root, entries, monitors=(_monitor(root, "go"),)) is None
+        monkeypatch.delenv(TRUST)
+        assert approved_workspace(root, entries) is None
+        probe.assert_not_called()
+        monkeypatch.setenv(TRUST, str(root))
+        group = approved_workspace(root, entries)
+        assert group and group.go_modules == {"alpha": probe.return_value, "beta": None}
+        probe.assert_called_once_with(root, entries[0], paired=True)
+
+
+def test_go_module_capture_does_not_follow_links(root: Path) -> None:
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (outside / "go.mod").touch()
+    try:
+        (root / "alias").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    with patch("synapse.core.watch.project._provider") as probe:
+        group = approved_workspace(root, ("alias/go.mod",))
+        assert group and group.go_modules == {"alias": None}
+        probe.assert_not_called()
+    with pytest.raises(ValueError):
+        _inputs(root, "alias/go.mod", paired=True)
+
+
+def test_go_module_capture_excludes_other_builds(root: Path) -> None:
+    module = root / "alpha"
+    module.mkdir()
+    entry = "alpha/go.mod"
+    (root / entry).write_text("module alpha\n")
+    (root / "outside.go").touch()
+    (module / "sub").mkdir()
+    (module / "sub/main.go").touch()
+    assert set(_inputs(root, entry, paired=True)) == {entry, "alpha/sub/main.go"}
+    for name in ("sub/go.mod", "go.work"):
+        (module / name).touch()
+        with pytest.raises(ValueError, match="independent"):
+            _inputs(root, entry, paired=True)
+        (module / name).unlink()
+    (root / entry).write_text("module alpha\nreplace local => ../beta\n")
+    with pytest.raises(ValueError, match="replacements"):
+        _inputs(root, entry, paired=True)
+
+
+def test_delayed_go_result_cannot_restore_a_withdrawn_module(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.semantics import GoProducer
+    from synapse.core.watch.project import _go_workspace
+    from tests.core.watch.test_semantic import wait_until
+
+    started: Queue[Event] = Queue()
+    release = Event()
+
+    def delayed(
+        producer: GoProducer, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event
+    ) -> tuple[dict[tuple[str, int], tuple[Evidence, ...]], frozenset[str]]:
+        if producer.prefix == "alpha/":
+            started.put(cancel)
+            assert release.wait(5)
+        return {}, frozenset()
+
+    monkeypatch.setattr(GoProducer, "export", delayed)
+    hosts: dict[str, SemanticWorkspace | None] = {}
+    info = b'{"Protocol":"synapse-go/1","Compiler":"go1","GOOS":"linux","GOARCH":"amd64"}'
+    with patch("synapse.core.watch.project._probe", return_value=info):
+        for name in ("alpha", "beta"):
+            (root / name).mkdir()
+            entry = f"{name}/go.mod"
+            (root / entry).write_text(f"module {name}\n")
+            hosts[name] = _go_workspace(root, root.parent / "helper", manifest=entry, paired=True)
+    group = PathOwners(root, {}, go_modules=hosts)
+    a, b = hosts.values()
+    assert a and b
+    with group.watch(events=False):
+        try:
+            cancel = started.get(timeout=5)
+            wait_until(lambda: b.current() is not None)
+            before = b.current()
+            assert before is not None
+            (root / "alpha/go.mod").unlink()
+            assert cancel.wait(5)
+        finally:
+            release.set()
+        assert a._pending is not None
+        a._pending.result(timeout=5)
+        assert a.calls() is None and b.current() == before
+        monkeypatch.delenv(TRUST)
+        assert b.current() is None

@@ -1054,7 +1054,7 @@ pass the caller and destination handles from `synapse_orient`. For
 | --- | --- | --- |
 | `typescript`, `tsx`, [`javascript`](#checked-javascript) | Node.js, [offline installer](#offline-typescript-and-python-tools) and one root `tsconfig.json` or `jsconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `python` | Node.js, [Pyright](#offline-typescript-and-python-tools) and `pyrightconfig.json` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
-| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, or [explicit go.work selection](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
+| `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, [independent modules](#independent-go-modules) or [a shared workspace](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
@@ -1302,7 +1302,7 @@ still supply a known relative path with forward slashes. The preview
 passes `--approve-manifest Api/Api.csproj` to the server. Restore both
 projects before verification. The general inventory still checks root manifests only.
 
-Choose at most one entry per family. Go accepts `go.mod` or `go.work`,
+For a mixed-language selection, choose one entry per family. Go accepts `go.mod` or `go.work`,
 Rust accepts `Cargo.toml`, TypeScript and JavaScript share `tsconfig.json`
 or `jsconfig.json`, and Python uses `pyrightconfig.json`. These files must
 be at the root. C# accepts a workspace-relative `.csproj` path.
@@ -1322,8 +1322,8 @@ unless you approve it. A Python path can still be found with
 `verified-backend-calls` and the provider. A path crossing Go and C# is
 unavailable.
 
-Unknown names, duplicate families
-and unsafe paths exit with code 2 before stdio starts. Without matching trust
+Unknown names, conflicting selections and malformed paths exit with code 2
+before stdio starts. Without matching trust
 the server stays structural. Remove all flags to restore automatic selection.
 Remove the grant to disable project analysis. Restart after changing settings.
 
@@ -1435,6 +1435,29 @@ activate the portable helper until those servers have been upgraded.
 after staging. Doctor reports what the server advertises.
 
 <span id="offline-go-helper-for-the-development-build"></span>
+
+#### Independent Go modules
+
+For two independent builds in one repository, install the [Go helper](#offline-go-helper)
+and select each module from the trusted repository root (0.36.0 or later).
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace . \
+  --approve-manifest alpha/go.mod --approve-manifest beta/go.mod
+```
+
+With a `Total` function in each module, use `synapse_orient` with
+`path_scope="alpha"` to find the first caller. Its verified calls stay in
+`alpha`. A path with an endpoint or waypoint in `beta` returns `unavailable`.
+To withdraw approval for `alpha`, restart with only `--approve-manifest beta/go.mod`.
+Structural navigation still covers the repository.
+
+Select one or two direct children using forward slashes. Keep this selection
+separate from other manifest flags. Each module runs offline on a temporary
+copy of its Go sources and manifests, up to 2,048 inputs and 8 MiB per module.
+A missing or linked entry, nested module, local `go.work` or `replace` directive
+prevents verification for that module. The other can still answer.
+For calls between modules that build together, use a shared workspace below.
 
 #### Go workspaces
 

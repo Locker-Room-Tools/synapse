@@ -19,6 +19,8 @@ PAIR = ("go.mod", "tsconfig.json")
         (),
         PAIR,
         PAIR[::-1],
+        ("api/go.mod", "rates/go.mod"),
+        ("rates/go.mod",),
         ("go.mod",),
         ("Cargo.toml", "go.mod"),
         (*PAIR, "Cargo.toml", "Api/Api.csproj", "pyrightconfig.json"),
@@ -54,6 +56,7 @@ def test_serve_approval(names: tuple[str, ...]) -> None:
         ("Cargo.toml", "Cargo.toml"),
         (*PAIR, "jsconfig.json"),
         ("../go.mod", "tsconfig.json"),
+        ("alpha/go.mod", "beta/go.mod"),
         ("go.mod", "go.work"),
     ],
 )

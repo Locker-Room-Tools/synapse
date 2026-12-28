@@ -553,14 +553,16 @@ def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
 def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
     if approved and not valid_manifest_selection(approved):
-        raise ValueError("Use --approve-manifest once per supported backend family.")
+        raise ValueError(
+            "Use --approve-manifest once per family or for up to two sibling Go modules."
+        )
     if (
         approved
         and not args.workspace
         and (
             len(approved) == 1
             or "go.work" in approved
-            or any(name.endswith(".csproj") for name in approved)
+            or any(name.endswith((".csproj", "/go.mod")) for name in approved)
         )
     ):
         raise ValueError("Use --workspace with this --approve-manifest selection.")
@@ -1150,7 +1152,8 @@ def build_parser() -> ArgumentParser:
         "--approve-manifest",
         action="append",
         metavar="NAME",
-        help="Repeat with --workspace for each trusted project manifest, once per backend family. "
+        help="Repeat with --workspace for each trusted project manifest, once per family. "
+        "Alternatively select one or two sibling Go modules with DIR/go.mod. "
         "Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
     )
     serve_parser.add_argument(
