@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Allow five seconds for the initial rust-analyzer version check after installation.
+
 - Reinstalling an identical TypeScript package and helper now reuses the active slot.
 - Java and Kotlin installers check the built helper protocol before replacing an
   existing installation. Backend inventory identifies missing toolchain components.

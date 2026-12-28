@@ -234,6 +234,7 @@ def _probe(
     binary: Path,
     *args: str,
     cwd: Path,
+    timeout: int = 2,
     request: bytes | None = None,
     env: Mapping[str, str] | None = None,
 ) -> bytes:
@@ -245,7 +246,7 @@ def _probe(
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=True,
-        timeout=2,
+        timeout=timeout,
         env={**os.environ, "CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0", **(env or {})},
     ).stdout
 
@@ -407,7 +408,8 @@ def _rust_workspace(
     node = _host_tool(root, "node")
     rustc = _host_tool(root, "rustc")
     cargo = _host_tool(root, "cargo")
-    version = _probe(analyzer, "--version", cwd=decoder).decode().strip()
+    # First launch after copying the analyzer and its driver can exceed two seconds on macOS.
+    version = _probe(analyzer, "--version", cwd=decoder, timeout=5).decode().strip()
     if managed and version != "rust-analyzer 1.92.0 (ded5c06c 2025-12-08)":
         return None
     if not version.startswith("rust-analyzer ") or not version.removeprefix("rust-analyzer "):
