@@ -358,6 +358,12 @@ def _usable_project(root: Path, name: str) -> bool:
     )
 
 
+def _selected_project(root: Path, project: str) -> tuple[str, ...]:
+    if not _usable_project(root, project):
+        raise ValueError("Expected a regular, unlinked workspace-relative .csproj path.")
+    return (project,)
+
+
 def _csharp_choices(root: Path) -> tuple[list[str], bool]:
     """Offer explicit selection for nested, ambiguous or incomplete discovery."""
     projects: list[str] = []
@@ -394,9 +400,8 @@ def _workspace_config(
 ) -> tuple[Path, str]:
     root, _, selected = _workspace_selection(directory, provider, include_go_work=True)
     if project is not None:
-        if not _usable_project(root, project):
-            raise ValueError("Expected a regular, unlinked workspace-relative .csproj path.")
-        return root, render_mcp_config(root, agent_id=agent, manifests=(project,))
+        entries = _selected_project(root, project)
+        return root, render_mcp_config(root, agent_id=agent, manifests=entries)
     if provider == "csharp":
         projects, partial = _csharp_choices(root)
         if projects or partial:
@@ -417,7 +422,10 @@ CLIENT_COMMANDS = {"codex": "codex", "claude-code": "claude", "opencode": "openc
 def start_backend(args: Namespace) -> int:
     """Preview or launch an installed client with a process-scoped workspace grant."""
     root, manifests, _ = _workspace_selection(args.workspace, None, include_go_work=True)
-    entries, usable = _manifest_entries(manifests)
+    if args.project is not None:
+        entries, usable = _selected_project(root, args.project), True
+    else:
+        entries, usable = _manifest_entries(manifests)
     if (
         not usable
         or len(entries) != 1
@@ -426,9 +434,14 @@ def start_backend(args: Namespace) -> int:
     ):
         raise ValueError(
             "Use one unlinked root manifest (go.mod, *.csproj, tsconfig.json or jsconfig.json). "
-            "For other projects use synapse backend list --workspace DIR --mcp-config AGENT."
+            "For C# select --project PATH. Otherwise use "
+            "synapse backend list --workspace DIR --mcp-config AGENT."
         )
-    if family == "csharp" and not _file(root / "obj/project.assets.json"):
+    if family == "csharp" and args.project is None:
+        choices, partial = _csharp_choices(root)
+        if choices or partial:
+            raise ValueError("Select one C# entry with --project PATH relative to the workspace.")
+    if family == "csharp" and not _file((root / entries[0]).parent / "obj/project.assets.json"):
         raise ValueError(
             "Missing or linked obj/project.assets.json. Run dotnet restore in the trusted project."
         )
@@ -459,16 +472,23 @@ def start_backend(args: Namespace) -> int:
     print(f"Helpers under {data}: {files}")
     print(f"Working directory and SYNAPSE_TRUSTED_WORKSPACE: {root}")
     print("The client and its children may run project tools. No MCP settings will be edited.")
+    if args.project is not None:
+        print("Use a 0.35.0+ server and updated integration. Older versions may ignore --project.")
     print("Requires an installed Synapse integration. Backend not verified.")
     if not args.trust:
         print("Preview only. Repeat with --trust to launch the client for this workspace.")
         return 0
     print("To revoke, exit the client and restart without the grant.", flush=True)
+    env = dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root))
+    if args.project is None:
+        env.pop("SYNAPSE_CSHARP_PROJECT", None)
+    else:
+        env["SYNAPSE_CSHARP_PROJECT"] = args.project
     try:
         return subprocess.run(
             [client],
             cwd=root,
-            env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root)),
+            env=env,
             check=False,
         ).returncode
     except OSError as exc:

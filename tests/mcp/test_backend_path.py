@@ -282,3 +282,32 @@ def test_plugin_starts_only_supplied_monitors_on_granted_root(
         assert group.owners == {"typescript": None, "tsx": None, "javascript": None, "rust": host}
         ready(host)
     assert host.current() is None and not host._running
+
+
+def test_client_project_requires_grant_and_respects_explicit_manifests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.mcp.workspace import select_workspace
+
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_CSHARP_PROJECT", "Api/Api.csproj")
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    with (
+        patch("synapse.mcp.workspace.project_workspace", side_effect=AssertionError),
+        patch("synapse.mcp.workspace.approved_workspace", return_value=None) as approved,
+        ExitStack() as lifetime,
+    ):
+        assert select_workspace(root, None, ()) is None
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+        plugin = PluginWorkspace(lifetime)
+        assert plugin.select(root.parent) is None
+        approved.assert_not_called()
+        plugin.select(root)
+        approved.assert_called_once_with(root, ("Api/Api.csproj",), monitors=())
+        approved.reset_mock()
+        for bad in ("go.mod", "../Api.csproj", ""):
+            monkeypatch.setenv("SYNAPSE_CSHARP_PROJECT", bad)
+            assert select_workspace(root, None, ()) is None
+        approved.assert_not_called()
+        select_workspace(root, ("go.mod",), ())
+        approved.assert_called_once_with(root, ("go.mod",), monitors=())

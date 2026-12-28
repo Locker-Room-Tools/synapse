@@ -636,6 +636,7 @@ def test_backend_start_scopes_go_trust_to_client(
         path.touch(mode=0o755)
     monkeypatch.setenv("PATH", str(tools))
     monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    monkeypatch.setenv("SYNAPSE_CSHARP_PROJECT", "old/Old.csproj")
     launches: list[str] = []
 
     def launch(
@@ -643,6 +644,7 @@ def test_backend_start_scopes_go_trust_to_client(
     ) -> subprocess.CompletedProcess[str]:
         assert list(map(Path, command)) == [client] and cwd == root
         assert env["PATH"] == str(tools) and not check
+        assert "SYNAPSE_CSHARP_PROJECT" not in env
         launches.append(env["SYNAPSE_TRUSTED_WORKSPACE"])
         return subprocess.CompletedProcess(command, 7)
 
@@ -847,3 +849,43 @@ def test_csharp_project_links(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     for name in ("alias/outside.csproj", "linked.csproj"):
         assert main([*args, "--mcp-config", "codex", "--project", name]) == 2
     assert not capsys.readouterr().out
+
+
+def test_start_nested_csharp_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve() / "repo"
+    project = "Api layer/Api.csproj"
+    (root / "Api layer/obj").mkdir(parents=True)
+    (root / project).touch()
+    (root / "Root.csproj").touch()
+    (root / "obj").mkdir()
+    (root / "obj/project.assets.json").touch()
+    tools = data_root()
+    (tools / "roslyn").mkdir(parents=True)
+    (tools / "roslyn/RoslynProject.dll").touch()
+    for name in ("codex", "dotnet"):
+        (tools / (name + (".exe" if os.name == "nt" else ""))).touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.delenv("SYNAPSE_CSHARP_PROJECT", raising=False)
+    args = ["backend", "start", "codex", "--workspace", str(root)]
+    with patch("subprocess.run") as launch:
+        assert main([*args, "--trust"]) == 2
+        assert main([*args, "--project", "../Other.csproj", "--trust"]) == 2
+        args.extend(["--project", project])
+        assert main([*args, "--trust"]) == 2
+        assert "project.assets.json" in capsys.readouterr().err
+        (root / "Api layer/obj/project.assets.json").touch()
+        assert main(args) == 0
+        assert project in capsys.readouterr().out
+        launch.assert_not_called()
+        launch.return_value.returncode = 0
+        assert main([*args, "--trust"]) == 0
+        launch.assert_called_once()
+        assert launch.call_args.kwargs["cwd"] == root
+        env = launch.call_args.kwargs["env"]
+        assert env["SYNAPSE_TRUSTED_WORKSPACE"] == str(root)
+        assert env["SYNAPSE_CSHARP_PROJECT"] == project
+        assert "SYNAPSE_CSHARP_PROJECT" not in os.environ

@@ -42,7 +42,7 @@ def test_marketplaces_share_one_portable_server() -> None:
             "synapse": {
                 "command": "./launch",
                 "cwd": ".",
-                "env_vars": ["SYNAPSE_TRUSTED_WORKSPACE"],
+                "env_vars": ["SYNAPSE_TRUSTED_WORKSPACE", "SYNAPSE_CSHARP_PROJECT"],
                 "startup_timeout_sec": 270,
             }
         }

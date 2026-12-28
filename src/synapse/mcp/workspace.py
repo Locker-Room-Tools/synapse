@@ -5,7 +5,13 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Lock
 
-from synapse.core.watch import PathOwners, SemanticWorkspace, approved_workspace, project_workspace
+from synapse.core.watch import (
+    PathOwners,
+    SemanticWorkspace,
+    approved_workspace,
+    is_csharp_entry,
+    project_workspace,
+)
 from synapse.core.workspace import detect_workspace_root, require_workspace_path
 
 _workspace_root: Path | None = None
@@ -19,7 +25,12 @@ def select_workspace(
     if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
         return None
     if manifests is None and not monitors:
-        return project_workspace(root)
+        project = os.getenv("SYNAPSE_CSHARP_PROJECT")
+        if project is None:
+            return project_workspace(root)
+        if not is_csharp_entry(project):
+            return None
+        manifests = (project,)
     return approved_workspace(root, manifests or (), monitors=monitors)
 
 

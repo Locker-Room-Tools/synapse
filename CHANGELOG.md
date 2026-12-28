@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discover nested C# projects with `synapse backend list csharp --workspace .`.
   Use `--project Api/Api.csproj --mcp-config codex` to preview one entry
   while keeping sibling projects inside the workspace.
+- Launch a trusted session with `synapse backend start codex --project Api/Api.csproj --trust`.
+  The same selection works with Claude Code and OpenCode on an updated server.
 
 ## [0.34.0] - 2026-12-28
 
