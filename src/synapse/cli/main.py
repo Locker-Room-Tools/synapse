@@ -65,7 +65,7 @@ from synapse.core.lifecycle import (
     repair_running_watch,
     workspace_status_payload,
 )
-from synapse.core.semantics import ClangPackage, PhpPackage, SwiftPackage
+from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage, SwiftPackage
 from synapse.core.watch import (
     SemanticWorkspace,
     javac_workspace,
@@ -570,11 +570,15 @@ def _handle_serve(args: Namespace) -> int:
     sources = args.kotlin_source
     kotlin = sources or args.kotlin_plugin or any(item is not None for item in mixed)
     php_dirs = args.php_source_dir or []
-    if args.clangd or args.clang_source:
+    lua = bool(args.lua_ls or args.lua_source)
+    if lua or args.clangd or args.clang_source:
+        binary, files = (args.lua_ls, args.lua_source) if lua else (args.clangd, args.clang_source)
+        tool, source = ("--lua-ls", "--lua-source") if lua else ("--clangd", "--clang-source")
         if (
             not args.workspace
-            or not args.clangd
-            or not args.clang_source
+            or (lua and (args.clangd or args.clang_source))
+            or not binary
+            or not files
             or args.phpantom
             or args.php_source
             or php_dirs
@@ -583,23 +587,25 @@ def _handle_serve(args: Namespace) -> int:
             or approved
             or hasattr(args, "swift_sourcekit_lsp")
         ):
-            raise ValueError("Use --workspace, --clangd PATH and repeated --clang-source FILE.")
+            raise ValueError(f"Use --workspace, {tool} PATH and repeated {source} FILE.")
         root = require_workspace_path(args.workspace)
         try:
-            clangd = ClangPackage.capture(root, args.clangd, tuple(args.clang_source))
+            provider = LuaPackage if lua else ClangPackage
+            package = provider.capture(root, binary, tuple(files))
         except (OSError, RuntimeError, ValueError):
             print(
-                "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, --clangd, "
-                "grammar and --clang-source files on POSIX.",
+                f"Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE, {tool}, "
+                f"grammar and {source} files on POSIX.",
                 file=sys.stderr,
             )
-            clangd = None
+            package = None
         run(
             workspace_path=root,
             profile=ToolProfile(args.profile),
             approved_manifests=(),
             available_update=updates.startup_notice(),
-            clangd=clangd,
+            clangd=package if isinstance(package, ClangPackage) else None,
+            lua=package if isinstance(package, LuaPackage) else None,
         )
         return 0
     if args.phpantom or args.php_source or php_dirs:
@@ -1116,6 +1122,18 @@ def build_parser() -> ArgumentParser:
         help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
         "outside the package. Requires --workspace "
         "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+    )
+    serve_parser.add_argument(
+        "--lua-ls",
+        type=Path,
+        metavar="PATH",
+        help="External LuaLS executable for saved Lua definitions in a trusted POSIX workspace.",
+    )
+    serve_parser.add_argument(
+        "--lua-source",
+        action="append",
+        metavar="FILE",
+        help="Approve one root-level Lua file. Repeat for up to eight files.",
     )
     serve_parser.add_argument(
         "--clangd",

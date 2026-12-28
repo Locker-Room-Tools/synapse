@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Open saved Lua dot-call definitions with an explicitly configured LuaLS
+  server on POSIX. Approve the caller and modules with `--lua-source`.
+
 ## [0.27.0] - 2026-12-28
 
 ### Changed

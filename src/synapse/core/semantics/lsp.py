@@ -196,6 +196,7 @@ def call_location(
     identifier: str,
     expression: str,
     field: str,
+    call_parent: str | None = None,
 ) -> Location | None:
     """Map the first UTF-8 byte of a saved call name to an LSP position."""
     if type(line) is not int or type(column) is not int:
@@ -215,5 +216,9 @@ def call_location(
         or node.parent.child_by_field_name(field) != node
     ):
         return None
+    if call_parent:
+        call = node.parent.parent
+        if not call or call.type != call_parent or call.child_by_field_name("name") != node.parent:
+            return None
     units = len(lines[line - 1][: column - 1].decode().encode("utf-16-le")) // 2
     return Location(file, start, node.end_byte, (line - 1, units))

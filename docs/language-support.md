@@ -14,6 +14,7 @@ verify a path even when structural inspection shows no calls.
 | Resolve a Go, C#, Python, Rust, TypeScript, TSX or checked JavaScript call | [Definition by position](tools.md#opening-a-verified-call-by-position) with the active project backend |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
 | Open a C or C++ function in a sibling header | [clangd header definitions](#clangd-header-definitions) |
+| Open a Lua dot-call target | [LuaLS definitions](#lua-saved-file-definitions) |
 | Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
 | Find incoming or outgoing calls | [Eight structural entries](#structural-navigation) |
@@ -173,6 +174,32 @@ the caller. Approve all included headers, including indirect includes.
 Restart after changing approved files or their selection. Without the
 exact trust grant or a usable configuration, structural navigation remains
 available.
+
+## Lua saved-file definitions
+
+On POSIX, run `synapse grammars install` and provide an external
+Lua Language Server (tested with LuaLS 3.19.4). Check the parser and
+PATH with `synapse backend list lua`. For a project you trust, run
+the following from its root using the real absolute path to the executable.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
+  --lua-ls /opt/luals/bin/lua-language-server \
+  --lua-source order.lua --lua-source rates.lua
+```
+
+Approve up to eight root-level UTF-8 files (4 MiB total). Use simple
+filenames with ASCII letters, digits, underscores or hyphens and the
+`.lua` suffix. Only these files are copied to the temporary project.
+Include modules needed by the lookup. Project configuration and custom
+module paths are omitted. Restart the server after changing the inputs.
+
+Use [definition mode](tools.md#opening-a-lua-definition) on a saved
+dot call such as `rates.price(n)` to open a matching declaration such as
+`function M.price(n)`. Colon calls, dynamic keys and Luau are outside
+this scope. LuaLS reports a static target within the approved files.
+Runtime table mutations can change what runs. Without approval the server
+keeps structural navigation.
 
 ## PHP saved-file definitions
 
