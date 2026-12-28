@@ -1269,8 +1269,23 @@ host configuration. It pins the current Python executable and workspace.
 The command writes no settings and grants no trust. Configure
 `SYNAPSE_TRUSTED_WORKSPACE` separately in the host after review.
 The preview checks manifest names and paths only. If the selection is
-empty, linked or ambiguous, choose explicit flags instead. For example,
-select a nested C# project manually.
+empty, linked or ambiguous, review the project paths before proceeding.
+
+For an API that references a sibling library, keep the repository root
+and choose the API as the entry project.
+
+```sh
+synapse backend list csharp --workspace .
+synapse backend list csharp --workspace . --project Api/Api.csproj --mcp-config codex
+```
+
+The C# inventory lists up to 20 choices without loading MSBuild. It skips
+linked directories, `.git`, `bin`, `obj` and `node_modules`. A partial list
+means the scan reached its limit or could not read a directory. You can
+still supply a known relative path with forward slashes. The preview
+passes `--approve-manifest Api/Api.csproj` to the server. Restore both
+projects before verification. The general inventory and `backend start`
+still check root manifests only.
 
 Choose at most one entry per family. Go accepts `go.mod` or `go.work`,
 Rust accepts `Cargo.toml`, TypeScript and JavaScript share `tsconfig.json`

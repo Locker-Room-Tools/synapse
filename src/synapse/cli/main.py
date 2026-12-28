@@ -1061,10 +1061,13 @@ def build_parser() -> ArgumentParser:
         help="Check root manifests and trust without starting a server",
     )
     backend_list.add_argument(
+        "--project", metavar="PATH", help="Select a workspace-relative .csproj for C# MCP config"
+    )
+    backend_list.add_argument(
         "--mcp-config",
         choices=adapter_choices(),
         metavar="AGENT",
-        help="Print MCP config for root manifests or Lua files without granting trust",
+        help="Print MCP config for selected projects or Lua files without granting trust",
     )
     _lua_options(backend_list)
     backend_list.set_defaults(func=list_backends)

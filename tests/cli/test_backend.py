@@ -766,3 +766,82 @@ def test_backend_start_requires_one_supported_root(
         (tmp_path / name).touch()
     assert main(["backend", "start", "codex", "--workspace", str(tmp_path)]) == 2
     assert "--mcp-config" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "opencode", "codex"])
+def test_csharp_project_preview(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], agent: str
+) -> None:
+    from unittest.mock import patch
+
+    root = tmp_path.resolve()
+    for name in (
+        "Api layer/Api.csproj",
+        "Library/Library.csproj",
+        "obj/Generated.csproj",
+        "Root.csproj",
+    ):
+        path = root / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    args = ["backend", "list", "csharp", "--workspace", str(root)]
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+        listing = capsys.readouterr().out
+        assert "Api layer/Api.csproj" in listing and "Library/Library.csproj" in listing
+        assert "--project" in listing and "Generated.csproj" not in listing
+        args.extend(["--mcp-config", agent])
+        assert main(args) == 2
+        assert not capsys.readouterr().out
+        assert main([*args, "--project", "Api layer/Api.csproj"]) == 0
+    config = capsys.readouterr().out
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in config
+    assert _preview_args(agent, config) == [
+        "-m",
+        "synapse",
+        "serve",
+        "--workspace",
+        str(root),
+        "--approve-manifest",
+        "Api layer/Api.csproj",
+    ]
+
+
+def test_csharp_project_limits(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for i in range(21):
+        (tmp_path / f"Project{i:02}.csproj").touch()
+    args = ["backend", "list", "csharp", "--workspace", str(tmp_path)]
+    assert main(args) == 0
+    output = capsys.readouterr().out
+    assert "Partial list" in output and "  Project20.csproj" not in output
+    preview = [*args, "--mcp-config", "codex", "--project"]
+    assert main([*preview, "Project20.csproj"]) == 0
+    capsys.readouterr()
+    for bad in (
+        "./Project00.csproj",
+        "../x.csproj",
+        str(tmp_path / "Project00.csproj"),
+        "missing.csproj",
+        "go.mod",
+    ):
+        assert main([*preview, bad]) == 2
+    assert main([*args, "--project", "Project00.csproj"]) == 2
+    assert not capsys.readouterr().out
+
+
+def test_csharp_project_links(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    target = tmp_path / "outside.csproj"
+    target.touch()
+    try:
+        (root / "alias").symlink_to(tmp_path, target_is_directory=True)
+        (root / "linked.csproj").symlink_to(target)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    args = ["backend", "list", "csharp", "--workspace", str(root)]
+    assert main(args) == 0
+    assert "outside.csproj" not in capsys.readouterr().out
+    for name in ("alias/outside.csproj", "linked.csproj"):
+        assert main([*args, "--mcp-config", "codex", "--project", name]) == 2
+    assert not capsys.readouterr().out

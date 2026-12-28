@@ -16,6 +16,7 @@ from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import LuaPackage, TypeScriptCalls
 from synapse.core.watch import (
+    is_csharp_entry,
     project_helper_paths,
     project_manifest_family,
     project_manifests,
@@ -348,8 +349,58 @@ def _manifest_entries(selected: list[Path]) -> tuple[tuple[str, ...], bool]:
     return entries, usable
 
 
-def _workspace_config(directory: Path, provider: str | None, agent: str) -> tuple[Path, str]:
+def _usable_project(root: Path, name: str) -> bool:
+    return (
+        is_csharp_entry(name)
+        and name.isprintable()
+        and not name.startswith("-")
+        and _file(root / name)
+    )
+
+
+def _csharp_choices(root: Path) -> tuple[list[str], bool]:
+    """Offer explicit selection for nested, ambiguous or incomplete discovery."""
+    projects: list[str] = []
+    remaining = 20_000
+    partial = False
+
+    def unreadable(error: OSError) -> None:
+        nonlocal partial
+        partial = True
+
+    for directory, dirs, files in root.walk(on_error=unreadable):
+        remaining -= len(dirs) + len(files)
+        if remaining < 0:
+            return projects, True
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in {".git", "bin", "obj", "node_modules"} and not (directory / d).is_junction()
+        )
+        for file in sorted(files):
+            if file.endswith(".csproj"):
+                name = (directory / file).relative_to(root).as_posix()
+                if _usable_project(root, name):
+                    if len(projects) == 20:
+                        return projects, True
+                    projects.append(name)
+    if not partial and len(projects) == 1 and "/" not in projects[0]:
+        return [], False
+    return projects, partial
+
+
+def _workspace_config(
+    directory: Path, provider: str | None, agent: str, project: str | None = None
+) -> tuple[Path, str]:
     root, _, selected = _workspace_selection(directory, provider, include_go_work=True)
+    if project is not None:
+        if not _usable_project(root, project):
+            raise ValueError("Expected a regular, unlinked workspace-relative .csproj path.")
+        return root, render_mcp_config(root, agent_id=agent, manifests=(project,))
+    if provider == "csharp":
+        projects, partial = _csharp_choices(root)
+        if projects or partial:
+            raise ValueError("Select one C# entry with --project PATH relative to the workspace.")
     entries, usable = _manifest_entries(selected)
     if not entries:
         raise ValueError("No matching root manifest. Check the workspace and language.")
@@ -492,6 +543,16 @@ def _workspace_status(
         elif len(manifests) > 1 or candidates[0].name == "go.work":
             entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
             launches[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
+    if provider == "csharp":
+        projects, partial = _csharp_choices(root)
+        if projects or partial:
+            print("C# entries (excluding .git, bin, obj and node_modules):")
+            for project in projects:
+                print(f"  {project}")
+            if partial:
+                print("  Partial list: discovery limit reached or directory unreadable.")
+            launches.pop(provider, None)
+            steps[provider] = "Preview one entry with --project PATH --mcp-config AGENT."
     return steps, launches
 
 
@@ -499,6 +560,10 @@ def list_backends(args: Namespace) -> int:
     """Report passive host observations separately from project activation."""
     name = args.language
     provider = "typescript" if name in TypeScriptCalls.LANGUAGES else name
+    if args.project is not None and not (name == "csharp" and args.workspace and args.mcp_config):
+        raise ValueError(
+            "Use backend list csharp --workspace DIR --project PATH --mcp-config AGENT."
+        )
     if args.lua_ls or args.lua_source or (name == "lua" and args.mcp_config):
         if not (
             name == "lua" and args.workspace and args.mcp_config and args.lua_ls and args.lua_source
@@ -529,7 +594,7 @@ def list_backends(args: Namespace) -> int:
     if args.mcp_config:
         if args.workspace is None:
             raise ValueError("--mcp-config requires --workspace DIR.")
-        _, config = _workspace_config(args.workspace, provider, args.mcp_config)
+        _, config = _workspace_config(args.workspace, provider, args.mcp_config, args.project)
         print(config, end="")
         return 0
     languages = LANGUAGES if name is None else {name: LANGUAGES[name]}
