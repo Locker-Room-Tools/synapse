@@ -91,7 +91,7 @@ def test_bind_declaration_only(project: Path) -> None:
                 }
             ]
 
-        with patch("synapse.core.semantics.lua.request_definition", answer):
+        with patch("synapse.core.semantics.modules.request_definition", answer):
             return await inspect_lua_use(package, symbol_handle(caller.id), 2, COLUMN)
 
     assert json.loads(asyncio.run(lookup(11)))["definition"]["line"] == 2

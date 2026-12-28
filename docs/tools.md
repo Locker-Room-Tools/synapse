@@ -438,6 +438,22 @@ to inspect the header function. Missing approvals can yield
 `definition_rejected="unavailable"`. A changed input yields `stale`.
 This lookup adds no graph edges.
 
+#### Opening a Dart definition
+
+In the [Dart SDK example](language-support.md#dart-saved-file-definitions),
+use the handle of `total` and point to the first UTF-8 byte of `price` in
+`int total() => api.price();`. Both coordinates start at one.
+
+```json
+{"symbols":["<total>"],"mode":"definition","line":2,"column":20}
+```
+
+Check `coverage.scope="saved-dart-definition"` and
+`definition.provider="Dart SDK"`. Pass `definition.h` to ordinary inspection
+to read the top-level function. For `unavailable`, check that the imported
+file is approved. For `stale`, restart the server with the saved files.
+This lookup adds no call edges.
+
 #### Opening a Lua definition
 
 With [LuaLS enabled](language-support.md#lua-saved-file-definitions),

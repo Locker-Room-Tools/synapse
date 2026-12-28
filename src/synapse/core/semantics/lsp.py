@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from tree_sitter import Parser
+from tree_sitter import Node, Parser
 
 from synapse.core.languages import get_installed_language
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
@@ -199,19 +199,12 @@ def call_location(
     call_parent: str | None = None,
 ) -> Location | None:
     """Map the first UTF-8 byte of a saved call name to an LSP position."""
-    if type(line) is not int or type(column) is not int:
+    hit = identifier_at(raw, file, line, column, language, identifier)
+    if hit is None:
         return None
-    lines = raw.split(b"\n")
-    if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]):
-        return None
-    start = sum(len(s) + 1 for s in lines[: line - 1]) + column - 1
-    tree = Parser(get_installed_language(language)).parse(raw)
-    node = tree.root_node.descendant_for_byte_range(start, start + 1)
+    node, location = hit
     if (
-        not node
-        or node.start_byte != start
-        or node.type != identifier
-        or not node.parent
+        not node.parent
         or node.parent.type != expression
         or node.parent.child_by_field_name(field) != node
     ):
@@ -220,5 +213,21 @@ def call_location(
         call = node.parent.parent
         if not call or call.type != call_parent or call.child_by_field_name("name") != node.parent:
             return None
+    return location
+
+
+def identifier_at(
+    raw: bytes, file: str, line: int, column: int, language: str, identifier: str
+) -> tuple[Node, Location] | None:
+    if type(line) is not int or type(column) is not int:
+        return None
+    lines = raw.split(b"\n")
+    if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]):
+        return None
+    start = sum(len(s) + 1 for s in lines[: line - 1]) + column - 1
+    tree = Parser(get_installed_language(language)).parse(raw)
+    node = tree.root_node.descendant_for_byte_range(start, start + 1)
+    if not node or node.start_byte != start or node.type != identifier:
+        return None
     units = len(lines[line - 1][: column - 1].decode().encode("utf-16-le")) // 2
-    return Location(file, start, node.end_byte, (line - 1, units))
+    return node, Location(file, start, node.end_byte, (line - 1, units))

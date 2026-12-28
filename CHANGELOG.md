@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Open a saved Dart function through an import prefix with
+  `synapse_inspect` in definition mode. Use `synapse backend list dart` to
+  check setup for a trusted POSIX workspace and an external Dart SDK.
+
 ### Fixed
 
 - Inspect Dart functions and methods with their bodies. Methods no longer

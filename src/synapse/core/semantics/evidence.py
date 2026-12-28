@@ -325,6 +325,15 @@ def _declaration(
         # The index anchors a variable at its enclosing lexical declaration.
         declaration = declaration.parent
     span = declaration.start_byte, declaration.end_byte
+    if matches[0].language == "dart":
+        if declaration.type != "function_signature" or outer is None or outer.type != "program":
+            return Binding(gap="invalid")
+        body = declaration.next_named_sibling
+        while body and body.type == "comment":
+            body = body.next_named_sibling
+        if not body or body.type != "function_body":
+            return Binding(gap="invalid")
+        span = declaration.start_byte, body.end_byte
     exact = [s for s in matches if (s.start_byte, s.end_byte) == span]
     if not exact:
         return Binding(gap="invalid")

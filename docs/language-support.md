@@ -14,6 +14,7 @@ verify a path even when structural inspection shows no calls.
 | Resolve a Go, C#, Python, Rust, TypeScript, TSX or checked JavaScript call | [Definition by position](tools.md#opening-a-verified-call-by-position) with the active project backend |
 | Resolve a Kotlin overload | [Top-level Kotlin definition](tools.md#opening-a-saved-kotlin-definition) with kotlinc |
 | Open a C or C++ function in a sibling header | [clangd header definitions](#clangd-header-definitions) |
+| Open a Dart call through an import prefix | [Dart SDK definitions](#dart-saved-file-definitions) |
 | Open a Lua dot-call target | [LuaLS definitions](#lua-saved-file-definitions) |
 | Resolve a PHP static method | [PHP definition lookup](#php-saved-file-definitions) with PHPantom |
 | Resolve a saved Swift identifier | [Swift definition lookup](#swift-saved-file-definitions) with SourceKit-LSP |
@@ -174,6 +175,39 @@ the caller. Approve all included headers, including indirect includes.
 Restart after changing approved files or their selection. Without the
 exact trust grant or a usable configuration, structural navigation remains
 available.
+
+## Dart saved-file definitions
+
+On POSIX, install the grammars with `synapse grammars install` and check
+`synapse backend list dart`. Use a local Dart SDK (tested with 3.14.5).
+From a trusted workspace root, supply the absolute path to the real
+`dart` executable outside the workspace.
+
+```sh
+SYNAPSE_TRUSTED_WORKSPACE="$(pwd -P)" synapse serve --workspace "$(pwd -P)" \
+  --dart /opt/dart-sdk/bin/dart \
+  --dart-source main.dart --dart-source rates.dart --dart-source other.dart
+```
+
+For example, save this in `main.dart` with `int price() => 7;` in
+`rates.dart` and `int price() => 5;` in `other.dart`.
+
+```dart
+import 'rates.dart' as api;
+int total() => api.price();
+```
+
+[Inspect the call](tools.md#opening-a-dart-definition) to open the function
+in `rates.dart`. Change the import to `other.dart`, save and restart the
+server to follow the new target. If the index is still catching up, retry
+after the watcher updates it.
+
+Only the approved files are copied to a temporary directory. Choose up to
+eight UTF-8 files in the workspace root (4 MiB total). Use ASCII letters,
+digits, underscores or hyphens before `.dart`. Use simple sibling imports
+or SDK imports such as `dart:math`. Package imports, parts, exports,
+conditional imports and Flutter projects are outside this scope. Invalid
+inputs leave structural navigation available. No pub commands run.
 
 ## Lua saved-file definitions
 

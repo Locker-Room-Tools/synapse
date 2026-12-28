@@ -1,4 +1,4 @@
-"""Explicit saved-file Swift, clangd, Lua and PHP definition lookup. Never publish graph edges."""
+"""Explicit saved-file definition lookup. Never publish graph edges."""
 
 import asyncio
 import json
@@ -15,7 +15,14 @@ from synapse.core.languages import GrammarNotInstalledError
 from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import serialize
 from synapse.core.navigation.render import render_definition
-from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage, SwiftPackage, bind
+from synapse.core.semantics import (
+    ClangPackage,
+    DartPackage,
+    LuaPackage,
+    PhpPackage,
+    SwiftPackage,
+    bind,
+)
 from synapse.core.workspace import db_file_path
 
 
@@ -63,6 +70,12 @@ async def inspect_php_use(package: PhpPackage, selector: str, line: int, column:
     return render_definition(json.loads(item), "saved-php-definition")
 
 
+async def inspect_dart_use(package: DartPackage, selector: str, line: int, column: int) -> str:
+    """Resolve a saved Dart call through an import prefix."""
+    item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
+    return render_definition(json.loads(item), "saved-dart-definition")
+
+
 async def inspect_lua_use(package: LuaPackage, selector: str, line: int, column: int) -> str:
     """Resolve the field of a saved Lua dot call."""
     item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
@@ -71,7 +84,7 @@ async def inspect_lua_use(package: LuaPackage, selector: str, line: int, column:
 
 async def _definition(
     root: Path,
-    backend: Path | PhpPackage | ClangPackage | LuaPackage,
+    backend: Path | PhpPackage | ClangPackage | DartPackage | LuaPackage,
     key: str,
     line: int,
     column: int,
@@ -87,10 +100,8 @@ async def _definition(
     except (OSError, RuntimeError):
         return _gap("unavailable")
     language = "php" if isinstance(package, PhpPackage) else "swift"
-    if isinstance(package, ClangPackage):
+    if isinstance(package, (ClangPackage, DartPackage, LuaPackage)):
         language = package.language
-    elif isinstance(package, LuaPackage):
-        language = "lua"
     snap = package.snapshot
     hashes = dict(snap.hashes)
 
@@ -129,7 +140,8 @@ async def _definition(
                 return _gap(binding.gap or "unbound")
             target = reads.get_symbols_by_handles([handle])[handle]
             if target.language != language or (
-                isinstance(package, ClangPackage) and target.kind != SymbolKind.FUNCTION
+                isinstance(package, (ClangPackage, DartPackage))
+                and target.kind != SymbolKind.FUNCTION
             ):
                 return _gap("unbound")
             if isinstance(package, LuaPackage) and target.kind != SymbolKind.METHOD:
