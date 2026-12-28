@@ -190,3 +190,40 @@ def test_export_retains_selected_files_without_calls(snap: Snapshot) -> None:
         facts, selected = GoProducer(snap.root / "helper").export(snapshot, sources, Event())
     assert set(facts) == {(FILE, SITE)}
     assert selected == frozenset({FILE, "quiet.go"})
+
+
+def test_child_module_translates_helper_coordinates_and_hashes(snap: Snapshot) -> None:
+    sources = {"alpha/" + name: raw for name, raw in SOURCES.items()}
+    snapshot = Snapshot.capture(
+        snap.root,
+        sources,
+        provider=snap.provider,
+        version=snap.version,
+        build=snap.build,
+        generation="2",
+    )
+    producer = GoProducer(snap.root / "helper", prefix="alpha/")
+    with patch(
+        "synapse.core.semantics.go.run_helper",
+        return_value=json.dumps(dict(Build=BUILD, Facts=[CALL])).encode(),
+    ) as run:
+        facts, selected = producer.export(snapshot, sources, Event())
+    request = json.loads(run.call_args.args[2])
+    assert request["Hashes"] == dict(snap.hashes) and not request["Workspace"]
+    assert request["Root"] != str(snap.root) and not Path(request["Root"]).exists()
+    assert selected == {"alpha/main.go"}
+    (fact,) = facts["alpha/main.go", SITE]
+    assert fact.snapshot == snapshot and fact.owner is not None
+    assert {loc.file for loc in (fact.site, fact.owner, *fact.targets)} == selected
+    with (
+        patch("synapse.core.semantics.go.run_helper", side_effect=AssertionError),
+        pytest.raises(ValueError, match="outside approved module"),
+    ):
+        producer.export(
+            replace(
+                snapshot,
+                hashes=(*snapshot.hashes, ("beta/go.mod", dict(snap.hashes)["go.mod"])),
+            ),
+            sources | {"beta/go.mod": SOURCES["go.mod"]},
+            Event(),
+        )

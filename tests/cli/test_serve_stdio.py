@@ -980,3 +980,103 @@ def test_typescript_install_config_over_stdio(
     finally:
         request_watch_stop(root)
         assert wait_for_watch_to_stop(root)
+
+
+@pytest.mark.slow
+def test_independent_go_modules_over_stdio(tmp_path: Path) -> None:
+    helper = os.getenv("SYNAPSE_TEST_GO_HELPER")
+    if not helper:
+        pytest.skip("Set SYNAPSE_TEST_GO_HELPER for independent Go modules")
+    tools = data_root() / "bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(helper, tools / ("synapse-go.exe" if os.name == "nt" else "synapse-go"))
+    root = tmp_path.resolve() / "repo"
+    line = "func Total() int { return Price() }"
+    for module in ("alpha", "beta"):
+        directory = root / module
+        directory.mkdir(parents=True)
+        (directory / "go.mod").write_text(f"module example.org/{module}\n\ngo 1.24.0\n")
+        (directory / "main.go").write_text(
+            f"package sample\n{line}\nfunc Price() int {{ return 7 }}\n"
+        )
+
+    async def session(*modules: str) -> None:
+        flags = [arg for m in modules for arg in ("--approve-manifest", f"{m}/go.mod")]
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-I", "-m", "synapse", "serve", "--workspace", str(root), *flags],
+            env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root), _SYNAPSE_PROBE="1"),
+            cwd=tmp_path,
+        )
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+
+            async def call(tool: str, **kwargs: object) -> dict[str, Any]:
+                reply = await client.call_tool(tool, kwargs)
+                assert not reply.isError, reply
+                (item,) = reply.content
+                assert isinstance(item, TextContent)
+                return dict(json.loads(item.text))
+
+            async def path(keys: list[str]) -> dict[str, Any]:
+                return await call("synapse_inspect", symbols=keys, mode="path")
+
+            async def definition(keys: list[str]) -> dict[str, Any]:
+                return await call(
+                    "synapse_inspect",
+                    symbols=keys[:1],
+                    mode="definition",
+                    line=2,
+                    column=line.index("Price") + 1,
+                )
+
+            keys: dict[str, list[str]] = {}
+            for m in ("alpha", "beta"):
+                page = await call("synapse_orient", terms=["Total", "Price"], path_scope=m)
+                fields = page["match_fields"]
+                handles = {
+                    row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]
+                }
+                keys[m] = [handles["Total"], handles["Price"]]
+                if m not in modules:
+                    assert (await path(keys[m]))["status"] == "unavailable"
+                    assert "definition_rejected" in await definition(keys[m])
+                    continue
+                async with asyncio.timeout(30):
+                    while True:
+                        result = await path(keys[m])
+                        if result["status"] == "found":
+                            break
+                        assert result["coverage"].get("reason") == "pending", result
+                        await asyncio.sleep(0.1)
+                assert result["coverage"]["provider"] == "go/packages"
+                hit = (await definition(keys[m]))["definition"]
+                assert hit["h"] == keys[m][1] and hit["file"] == f"{m}/main.go"
+            a, b = keys["alpha"], keys["beta"]
+            assert (await path([a[0], b[1]]))["status"] == "unavailable"
+            if "alpha" in modules:
+                before = await path(b)
+                source = root / "alpha/main.go"
+                source.write_text(source.read_text().replace("func Price", "\nfunc Price"))
+                async with asyncio.timeout(30):
+                    while True:
+                        updated = await definition(a)
+                        if "definition" in updated:
+                            assert updated["definition"]["line"] == 4, updated
+                            break
+                        await asyncio.sleep(0.1)
+                assert await path(b) == before
+                manifest = root / "alpha/go.mod"
+                contents = manifest.read_bytes()
+                manifest.unlink()
+                assert "definition_rejected" in await definition(a)
+                assert (await path(a))["status"] == "unavailable"
+                assert await path(b) == before
+                manifest.write_bytes(contents)
+
+    try:
+        asyncio.run(session("alpha", "beta"))
+        asyncio.run(session("beta"))
+    finally:
+        request_watch_stop(root)
+        assert wait_for_watch_to_stop(root)

@@ -541,7 +541,16 @@ The selector reads the entry project's adjacent restore assets, rechecks
 the approved path on refresh and captures inputs across the trusted root.
 A host can also
 [select projects by manifest](installation.md#select-projects-by-manifest)
-under the same exact root grant. Each provider has its own monitor.
+under the same exact root grant. Each project has its own monitor.
+
+For [independent Go modules](installation.md#independent-go-modules), the
+host reserves the selected direct child directories before analysis. Each
+monitor captures repository-relative paths, strips its directory prefix
+for the isolated helper and restores it on selected files and locations.
+The caller, endpoints and waypoint must resolve to one owner in a single
+index snapshot. Losing a module does not transfer its files to a sibling.
+The shared `go.work` mode still uses one monitor for the entire build.
+
 Paths spanning owners are unavailable, and unclaimed languages stay
 structural. The host provisions tools outside the
 checkout. Each startup probe has a two-second timeout. Missing tools

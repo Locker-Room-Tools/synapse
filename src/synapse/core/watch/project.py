@@ -50,6 +50,8 @@ def _raise(error: OSError) -> None:
 
 def project_manifest_family(manifest: str) -> str:
     """Return the backend family of a known project manifest."""
+    if _go_entry(manifest):
+        return "go"
     return "csharp" if manifest.endswith(".csproj") else _MANIFEST_FAMILIES[manifest]
 
 
@@ -82,20 +84,37 @@ def is_csharp_entry(name: str) -> bool:
     )
 
 
+def _go_entry(name: str) -> bool:
+    directory, _, manifest = name.partition("/")
+    return (
+        manifest == "go.mod"
+        and directory.casefold() not in {"", ".", "..", ".git"}
+        and directory.isprintable()
+        and "\\" not in directory
+        and ":" not in directory
+    )
+
+
 def valid_manifest_selection(manifests: tuple[str, ...]) -> bool:
-    """Allow one explicit entry per provider family."""
+    """Allow one entry per family or up to two independent child Go modules."""
+    if not all(isinstance(name, str) for name in manifests):
+        return False
+    if manifests and _go_entry(manifests[0]):
+        return (
+            len(manifests) <= 2
+            and all(_go_entry(name) for name in manifests)
+            and len({name.casefold() for name in manifests}) == len(manifests)
+        )
     families: set[str] = set()
     for name in manifests:
-        if not isinstance(name, str) or (
-            name not in _MANIFEST_FAMILIES and not is_csharp_entry(name)
-        ):
+        if name not in _MANIFEST_FAMILIES and not is_csharp_entry(name):
             return False
         families.add(project_manifest_family(name))
     return len(families) == len(manifests)
 
 
 def _manifest(root: Path, *, only: str | None = None) -> str | None:
-    if only and is_csharp_entry(only):
+    if only and (is_csharp_entry(only) or _go_entry(only)):
         path = root / only
         return only if path.resolve(strict=False) == path and path.is_file() else None
     entries = project_manifests(root, only=only)
@@ -112,6 +131,8 @@ def _inputs(
 ) -> dict[str, bytes]:
     if _manifest(root, only=manifest if paired else None) != manifest:
         raise ValueError("Missing or ambiguous project manifest")
+    child_go = _go_entry(manifest)
+    scan_root = (root / manifest).parent if child_go else root
     rust = manifest == "Cargo.toml"
     typescript = manifest in TS_CONFIGS
     python = manifest == "pyrightconfig.json"
@@ -136,9 +157,15 @@ def _inputs(
             files += ("go.work", "go.work.sum")
     sources: dict[str, bytes] = {}
     remaining = 8 * 1024 * 1024
-    for folder, dirs, names in root.walk(on_error=_raise):
+    for folder, dirs, names in scan_root.walk(on_error=_raise):
         if ".git" in dirs:
             dirs.remove(".git")
+        if child_go and (
+            ("go.mod" in names and folder != scan_root)
+            or "go.work" in names
+            or any((folder / d).is_junction() for d in dirs)
+        ):
+            raise ValueError("Expected an independent Go module")
         if observe_names is not None:
             # MSBuild Exists() can use files outside the content capture list.
             dirs.sort()
@@ -180,7 +207,7 @@ def _inputs(
                 continue
             if path.is_symlink() or not path.is_file():
                 raise ValueError("Unsupported project input")
-            if typescript or python or manifest == "go.work":
+            if typescript or python or child_go or manifest == "go.work":
                 with path.open("rb") as stream:
                     raw = stream.read(remaining + 1)
                 remaining -= len(raw)
@@ -189,6 +216,11 @@ def _inputs(
             else:
                 raw = path.read_bytes()
             sources[path.relative_to(root).as_posix()] = raw
+    if child_go and (
+        manifest not in sources
+        or any(line.lstrip().startswith(b"replace") for line in sources[manifest].splitlines())
+    ):
+        raise ValueError("Expected an independent Go module without replacements")
     if manifest == "go.work" and ("go.work" not in sources or "go.mod" in sources):
         raise ValueError("Expected a workspace root without a root module")
     if rust and "Cargo.lock" not in sources:
@@ -303,13 +335,24 @@ def _go_workspace(
     build = json.dumps(
         dict(GOOS=info["GOOS"], GOARCH=info["GOARCH"], Compiler=info["Compiler"], Tags=[])
     )
+    prefix = manifest.removesuffix("go.mod") if _go_entry(manifest) else ""
+    module_identity = (root / prefix).stat() if prefix else None
+
+    def inputs() -> tuple[str, dict[str, bytes]]:
+        if module_identity is not None and (
+            os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+            or not os.path.samestat(module_identity, (root / prefix).stat())
+        ):
+            raise PermissionError("Go module grant no longer matches")
+        return build, _inputs(root, manifest, paired=paired)
+
     return SemanticWorkspace(
         root,
         provider="go/packages",
         version=info["Compiler"],
         path_languages=("go",),
-        inputs=lambda: (build, _inputs(root, manifest, paired=paired)),
-        produce=GoProducer(helper, describe=True, sdk=sdk).export,
+        inputs=inputs,
+        produce=GoProducer(helper, describe=True, sdk=sdk, prefix=prefix).export,
     )
 
 
@@ -580,6 +623,23 @@ def approved_workspace(
             return os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(root) and os.path.samestat(
                 identity, root.stat()
             )
+
+        if manifests and _go_entry(manifests[0]):
+            if monitors:
+                return None
+            directories = set(os.listdir(root))
+            modules: dict[str, SemanticWorkspace | None] = {}
+            for entry in manifests:
+                if not still_trusted():
+                    return None
+                directory = entry.split("/")[0]
+                modules[directory] = None
+                try:
+                    if directory in directories and _manifest(root, only=entry) is not None:
+                        modules[directory] = _provider(root, entry, paired=True)
+                except (OSError, RuntimeError):
+                    continue
+            return PathOwners(root, {}, go_modules=modules) if still_trusted() else None
 
         claims: list[tuple[tuple[str, ...], str | SemanticWorkspace]] = []
         for name in manifests:

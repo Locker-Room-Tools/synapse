@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Select independent Go modules from one repository root with
+  `synapse serve --workspace . --approve-manifest alpha/go.mod --approve-manifest beta/go.mod`.
+  Verified definitions and paths stay within each selected module.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added

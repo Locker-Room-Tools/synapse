@@ -20,6 +20,7 @@ class GoProducer:
     helper: Path
     describe: bool = False
     sdk: Path | None = None
+    prefix: str = ""
 
     def __call__(
         self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event
@@ -39,16 +40,19 @@ class GoProducer:
             snapshot.provider != "go/packages"
             or not isinstance(build, dict)
             or build.get("Compiler") != snapshot.version
-            or ("go.mod" in sources) == ("go.work" in sources)
+            or (self.prefix + "go.mod" in sources) == ("go.work" in sources)
         ):
             raise ValueError("Incomplete Go build")
         if tuple(sorted((f, hash_source(raw)) for f, raw in sources.items())) != snapshot.hashes:
             raise ValueError("Stale Go inputs")
-        if "go.work" in sources:
-            # Go may update go.work.sum even with -mod=readonly.
+        if self.prefix or "go.work" in sources:
+            # Isolate sibling builds. Go may also update go.work.sum with -mod=readonly.
             with TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 for name, raw in sources.items():
+                    if not name.startswith(self.prefix):
+                        raise ValueError("Go input outside approved module")
+                    name = name.removeprefix(self.prefix)
                     path = root / name
                     if Path(name).anchor or ".." in Path(name).parts:
                         raise ValueError("Invalid workspace path")
@@ -95,9 +99,11 @@ class GoProducer:
             if not isinstance(files, list) or not files:
                 raise ValueError("Missing Go package files")
             for name in files:
+                if not isinstance(name, str):
+                    raise ValueError("Invalid Go package input")
+                name = self.prefix + name
                 if (
-                    not isinstance(name, str)
-                    or name not in sources
+                    name not in sources
                     or not name.endswith(".go")
                     or (snapshot.root / name).resolve().relative_to(snapshot.root).as_posix()
                     != name
@@ -106,7 +112,12 @@ class GoProducer:
                 active.add(name)
 
         request = json.dumps(
-            dict(Root=str(root), Build=build, Workspace=workspace, Hashes=dict(snapshot.hashes))
+            dict(
+                Root=str(root),
+                Build=build,
+                Workspace=workspace,
+                Hashes={f.removeprefix(self.prefix): h for f, h in snapshot.hashes},
+            )
         ).encode()
         response = run_helper("Go", [self.helper], request, cancel, env=env)
         if response is None:
@@ -125,9 +136,11 @@ class GoProducer:
             if not isinstance(row, dict):
                 raise ValueError("Invalid Go location")
             file, start, end = row.get("File"), row.get("Start"), row.get("End")
+            if not isinstance(file, str):
+                raise ValueError("Invalid Go range")
+            file = self.prefix + file
             if (
-                not isinstance(file, str)
-                or file not in active
+                file not in active
                 or type(start) is not int
                 or type(end) is not int
                 or not 0 <= start < end <= len(sources[file])

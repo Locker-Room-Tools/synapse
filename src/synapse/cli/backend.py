@@ -661,7 +661,7 @@ def list_backends(args: Namespace) -> int:
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
     if projects:
-        print(f"\nVerified call paths | one manifest per trusted backend | data: {data}")
+        print(f"\nVerified call paths | trusted workspace | data: {data}")
         for family, label, manifest, tools in projects:
             print(f"{label} | {manifest}")
             paths = {tool: _tool(tool) for tool in tools}
@@ -684,7 +684,8 @@ def list_backends(args: Namespace) -> int:
                 )
                 print(f"  Next: {step}")
         if provider in (None, "go"):
-            print("  For sibling modules, use --workspace DIR --approve-manifest go.work.")
+            print("  For a shared build, use --workspace DIR --approve-manifest go.work.")
+            print("  Independent builds: --approve-manifest a/go.mod --approve-manifest b/go.mod.")
         if provider == "csharp" and args.workspace is None:
             print("  For nested C#, use serve --workspace DIR --approve-manifest Api/Api.csproj.")
         if provider is None:

@@ -203,6 +203,11 @@ def run(
             )
         elif isinstance(workspace, PathOwners):
             missing = sorted(lang for lang, owner in workspace.owners.items() if owner is None)
+            missing.extend(
+                f"{directory}/go.mod"
+                for directory, owner in workspace.go_modules.items()
+                if owner is None
+            )
             if missing:
                 print(
                     f"Verified paths unavailable for {', '.join(missing)} in this server. "
