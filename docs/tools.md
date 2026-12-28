@@ -438,6 +438,22 @@ to inspect the header function. Missing approvals can yield
 `definition_rejected="unavailable"`. A changed input yields `stale`.
 This lookup adds no graph edges.
 
+#### Opening a Lua definition
+
+With [LuaLS enabled](language-support.md#lua-saved-file-definitions),
+use the handle of the enclosing function. For a line containing exactly
+`return rates.price(n)` on line 3, the first UTF-8 byte of `price` is
+column 14. Both coordinates start at one.
+
+```json
+{"symbols":["<total>"],"mode":"definition","line":3,"column":14}
+```
+
+Check `coverage.scope="saved-lua-definition"` and `definition.provider="LuaLS"`.
+Pass `definition.h` to ordinary inspection to read the method. If the
+result is `unavailable`, check the approved module list. A stale snapshot
+requires a restart. The lookup adds no call edges.
+
 #### Opening a saved PHP definition
 
 Enable [PHPantom](language-support.md#php-saved-file-definitions) and

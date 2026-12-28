@@ -1,4 +1,4 @@
-"""Explicit saved-file Swift, clangd and PHP definition lookup. Never publish graph edges."""
+"""Explicit saved-file Swift, clangd, Lua and PHP definition lookup. Never publish graph edges."""
 
 import asyncio
 import json
@@ -15,7 +15,7 @@ from synapse.core.languages import GrammarNotInstalledError
 from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import serialize
 from synapse.core.navigation.render import render_definition
-from synapse.core.semantics import ClangPackage, PhpPackage, SwiftPackage, bind
+from synapse.core.semantics import ClangPackage, LuaPackage, PhpPackage, SwiftPackage, bind
 from synapse.core.workspace import db_file_path
 
 
@@ -63,9 +63,15 @@ async def inspect_php_use(package: PhpPackage, selector: str, line: int, column:
     return render_definition(json.loads(item), "saved-php-definition")
 
 
+async def inspect_lua_use(package: LuaPackage, selector: str, line: int, column: int) -> str:
+    """Resolve the field of a saved Lua dot call."""
+    item = await _definition(package.snapshot.root, package, selector, line, column, by_symbol=True)
+    return render_definition(json.loads(item), "saved-lua-definition")
+
+
 async def _definition(
     root: Path,
-    backend: Path | PhpPackage | ClangPackage,
+    backend: Path | PhpPackage | ClangPackage | LuaPackage,
     key: str,
     line: int,
     column: int,
@@ -83,6 +89,8 @@ async def _definition(
     language = "php" if isinstance(package, PhpPackage) else "swift"
     if isinstance(package, ClangPackage):
         language = package.language
+    elif isinstance(package, LuaPackage):
+        language = "lua"
     snap = package.snapshot
     hashes = dict(snap.hashes)
 
@@ -123,6 +131,8 @@ async def _definition(
             if target.language != language or (
                 isinstance(package, ClangPackage) and target.kind != SymbolKind.FUNCTION
             ):
+                return _gap("unbound")
+            if isinstance(package, LuaPackage) and target.kind != SymbolKind.METHOD:
                 return _gap("unbound")
             window = read_verified_source_window(
                 root,

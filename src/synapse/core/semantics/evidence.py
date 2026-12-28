@@ -306,7 +306,15 @@ def _declaration(
         and outer.type == "function_definition"
         and outer.child_by_field_name("declarator") == declaration
     )
-    if direct_function and outer is not None:
+    lua_method = (
+        matches[0].language == "lua"
+        and declaration.type == "dot_index_expression"
+        and declaration.child_by_field_name("field") == node
+        and outer is not None
+        and outer.type == "function_declaration"
+        and outer.child_by_field_name("name") == declaration
+    )
+    if (direct_function or lua_method) and outer is not None:
         declaration = outer
     if (
         matches[0].language in {"typescript", "tsx", "javascript"}
@@ -323,7 +331,7 @@ def _declaration(
     if len(exact) != 1:
         return Binding(gap="ambiguous")
     field = node.parent.child_by_field_name("name")
-    if direct_function or field == node:
+    if direct_function or lua_method or field == node:
         return exact[0]
     if (
         callable_name

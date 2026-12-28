@@ -158,6 +158,7 @@ def test_list_invalid_selection_does_not_fall_back(
         ("ruby", ("Structural navigation only",), "Semantic backends"),
         ("c", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
         ("cpp", ('mode="definition"', "--clangd PATH", "--clang-source FILE"), 'mode="path"'),
+        ("lua", ('mode="definition"', "--lua-ls PATH", "--lua-source FILE"), 'mode="path"'),
         ("php", ('mode="definition"', "--phpantom PATH", "--php-source FILE"), 'mode="path"'),
     ],
 )
@@ -168,7 +169,7 @@ def test_language_setup(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("lua",))
+    monkeypatch.setattr("synapse.cli.backend.missing_grammars", lambda: ("luau",))
 
     def check_tool(tool: str) -> bool:
         assert tool in {
@@ -179,6 +180,7 @@ def test_language_setup(
             "tsx": ("node",),
             "javascript": ("node",),
             "kotlin": ("kotlinc",),
+            "lua": ("lua-language-server",),
             "php": ("phpantom_lsp",),
             "c": ("clangd",),
             "cpp": ("clangd",),
