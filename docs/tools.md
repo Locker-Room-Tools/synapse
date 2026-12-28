@@ -617,6 +617,14 @@ This excerpt shows `main` calling `run` at `app.py:21` and an unresolved
   Missing values occupy a `null` slot. A row under `hypotheses` remains an
   unresolved name match even if the usage kind is `invocation`.
 
+In ordinary and compact inspection, a selected file with `src_stale` has changed.
+Its use lines are `null` throughout the response, including incoming copies and
+hypotheses. If the source is unreadable (`src_unavailable`), indexed lines may
+remain. In either case, `out_sites_index_only` marks any outgoing groups as
+historical. Do not cite those names or positions as current. Refresh and
+inspect again. A budget omission alone does not imply drift. Other files
+may be unchecked, so verify their source before citing a line.
+
 To recover named fields in Python, pair each row with its own header.
 
 ```python

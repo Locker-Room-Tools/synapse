@@ -10,14 +10,17 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
 from synapse.core.models import ResolutionMethod
-from synapse.core.navigation import InspectRequest, inspect_symbols
+from synapse.core.navigation import InspectMode, InspectRequest, estimate_tokens, inspect_symbols
 from synapse.core.workspace import db_path
 from tests.core.navigation.builders import (
     add_file,
     build_index,
+    decode_inspection,
     make_reference,
     make_symbol,
     sync_disk_hashes,
@@ -672,3 +675,87 @@ def test_zero_callers_in_typescript_stay_calibrated(tmp_path: Path) -> None:
     # The zero is read against the advertised call coverage, which stays visible.
     assert extraction["call_kinds"] == ["invocation", "object-creation"]
     assert "dynamic-dispatch" in extraction["limitations"]
+
+
+@pytest.mark.parametrize("mode", ["default", "compact"])
+def test_changed_receiver_withholds_site_line_until_refresh(
+    tmp_path: Path, mode: InspectMode
+) -> None:
+    source = "\n" * 400 + "def lookup(index, reads):\n    return index.get_definition()\n"
+    workspace, index = _indexed(
+        tmp_path,
+        {
+            "caller.py": source,
+            "targets.py": "class Index:\n    def get_definition(self): pass\n"
+            "class Reads:\n    def get_definition(self): pass\n",
+            "other.py": "def other():\n    return lookup(None, None)\n",
+        },
+    )
+    handle = symbol_handle(_only_id(index, "lookup"))
+    request = InspectRequest(symbols=(handle, _only_id(index, "get_definition")), mode=mode)
+
+    def inspect() -> dict[str, Any]:
+        raw = inspect_symbols(index, request, workspace_root=workspace)
+        assert estimate_tokens(raw) <= request.token_budget
+        return decode_inspection(raw)
+
+    before = inspect()["symbols"][0]
+    call = before["callees"][0]
+    assert call["n"] == "index.get_definition"
+    assert call["sites"] == [[before["f"], 402, "ambiguous", "low", "invocation"]]
+
+    path = workspace / "caller.py"
+    edited = source.replace("    return index.", "\n    return reads.")
+    path.write_text(edited, encoding="utf-8")
+    held = inspect()
+    stale = held["symbols"][0]
+    assert held["coverage"]["source_stale"] == [handle]
+    assert stale["src_stale"] and "src" not in stale
+    assert stale["out_sites_index_only"]
+    assert stale["callers"] == before["callers"]
+    assert stale["callees"] == [
+        {**call, "sites": [[before["f"], None, "ambiguous", "low", "invocation"]]}
+    ]
+
+    assert held["symbols"][1]["hypotheses"] == stale["callees"][0]["sites"]
+
+    path.unlink()
+    unavailable = inspect()["symbols"][0]
+    assert unavailable["src_unavailable"] and unavailable["out_sites_index_only"]
+    assert unavailable["callees"] == before["callees"]
+
+    path.write_text(edited, encoding="utf-8")
+    index_workspace(workspace)
+    current = inspect()["symbols"][0]
+    assert "out_sites_index_only" not in current
+    assert "reads.get_definition" in current["src"]["text"]
+    assert current["callees"][0]["n"] == "reads.get_definition"
+    assert current["callees"][0]["sites"] == [[current["f"], 403, "ambiguous", "low", "invocation"]]
+
+
+def test_stale_use_lines_are_hidden_on_both_sides_of_a_batch(tmp_path: Path) -> None:
+    workspace, index = _indexed(
+        tmp_path,
+        {
+            "Repo.cs": "namespace App;\npublic class Repo {}\n",
+            "Client.cs": "namespace App;\npublic class Client {\n"
+            "    public void Use(Repo repo) { var made = new Repo(); }\n}\n",
+        },
+    )
+    symbols = tuple(symbol_handle(_only_id(index, name)) for name in ("Use", "Repo"))
+    (workspace / "Client.cs").write_text("", encoding="utf-8")
+    for budget in (2400, 500):
+        raw = inspect_symbols(
+            index, InspectRequest(symbols=symbols, token_budget=budget), workspace_root=workspace
+        )
+        assert estimate_tokens(raw) <= budget
+        entries = decode_inspection(raw)["symbols"]
+        if budget == 2400:
+            caller, target = entries
+            assert caller["callees"][0]["l"] == 2
+            assert "src" in target
+            assert caller["refs_out"] and target["refs_in"] and target["callers"]
+        for entry in entries:
+            for key in ("callers", "callees", "refs_in", "refs_out"):
+                for group in entry.get(key, []):
+                    assert all(site[1] is None for site in group["sites"])

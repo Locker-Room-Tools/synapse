@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, get_args
@@ -577,6 +577,23 @@ def _build_selected(
         )
         selected.append(item)
 
+    # The same use can also appear under another anchor or as a hypothesis.
+    stale_paths = {item.symbol.file_path for item in selected if item.src_stale}
+    if stale_paths:
+
+        def without_stale_lines(sites: list[Relation]) -> list[Relation]:
+            return [
+                replace(site, start_line=None, start_byte_col=None)
+                if site.from_file_path in stale_paths
+                else site
+                for site in sites
+            ]
+
+        for group in kept_groups:
+            group.sites = without_stale_lines(group.sites[:MAX_SITES_PER_GROUP])
+        for item in selected:
+            item.hypotheses = without_stale_lines(item.hypotheses)
+
     if selected:
         # Group ranking uses site evidence alone. Fetch only retained endpoints.
         endpoint_ids.update(g.endpoint_id for g in kept_groups if g.endpoint_id is not None)
@@ -905,6 +922,8 @@ def _inspect_in_session(
             entry["src_stale"] = True
         elif item.src_missing:
             entry["src_unavailable"] = True
+        if (item.src_stale or item.src_missing) and (item.callees or item.refs_out):
+            entry["out_sites_index_only"] = True
         if item.callers:
             entry["callers"] = [_group_entry(group, files) for group in item.callers]
         if item.callees:
