@@ -14,8 +14,8 @@ from synapse.core.semantics.evidence import (
     bind,
 )
 from synapse.core.semantics.go import GoProducer
-from synapse.core.semantics.java import JavacCalls
-from synapse.core.semantics.kotlin import KotlinCalls, KotlinJavaBuild
+from synapse.core.semantics.java import JavacCalls, javac_version
+from synapse.core.semantics.kotlin import KotlinCalls, KotlinJavaBuild, has_kotlin_declarations
 from synapse.core.semantics.modules import LuaPackage
 from synapse.core.semantics.php import PhpPackage
 from synapse.core.semantics.pyright import PyrightCalls
@@ -51,6 +51,8 @@ __all__ = [
     "TypeScriptCalls",
     "UnsupportedInputs",
     "bind",
+    "has_kotlin_declarations",
+    "javac_version",
     "load_rust_scip",
     "rust_call",
     "rust_location",

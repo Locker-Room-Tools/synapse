@@ -1670,11 +1670,12 @@ synapse backend install typescript --package /absolute/path/to/package
 synapse backend list typescript
 ```
 
-The wheel supplies `calls.cjs`. The command copies the package to a free
-[managed slot](#optional-tool-directories) and selects it only after
-the check succeeds. It does not download tools, run npm scripts or grant
-workspace trust. Restart the server to use the selection. If both slots
-are occupied, stop servers using the inactive slot and move that slot
+The wheel supplies `calls.cjs`. After the compiler check, Synapse reuses
+the active [managed slot](#optional-tool-directories) if the package and
+helper files are identical. A different build needs a free slot.
+Installation does not download tools, run npm scripts or grant workspace
+trust. Restart the server to use a changed selection. If a new build
+needs space, stop servers using the inactive slot and move that slot
 outside the tool directory before retrying. Keep the active slot intact.
 
 To install the helper and print a client configuration in one step

@@ -14,7 +14,12 @@ from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
-from synapse.core.semantics import LuaPackage, TypeScriptCalls
+from synapse.core.semantics import (
+    LuaPackage,
+    TypeScriptCalls,
+    has_kotlin_declarations,
+    javac_version,
+)
 from synapse.core.watch import (
     is_csharp_entry,
     project_helper_paths,
@@ -186,20 +191,26 @@ def install_java(_args: Namespace) -> int:
         with TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp)
             (stage / source.name).write_bytes(source.read_bytes())
-            for command in (
+            env = {"HOME": tmp, "PATH": str(java.parent)}
+            subprocess.run(
                 [str(javac), "-proc:none", source.name],
+                cwd=stage,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                check=True,
+                timeout=30,
+            )
+            result = subprocess.run(
                 [str(java), "-cp", ".", "SynapseJavac"],
-            ):
-                subprocess.run(
-                    command,
-                    cwd=stage,
-                    env={"HOME": tmp, "PATH": str(java.parent)},
-                    stdout=subprocess.DEVNULL,
-                    check=True,
-                    timeout=30,
-                )
+                cwd=stage,
+                env=env,
+                stdout=subprocess.PIPE,
+                check=True,
+                timeout=30,
+            )
+            javac_version(result.stdout)
             (stage / dest.name).replace(dest)
-    except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
+    except (OSError, PackageNotFoundError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError(f"Java helper installation failed: {exc}") from exc
     print(dest)
     return 0
@@ -224,13 +235,20 @@ def _kotlin_plugin() -> Path:
     return data_root() / "backends/kotlin/synapse-kotlin.jar"
 
 
-def install_kotlin(_args: Namespace) -> int:
-    tools = _jdk_tools()
-    home = kotlin_home()
-    if os.name != "posix" or not tools or not home or not (tools[0].parent / "jar").is_file():
+def _kotlin_build_tools(tools: tuple[Path, Path] | None, home: Path | None) -> tuple[Path, Path]:
+    if os.name != "posix":
+        raise ValueError("Kotlin helper installation requires POSIX.")
+    if not tools or not _file(tools[0].parent / "jar", executable=True):
+        raise ValueError("Set JAVA_HOME to a trusted full JDK with java, javac and jar.")
+    if not home:
         raise ValueError(
-            "On POSIX set JAVA_HOME and KOTLIN_HOME to a trusted JDK and Kotlin distribution."
+            "Set KOTLIN_HOME to a trusted Kotlin distribution with build.txt and lib/."
         )
+    return tools[0].parent, home
+
+
+def install_kotlin(_args: Namespace) -> int:
+    jdk, home = _kotlin_build_tools(_jdk_tools(), kotlin_home())
     try:
         package = distribution(DISTRIBUTION_NAME)
         script = Path(str(package.locate_file("synapse/cli/kotlin/build.sh")))
@@ -244,7 +262,7 @@ def install_kotlin(_args: Namespace) -> int:
                 env={
                     "PATH": "/usr/bin:/bin",
                     "HOME": tmp,
-                    "JDK_BIN": str(tools[0].parent),
+                    "JDK_BIN": str(jdk),
                     "KOTLIN_HOME": str(home),
                 },
                 stdout=subprocess.DEVNULL,
@@ -252,9 +270,11 @@ def install_kotlin(_args: Namespace) -> int:
                 timeout=90,
             )
             jar = stage / dest.name
+            if not has_kotlin_declarations(jar):
+                raise ValueError("Unsupported Kotlin declaration protocol")
             digest = sha256(jar.read_bytes()).hexdigest()
             jar.replace(dest)
-    except (OSError, PackageNotFoundError, subprocess.SubprocessError) as exc:
+    except (OSError, PackageNotFoundError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError(f"Kotlin helper installation failed: {exc}") from exc
     print(dest)
     print(digest)
@@ -292,13 +312,6 @@ def install_typescript(args: Namespace) -> int:
         ):
             raise ValueError(f"Expected TypeScript {TypeScriptCalls.VERSION}.")
         store.mkdir(parents=True, exist_ok=True, mode=0o700)
-        slot = next(
-            (p for p in (store / "v1", store / "v2") if not p.exists(follow_symlinks=False)), None
-        )
-        if slot is None:
-            raise ValueError(
-                f"No free TypeScript slot in {store}. Active selection: {active or 'fixed layout'}."
-            )
         helper = distribution(DISTRIBUTION_NAME).locate_file("synapse/cli/calls.cjs")
         with TemporaryDirectory(dir=store) as tmp:
             stage = Path(tmp) / "bundle"
@@ -326,10 +339,9 @@ def install_typescript(args: Namespace) -> int:
                 or not reply.get("calls")
             ):
                 raise ValueError("TypeScript failed the test call.")
-            pointer = Path(tmp) / "active"
-            pointer.write_bytes(slot.name.encode())
-            stage.rename(slot)
-            pointer.replace(store / "active")
+            slot = (
+                active if active and _same_bundle(stage, active) else _activate_bundle(store, stage)
+            )
     except (
         OSError,
         RuntimeError,
@@ -406,8 +418,10 @@ def _java_tools() -> None:
     print("Java (javac) | verified call paths and fixed call definitions | explicit sources")
     print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
     print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
-    if not jdk or not installed:
-        print("  Set JAVA_HOME to a trusted full JDK. Build with synapse backend install java.")
+    if not jdk:
+        print("  Set JAVA_HOME to a trusted full JDK with java and javac.")
+    if not installed:
+        print("  Build with synapse backend install java.")
     print(
         "  serve: --java-source-dir DIR or repeated --java-source FILE"
         " (overrides: --java-executable PATH --java-helper PATH)"
@@ -421,17 +435,22 @@ def _swift_tools() -> None:
 
 
 def _kotlin_tools() -> None:
+    tools, home = _jdk_tools(), kotlin_home()
     print("Kotlin (kotlinc) | Kotlin definitions or static Java paths | POSIX")
     print(
         "  "
         + ", ".join(
             (
-                _status("JAVA_HOME java + javac", _jdk_tools() is not None),
-                _status("KOTLIN_HOME", kotlin_home() is not None),
+                _status("JAVA_HOME java + javac", tools is not None),
+                _status("KOTLIN_HOME", home is not None),
                 _status(str(_kotlin_plugin()), _file(_kotlin_plugin())),
             )
         )
     )
+    try:
+        _kotlin_build_tools(tools, home)
+    except ValueError as exc:
+        print(f"  {exc}")
     print("  Build with synapse backend install kotlin.")
     print('  mode="definition": repeat --kotlin-source FILE with --kotlin-plugin PATH SHA256')
     print(

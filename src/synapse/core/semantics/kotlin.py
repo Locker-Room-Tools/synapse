@@ -18,7 +18,7 @@ from synapse.core.semantics.roslyn import UnsupportedInputs
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 
 
-def _joint_declarations(plugin: Path) -> bool:
+def has_kotlin_declarations(plugin: Path) -> bool:
     marker = "META-INF/synapse-kotlin-declarations"
     try:
         with ZipFile(plugin) as jar:
@@ -415,7 +415,7 @@ class KotlinCalls:
             owners = {name: self.origin for name, _ in self.approvals if self.origin is not None}
             dependencies = [path for path, _ in self.java_dependencies]
             jobs = [(list(owners), dependencies)] if owners else []
-            if not _joint_declarations(jar):
+            if not has_kotlin_declarations(jar):
                 if dependencies or self.secondary_origin:
                     raise UnsupportedInputs(
                         "Rebuild and approve Kotlin helper for Java dependencies or two archives"

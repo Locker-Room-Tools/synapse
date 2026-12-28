@@ -283,8 +283,14 @@ def test_typescript_install_switches_only_after_success(
     assert "managed/typescript/v2/typescript/calls.cjs=found" in capsys.readouterr().out.replace(
         "\\", "/"
     )
+    assert main(setup) == 0
+    assert capsys.readouterr().out == config
+    assert main(args) == 0
+    assert Path(capsys.readouterr().out.strip()) == store / "v2/typescript/calls.cjs"
+    helper.write_bytes(b"changed")
     assert main(args) == 2
-    assert "No free TypeScript slot" in capsys.readouterr().err
+    assert "No free slot" in capsys.readouterr().err
+    assert (store / "v2/typescript/calls.cjs").read_bytes() == b"bundled"
     assert previous.read_bytes() == b"old"
     assert pointer.read_bytes() == b"v2"
 
@@ -989,3 +995,64 @@ def test_roslyn_install_checks_build_host_before_activation(
         assert main(args) == 0
         assert (store / "active").read_bytes() == b"v2"
         assert (store / "v2/Dependency.dll").read_bytes() == b"new"
+
+
+def test_java_install_rejects_wrong_protocol(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import Mock
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("java", "javac"):
+        (tools / (name + (".exe" if os.name == "nt" else ""))).touch(mode=0o700)
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path))
+    helper = data_root() / "backends/java/SynapseJavac.class"
+    helper.parent.mkdir(parents=True)
+    helper.write_bytes(b"old")
+    dist = Mock()
+    dist.locate_file.return_value = tmp_path / "SynapseJavac.java"
+    dist.locate_file.return_value.touch()
+    monkeypatch.setattr("synapse.cli.backend.distribution", Mock(return_value=dist))
+    monkeypatch.setattr(subprocess, "run", Mock(return_value=Mock(stdout=b"old/1\t25")))
+    assert main(["backend", "install", "java"]) == 2
+    assert "Unsupported javac helper" in capsys.readouterr().err
+    assert helper.read_bytes() == b"old"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Kotlin installation requires POSIX")
+def test_kotlin_prerequisites_and_invalid_plugin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import Mock
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path))
+    monkeypatch.setenv("KOTLIN_HOME", str(tmp_path))
+    for name in ("java", "javac"):
+        (tools / name).touch(mode=0o700)
+    args = ["backend", "install", "kotlin"]
+    for missing in ("JAVA_HOME", "KOTLIN_HOME"):
+        assert main(["backend", "list", "kotlin"]) == 0
+        assert f"Set {missing}" in capsys.readouterr().out
+        assert main(args) == 2
+        assert f"Set {missing}" in capsys.readouterr().err
+        (tools / "jar").touch(mode=0o700)
+    (tmp_path / "lib").mkdir()
+    for name in ("build.txt", "lib/kotlin-compiler.jar", "lib/kotlin-stdlib.jar"):
+        (tmp_path / name).touch()
+    plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"old")
+
+    def build(command: list[str], **kwargs: object) -> None:
+        stage = Path(command[-1])
+        stage.mkdir()
+        (stage / plugin.name).write_bytes(b"broken")
+
+    monkeypatch.setattr("synapse.cli.backend.distribution", Mock())
+    monkeypatch.setattr(subprocess, "run", build)
+    assert main(args) == 2
+    assert "Invalid Kotlin helper JAR" in capsys.readouterr().err
+    assert plugin.read_bytes() == b"old"
