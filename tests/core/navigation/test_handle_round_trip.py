@@ -179,6 +179,7 @@ def test_an_unknown_handle_stays_honestly_missing(tmp_path: Path) -> None:
 
     inspected = _inspect(workspace, [*known, unknown])
 
+    assert "handle_hint" not in inspected
     assert _missing(inspected) == [unknown]
     assert _resolved(inspected) == known
 
@@ -266,3 +267,25 @@ def test_round_trip_survives_an_incremental_update_after_migration(tmp_path: Pat
     assert changed and unchanged
     inspected = _inspect(workspace, [*changed[:2], *unchanged])
     assert _missing(inspected) == []
+
+
+def test_recopy_truncated_handle_without_losing_valid_sibling(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    known = _rendered_handles(_orient(workspace, ["validate_order"]))[0]
+    other = _rendered_handles(_orient(workspace, ["build_report"]))[0]
+    broken = known[:9] + known[11:]
+    page = _inspect(workspace, [other, broken])
+    assert _missing(page) == [broken]
+    assert _resolved(page) == [other]
+    assert "24" in page["handle_hint"]
+    assert _resolved(_inspect(workspace, [known])) == [known]
+    window = _payload(
+        inspect_symbols(
+            SymbolIndex(db_path(workspace)),
+            InspectRequest((broken,), line=1),
+            workspace_root=workspace,
+        )
+    )
+    assert window["window_rejected"] == "unknown-symbol"
+    assert window["handle_hint"] == page["handle_hint"]
+    assert "handle_hint" not in _inspect(workspace, [known, "py:absent"])

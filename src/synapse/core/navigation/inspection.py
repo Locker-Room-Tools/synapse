@@ -47,7 +47,7 @@ from synapse.core.navigation.continuation import (
 )
 from synapse.core.navigation.line_window import inspect_line_window
 from synapse.core.navigation.registrations import inspect_registrations
-from synapse.core.navigation.render import FileTable, symbol_ref
+from synapse.core.navigation.render import FileTable, handle_hint, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import one_hop
 from synapse.core.semantics import Binding, Evidence, Snapshot, bind
@@ -897,6 +897,7 @@ def _inspect_in_session(
     )
     selected = evidence.selected
     missing = evidence.missing
+    hint = handle_hint(missing)
     continuations = evidence.continuations
     rejected_continuations = evidence.rejected_continuations
     continuation_requested = len(continuations) + len(rejected_continuations)
@@ -1004,6 +1005,7 @@ def _inspect_in_session(
             payload["continuations"] = continuation_entries
         if missing:
             payload["missing"] = list(missing)
+            payload.update(hint)
         if rejected_continuations:
             payload["continuation_rejected"] = [
                 {"token": token, "reason": reason} for token, reason in rejected_continuations
@@ -1084,6 +1086,7 @@ def _inspect_in_session(
         }
         if missing:
             payload["missing"] = list(missing)
+            payload.update(hint)
         return payload
 
     steps = _drop_steps(selected, continuations, request.focus)
