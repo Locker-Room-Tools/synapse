@@ -20,6 +20,7 @@ from synapse.core.watch import (
     project_helper_paths,
     project_manifest_family,
     project_manifests,
+    stage_go_sdk,
     valid_manifest_selection,
 )
 from synapse.core.workspace import data_root, require_workspace_path
@@ -42,6 +43,53 @@ def _jdk_tools() -> tuple[Path, Path] | None:
     except (OSError, RuntimeError):
         return None
     return None
+
+
+def install_go(args: Namespace) -> int:
+    source: Path = args.helper
+    if not source.is_absolute() or not source.is_file():
+        raise ValueError("Provide an absolute path to a trusted Go helper file.")
+    if not shutil.which("go"):
+        raise ValueError("Install the Go SDK on PATH first.")
+    data = data_root()
+    store = data / "managed/go"
+    try:
+        current, active = project_helper_paths(data, "go")
+        store.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with TemporaryDirectory(dir=store) as tmp:
+            stage = Path(tmp) / "bundle"
+            stage.mkdir()
+            helper = stage / current.name
+            shutil.copyfile(source, helper)
+            digest = sha256(helper.read_bytes()).hexdigest()
+            if digest != args.sha256.lower():
+                raise ValueError("Go helper SHA-256 mismatch.")
+            helper.chmod(0o700)
+            stage_go_sdk(helper)
+            if (
+                active
+                and _file(current, executable=True)
+                and _file(active / "goroot")
+                and (active / "goroot").stat().st_nlink == 1
+                and (active / "goroot").read_bytes() == (stage / "goroot").read_bytes()
+                and sha256(current.read_bytes()).hexdigest() == digest
+            ):
+                print(current)
+                return 0
+            slot = next(
+                (p for p in (store / "v1", store / "v2") if not p.exists(follow_symlinks=False)),
+                None,
+            )
+            if slot is None:
+                raise ValueError(f"No free Go slot in {store}. Active selection: {active}.")
+            pointer = Path(tmp) / "active"
+            pointer.write_bytes(slot.name.encode())
+            stage.rename(slot)
+            pointer.replace(store / "active")
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(f"Go helper installation failed: {exc}") from exc
+    print(slot / current.name)
+    return 0
 
 
 def install_java(_args: Namespace) -> int:
@@ -259,7 +307,9 @@ def _project_files(data: Path, family: str, *, workspace: Path | None = None) ->
         checks["Pyright server"] = _file(helper.parent / "dist/pyright-langserver.js")
     missing = [name for name, found in checks.items() if not found]
     fix = ""
-    if missing:
+    if missing and family == "go":
+        fix = f"Run synapse backend install go --helper FILE --sha256 DIGEST for {helper.name}."
+    elif missing:
         fix = (
             "Run synapse backend install typescript --package DIR with a trusted package."
             if family == "typescript"
@@ -668,6 +718,8 @@ def list_backends(args: Namespace) -> int:
             print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
             files, fix = _project_files(data, family)
             print("  " + files)
+            if args.workspace is None and family == "go" and fix:
+                print("  Next: " + fix)
             if args.workspace is not None:
                 missing_tools = [t for t, found in paths.items() if not found]
                 if missing_tools:
@@ -699,7 +751,7 @@ def list_backends(args: Namespace) -> int:
                 "  Run synapse backend install typescript --package DIR"
                 f" with trusted TypeScript {TypeScriptCalls.VERSION}."
             )
-        if provider != "typescript":
+        if provider not in ("typescript", "go"):
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:
         print("\nExplicit activation")

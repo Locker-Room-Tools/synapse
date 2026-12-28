@@ -840,3 +840,32 @@ def test_go_work_requires_explicit_approval_and_updated_helper(
     assert "go.work" not in _inputs(root, "go.mod")
     with pytest.raises(ValueError):
         _inputs(root, "go.work", paired=True)
+
+
+def test_stage_go_sdk_checks_compiler_without_opening_a_project(tmp_path: Path) -> None:
+    from synapse.core.watch import stage_go_sdk
+
+    sdk = tmp_path / "host sdk"
+    suffix = ".exe" if os.name == "nt" else ""
+    go = sdk / "bin" / ("go" + suffix)
+    compiler = sdk / "pkg/tool/linux_amd64" / ("compile" + suffix)
+    helper = tmp_path / "bundle" / ("synapse-go" + suffix)
+    for path in (go, compiler, sdk / "src/runtime/runtime.go", helper):
+        path.parent.mkdir(parents=True)
+        path.touch(mode=0o700)
+    info = b'{"Protocol":"synapse-go/1","GOOS":"linux","GOARCH":"amd64","Compiler":"go1.26"}'
+    identity = b'{"GOHOSTOS":"linux","GOHOSTARCH":"amd64","GOVERSION":"go1.25"}'
+    with (
+        patch("synapse.core.watch.project.which", return_value=str(go)),
+        patch(
+            "synapse.core.watch.project._probe", side_effect=[str(sdk).encode(), info, identity]
+        ) as probe,
+        pytest.raises(ValueError, match="compiler"),
+    ):
+        stage_go_sdk(helper)
+    discover, describe, verify = probe.call_args_list
+    assert discover.args == (go, "env", "GOROOT")
+    assert discover.kwargs["env"]["GOTOOLCHAIN"] == "local"
+    assert describe.args == (helper, "--info")
+    assert verify.args == (go, "env", "-json", "GOHOSTOS", "GOHOSTARCH", "GOVERSION")
+    assert all(call.kwargs["cwd"] == helper.parent for call in probe.call_args_list)

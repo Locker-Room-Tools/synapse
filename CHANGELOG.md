@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Install a trusted local Go helper with `synapse backend install go --helper FILE --sha256 DIGEST`.
+
 - Inspection now flags malformed symbol handles and explains how to retry
   without losing valid results from the same request.
 

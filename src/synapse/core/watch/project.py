@@ -286,14 +286,7 @@ def _go_sdk(root: Path, bundle: Path) -> Path | None:
     return sdk
 
 
-def _go_workspace(
-    root: Path,
-    helper: Path,
-    *,
-    manifest: str = "go.mod",
-    paired: bool = False,
-    sdk: Path | None = None,
-) -> SemanticWorkspace | None:
+def _go_info(helper: Path, manifest: str, sdk: Path | None) -> dict[str, str] | None:
     env = {"GOROOT": str(sdk)} if sdk is not None else {}
     info = json.loads(_probe(helper, "--info", cwd=helper.parent, env=env))
     if (
@@ -332,6 +325,43 @@ def _go_workspace(
             GOHOSTOS=system, GOHOSTARCH=arch, GOVERSION=info["Compiler"]
         ):
             return None
+    return info
+
+
+def stage_go_sdk(helper: Path) -> None:
+    """Pair a staged, trusted executable with the local SDK without loading a project."""
+    directory = helper.parent
+    go = _host_tool(directory, "go")
+    root = (
+        _probe(
+            go,
+            "env",
+            "GOROOT",
+            cwd=directory,
+            env=dict(GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off"),
+        )
+        .decode()
+        .strip()
+    )
+    if not Path(root).is_absolute():
+        raise ValueError("Go did not report an absolute SDK path.")
+    (directory / "goroot").write_bytes(str(Path(root).resolve(strict=True)).encode())
+    sdk = _go_sdk(directory, directory)
+    if sdk is None or _go_info(helper, "go.mod", sdk) is None:
+        raise ValueError("Go helper protocol, platform or compiler does not match the SDK.")
+
+
+def _go_workspace(
+    root: Path,
+    helper: Path,
+    *,
+    manifest: str = "go.mod",
+    paired: bool = False,
+    sdk: Path | None = None,
+) -> SemanticWorkspace | None:
+    info = _go_info(helper, manifest, sdk)
+    if info is None:
+        return None
     build = json.dumps(
         dict(GOOS=info["GOOS"], GOARCH=info["GOARCH"], Compiler=info["Compiler"], Tags=[])
     )

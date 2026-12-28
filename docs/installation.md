@@ -1487,7 +1487,22 @@ navigation.
 
 #### Offline Go helper
 
-The Python wheel leaves Go verification optional. An installation host
+With the Go SDK on PATH, install a trusted local executable using its
+expected SHA-256 from an approved source. On Windows use the `.exe` file.
+
+```sh
+synapse backend install go --helper /absolute/path/to/synapse-go --sha256 "$EXPECTED_SHA256"
+synapse backend list go
+```
+
+The installer checks the digest before running the helper with `--info`.
+It compares the platform and compiler with the local SDK and records its
+path. It runs no project build and grants no trust. Restart the client to
+use the new selection. Repeating the same install reuses the active slot.
+A different build needs a free slot in `managed/go`. Both slots are
+preserved when full.
+
+For manual setup, an installation host
 can stage an approved `synapse-go` executable for its OS, architecture
 and Go version, then write the [SDK record](#optional-go-sdk-path)
 on the target machine. The helper's build dependencies are unnecessary

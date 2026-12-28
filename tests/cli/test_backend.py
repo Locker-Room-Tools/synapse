@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import tomllib
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -551,7 +552,7 @@ def test_files_alone_do_not_verify_calls(
     (root / "tsconfig.json").touch()
     helper.unlink()
     assert main(args) == 0
-    assert "Next: Stage the go helper" in capsys.readouterr().out
+    assert "Next: Run synapse backend install go" in capsys.readouterr().out
     helper.touch(mode=0o700)
     (root / "go.mod").rename(root / "go.work")
     assert main(args) == 0
@@ -889,3 +890,39 @@ def test_start_nested_csharp_project(
         assert env["SYNAPSE_TRUSTED_WORKSPACE"] == str(root)
         assert env["SYNAPSE_CSHARP_PROJECT"] == project
         assert "SYNAPSE_CSHARP_PROJECT" not in os.environ
+
+
+def test_go_install_checks_digest_before_execution_and_preserves_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "trusted helper"
+    source.write_bytes(b"first")
+    args = ["backend", "install", "go", "--helper", str(source), "--sha256"]
+    store = data_root() / "managed/go"
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert main([*args, "bad"]) == 2
+    assert "Go SDK" in capsys.readouterr().err
+    monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
+    probes = []
+
+    def check(helper: Path) -> None:
+        probes.append(helper.read_bytes())
+        if probes[-1] == b"incompatible":
+            raise ValueError("compiler mismatch")
+        (helper.parent / "goroot").write_bytes(b"SDK")
+
+    monkeypatch.setattr("synapse.cli.backend.stage_go_sdk", check)
+    assert main([*args, "0" * 64]) == 2
+    assert not probes and not (store / "active").exists()
+    for data, expected, slot in [
+        (b"first", 0, "v1"),
+        (b"first", 0, "v1"),
+        (b"incompatible", 2, "v1"),
+        (b"second", 0, "v2"),
+        (b"third", 2, "v2"),
+    ]:
+        source.write_bytes(data)
+        assert main([*args, sha256(data).hexdigest()]) == expected
+        assert (store / "active").read_text() == slot
+        installed = store / slot / ("synapse-go.exe" if os.name == "nt" else "synapse-go")
+        assert installed.read_bytes() == (b"first" if slot == "v1" else b"second")

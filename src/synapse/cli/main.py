@@ -29,6 +29,7 @@ from synapse.cli.adapters import (
 )
 from synapse.cli.backend import (
     CLIENT_COMMANDS,
+    install_go,
     install_java,
     install_kotlin,
     install_typescript,
@@ -1087,6 +1088,12 @@ def build_parser() -> ArgumentParser:
     start.set_defaults(func=start_backend)
     install_backend = backend_commands.add_parser("install", help="Install a local helper")
     providers = install_backend.add_subparsers(required=True)
+    go = providers.add_parser("go", help="Install a trusted local Go helper")
+    go.add_argument(
+        "--helper", required=True, type=Path, help="Absolute executable path. Runs --info."
+    )
+    go.add_argument("--sha256", required=True, help="Expected SHA-256 from a trusted source")
+    go.set_defaults(func=install_go)
     providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
         func=install_java
     )
