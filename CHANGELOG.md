@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ordinary inspection. Two calls on the same line can be selected in source
   order without computing UTF-8 byte columns.
 
+### Fixed
+
+- Ordinary inspection can now show a verified C# overload for a qualified
+  call such as `Library.Price(1)` when Roslyn has published the result.
+
 ## [0.37.0] - 2026-12-28
 
 ### Added

@@ -385,14 +385,14 @@ def published_call(reads: ReadProjections, raw: str, batch: CallBatch) -> str | 
             or not site
             or site.start_line != line
             or not site.start_byte_col
-            or site.to_name != group[1]
+            or (site.to_qualified_name or site.to_name) != group[1]
         ):
             return None
         column = site.start_byte_col
         if len(lines) > 1:
             choices.append(
                 dict(
-                    name=site.to_name,
+                    name=group[1],
                     use=[line, column],
                     id=_site_id(batch.snapshot, caller, line, column),
                 )

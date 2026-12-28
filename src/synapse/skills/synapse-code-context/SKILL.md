@@ -48,6 +48,8 @@ Decode endpoints by `group_fields`, sites and hypotheses by `site_fields`.
 ## 4. Follow relations
 
 Follow returned handles only to close a specific open facet.
+For `call_sites`, choose by source order and pass one returned `id` alone
+in `symbols`. If it is stale, inspect the caller again for fresh IDs.
 Do not inspect the same handle twice for the same evidence. For an unseen
 use, try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
 Add `mode="snippet"` for a Python call. If ambiguous, choose `column`
