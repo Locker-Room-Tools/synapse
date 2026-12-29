@@ -762,8 +762,18 @@ the symbol on each side. A complete payload may still omit symbol lines.
 Request another line to see omitted context. Windows can overlap or split
 a block.
 
-Coverage has scope `selected-symbol-source-window`. This mode returns source
-only and makes no claims about relations. If `coverage.window_returned` is
+When available, `window.calls` lists up to eight indexed calls owned by
+the selected symbol on the requested line, in source order. Each entry gives
+the written `name` and its one-based UTF-8 byte `column`. If the server offers
+[`mode="definition"`](#opening-a-verified-call-by-position), reuse the same
+symbol and line with the matching column. A position alone cannot identify
+the destination of an overloaded call.
+
+The source takes priority. `calls_truncated` flags a list that exceeded the cap
+or did not fit alongside the source, when the flag itself fits. Missing hints
+do not rule out calls. After an edit, reopen the line before reusing a column.
+
+Coverage has scope `selected-symbol-source-window`. If `coverage.window_returned` is
 false, check `window_rejected` for `unknown-symbol`, `out-of-range`, `stale`,
 `source-unavailable` or `source-over-budget`. The last reason means that
 even the target line and its metadata could not fit.

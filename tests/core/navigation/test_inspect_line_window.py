@@ -7,8 +7,10 @@ from typing import cast
 import pytest
 
 from synapse.core.index import SymbolIndex, hash_source, symbol_handle
+from synapse.core.indexing import index_workspace
 from synapse.core.navigation import InspectRequest, inspect_symbols
 from synapse.core.navigation.budget import CHARS_PER_TOKEN, INSPECT_MIN_TOKEN_BUDGET
+from synapse.core.workspace import db_path
 from tests.core.navigation.builders import add_file, build_index, make_symbol
 
 FILE = "caller.py"
@@ -155,3 +157,47 @@ def test_all_windows_preserve_parser_rows_and_blank_boundaries(
     direct = json.loads(inspect(HANDLE, 42))["window"]
     assert direct["lines"] == [38, 42]
     assert direct["text"] == "\n".join(lines[37:])
+
+
+def test_window_locates_only_calls_in_the_selected_owner_and_line(tmp_path: Path) -> None:
+    source = tmp_path / "App.cs"
+    line = '  return /* café */ pick(7) + pick("x") + other.Value;'
+    source.write_text("class App { int quote() { prepare();\n" + line + "\n} }", encoding="utf-8")
+    assert not index_workspace(tmp_path).failed_files
+    index = SymbolIndex(db_path(tmp_path), read_only=True)
+    with index.read_session() as reads:
+        owner, caller = reads.list_symbols_for_file("App.cs")
+    request = InspectRequest((symbol_handle(caller.id),), line=2)
+    window = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))["window"]
+    assert window["calls"] == [
+        {"name": "pick", "column": line.encode().index(b"pick") + 1},
+        {"name": "pick", "column": line.encode().rindex(b"pick") + 1},
+    ]
+    parent = InspectRequest((owner.id,), line=2)
+    assert (
+        "calls" not in json.loads(inspect_symbols(index, parent, workspace_root=tmp_path))["window"]
+    )
+    source.write_text("// saved edit", encoding="utf-8")
+    stale = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))
+    assert stale["window_rejected"] == "stale" and "window" not in stale
+
+
+def test_call_hints_are_bounded_and_never_displace_source(tmp_path: Path) -> None:
+    name = "f" * 100
+    line = "  " + " ".join([f"{name}();"] * 9)
+    (tmp_path / "App.cs").write_text(
+        "class App { void run() {\n" + line + "\n} }", encoding="utf-8"
+    )
+    assert not index_workspace(tmp_path).failed_files
+    index = SymbolIndex(db_path(tmp_path), read_only=True)
+    with index.read_session() as reads:
+        (caller,) = reads.get_definition("run")
+    request = InspectRequest((caller.id,), line=2)
+    window = json.loads(inspect_symbols(index, request, workspace_root=tmp_path))["window"]
+    assert len(window["calls"]) == 8 and window["calls_truncated"]
+    small = InspectRequest((caller.id,), line=2, token_budget=INSPECT_MIN_TOKEN_BUDGET)
+    wire = inspect_symbols(index, small, workspace_root=tmp_path)
+    assert len(wire) <= INSPECT_MIN_TOKEN_BUDGET * CHARS_PER_TOKEN
+    limited = json.loads(wire)["window"]
+    assert limited["text"] == window["text"] and "calls" not in limited
+    assert limited["calls_truncated"]

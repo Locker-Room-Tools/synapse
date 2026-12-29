@@ -12,6 +12,7 @@ from synapse.core.index.handles import is_symbol_handle, symbol_handle
 from synapse.core.index.integrity import IndexIntegrityError
 from synapse.core.index.schema import RESOLUTION_EXCEPTION_PREDICATE
 from synapse.core.index.source import read_verified_source_window
+from synapse.core.languages import call_usage_kinds
 from synapse.core.languages import reference_extraction as get_reference_extraction
 from synapse.core.languages import reference_limitations as get_reference_limitations
 from synapse.core.languages import reference_usage_kinds as get_reference_usage_kinds
@@ -367,6 +368,22 @@ class ReadProjections:
     def batch_files(self, *, eager: bool = False) -> "_BatchFiles":
         """Read file metadata after the final file write in this transaction."""
         return _BatchFiles(self, eager=eager)
+
+    def calls_on_line(self, owner: Symbol, line: int, *, limit: int) -> list[tuple[str, int]]:
+        """Return indexed call names and one-based byte columns in source order."""
+        kinds = call_usage_kinds(owner.language)
+        if not kinds:
+            return []
+        placeholders = ", ".join("?" for _ in kinds)
+        rows = self.connection.execute(
+            f"""SELECT DISTINCT to_name, start_byte_col FROM relations
+                WHERE from_symbol_id=? AND from_file_path=? AND start_line=?
+                AND kind='references' AND usage_kind IN ({placeholders})
+                AND start_byte_col>0 AND to_name IS NOT NULL
+                ORDER BY start_byte_col, to_name LIMIT ?""",
+            (owner.id, owner.file_path, line, *kinds, limit),
+        )
+        return [(name, column) for name, column in rows]
 
     def reference_at(self, file_path: str, line: int, column: int) -> Relation | None:
         """Return the unique indexed use at a one-based byte position."""
