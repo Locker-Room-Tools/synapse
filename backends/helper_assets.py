@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64"}
+RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64", "windows-amd64": "win-x64"}
 GO = {
     "Compiler": "go1.26.2",
     "Protocol": "synapse-go/1",
@@ -100,12 +100,14 @@ def process(
     # Preserve the original macOS release filenames.
     suffix = "" if target == "darwin-arm64" else f"-{target}"
     manifest = assets / f"synapse-helpers-{version}{suffix}.json"
-    go = assets / f"synapse-go-{version}-{target}-go1.26.2"
+    extension = ".exe" if goos == "windows" else ""
+    executable = work / f"synapse-go{extension}"
+    go = assets / f"synapse-go-{version}-{target}-go1.26.2{extension}"
     roslyn = assets / f"synapse-roslyn-{version}-{rid}-net11.0.zip"
     licenses = assets / f"synapse-notices-{version}{suffix}.zip"
     if digest is None:
         assets.mkdir(mode=0o700)
-        shutil.copyfile(work / "synapse-go", go)
+        shutil.copyfile(executable, go)
         go.chmod(0o755)
         release = work / "out/bin/RoslynProject/release"
         if json.loads(subprocess.check_output([go, "--info"])) != identity:
@@ -161,10 +163,10 @@ def process(
             raise ValueError("Invalid helper set")
         work.mkdir(mode=0o700)
         unpack(roslyn, files, work / "roslyn")
-        shutil.copyfile(go, work / "synapse-go")
-        if fingerprint(work / "synapse-go")["sha256"] != data["go"]["sha256"]:
+        shutil.copyfile(go, executable)
+        if fingerprint(executable)["sha256"] != data["go"]["sha256"]:
             raise ValueError("Invalid staged Go executable")
-        (work / "synapse-go").chmod(0o755)
+        executable.chmod(0o755)
 
 
 if __name__ == "__main__":
