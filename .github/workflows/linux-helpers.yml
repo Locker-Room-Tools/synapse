@@ -1,0 +1,28 @@
+name: Linux helper preflight
+
+on:
+  pull_request:
+    paths:
+      - 'backends/**'
+      - 'src/synapse/cli/backend*.py'
+      - '.github/actions/check-helpers/**'
+      - '.github/workflows/linux-helpers.yml'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  helpers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TARGET: linux-amd64
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-helpers
