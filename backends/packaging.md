@@ -93,6 +93,12 @@ source with a new absolute output path and the SDKs above. The build uses
 local mirror set `GOPROXY` and MSBuild `RestoreSources` before building.
 Local labels and digests alone do not establish provenance.
 
+The [Linux preflight](../.github/workflows/linux-helpers.yml) runs the shared
+helper check on relevant pull requests. It exercises both offline inputs and
+by-name installation with the built files substituted for HTTPS responses.
+After revocation and restart, structural inspection must still work and the
+server must stop advertising definition mode.
+
 The [release workflow](../.github/workflows/release.yml) installs the tagged
 wheel into a fresh environment and stages grammars separately. It denies
 outbound IP connections during managed installs, local fixture restore and

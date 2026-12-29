@@ -1,0 +1,61 @@
+name: Verify native helpers
+description: Build the selected target and exercise the installed wheel offline
+outputs:
+  linux-amd64:
+    description: Linux manifest digest
+    value: ${{ steps.validate.outputs.linux-amd64 }}
+  darwin-arm64:
+    description: macOS manifest digest
+    value: ${{ steps.validate.outputs.darwin-arm64 }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        python-version: "3.12"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      with:
+        go-version: "1.26.2"
+        cache: false
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+      with:
+        dotnet-version: "11.0.100"
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+    - name: Build from the release commit and install its wheel
+      shell: bash
+      run: |
+        if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          uv build
+          tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+        else
+          tag="$GITHUB_REF_NAME"
+        fi
+        echo "HELPER_TAG=$tag" >> "$GITHUB_ENV"
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        uv venv --python 3.12 "$RUNNER_TEMP/wheel"
+        uv pip install --python "$RUNNER_TEMP/wheel/bin/python" dist/*.whl
+        export PATH="$RUNNER_TEMP/wheel/bin:$PATH"
+        bash backends/build_helpers.sh "$RUNNER_TEMP/assets" "$tag" "$GITHUB_SHA"
+        mkdir "$RUNNER_TEMP/profile"
+        HOME="$RUNNER_TEMP/profile" synapse grammars install
+    - name: Verify the final files and exercise offline managed installs
+      id: validate
+      shell: bash
+      run: |
+        export PATH="$RUNNER_TEMP/wheel/bin:$PATH"
+        cd "$RUNNER_TEMP"
+        digest=$(shasum -a 256 assets/*.json | cut -d' ' -f1)
+        python -I "$GITHUB_WORKSPACE/backends/helper_assets.py" verify assets \
+          "$HELPER_TAG" "$GITHUB_SHA" staged --target "$TARGET" --sha256 "$digest"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
+        else
+          offline=(sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))')
+        fi
+        "${offline[@]}" env -i HOME="$PWD/profile" PATH="$PATH" TMPDIR=/tmp \
+          DOTNET_ROOT="$DOTNET_ROOT" DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
+          DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
+          GOPROXY=off GOTOOLCHAIN=local \
+          python -I "$GITHUB_WORKSPACE/backends/smoke_helpers.py" staged assets/*.json
+        echo "$TARGET=$digest" >> "$GITHUB_OUTPUT"

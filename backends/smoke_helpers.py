@@ -10,17 +10,19 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
 from synapse.cli.backend_release import release_asset
+from synapse.cli.main import main
 from synapse.core.watch import wait_for_watch_to_stop
 from synapse.core.watch.supervisor import request_watch_stop
 
 
-async def check(root: Path, language: str, *, restart: bool) -> None:
+async def check(root: Path, language: str, *, restart: bool, revoked: bool = False) -> None:
     if language == "go":
         provider, entry, destination = "go/packages", "go.work", "rates/rates.go"
         source = root / "api/api.go"
@@ -46,7 +48,7 @@ async def check(root: Path, language: str, *, restart: bool) -> None:
             "--approve-manifest",
             entry,
         ],
-        env=dict(os.environ, SYNAPSE_TRUSTED_WORKSPACE=str(root), _SYNAPSE_PROBE="1"),
+        env=dict(os.environ, _SYNAPSE_PROBE="1"),
         cwd=root.parent,
     )
     try:
@@ -68,6 +70,14 @@ async def check(root: Path, language: str, *, restart: bool) -> None:
             fields = page["match_fields"]
             handles = {row[fields.index("n")]: row[fields.index("h")] for row in page["matches"]}
             caller = handles["Total"]
+            if revoked:
+                tools = await client.list_tools()
+                inspect = next(t for t in tools.tools if t.name == "synapse_inspect")
+                assert '"definition"' not in json.dumps(inspect.inputSchema["properties"]["mode"])
+                result = await call("synapse_inspect", symbols=[caller])
+                assert "Other" in json.dumps(result["symbols"])
+                print(provider, "revoked, structural inspection available", flush=True)
+                return
             for name in ["Other"] if restart else ["Price", "Other"]:
                 if name == "Other" and not restart:
                     source.write_text(body.replace("Price", "Other"))
@@ -106,6 +116,7 @@ async def check(root: Path, language: str, *, restart: bool) -> None:
 
 
 def smoke(work: Path, stage: Path, manifest: Path) -> None:
+    assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
     os.environ["SYNAPSE_DATA_DIR"] = str(work / "data")
     data = json.loads(manifest.read_bytes())
     assert version("locker-room-tools-synapse-mcp") == data["wheel_version"]
@@ -129,6 +140,17 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
         failure = subprocess.run(invalid, cwd=work, capture_output=True)
         assert failure.returncode == 2 and active.read_bytes() == initial, failure
         assert selected == subprocess.check_output(command, cwd=work)
+    # Exercise SDK preflight and activation from an empty profile before publication.
+    os.environ["SYNAPSE_DATA_DIR"] = str(work / "by-name")
+    for family in ("go", "csharp"):
+        name = data[family]["filename"]
+        url = f"https://github.com/Locker-Room-Tools/synapse/releases/download/v{data['wheel_version']}/{name}"
+        with patch("urllib.request.urlopen") as download:
+            response = download.return_value.__enter__.return_value
+            response.geturl.return_value = url
+            response.read.return_value = (manifest.parent / name).read_bytes()
+            assert main(["backend", "install", family]) == 0
+            download.assert_called_once_with(url, timeout=60)
     go = work / "go"
     for module in ("api", "rates"):
         (go / module).mkdir(parents=True)
@@ -160,8 +182,11 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
         check=True,
     )
     for root in (go, cs):
+        assert main(["trust", str(root)]) == 0
         for restart in (False, True):
             asyncio.run(check(root, root.name, restart=restart))
+        assert main(["trust", "revoke", str(root)]) == 0
+        asyncio.run(check(root, root.name, restart=True, revoked=True))
 
 
 if __name__ == "__main__":
