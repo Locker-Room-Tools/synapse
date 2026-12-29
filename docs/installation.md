@@ -955,9 +955,9 @@ Go modules, Go workspaces and C# projects. The preview reads names only.
 It cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
-On Linux x86_64 or macOS arm64, choose the command for your language.
+On Linux x86_64, macOS arm64 or Windows x64, choose the command for your language.
 Go requires the native Go 1.26.2 SDK. Roslyn requires a .NET 11 SDK and
-runtime with RID `linux-x64` or `osx-arm64` matching the host. Restore the
+runtime with RID `linux-x64`, `osx-arm64` or `win-x64` matching the host. Restore the
 C# project separately before using it.
 
 ```sh

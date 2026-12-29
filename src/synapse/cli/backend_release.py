@@ -30,11 +30,13 @@ def _target() -> str:
             return "darwin-arm64"
         case "Linux", "x86_64":
             return "linux-amd64"
+        case "Windows", "AMD64":
+            return "windows-amd64"
         case _:
-            raise ValueError("Release helpers require macOS arm64 or Linux x86_64.")
+            raise ValueError("Release helpers require macOS arm64, Linux x86_64 or Windows x64.")
 
 
-_RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64"}
+_RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64", "windows-amd64": "win-x64"}
 
 
 def _check_sdk(family: str, root: Path) -> None:
@@ -70,13 +72,21 @@ def _check_sdk(family: str, root: Path) -> None:
         )
         if not (
             re.search(rb"(?m)^\s*RID:\s+" + _RIDS[target].encode() + rb"\s*$", info)
-            and re.search(rb"(?m)^\s*11\.0\.\d+ \[.+/sdk\]$", info)
+            and re.search(rb"(?m)^\s*11\.0\.\d+ \[.+[/\\]sdk\]\r?$", info)
             and re.search(rb"(?m)^\s*Microsoft\.NETCore\.App 11\.0\.\d+ \[", info)
         ):
             raise ValueError(f"Expected the {_RIDS[target]} .NET 11 SDK and runtime.")
 
 
 _PINS = {
+    ("windows-amd64", "go"): (
+        5386240,
+        "0077b5339cee9f3c9b84838cff6adec571ca834e48a40f6404aa6a70f2a900ba",
+    ),
+    ("windows-amd64", "csharp"): (
+        9282180,
+        "a0ebbf24c0c8fd9fd3ed7574e0fcff6315768ef73bf8163a7ebd3ab404d45830",
+    ),
     ("darwin-arm64", "go"): (
         4911298,
         "c58b2271b715c487eefb06436d93310d87d3608235ea8a6616d0e9f9c9dd1ffc",
@@ -108,6 +118,8 @@ def release_asset(family: str) -> tuple[str, int, str]:
         if family == "go"
         else f"synapse-roslyn-{__version__}-{_RIDS[target]}-net11.0.zip"
     )
+    if target == "windows-amd64" and family == "go":
+        name += ".exe"
     return name, size, digest
 
 

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'backends/**'
+      - '.github/actions/check-helpers/**'
+      - '.github/workflows/release.yml'
       - 'src/synapse/cli/backend*.py'
       - 'src/synapse/core/trust*.py'
       - '.github/workflows/windows-helpers.yml'
@@ -56,40 +58,4 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: "1.26.2"
-          cache: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          dotnet-version: "11.0.100"
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
-      - name: Compare two native builds and verify the installed wheel with session approval
-        shell: bash
-        run: |
-          set -euo pipefail
-          temp=$(cygpath -m "$RUNNER_TEMP")
-          uv build --wheel
-          uv venv --python 3.12 "$temp/wheel"
-          scripts=$(cygpath -u "$temp/wheel/Scripts")
-          export PATH="$scripts:$PATH"
-          uv pip install --python "$temp/wheel/Scripts/python.exe" dist/*.whl
-          tag="v$(python -c 'from importlib.metadata import version; print(version("locker-room-tools-synapse-mcp"))' | tr -d '\r')"
-          for output in assets repeat; do
-            bash backends/build_helpers.sh "$temp/$output" "$tag" "$GITHUB_SHA"
-          done
-          diff -u "$temp"/assets/*.json "$temp"/repeat/*.json
-          diff -qr "$temp/assets" "$temp/repeat"
-          digest=$(sha256sum "$temp"/assets/*.json | cut -d' ' -f1)
-          python -I backends/helper_assets.py verify "$temp/assets" "$tag" "$GITHUB_SHA" \
-            "$temp/stage" --target windows-amd64 --sha256 "$digest"
-          python -c 'import json,sys; m=json.load(open(sys.argv[1])); print([(m[k]["filename"], m[k]["size"], m[k]["sha256"]) for k in ("go","csharp")])' "$temp"/assets/*.json
-          export USERPROFILE="$temp/profile" LOCALAPPDATA="$temp/profile/AppData/Local"
-          mkdir -p "$LOCALAPPDATA"
-          synapse grammars install
-          GOPROXY=off GOTOOLCHAIN=local python -I backends/smoke_helpers.py \
-            "$temp/stage" "$temp"/assets/*.json --session-only
+      - uses: ./.github/actions/check-helpers

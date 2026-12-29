@@ -20,17 +20,21 @@ _GO = b"darwin\narm64\ngo1.26.2\n"
 _DOTNET = b" RID: osx-arm64\n  11.0.100 [/dotnet/sdk]\n  Microsoft.NETCore.App 11.0.0 [/dotnet]\n"
 
 
-@pytest.fixture(params=["darwin-arm64", "linux-amd64"])
+@pytest.fixture(params=["darwin-arm64", "linux-amd64", "windows-amd64"])
 def target(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    linux = request.param == "linux-amd64"
-    monkeypatch.setattr("platform.system", lambda: "Linux" if linux else "Darwin")
-    monkeypatch.setattr("platform.machine", lambda: "x86_64" if linux else "arm64")
+    system, machine = {
+        "linux-amd64": ("Linux", "x86_64"),
+        "darwin-arm64": ("Darwin", "arm64"),
+        "windows-amd64": ("Windows", "AMD64"),
+    }[request.param]
+    monkeypatch.setattr("platform.system", lambda: system)
+    monkeypatch.setattr("platform.machine", lambda: machine)
     return str(request.param)
 
 
 @pytest.fixture
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> Path:
-    linux = target == "linux-amd64"
+    windows = target == "windows-amd64"
     goos, arch = target.split("-")
     identity = {**_API["GO"], "GOOS": goos, "GOARCH": arch}
     build = tmp_path / "out/bin/RoslynProject/release"
@@ -47,7 +51,7 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> Pat
                 }
             )
         )
-    (tmp_path / "synapse-go").write_bytes(b"program")
+    (tmp_path / ("synapse-go.exe" if windows else "synapse-go")).write_bytes(b"program")
     (tmp_path / "notices").mkdir()
     (tmp_path / "roslyn-project").mkdir()
     (tmp_path / "roslyn-project/packages.lock.json").write_text('{"dependencies":{"net11.0":{}}}')
@@ -62,10 +66,16 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> Pat
         tool, *args = argv
         if Path(tool).name == "go":
             assert args == ["env", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"]
-            return b"linux\namd64\ngo1.26.2\n" if linux else _GO
+            return f"{goos}\n{arch}\ngo1.26.2\n".encode()
         if Path(tool).name == "dotnet":
             assert args == ["--info"]
-            return _DOTNET.replace(b"osx-arm64", b"linux-x64") if linux else _DOTNET
+            if windows:
+                return (
+                    _DOTNET.replace(b"osx-arm64", b"win-x64")
+                    .replace(b"/", b"\\")
+                    .replace(b"\n", b"\r\n")
+                )
+            return _DOTNET.replace(b"osx-arm64", _API["RIDS"][target].encode())
         raise AssertionError(argv)
 
     manifest = json.loads(next(assets.glob("*.json")).read_bytes())
@@ -164,8 +174,9 @@ def test_reject_before_execution(release: Path, family: str, fault: str) -> None
     ],
 )
 def test_incompatible_sdk_stops_before_download(target: str, family: str, sdk: bytes) -> None:
-    if target == "linux-amd64":
-        sdk = sdk.replace(b"darwin\narm64", b"linux\namd64").replace(b"osx-arm64", b"linux-x64")
+    sdk = sdk.replace(b"darwin\narm64", target.replace("-", "\n").encode()).replace(
+        b"osx-arm64", _API["RIDS"][target].encode()
+    )
     with (
         patch("shutil.which", return_value=str(Path.cwd() / "tool")),
         patch("subprocess.check_output", side_effect=[sdk]) as probe,
@@ -177,7 +188,7 @@ def test_incompatible_sdk_stops_before_download(target: str, family: str, sdk: b
 
 
 @pytest.mark.parametrize(
-    ("system", "machine"), [("Linux", "aarch64"), ("Darwin", "x86_64"), ("Windows", "AMD64")]
+    ("system", "machine"), [("Linux", "aarch64"), ("Darwin", "x86_64"), ("Windows", "ARM64")]
 )
 def test_unsupported_platform_never_downloads(system: str, machine: str) -> None:
     with (

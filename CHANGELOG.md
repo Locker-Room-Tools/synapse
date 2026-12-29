@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- On Windows x64, install the matching Go or Roslyn helper with
+  `synapse backend install go` or `synapse backend install csharp`.
 - On Windows, use `synapse trust`, `synapse trust status` and
   `synapse trust revoke` for an exact local NTFS workspace. Explicit session
   approval still takes precedence.
