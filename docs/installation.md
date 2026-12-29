@@ -955,10 +955,11 @@ Go modules, Go workspaces and C# projects. The preview reads names only.
 It cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
-On Linux x86_64, macOS arm64 or Windows x64, choose the command for your language.
-Go requires the native Go 1.26.2 SDK. Roslyn requires a .NET 11 SDK and
-runtime with RID `linux-x64`, `osx-arm64` or `win-x64` matching the host. Restore the
-C# project separately before using it.
+On Linux x86_64, macOS arm64 or Windows x64, choose the command for your
+language. Windows x64 requires Synapse 0.44.0 or later. Go requires the native
+Go 1.26.2 SDK. Roslyn requires a .NET 11 SDK and runtime with RID `linux-x64`,
+`osx-arm64` or `win-x64` matching the host. Restore the C# project separately
+before using it.
 
 ```sh
 synapse backend install go
@@ -989,8 +990,9 @@ approval. To withdraw the grant, run `synapse trust revoke .` and restart
 the server. Already running tools can continue until shutdown. An explicit
 session grant takes precedence and must be removed separately.
 
-On Windows, use an owner-controlled directory on a fixed local NTFS drive.
-Use the exact path and capitalization. Synapse rejects junctions, network
+On Windows, saved approvals require Synapse 0.44.0 or later and an
+owner-controlled directory on a fixed local NTFS drive. Use the exact path
+and capitalization. Synapse rejects junctions, network
 paths and directories writable by other ordinary users. It keeps grants
 in a private `trust-windows` directory under the Synapse data directory.
 Replacing a project directory invalidates its grant. Revoke the old grant

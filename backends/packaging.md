@@ -113,11 +113,13 @@ After revocation and restart, structural inspection must still work and the
 server must stop advertising definition mode.
 
 The [release workflow](../.github/workflows/release.yml) installs the tagged
-wheel into a fresh environment and stages grammars separately. It denies
-outbound IP connections during managed installs, local fixture restore and
-stdio checks. Both providers must prove a direct cross-file path, reject a
-decoy and resolve the call definition before and after a save and restart.
-The Go fixture uses explicit type arguments and go.work. The C# fixture uses
-ProjectReference. Failed validation blocks PyPI publication. The GitHub job
-checks each downloaded set against its tested manifest digest and tag
-attestation again before attaching both sets with the source distribution.
+wheel into a fresh environment and stages grammars separately. On Linux and
+macOS it denies outbound IP connections during managed installs, local fixture
+restore and stdio checks. On Windows it exercises the same smoke checks with
+local assets and Go module downloads disabled. Both providers must prove a
+direct cross-file path, reject a decoy and resolve the call definition before
+and after a save and restart. The Go fixture uses explicit type arguments
+and go.work. The C# fixture uses ProjectReference. Failed validation blocks
+PyPI publication. The GitHub job rechecks each target against its tested
+manifest digest and tag attestation before attaching all three sets with the
+source distribution.
