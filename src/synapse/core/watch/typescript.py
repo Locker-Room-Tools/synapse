@@ -232,11 +232,14 @@ class TypeScriptWorkspace(SemanticWorkspace):
                 self.invalidate()
 
     def _capture(self) -> tuple[str, dict[str, bytes]]:
-        # Only the monitor checks an unpublished generation. A stale query
-        # withdraws the old job and leaves scheduling to the next monitor pass.
         try:
             current = Project.scan(self.root, self._manifest, paired=self._paired)
             job = self._job
+            if job is None and not self._running:
+                # The single-use CLI host has no discovery thread.
+                result: Future[Capture] = Future()
+                result.set_result(_discover(self._query, current, self._cancel))
+                self._job = job = _Job(current, self._cancel, result)
             if job is None:
                 cancel = Event()
                 self._job = _Job(

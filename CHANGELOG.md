@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `synapse orient` and `synapse inspect` directly from a shell. Filter
   named JSON fields, pipe handles into `synapse inspect -` and follow a
   saved source line with `--line`. Both commands reuse the local index.
+- Resolve a saved call with `synapse inspect HANDLE --definition LINE:COLUMN`
+  in an approved project. Copy the byte column from `window.calls` and check
+  the provider or the reason Synapse could not verify the destination.
 
 ## [0.45.0] - 2026-12-30
 

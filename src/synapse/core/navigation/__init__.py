@@ -19,6 +19,7 @@ from synapse.core.navigation.call_definition import (
     inspect_java_use,
     inspect_kotlin_java_call_target,
     inspect_kotlin_use,
+    resolve_call_use,
 )
 from synapse.core.navigation.inspection import (
     MAX_SYMBOLS,
@@ -31,6 +32,7 @@ from synapse.core.navigation.inspection import (
 )
 from synapse.core.navigation.orient import MAX_TERMS, OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
+from synapse.core.navigation.render import render_definition
 from synapse.core.navigation.saved import (
     inspect_clang_use,
     inspect_dart_use,
@@ -57,6 +59,8 @@ __all__ = [
     "await_call_use",
     "definition_languages",
     "inspect_call_use",
+    "resolve_call_use",
+    "render_definition",
     "inspect_java_call_target",
     "inspect_java_use",
     "inspect_kotlin_use",

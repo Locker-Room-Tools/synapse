@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -14,21 +15,26 @@ import sys
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
 from uuid import uuid4
 
 from synapse import __version__
 from synapse.core.config import config_file_path
+from synapse.core.index import SymbolIndex
 from synapse.core.indexing import reference_extraction_fingerprint
 from synapse.core.provenance import installation_changed
+from synapse.core.trust import SESSION_GRANT, is_trusted
 from synapse.core.watch.daemon import DEFAULT_START_TIMEOUT_S, WatchDaemonError
+from synapse.core.watch.project import project_workspace
+from synapse.core.watch.semantic import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import WatchStatus, read_watch_status
 from synapse.core.watch.supervisor import AUTO_WATCH_ENV, run_watch_foreground
 from synapse.core.workspace import (
     DATA_ROOT_ENV_VAR,
     data_root,
+    db_path,
     logs_dir,
     require_workspace_path,
     shared_watch_enabled,
@@ -80,8 +86,8 @@ def _settings() -> list[object]:
     ]
 
 
-def _receive(peer: socket.socket) -> dict[str, object]:
-    deadline = time.monotonic() + 1
+def _receive(peer: socket.socket, timeout: float = 1) -> dict[str, object]:
+    deadline = time.monotonic() + timeout
     data = bytearray()
     while len(data) < _LIMIT:
         peer.settimeout(max(0, deadline - time.monotonic()))
@@ -118,6 +124,15 @@ def _launch(directory: Path) -> bool:
         return True
 
 
+def _exchange(directory: Path, wire: bytes, timeout: float = 1) -> dict[str, object]:
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.settimeout(1)
+        peer.connect(str(directory / "control"))
+        _check_peer(peer)
+        peer.sendall(wire)
+        return _receive(peer, timeout)
+
+
 def _request(root: Path, command: dict[str, object]) -> int:
     start = command["op"] == "start"
     launched = False
@@ -129,12 +144,7 @@ def _request(root: Path, command: dict[str, object]) -> int:
         directory = _directory()
         while time.monotonic() < deadline:
             try:
-                with socket.socket(socket.AF_UNIX) as peer:
-                    peer.settimeout(1)
-                    peer.connect(str(directory / "control"))
-                    _check_peer(peer)
-                    peer.sendall(wire)
-                    reply = _receive(peer)
+                reply = _exchange(directory, wire)
             except (
                 FileNotFoundError,
                 ConnectionRefusedError,
@@ -196,14 +206,92 @@ class _Session:
     token: str
     stop: threading.Event
     thread: threading.Thread
+    lookup: threading.Lock = field(default_factory=threading.Lock)
+    previous: SemanticWorkspace | None = None
+    expires: float = 0
+
+
+def _environment() -> str | None:
+    # Never delegate a session grant or an explicit project to another process.
+    if SESSION_GRANT in os.environ or "SYNAPSE_CSHARP_PROJECT" in os.environ:
+        return None
+    skip = {AUTO_WATCH_ENV, DATA_ROOT_ENV_VAR, "_", "PWD", "OLDPWD", "SHLVL", "CODEX_TOOL_CALL_ID"}
+    env = {k: v for k, v in os.environ.items() if k not in skip}
+    raw = json.dumps([sys.executable, _settings(), env], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def shared_definition(root: Path, caller: str, line: int, column: int) -> str | None:
+    """Try an existing compatible session. Never launch a watcher for analysis."""
+    if not shared_watch_enabled() or not is_trusted(root):
+        return None
+    status = read_watch_status(root)
+    if not status.shared_session or not (environment := _environment()):
+        return None
+    request = dict(
+        v=1,
+        op="definition",
+        root=str(root),
+        session=status.shared_session,
+        environment=environment,
+        caller=caller,
+        line=line,
+        column=column,
+    )
+    wire = json.dumps(request).encode() + b"\n"
+    if len(wire) > _LIMIT:
+        return None
+    try:
+        reply = _exchange(_directory(), wire, timeout=60)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None
+    except TimeoutError:
+        reply = {"busy": True}
+    if reply.get("busy") and is_trusted(root):
+        from synapse.core.navigation import render_definition
+
+        return render_definition({"gap": "pending"}, "saved-call-definition")
+    result = reply.get("result")
+    return result if isinstance(result, str) and is_trusted(root) else None
+
+
+def _definition(
+    peer: socket.socket, session: _Session, root: Path, caller: str, line: int, column: int
+) -> None:
+    from synapse.core.navigation import resolve_call_use
+
+    with peer:
+        try:
+            previous, session.previous = session.previous, None
+            host = project_workspace(root)
+            raw = resolve_call_use(
+                SymbolIndex(db_path(root), read_only=True),
+                host or PathOwners(root, {}),
+                caller,
+                line,
+                column,
+                previous=previous,
+                stop=session.stop,
+            )
+            if session.stop.is_set() or not session.thread.is_alive() or not is_trusted(root):
+                peer.sendall(b"{}\n")
+                return
+            session.expires = time.monotonic() + 60
+            session.previous = host
+            peer.sendall(json.dumps({"result": raw}).encode() + b"\n")
+        except (OSError, sqlite3.Error, ValueError, RuntimeError):
+            return
+        finally:
+            session.lookup.release()
 
 
 def _dispatch(
+    peer: socket.socket,
     request: dict[str, object],
     sessions: dict[Path, _Session],
     slots: threading.Semaphore,
     startup_slot: threading.Semaphore,
-) -> dict[str, object]:
+) -> dict[str, object] | None:
     raw = request.get("root")
     if (
         type(request.get("v")) is not int
@@ -216,6 +304,39 @@ def _dispatch(
     if str(root) != raw:
         return {}
     current = sessions.get(root)
+    if request.get("op") == "definition":
+        caller, line, column = request.get("caller"), request.get("line"), request.get("column")
+        if (
+            not current
+            or current.stop.is_set()
+            or not current.thread.is_alive()
+            or request.get("session") != current.token
+            or not isinstance(caller, str)
+            or not caller.strip()
+            or type(line) is not int
+            or line < 1
+            or type(column) is not int
+            or column < 1
+            or not request.get("environment")
+            or request["environment"] != _environment()
+            or installation_changed()
+            or not is_trusted(root)
+        ):
+            return {}
+        # The control loop must still accept start and stop while a compiler runs.
+        worker = peer.dup()
+        if not current.lookup.acquire(blocking=False):
+            worker.close()
+            return {"busy": True}
+        try:
+            threading.Thread(
+                target=_definition, args=(worker, current, root, caller, line, column)
+            ).start()
+        except RuntimeError:
+            worker.close()
+            current.lookup.release()
+            raise
+        return None
     if request.get("op") == "stop":
         if (
             not current
@@ -285,6 +406,9 @@ def _serve(listener: socket.socket) -> None:
     try:
         while not exiting:
             sessions = {root: s for root, s in sessions.items() if s.thread.is_alive()}
+            for session in sessions.values():
+                if session.previous and time.monotonic() >= session.expires:
+                    session.previous = None
             if sessions:
                 deadline = time.monotonic() + 0.6
             elif time.monotonic() >= deadline:
@@ -296,8 +420,9 @@ def _serve(listener: socket.socket) -> None:
             with peer:
                 try:
                     _check_peer(peer)
-                    reply = _dispatch(_receive(peer), sessions, slots, startup_slot)
-                    peer.sendall(json.dumps(reply).encode() + b"\n")
+                    reply = _dispatch(peer, _receive(peer), sessions, slots, startup_slot)
+                    if reply is not None:
+                        peer.sendall(json.dumps(reply).encode() + b"\n")
                 except (OSError, ValueError, RecursionError, RuntimeError):
                     continue
     finally:

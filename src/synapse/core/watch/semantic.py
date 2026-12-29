@@ -12,6 +12,7 @@ from typing import Literal
 from uuid import uuid4
 
 from synapse.core.semantics import CallBatch, Evidence, Snapshot, UnsupportedInputs
+from synapse.core.trust import is_trusted
 from synapse.core.watch.backend import watch_backend
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
@@ -25,7 +26,7 @@ class InputsPending(Exception):
 
 
 class SemanticWorkspace:
-    """One explicitly selected backend and project. Only the monitor schedules work."""
+    """One explicitly selected backend and project. Reads never schedule work."""
 
     def __init__(
         self,
@@ -163,6 +164,49 @@ class SemanticWorkspace:
             if self._published is not None:
                 self._check()
             return self._published.get((file, offset), ()) if self._published else ()
+
+    def analyze_once(
+        self, previous: "SemanticWorkspace | None" = None, stop: Event | None = None
+    ) -> None:
+        """Populate a fresh, exclusively owned host for an explicit shell lookup."""
+        if self._running or self._requested is not None:
+            raise RuntimeError("Expected a fresh semantic workspace")
+        if not is_trusted(self.root):
+            return
+        checked = self._check()
+        if not checked:
+            return
+        snapshot, sources = checked
+        if previous is not None and previous._published is not None:
+            prior = previous._requested
+            if (
+                prior is not None
+                and samestat(self._identity, previous._identity)
+                and replace(snapshot, generation=prior.generation) == prior
+            ):
+                self._requested = prior
+                self._published = previous._published
+                self._calls = previous._calls
+                return
+        cancel = stop or self._cancel
+        if cancel.is_set() or not is_trusted(self.root):
+            return
+        self._requested = snapshot
+        self._analyze(snapshot, sources, cancel)
+        # A first MSBuild design-time load can add generated inputs under obj/.
+        if self._provider != "Roslyn" or self._published is not None or cancel.is_set():
+            return
+        refreshed = self._check()
+        if (
+            refreshed
+            and sources.items() < refreshed[1].items()
+            and all("obj" in Path(p).parts for p in refreshed[1].keys() - sources.keys())
+            and is_trusted(self.root)
+        ):
+            self._requested, sources = refreshed
+            self._cancel = Event()
+            self.error = None
+            self._analyze(self._requested, sources, stop or self._cancel)
 
     def _analyze(self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> None:
         try:

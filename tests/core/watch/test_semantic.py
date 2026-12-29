@@ -49,6 +49,63 @@ def latest(host: SemanticWorkspace) -> Snapshot:
     return fact.snapshot
 
 
+def test_shell_reuses_only_current_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    sources = {"main.rs": b"foo()"}
+    runs: list[Snapshot] = []
+
+    def produce(snap: Snapshot, files: Mapping[str, bytes], cancel: Event) -> Batch:
+        runs.append(snap)
+        return batch(snap, files, cancel)
+
+    def lookup(previous: SemanticWorkspace | None, version: str = "1") -> SemanticWorkspace:
+        host = SemanticWorkspace(
+            root,
+            provider="fixture",
+            version=version,
+            inputs=lambda: ("test", sources),
+            produce=produce,
+        )
+        host.analyze_once(previous)
+        return host
+
+    first = lookup(None)
+    again = lookup(first)
+    assert again.current() is runs[0] and len(runs) == 1
+    sources["dep.rs"] = b"fn foo() {}"
+    edited = lookup(again)
+    assert edited.current() is runs[1] and not again.current()
+    updated = lookup(edited, "2")
+    assert updated.current() is runs[2]
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE")
+    assert lookup(updated, "2").current() is None and len(runs) == 3
+
+
+@pytest.mark.parametrize("generated", [True, False])
+def test_first_design_time_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generated: bool
+) -> None:
+    root = tmp_path.resolve()
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    sources = {"App.cs": b"class App {}"}
+    runs: list[Snapshot] = []
+
+    def produce(snap: Snapshot, files: Mapping[str, bytes], cancel: Event) -> Batch:
+        runs.append(snap)
+        if len(runs) == 1:
+            sources["obj/Debug/AssemblyInfo.cs" if generated else "App.cs"] = b"changed"
+            raise ValueError("Inputs changed")
+        return {}
+
+    host = SemanticWorkspace(
+        root, provider="Roslyn", version="1", inputs=lambda: ("app", sources), produce=produce
+    )
+    host.analyze_once()
+    assert len(runs) == (2 if generated else 1)
+    assert (host.current() is not None) == generated
+
+
 def test_reconcile_without_events(tmp_path: Path) -> None:
     root = tmp_path / "project"
     host = project(root)

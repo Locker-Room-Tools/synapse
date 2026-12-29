@@ -1,10 +1,12 @@
 """Integration checks with real, isolated automatic watch processes."""
 
 import errno
+import json
 import os
 import signal
 import socket
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +18,7 @@ import pytest
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace, references
 from synapse.core.lifecycle import ensure_navigation_ready
+from synapse.core.trust import SESSION_GRANT, set_workspace_trust
 from synapse.core.watch import shared, supervisor
 from synapse.core.watch.daemon import (
     WatchDaemonError,
@@ -51,6 +54,47 @@ def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pat
         for root in pair:
             request_watch_stop(root)
             assert wait_for_watch_to_stop(root)
+
+
+def test_definition_control_checks_session_and_grant(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = roots[0].resolve()
+    monkeypatch.delenv(SESSION_GRANT, raising=False)
+    monkeypatch.delenv("SYNAPSE_CSHARP_PROJECT", raising=False)
+    session = shared._Session("live", threading.Event(), threading.current_thread())
+    slots = threading.Semaphore()
+    request: dict[str, object] = dict(
+        v=1,
+        op="definition",
+        root=str(root),
+        session="live",
+        environment=shared._environment(),
+        caller="missing",
+        line=1,
+        column=1,
+    )
+    client, peer = socket.socketpair()
+    with client, peer:
+
+        def dispatch(**changes: object) -> dict[str, object] | None:
+            return shared._dispatch(peer, request | changes, {root: session}, slots, slots)
+
+        assert dispatch() == {}
+        set_workspace_trust(root, revoke=False)
+        assert dispatch(session="expired") == {}
+        assert dispatch(environment="other") == {}
+        assert dispatch(column=True) == {}
+        with session.lookup:
+            assert dispatch() == {"busy": True}
+        assert dispatch() is None
+        result = shared._receive(client)
+        assert json.loads(str(result["result"]))["definition_rejected"] == "unknown-caller"
+        monkeypatch.setenv(SESSION_GRANT, str(root))
+        assert dispatch() == {}
+        monkeypatch.delenv(SESSION_GRANT)
+        set_workspace_trust(root, revoke=True)
+        assert dispatch() == {}
 
 
 @pytest.mark.slow

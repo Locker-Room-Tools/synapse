@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter, _SubParsersAction
@@ -18,8 +19,12 @@ from synapse.core.navigation import (
     OrientRequest,
     inspect_symbols,
     orient_workspace,
+    resolve_call_use,
 )
+from synapse.core.trust import workspace_argument
+from synapse.core.watch import PathOwners, shared
 from synapse.core.workspace import db_path, detect_workspace_root
+from synapse.mcp.workspace import select_workspace
 
 _STDIN_LIMIT = 65536
 _NAMES = {
@@ -74,8 +79,9 @@ def _named_page(raw: str) -> dict[str, Any]:
         for bridge in overview.get("bridges", []):
             bridge["from"] = overview["areas"][bridge.pop("a")]["path"]
             bridge["to"] = overview["areas"][bridge.pop("b")]["path"]
-    if "window" in page:
-        page["window"] = record(page["window"])
+    for key in ("window", "definition"):
+        if key in page:
+            page[key] = record(page[key])
     for symbol in page.get("symbols", []):
         if "parent" in symbol:
             symbol["parent"] = record(symbol["parent"])
@@ -122,17 +128,37 @@ def _symbols(values: list[str]) -> tuple[str, ...]:
 
 def _navigate(args: Namespace) -> int:
     request: OrientRequest | InspectRequest
+    position: tuple[int, int] | None = None
     if args.command == "orient":
         if len(args.terms) > MAX_TERMS:
             raise ValueError(f"orient accepts at most {MAX_TERMS} terms")
         request = OrientRequest(tuple(args.terms), path_scope=args.path_scope, packed=True)
     else:
-        request = InspectRequest(_symbols(args.symbols), line=args.line, share_siblings=True)
+        symbols = _symbols(args.symbols)
+        if args.definition is not None:
+            match = re.fullmatch(r"([1-9][0-9]{0,8}):([1-9][0-9]{0,8})", args.definition)
+            if not match or len(symbols) != 1 or symbols[0].startswith("u_"):
+                raise ValueError(
+                    "Use one caller and --definition LINE:COLUMN. Copy the positive UTF-8 "
+                    "byte column from --line's window.calls."
+                )
+            position = int(match[1]), int(match[2])
+            candidate = workspace_argument(args.workspace or ".")
+            if str(candidate) != str(candidate.resolve()):
+                raise ValueError("Use the exact, unlinked workspace for --definition.")
+        request = InspectRequest(
+            symbols, line=position[0] if position else args.line, share_siblings=True
+        )
     try:
         root = ensure_navigation_ready(args.workspace or detect_workspace_root())
         index = SymbolIndex(db_path(root), read_only=True)
         if isinstance(request, OrientRequest):
             raw = orient_workspace(index, request, workspace_root=root)
+        elif position:
+            caller = request.symbols[0]
+            raw = shared.shared_definition(root, caller, *position) or resolve_call_use(
+                index, select_workspace(root, None, ()) or PathOwners(root, {}), caller, *position
+            )
         else:
             raw = inspect_symbols(index, request, workspace_root=root)
     except (OSError, sqlite3.Error) as exc:
@@ -183,7 +209,11 @@ with diagnostics on stderr.""",
         metavar="SYMBOL",
         help=f"1-{MAX_SYMBOLS} handles or stable IDs. Use - for stdin (lines or JSON array)",
     )
-    inspect.add_argument("--line", type=int, help="Show verified source around a line (1-based)")
+    location = inspect.add_mutually_exclusive_group()
+    location.add_argument("--line", type=int, help="Show verified source around a line (1-based)")
+    location.add_argument(
+        "--definition", metavar="LINE:COLUMN", help="Resolve one saved call in a trusted project"
+    )
     for parser in (orient, inspect):
         parser.add_argument(
             "--workspace",

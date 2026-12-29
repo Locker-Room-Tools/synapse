@@ -105,10 +105,15 @@ def test_paired_discovery_survives_missing_go_helper(
         assert group and group.owners["go"] is None
         host = group.owners["typescript"]
         assert isinstance(host, TypeScriptWorkspace) and group.owners["tsx"] is host
+        once = approved_workspace(root, ("tsconfig.json",))
+        assert once and (single := once.owners["typescript"])
+        single.analyze_once()
+        assert single.current()
         with group.watch(events=False):
             wait(lambda: bool(host.current()))
             (root / "tsconfig.json").unlink()
             assert host.current() is None
+            assert single.current() is None
         assert host.calls() is None
 
 
