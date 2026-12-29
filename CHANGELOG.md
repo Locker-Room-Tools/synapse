@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- On macOS arm64, install the Go 1.26.2 or .NET 11 helper with
+  `synapse backend install go` or `synapse backend install csharp`.
+  Each command downloads one public release asset and verifies its pinned digest.
+
 - Preview Go and C# project choices and prerequisites with
   `synapse backend install --detect`. The preview never installs helpers.
 - On POSIX, use `synapse trust .` to allow project tools in one workspace,

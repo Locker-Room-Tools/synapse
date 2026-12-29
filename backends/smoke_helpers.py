@@ -15,6 +15,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 
+from synapse.cli.backend_release import release_asset
 from synapse.core.watch import wait_for_watch_to_stop
 from synapse.core.watch.supervisor import request_watch_stop
 
@@ -108,6 +109,9 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
     os.environ["SYNAPSE_DATA_DIR"] = str(work / "data")
     data = json.loads(manifest.read_bytes())
     assert version("locker-room-tools-synapse-mcp") == data["wheel_version"]
+    for family in ("go", "csharp"):
+        asset = data[family]
+        assert release_asset(family) == (asset["filename"], asset["size"], asset["sha256"]), family
     for args in (
         ["go", "--helper", str(stage / "synapse-go"), "--sha256", data["go"]["sha256"]],
         ["csharp", "--package", str(stage / "roslyn")],

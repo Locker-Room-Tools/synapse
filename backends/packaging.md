@@ -22,6 +22,19 @@ Each asset record has `filename`, integer byte `size` and lowercase hex `sha256`
 Each Roslyn file has `size` and `sha256`. Preserve the exact manifest bytes.
 The release workflow attests all four files with GitHub build provenance.
 
+## Release pins
+
+Before pinning the plugin wheel, build the helpers twice and compare their
+sizes and SHA-256 values. Review changes in the SDKs and dependencies before
+updating `src/synapse/cli/backend_release.py`. The client downloads only
+the selected asset and checks it against the installed wheel. For local
+installs the caller supplies the approved executable or directory.
+
+The release smoke test compares both records with the installed wheel
+before PyPI publication. The workflow verifies the manifest attestation
+in CI. A mismatch blocks publication. The following procedure is for
+maintainers staging the full set offline.
+
 ## Verify and stage
 
 Start with the release's trusted source, an independently approved tag and its

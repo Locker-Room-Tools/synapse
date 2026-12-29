@@ -33,6 +33,7 @@ from synapse.cli.backend import (
     install_java,
     install_kotlin,
     install_package,
+    install_release,
     install_typescript,
     kotlin_home,
     list_backends,
@@ -1128,7 +1129,7 @@ def build_parser() -> ArgumentParser:
     install_backend = backend_commands.add_parser(
         "install",
         allow_abbrev=False,
-        help="Install a local helper or preview workspace requirements",
+        help="Install a helper or preview workspace requirements",
         usage="%(prog)s --detect [--workspace DIR]\n       %(prog)s PROVIDER [OPTIONS]",
     )
     install_backend.add_argument(
@@ -1145,12 +1146,19 @@ def build_parser() -> ArgumentParser:
         backend_install_parser=install_backend, func=preview_backend_install
     )
     providers = install_backend.add_subparsers(dest="backend_provider")
-    csharp = providers.add_parser("csharp", help="Install a trusted local Roslyn build")
+    release_help = (
+        "Download the matching macOS arm64 release over HTTPS and verify "
+        "its packaged SHA-256 before running --info. Supply local files for offline setup."
+    )
+    csharp = providers.add_parser(
+        "csharp",
+        help="Install release or local Roslyn",
+        description=release_help + " The release requires a .NET 11 SDK and runtime.",
+    )
     csharp.add_argument(
         "--package",
-        required=True,
         type=Path,
-        help="Absolute Release directory. Runs RoslynProject.dll --info.",
+        help="Absolute trusted Release directory. Runs RoslynProject.dll --info.",
     )
     csharp.set_defaults(func=install_package, family="csharp")
     python = providers.add_parser("python", help="Install a trusted local Pyright package")
@@ -1171,11 +1179,15 @@ def build_parser() -> ArgumentParser:
         help="Absolute directory containing bin and scip. Runs analyzer and decoder checks.",
     )
     rust.set_defaults(func=install_package, family="rust")
-    go = providers.add_parser("go", help="Install a trusted local Go helper")
-    go.add_argument(
-        "--helper", required=True, type=Path, help="Absolute executable path. Runs --info."
+    go = providers.add_parser(
+        "go",
+        help="Install release or local Go helper",
+        description=release_help + " The release requires Go 1.26.2.",
     )
-    go.add_argument("--sha256", required=True, help="Expected SHA-256 from a trusted source")
+    go.add_argument(
+        "--helper", type=Path, help="Absolute trusted executable path. Requires --sha256."
+    )
+    go.add_argument("--sha256", help="Expected SHA-256 from a trusted source")
     go.set_defaults(func=install_go)
     providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
         func=install_java
@@ -1461,6 +1473,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 install_parser.error("choose a backend provider or use --detect")
         elif namespace.detect or namespace.detect_workspace is not None:
             install_parser.error("use --detect [--workspace DIR] without a backend provider")
+        elif namespace.backend_provider == "go":
+            if (namespace.helper is None) != (namespace.sha256 is None):
+                install_parser.error("provide --helper and --sha256 together")
+            if namespace.helper is None:
+                namespace.func = install_release
+        elif namespace.backend_provider == "csharp" and namespace.package is None:
+            namespace.func = install_release
     func = getattr(namespace, "func", None)
     if func is None:
         parser.print_help()
