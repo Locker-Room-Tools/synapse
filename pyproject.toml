@@ -26,6 +26,7 @@ dependencies = [
     "pathspec>=1.1.1",
     # Transitive via mcp; require the symlink-escape fixes for both secrets sources.
     "pydantic-settings>=2.16.3",
+    "pywin32>=311 ; sys_platform == 'win32'",
     "ruamel-yaml>=0.19.1",
     "tree-sitter>=0.25",
     "tree-sitter-c-sharp>=0.24.0,<0.25",

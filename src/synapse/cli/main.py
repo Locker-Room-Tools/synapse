@@ -621,7 +621,7 @@ def _handle_serve(args: Namespace) -> int:
     if (
         args.workspace
         and (selected or java or kotlin or args.phpantom or hasattr(args, "swift_sourcekit_lsp"))
-        and workspace_argument(args.workspace) != require_workspace_path(args.workspace)
+        and str(workspace_argument(args.workspace)) != str(require_workspace_path(args.workspace))
     ):
         raise ValueError("Use an unlinked workspace for explicit project tools.")
     if selected:

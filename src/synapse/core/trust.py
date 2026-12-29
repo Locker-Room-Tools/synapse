@@ -3,6 +3,7 @@
 import hashlib
 import os
 import stat
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -105,8 +106,23 @@ def _read(fd: int, name: str) -> bytes:
         return stream.read(_LIMIT + 1)
 
 
+@contextmanager
+def _windows_errors() -> Iterator[None]:
+    import pywintypes  # type: ignore[import-untyped]
+
+    try:
+        yield
+    except pywintypes.error as exc:
+        raise OSError(str(exc)) from exc
+
+
 def persistent_trust(root: Path) -> bool:
     """Check only the saved grant. Status and server lookups never create storage."""
+    if sys.platform == "win32":
+        with _windows_errors():
+            from synapse.core.trust_windows import saved
+
+            return saved(root)
     expected = _record(root)
     try:
         with _store() as fd:
@@ -141,6 +157,11 @@ def trusted_roots() -> frozenset[Path]:
             root = Path(grant)
             if is_trusted(root):
                 roots.add(root)
+        elif sys.platform == "win32":
+            with _windows_errors():
+                from synapse.core.trust_windows import roots as windows_roots
+
+                return windows_roots()
         else:
             with _store() as fd:
                 for name in os.listdir(fd):
@@ -156,6 +177,12 @@ def trusted_roots() -> frozenset[Path]:
 
 def set_workspace_trust(root: Path, *, revoke: bool) -> None:
     """Only the explicit host CLI may call this. Never overwrite an existing record."""
+    if sys.platform == "win32":
+        with _windows_errors():
+            from synapse.core.trust_windows import saved
+
+            saved(root, revoke=revoke)
+            return
     record = _record(root)
     name = _key(root)
     try:

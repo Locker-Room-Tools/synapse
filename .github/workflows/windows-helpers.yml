@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - name: Check directory identity and unsafe controls without granting trust
+      - name: Check NTFS identity and disposable grants with the installed wheel
         shell: pwsh
         run: |
           $work = New-Item -ItemType Directory -Path "C:\synapse-probe"
@@ -28,7 +28,8 @@ jobs:
           uv python install 3.12 --no-bin
           uv venv --managed-python --python 3.12 "$work\env"
           $python = "$work\env\Scripts\python.exe"
-          uv pip install --python $python --link-mode copy pywin32==311
+          uv build --wheel
+          uv pip install --python $python --link-mode copy (Get-Item dist/*.whl).FullName
           Copy-Item backends/check_windows_trust.py $work
           $password = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString("N")) -AsPlainText -Force
           $user = New-LocalUser -Name SynapseProbe -Password $password
