@@ -10,7 +10,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 GO = {
     "GOOS": "darwin",
@@ -41,7 +41,11 @@ def pack(root: Path, output: Path) -> dict[str, Any]:
                 continue
             name = path.relative_to(root).as_posix()
             files[name] = fingerprint(path)
-            archive.write(path, name)
+            # Keep wheel pins independent of checkout timestamps and umask.
+            member = ZipInfo(name)
+            member.create_system = 3
+            member.external_attr = (stat.S_IFREG | 0o644) << 16
+            archive.writestr(member, path.read_bytes(), compress_type=ZIP_DEFLATED)
     return files
 
 

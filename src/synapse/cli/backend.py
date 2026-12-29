@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_detection import discover_backend_manifests
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
+from synapse.cli.backend_release import stage_release
 from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import (
@@ -116,7 +117,18 @@ def _check_pyright(stage: Path, node: str) -> None:
         raise ValueError("Incompatible Pyright CLI.")
 
 
-def install_package(args: Namespace) -> int:
+def install_release(args: Namespace) -> int:
+    with TemporaryDirectory() as tmp:
+        stage = Path(tmp) / "verified"
+        identity = stage_release(args.backend_provider, stage)
+        if args.backend_provider == "go":
+            return install_go(Namespace(helper=stage / "synapse-go", sha256=identity))
+        return install_package(
+            Namespace(family="csharp", package=stage / "roslyn"), provider=identity
+        )
+
+
+def install_package(args: Namespace, *, provider: str | None = None) -> int:
     source: Path = args.package
     family: str = args.family
     name, tool, requirement = {
@@ -160,8 +172,9 @@ def install_package(args: Namespace) -> int:
                 _check_pyright(stage, runtime)
             else:
                 _check_roslyn_files(stage)
-                if roslyn_provider(Path(runtime), stage / current.name) is None:
-                    raise ValueError("Incompatible Roslyn helper protocol.")
+                observed = roslyn_provider(Path(runtime), stage / current.name)
+                if observed is None or (provider is not None and observed != provider):
+                    raise ValueError("Incompatible Roslyn helper protocol or provider.")
             if (
                 active
                 and os.access(current, os.X_OK if family == "rust" else os.R_OK)
@@ -578,6 +591,8 @@ def preview_backend_install(args: Namespace) -> int:
         ]
         print(f"\n{label} | Requires on PATH: {', '.join(tools)}")
         flags = "--helper FILE --sha256 DIGEST" if family == "go" else "--package DIR"
+        if family in {"go", "csharp"}:
+            print(f"  macOS arm64 release: synapse backend install {family}")
         print(f"  Manual helper setup: synapse backend install {family} {flags}")
         if family == "csharp":
             print("  Requires restored obj/project.assets.json beside the selected project.")

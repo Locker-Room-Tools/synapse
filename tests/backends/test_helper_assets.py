@@ -1,6 +1,7 @@
 """Release verification uses trusted manifest bytes and never probes downloaded executables."""
 
 import json
+import os
 import runpy
 import stat
 from pathlib import Path
@@ -98,3 +99,17 @@ def test_invalid_zip(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="Unsafe|Duplicate|Invalid digest"):
         api["unpack"](archive, files, tmp_path / "target")
     assert not (tmp_path / "escape").exists()
+
+
+def test_pack_ignores_build_times_and_permissions(tmp_path: Path) -> None:
+    root = tmp_path / "release"
+    root.mkdir()
+    dll = root / "example.dll"
+    dll.write_bytes(b"assembly")
+    first = tmp_path / "first.zip"
+    second = tmp_path / "second.zip"
+    api["pack"](root, first)
+    dll.chmod(0o600)
+    os.utime(dll, (0, 0))
+    api["pack"](root, second)
+    assert first.read_bytes() == second.read_bytes()

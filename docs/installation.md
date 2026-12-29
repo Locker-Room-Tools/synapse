@@ -948,6 +948,44 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 ### Verified paths in trusted projects
 
+#### Detect projects and install a helper
+
+Run `synapse backend install --detect` from the repository root to preview
+Go modules, Go workspaces and C# projects. The preview reads names only.
+It cannot verify SDK readiness or membership in a shared build. If several
+projects match, review the suggested [manifest choices](#select-projects-by-manifest).
+
+On macOS arm64, choose the command for your language. Go requires Go 1.26.2.
+Roslyn requires the .NET 11 SDK and runtime, plus a restored project.
+
+```sh
+synapse backend install go
+synapse backend install csharp
+```
+
+Each command downloads only that helper from the matching public GitHub
+release over HTTPS. Synapse checks the size and SHA-256 recorded in the
+installed package before extraction or execution. No GitHub login or GitHub
+CLI is needed. If the asset is unavailable or you work offline, use the
+[local Go executable](#offline-go-helper) or [Roslyn directory](#offline-roslyn-helper).
+Installation grants no workspace access.
+
+#### Remember a trusted workspace
+
+On POSIX, review the project and its build inputs first. Granting trust
+allows project code to run. From the exact workspace root, run
+
+```sh
+synapse trust .
+synapse trust status .
+```
+
+Restart the MCP server to use the saved grant. The grant belongs to the
+host profile and the selected directory. Sibling directories need their own
+approval. To withdraw the grant, run `synapse trust revoke .` and restart
+the server. Already running tools can continue until shutdown. An explicit
+session grant takes precedence and must be removed separately.
+
 #### Start one trusted client session
 
 If you already use the Synapse plugin in Codex, Claude Code or OpenCode,
@@ -1000,7 +1038,7 @@ Use `claude-code` or `opencode` instead of `codex` for those clients.
 The launcher sets `SYNAPSE_TRUSTED_WORKSPACE` for the client and its
 descendants, including other threads in that process. It leaves the parent
 shell and client configuration unchanged. Exit the client and restart it
-normally without that variable to return to structural navigation.
+normally without that variable. If you also saved a workspace grant, revoke it to return to structural navigation.
 
 Starting the client does not verify a call. Ask the agent to
 [open a known call](tools.md#opening-a-verified-call-by-position) and check
