@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -12,8 +13,10 @@ from synapse.cli.main import main
 from synapse.core import lifecycle
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
+from synapse.core.trust import SESSION_GRANT
 from synapse.core.workspace import db_path
 from synapse.mcp.tools import synapse_inspect, synapse_orient
+from tests.core.navigation.test_backend_path import setup_project
 
 
 @pytest.fixture
@@ -128,6 +131,51 @@ def test_continuation_and_stale_file(project: Path, capsys: pytest.CaptureFixtur
     assert query(capsys, "inspect", "s_" + "Z" * 22)["missing"] == ["s_" + "Z" * 22]
 
 
+def test_only_definition_selects_the_provider(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, host, request = setup_project(project)
+    monkeypatch.setattr(host, "_provider", "rust-analyzer")
+    monkeypatch.setenv(SESSION_GRANT, str(project))
+    monkeypatch.delenv("SYNAPSE_CSHARP_PROJECT", raising=False)
+    caller = request.symbols[0]
+    with patch("synapse.mcp.workspace.project_workspace", return_value=host) as select:
+        target = query(capsys, "orient", "foo")["matches"][0]["handle"]
+        query(capsys, "inspect", caller)
+        calls = query(capsys, "inspect", caller, "--line", "1")["window"]["calls"]
+        (column,) = (site["column"] for site in calls if site["name"] == "foo")
+        select.assert_not_called()
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps([caller])))
+        result = query(capsys, "inspect", "-", "--definition", f"1:{column}")
+        select.assert_called_once_with(project)
+    assert result["definition"]["handle"] == target
+    assert result["definition"]["provider"] == "rust-analyzer"
+
+
+def test_line_and_definition_are_exclusive(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["inspect", "one", "--line", "3", "--definition", "3:12"])
+    out, err = capsys.readouterr()
+    assert exc.value.code == 2 and not out and "--definition" in err and "--line" in err
+
+
+def test_definition_requires_exact_approval(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(SESSION_GRANT, raising=False)
+    caller = query(capsys, "orient", "checkout")["matches"][0]["handle"]
+    args = ("inspect", caller, "--definition", "3:12")
+    assert query(capsys, *args)["definition_rejected"] == "untrusted"
+    monkeypatch.setenv(SESSION_GRANT, str(project))
+    assert query(capsys, *args)["definition_rejected"] == "unavailable"
+    assert main([*args, "--workspace", str(project / "app" / "..")]) == 2
+    out, err = capsys.readouterr()
+    assert not out and "workspace" in err
+    monkeypatch.delenv(SESSION_GRANT)
+    assert query(capsys, *args)["definition_rejected"] == "untrusted"
+    assert query(capsys, "inspect", caller)["symbols"][0]["name"] == "checkout"
+
+
 @pytest.mark.parametrize(
     ("args", "data"),
     [
@@ -140,6 +188,12 @@ def test_continuation_and_stale_file(project: Path, capsys: pytest.CaptureFixtur
         (["inspect", "-"], "s_abc\n" * 9),
         (["inspect", "-", "other"], ""),
         (["inspect", "one", "--line", "0"], ""),
+        (["inspect", "one", "--definition", "3"], ""),
+        (["inspect", "one", "--definition", "0:12"], ""),
+        (["inspect", "one", "--definition", "3:0"], ""),
+        (["inspect", "one", "--definition", "3:1:2"], ""),
+        (["inspect", "-", "--definition", "3:12"], "one\ntwo"),
+        (["inspect", "c_example@1:abc", "--definition", "3:12"], ""),
         (["orient", "--workspace", "missing"], ""),
     ],
 )

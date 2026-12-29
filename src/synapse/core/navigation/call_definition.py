@@ -5,6 +5,7 @@ import json
 import re
 from collections import Counter
 from contextlib import nullcontext
+from threading import Event
 from typing import TYPE_CHECKING
 
 from synapse.core.index import (
@@ -96,6 +97,36 @@ async def await_call_use(
         return render_definition({"gap": gap}, "saved-csharp-definition")
     with index.read_session() as reads:
         return _inspect_use(reads, host, caller, line, column, host.provider, expected=generation)
+
+
+def resolve_call_use(
+    index: SymbolIndex,
+    workspace: "SemanticWorkspace | PathOwners",
+    caller: str,
+    line: int,
+    column: int,
+    *,
+    previous: "SemanticWorkspace | None" = None,
+    stop: Event | None = None,
+) -> str:
+    """Run one explicit lookup on a fresh host, outside the index read transaction."""
+    from synapse.core.watch import PathOwners
+
+    if is_trusted(workspace.root):
+        with index.read_session() as reads:
+            owner = _owner(reads, caller)
+        if not owner:
+            return render_definition({"gap": "unknown-caller"}, "saved-call-definition")
+        host = (
+            workspace.owner_for(owner.language, owner.file_path)
+            if isinstance(workspace, PathOwners)
+            else workspace
+        )
+        if host and owner.language in definition_languages(host):
+            host.analyze_once(previous, stop)
+        elif host:
+            return render_definition({"gap": "unsupported-site"}, "saved-call-definition")
+    return inspect_call_use(index, workspace, caller, line, column)
 
 
 def inspect_call_use(

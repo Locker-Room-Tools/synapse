@@ -354,6 +354,32 @@ def test_project_definition(
                         column=site["column"],
                     )
                     assert destination["definition"]["line"] == line
+                    shell = subprocess.run(
+                        [
+                            sys.executable,
+                            "-I",
+                            "-m",
+                            "synapse",
+                            "inspect",
+                            handles["quote"],
+                            "--workspace",
+                            str(root),
+                            "--definition",
+                            f"5:{site['column']}",
+                            "--json",
+                        ],
+                        cwd=tmp_path,
+                        env=params.env,
+                        capture_output=True,
+                        check=True,
+                        timeout=45,
+                    )
+                    assert not shell.stderr and len(shell.stdout.splitlines()) == 1
+                    actual = json.loads(shell.stdout)
+                    expected = destination["definition"].copy()
+                    expected["handle"] = expected.pop("h")
+                    assert actual["definition"] == expected
+                    assert actual["coverage"] == destination["coverage"]
 
                 await overload(3)
                 async with asyncio.timeout(45):
