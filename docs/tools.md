@@ -90,6 +90,53 @@ For evidence still missing after a focused follow-up, use an exact-text
 search or file read for the specific gap and report whatever remains
 unresolved.
 
+## Navigate from the shell
+
+With the [CLI installed](installation.md), run these commands from a repository
+root. Install the parsers once with `synapse grammars install`. Navigation
+uses the same local index and watcher as MCP. The first call can initialize
+the workspace. No agent connection is required.
+
+```sh
+synapse orient
+synapse orient sync_records --path-scope app --json
+```
+
+Omit terms for the repository map or pass up to 12 literal names and paths.
+The default root is the nearest Git root, falling back to the current
+directory. To select a different root, pass the same `--workspace DIR` to
+both commands. Use `--path-scope` to narrow a search within that root.
+
+Select `sync_records` in `app/factory.py` from the example above.
+Both commands print indented JSON by default. Use `--json` for one compact
+line. This pipeline uses [jq](https://jqlang.org/) to pick the handles.
+The CLI accepts one handle per line or a JSON array of strings on stdin.
+
+```sh
+matches=$(synapse orient sync_records --json)
+printf '%s\n' "$matches" |
+  jq -r '.matches[] | select(.file == "app/factory.py" and .name == "sync_records") | .handle' |
+  synapse inspect - --json
+```
+
+Inspect up to eight handles or stable IDs per request. Pass them as arguments
+or use `-` alone to read up to 65,536 characters from stdin. An empty or
+oversized batch exits with code 2 and a diagnostic on stderr. Narrow the
+search or split the selection before retrying. A valid query exits with
+code 0 even if a symbol is missing.
+
+- Use `symbols[].src.text` for source. Pass `src.next` alone to read the next
+  slice in `continuations`. To inspect line 9 of a selected function, run
+  `synapse inspect "$handle" --line 9 --json` with that function's handle.
+- Join callers and callees by non-null `handle`. Each group carries the
+  declaration's `file` and `line` when known. Its `sites` describe each use,
+  including `resolution`, `confidence` and `usage_kind`. Keep `refs_in` and
+  `refs_out` separate from calls. Two functions can have the same name.
+- Check `coverage`, `payload_complete`, `missing`, `continuation_rejected`
+  and `window_rejected`. A stale source can leave an indexed relation with a
+  null use line. `core_budget` describes the compact evidence selected before
+  CLI expansion. The expanded JSON can be larger.
+
 ## Tool profiles
 
 `synapse serve --profile default` exposes `synapse_orient` and

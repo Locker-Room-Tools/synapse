@@ -62,6 +62,7 @@ from synapse.cli.installer import (
     uninstall_global_mcp_server,
     uninstall_mcp_server,
 )
+from synapse.cli.navigation import add_navigation_parsers
 from synapse.core.indexing import IndexStats, index_workspace
 from synapse.core.languages import LANGUAGES
 from synapse.core.languages.grammars import GrammarNotInstalledError
@@ -1039,6 +1040,8 @@ def build_parser() -> ArgumentParser:
     options.add_argument("--skip", metavar="VERSION", help="Skip automatic offers for this version")
     options.add_argument("--disable", action="store_true", help="Disable automatic checks")
     update_parser.set_defaults(func=updates.run_update)
+
+    add_navigation_parsers(subparsers)
 
     index_parser = subparsers.add_parser("index", help="Index a workspace")
     index_parser.add_argument("path", nargs="?", default=".")

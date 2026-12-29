@@ -21,6 +21,7 @@ from synapse.core.navigation.call_definition import (
     inspect_kotlin_use,
 )
 from synapse.core.navigation.inspection import (
+    MAX_SYMBOLS,
     InspectFocus,
     InspectMode,
     InspectRequest,
@@ -28,7 +29,7 @@ from synapse.core.navigation.inspection import (
     inspect_backend_target,
     inspect_symbols,
 )
-from synapse.core.navigation.orient import OrientRequest, orient_workspace
+from synapse.core.navigation.orient import MAX_TERMS, OrientRequest, orient_workspace
 from synapse.core.navigation.preview import preview_orientation
 from synapse.core.navigation.saved import (
     inspect_clang_use,
@@ -43,6 +44,8 @@ __all__ = [
     "INSPECT_DEFAULT_TOKEN_BUDGET",
     "ORIENT_DEFAULT_TOKEN_BUDGET",
     "PUBLIC_MAX_TOKEN_BUDGET",
+    "MAX_SYMBOLS",
+    "MAX_TERMS",
     "InspectFocus",
     "InspectMode",
     "InspectRequest",
