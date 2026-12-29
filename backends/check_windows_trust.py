@@ -1,101 +1,21 @@
-"""Probe local NTFS directory identity and access in a disposable tree. Never grant trust."""
+"""Exercise NTFS access and saved grants in a disposable tree."""
 
+import os
 import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import ntsecuritycon as access
-import win32api
-import win32con as flags
-import win32file
-import win32profile
 import win32security as security
 
-token = security.OpenProcessToken(win32api.GetCurrentProcess(), flags.TOKEN_QUERY)
-try:
-    PROFILE = Path(win32profile.GetUserProfileDirectory(token))
-    USER = security.GetTokenInformation(token, security.TokenUser)[0]
-finally:
-    token.Close()
-OWNER_RIGHTS = security.ConvertStringSidToSid("S-1-3-4")
-OWNERS = (
-    USER,
-    security.ConvertStringSidToSid("S-1-5-18"),
-    security.ConvertStringSidToSid("S-1-5-32-544"),
-    security.LookupAccountName(None, r"NT SERVICE\TrustedInstaller")[0],
-)
-REPLACE = (
-    flags.DELETE
-    | flags.WRITE_DAC
-    | flags.WRITE_OWNER
-    | flags.GENERIC_ALL
-    | flags.GENERIC_WRITE
-    | access.FILE_DELETE_CHILD
-    | access.FILE_WRITE_ATTRIBUTES
-    | access.FILE_WRITE_EA
-)
+from synapse.core.trust import SESSION_GRANT, is_trusted, persistent_trust, trusted_roots
+from synapse.core.trust_windows import OWNERS, PROFILE, _walk
 
 
-def identity(path: Path) -> tuple[int, int, int]:
-    if not path.is_absolute() or len(path.drive) != 2 or win32file.GetDriveType(path.anchor) != 3:
-        raise ValueError("fixed drive")
-    _, _, _, capabilities, filesystem = win32api.GetVolumeInformation(path.anchor)
-    if filesystem != "NTFS" or not capabilities & flags.FILE_PERSISTENT_ACLS:
-        raise ValueError("NTFS permissions")
+def identity(path: Path) -> bytes:
     with ExitStack() as held:
-        for directory in (*reversed(path.parents), path):
-            handle = win32file.CreateFile(
-                str(directory),
-                flags.READ_CONTROL | access.FILE_READ_ATTRIBUTES,
-                flags.FILE_SHARE_READ | flags.FILE_SHARE_WRITE,
-                None,
-                flags.OPEN_EXISTING,
-                flags.FILE_FLAG_BACKUP_SEMANTICS | win32file.FILE_FLAG_OPEN_REPARSE_POINT,
-                None,
-            )
-            held.callback(handle.Close)
-            attrs, _, _, _, volume, _, _, _, high, low = win32file.GetFileInformationByHandle(
-                handle
-            )
-            if (
-                attrs & flags.FILE_ATTRIBUTE_REPARSE_POINT
-                or not attrs & flags.FILE_ATTRIBUTE_DIRECTORY
-            ):
-                raise ValueError("reparse or non-directory")
-            if win32file.GetFinalPathNameByHandle(handle, 0) != "\\\\?\\" + str(directory):
-                raise ValueError("alternate spelling")
-            descriptor = security.GetSecurityInfo(
-                handle,
-                security.SE_FILE_OBJECT,
-                security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION,
-            )
-            owner = descriptor.GetSecurityDescriptorOwner()
-            if owner not in OWNERS or (directory == path and owner != USER):
-                raise ValueError(f"untrusted owner of {directory}")
-            acl = descriptor.GetSecurityDescriptorDacl()
-            if acl is None:
-                raise ValueError("null DACL")
-            forbidden = REPLACE
-            if directory == path:
-                forbidden |= access.FILE_ADD_FILE | access.FILE_ADD_SUBDIRECTORY
-            for index in range(acl.GetAceCount()):
-                (kind, inheritance), mask, sid = acl.GetAce(index)
-                if inheritance & flags.INHERIT_ONLY_ACE or kind == security.ACCESS_DENIED_ACE_TYPE:
-                    continue
-                if kind != security.ACCESS_ALLOWED_ACE_TYPE:
-                    raise ValueError("unsupported ACE")
-                # OWNER RIGHTS applies to the owner already verified on this handle.
-                if sid == OWNER_RIGHTS:
-                    sid = owner
-                if sid not in OWNERS and mask & forbidden:
-                    principal = security.ConvertSidToStringSid(sid)
-                    raise ValueError(
-                        f"untrusted write on {directory} by {principal}, mask {mask:#x}"
-                    )
-        if not (high or low):
-            raise ValueError("missing file ID")
-        return volume, high, low
+        return _walk(path, held).partition(b"\n")[0]
 
 
 def reject(path: Path, reason: str) -> None:
@@ -133,7 +53,65 @@ def probe(parent: Path) -> None:
     print("NTFS directory controls passed")
 
 
+def approvals(parent: Path) -> None:
+    data = parent / "data"
+    os.environ["SYNAPSE_DATA_DIR"] = str(data)
+    root = parent / "Trusted Project"
+    root.mkdir()
+    sibling = parent / "Adjacent"
+    sibling.mkdir()
+
+    def cli(*args: str, ok: bool = True) -> None:
+        result = subprocess.run([sys.executable, "-I", "-m", "synapse", "trust", *args], cwd=root)
+        assert result.returncode == (0 if ok else 2), args
+
+    cli("status", ".")
+    cli("revoke", ".")
+    assert not trusted_roots() and not data.exists()
+    data.mkdir()
+    (data / ".git").touch()
+    cli(".", ok=False)
+    assert not (data / "trust-windows").exists()
+    (data / ".git").unlink()
+    cli(".")
+    cli(str(root))
+    assert persistent_trust(root) and trusted_roots() == {root}
+    child = root / "child"
+    child.mkdir()
+    assert not is_trusted(child)
+    cli(str(parent / root.name.lower()), ok=False)
+    assert not is_trusted(sibling) and not is_trusted(parent / root.name.lower())
+    os.environ[SESSION_GRANT] = str(sibling)
+    assert not is_trusted(root) and trusted_roots() == {sibling}
+    os.environ[SESSION_GRANT] = ""
+    assert not is_trusted(root) and not trusted_roots()
+    del os.environ[SESSION_GRANT]
+    root.rename(parent / "Old")
+    root.mkdir()
+    assert not is_trusted(root) and not trusted_roots()
+    cli(".", ok=False)
+    cli("revoke", ".")
+    cli(".")
+    assert trusted_roots() == {root}
+    cli("revoke", ".")
+    cli("revoke", ".")
+    assert not persistent_trust(root) and not trusted_roots()
+    cli(".")
+    (file,) = (data / "trust-windows").iterdir()
+    link = parent / "link"
+    os.link(file, link)
+    assert not is_trusted(root) and not trusted_roots()
+    cli("revoke", ".", ok=False)
+    link.unlink()
+    assert is_trusted(root)
+    subprocess.run(["icacls", file, "/grant", "*S-1-1-0:(R)"], check=True)
+    assert not is_trusted(root) and not trusted_roots()
+    cli("revoke", ".", ok=False)
+    print("Saved grant controls passed")
+
+
 if __name__ == "__main__":
     assert not security.CheckTokenMembership(None, OWNERS[2]), "Expected a standard account"
     with TemporaryDirectory(dir=PROFILE) as temporary:
         probe(Path(temporary))
+        approvals(Path(temporary))

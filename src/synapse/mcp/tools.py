@@ -218,7 +218,9 @@ class NavigationTools:
             if result is not None:
                 return result
         root = _navigation_workspace(workspace_path)
-        if isinstance(self.workspace, PluginWorkspace) and _workspace_input(workspace_path) == root:
+        if isinstance(self.workspace, PluginWorkspace) and str(
+            _workspace_input(workspace_path)
+        ) == str(root):
             self.workspace.select(root)
         return orient_workspace(
             SymbolIndex(db_path(root), read_only=True), request, workspace_root=root
@@ -273,7 +275,7 @@ class NavigationTools:
         root = _navigation_workspace(workspace_path)
         index = SymbolIndex(db_path(root), read_only=True)
         if self.workspace is None or (
-            workspace_path != "." and _workspace_input(workspace_path) != root
+            workspace_path != "." and str(_workspace_input(workspace_path)) != str(root)
         ):
             return inspect_symbols(index, request, workspace_root=root)
         if mode == "path":
@@ -327,7 +329,7 @@ class DefinitionInspection:
             )
         root = _workspace_root(workspace_path)
         approved = root in self.root if isinstance(self.root, frozenset) else root == self.root
-        if not approved or _workspace_input(workspace_path) != root:
+        if not approved or str(_workspace_input(workspace_path)) != str(root):
             raise ValueError("Definition lookup requires the host-approved workspace")
         ensure_navigation_ready(root)
         if self.backend is None:

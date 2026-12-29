@@ -975,7 +975,7 @@ Installation runs no project tools and grants no workspace access.
 
 #### Remember a trusted workspace
 
-On POSIX, review the project and its build inputs first. Granting trust
+Review the project and its build inputs first. Granting trust
 allows project code to run. From the exact workspace root, run
 
 ```sh
@@ -988,6 +988,14 @@ host profile and the selected directory. Sibling directories need their own
 approval. To withdraw the grant, run `synapse trust revoke .` and restart
 the server. Already running tools can continue until shutdown. An explicit
 session grant takes precedence and must be removed separately.
+
+On Windows, use an owner-controlled directory on a fixed local NTFS drive.
+Use the exact path and capitalization. Synapse rejects junctions, network
+paths and directories writable by other ordinary users. It keeps grants
+in a private `trust-windows` directory under the Synapse data directory.
+Replacing a project directory invalidates its grant. Revoke the old grant
+at that path before approving the replacement. If the checks fail, structural
+navigation remains available.
 
 #### Start one trusted client session
 

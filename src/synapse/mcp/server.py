@@ -192,7 +192,7 @@ def run(
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    exact = workspace_argument(workspace_path or ".") == workspace_root
+    exact = str(workspace_argument(workspace_path or ".")) == str(workspace_root)
     workspace = (
         select_workspace(workspace_root, approved_manifests, approved_monitors) if exact else None
     )

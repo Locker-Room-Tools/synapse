@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, use `synapse trust`, `synapse trust status` and
+  `synapse trust revoke` for an exact local NTFS workspace. Explicit session
+  approval still takes precedence.
+
 ## [0.43.0] - 2026-12-29
 
 ### Added
