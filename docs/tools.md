@@ -69,7 +69,7 @@ resolution, confidence, and usage kind.
 | --- | --- |
 | Orientation reports `unmatched_terms`, `crowded_terms`, or omitted candidates | Retry with a more specific name or a narrower `path_scope`. |
 | Inspection reports partial extraction or omitted evidence | Check `coverage` and the relation counts before drawing conclusions. Follow a returned handle or use a relevant [focus](#choosing-an-inspection-focus). Pass [`src.next`](#source-continuation) if the missing lines matter. |
-| A trusted definition lookup returns `definition_rejected="no-evidence"` | Check the containing symbol and the first UTF-8 byte column of the identifier in the saved file. If the position is correct, the destination remains unresolved. Use [ordinary line inspection](#opening-a-known-line) for structural source. |
+| A trusted definition lookup returns `definition_rejected="no-evidence"` | [Open the saved line](#opening-a-known-line) in the containing symbol. Check the identifier against `window.calls` or the source. If the position is correct, the destination remains unresolved. |
 
 The example inspection returns `payload_complete: true`, yet
 `coverage.exhaustive` is false and Python extraction is `partial`. You can
@@ -434,9 +434,19 @@ Start `synapse serve --workspace DIR` with a trusted [project
 backend](installation.md#optional-tool-directories) or use the
 [Codex plugin](installation.md#codex-project-selection) with the same
 grant and include the absolute `workspace_path` on every call. When the server
-advertises `mode="definition"`, pass the containing symbol and the first
-byte of the called name. For a line containing exactly `return leaf()`
-on line 4, use
+advertises `mode="definition"`, pass the containing symbol, the line and
+the first UTF-8 byte column of the called name. Both numbers start at one.
+
+If you only know the line, [open it](#opening-a-known-line) first.
+
+```json
+{"symbols":["<caller>"],"line":4}
+```
+
+For a line containing exactly `return leaf()`, an indexed call in
+`window.calls` looks like `{"name":"leaf","column":8}`. Reuse that column
+with the same caller and line. If you already know the position, go
+straight to this request.
 
 ```json
 {"symbols":["<caller>"],"mode":"definition","line":4,"column":8}
@@ -471,12 +481,7 @@ skip this wait. If the file changes, check the saved position again.
 
 Retry briefly for `definition_rejected="pending"`. For `no-evidence`,
 check the position in the saved file. If the correct position still has
-no evidence, leave the destination unresolved. Pass the caller and line to
-[ordinary inspection](#opening-a-known-line) to read the source.
-
-```json
-{"symbols":["<caller>"],"line":4}
-```
+no evidence, leave the destination unresolved.
 
 If `definition` is absent from the advertised modes or lookup is
 `unavailable` or `stale`, check the [trusted project setup](installation.md#verified-paths-in-trusted-projects)
