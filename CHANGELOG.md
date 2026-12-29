@@ -6,9 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-30
+
 ### Added
 
-- Inspecting a line can now show indexed call names and one-based UTF-8
+- Inspecting a line can now show up to eight indexed call names and one-based UTF-8
   byte columns in `window.calls`. Reuse a column for a definition lookup
   without counting bytes by hand.
 
