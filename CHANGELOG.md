@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Use `synapse orient` and `synapse inspect` directly from a shell. Filter
+  named JSON fields, pipe handles into `synapse inspect -` and follow a
+  saved source line with `--line`. Both commands reuse the local index.
+
 ## [0.45.0] - 2026-12-30
 
 ### Added

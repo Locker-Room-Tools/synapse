@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Local code context for AI agents over MCP.</p>
+<p align="center">Local code context for AI agents over MCP and the CLI.</p>
 
 Synapse gives your agent a map of your repository. It can find definitions, trace
 calls and references, and point you to the source behind its answers. Synapse uses
@@ -48,6 +48,7 @@ examples and optional verification.
 | Guide | What it covers |
 | --- | --- |
 | [Installation](docs/installation.md) | Set up your agent, manage ignore rules, and troubleshoot. |
+| [Shell navigation](docs/tools.md#navigate-from-the-shell) | Find symbols, filter JSON and pipe handles into `synapse inspect`. |
 | [MCP reference](docs/tools.md) | Find code with `synapse_orient` and inspect it with `synapse_inspect`. |
 | [Architecture](docs/architecture.md) | Follow code from parsing to the local index and MCP responses. |
 
