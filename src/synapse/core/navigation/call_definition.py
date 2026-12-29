@@ -1,7 +1,6 @@
 """Resolve saved calls from published compiler evidence."""
 
 import json
-import os
 import re
 from collections import Counter
 from contextlib import nullcontext
@@ -19,6 +18,7 @@ from synapse.core.models import Symbol, SymbolKind
 from synapse.core.navigation.budget import estimate_tokens, serialize
 from synapse.core.navigation.render import render_definition
 from synapse.core.semantics import CallBatch, Evidence, Snapshot, TypeScriptCalls, bind
+from synapse.core.trust import is_trusted
 
 if TYPE_CHECKING:
     from synapse.core.watch import PathOwners, SemanticWorkspace
@@ -73,7 +73,7 @@ def inspect_call_use(
     """Select the approved monitor by caller language and file, never by target spelling."""
     from synapse.core.watch import PathOwners
 
-    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(workspace.root):
+    if not is_trusted(workspace.root):
         return render_definition({"gap": "untrusted"}, "saved-call-definition")
     with index.read_session() as reads:
         if isinstance(workspace, PathOwners):
@@ -119,7 +119,7 @@ def _inspect_use(
     site_id: str | None = None,
 ) -> str:
     kotlin = provider == "kotlinc"
-    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(host.root):
+    if not is_trusted(host.root):
         item: dict[str, object] = {"gap": "untrusted"}
     elif (snapshot := host.current()) is None:
         item = {"gap": host.failure_reason}
@@ -183,7 +183,7 @@ def _inspect_call_target(
     kotlin_target: bool = False,
 ) -> str:
     root = host.root
-    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+    if not is_trusted(root):
         return _gap("untrusted")
     if request.root != root or request.provider != provider or host.current() != request:
         return _gap("stale")
@@ -245,7 +245,7 @@ def _inspect_call_target(
         result = serialize(hit)
     if host.current() != request:
         return _gap("stale")
-    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+    if not is_trusted(root):
         return _gap("untrusted")
     return result if len(result.encode()) <= _TARGET_BYTES else _gap("budget")
 

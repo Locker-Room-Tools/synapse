@@ -1,9 +1,9 @@
 """Explicit Java monitor for embedding hosts. No project discovery."""
 
-import os
 from pathlib import Path
 
 from synapse.core.semantics import JavacCalls
+from synapse.core.trust import is_trusted
 from synapse.core.watch.semantic import SemanticWorkspace
 
 
@@ -30,7 +30,7 @@ def gradle_workspace(
 
 def _helper(root: Path, helper: Path) -> bytes:
     if (
-        os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+        not is_trusted(root)
         or root.resolve(strict=True) != root
         or helper.is_relative_to(root)
         or helper.resolve(strict=True) != helper

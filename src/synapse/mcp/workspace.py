@@ -1,10 +1,11 @@
 """Default workspace context for MCP tools."""
 
 import os
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from pathlib import Path
 from threading import Lock
 
+from synapse.core.trust import is_trusted, trusted_roots
 from synapse.core.watch import (
     PathOwners,
     SemanticWorkspace,
@@ -22,7 +23,7 @@ def select_workspace(
     manifests: tuple[str, ...] | None,
     monitors: tuple[SemanticWorkspace, ...],
 ) -> SemanticWorkspace | PathOwners | None:
-    if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+    if not is_trusted(root):
         return None
     if manifests is None and not monitors:
         project = os.getenv("SYNAPSE_CSHARP_PROJECT")
@@ -35,7 +36,7 @@ def select_workspace(
 
 
 class PluginWorkspace:
-    """Select host-authorized monitors once, on the first visit to the granted root."""
+    """Select host-authorized monitors once, on the first visit to each granted root."""
 
     def __init__(
         self,
@@ -47,37 +48,29 @@ class PluginWorkspace:
         self._lifetime = lifetime
         self._approved = approved_manifests
         self._monitors = approved_monitors
-        self.granted_root: Path | None = None
-        grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-        if grant and Path(grant).is_absolute():
-            with suppress(OSError, RuntimeError, ValueError):
-                root = require_workspace_path(grant)
-                if str(root) == grant:
-                    self.granted_root = root
+        self.granted_roots = trusted_roots()
         self._lock = Lock()
-        self._selected = False
-        self._workspace: SemanticWorkspace | PathOwners | None = None
+        self._workspaces: dict[Path, SemanticWorkspace | PathOwners | None] = {}
 
     def selected(self, root: Path) -> SemanticWorkspace | PathOwners | None:
         """Reuse only an already selected monitor for optional inspection evidence."""
-        if self.granted_root != root or not self._lock.acquire(blocking=False):
+        if root not in self.granted_roots or not self._lock.acquire(blocking=False):
             return None
         try:
-            return self._workspace
+            return self._workspaces.get(root)
         finally:
             self._lock.release()
 
     def select(self, root: Path) -> SemanticWorkspace | PathOwners | None:
-        if self.granted_root is None or str(self.granted_root) != str(root):
+        if root not in self.granted_roots or not is_trusted(root):
             return None
         with self._lock:
-            if not self._selected:
+            if root not in self._workspaces:
                 workspace = select_workspace(root, self._approved, self._monitors)
                 if workspace is not None:
                     self._lifetime.enter_context(workspace.watch())
-                self._workspace = workspace
-                self._selected = True
-            return self._workspace
+                self._workspaces[root] = workspace
+            return self._workspaces[root]
 
 
 def configure_workspace(path: str | Path | None = None) -> Path:

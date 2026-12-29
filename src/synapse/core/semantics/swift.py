@@ -12,6 +12,7 @@ from tree_sitter import Parser
 from synapse.core.languages import get_installed_language
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot
 from synapse.core.semantics.lsp import decode_definition, request_definition
+from synapse.core.trust import is_trusted
 
 _MANIFEST = re.compile(
     rb"// swift-tools-version: 6\.0\nimport PackageDescription\n"
@@ -33,11 +34,7 @@ class SwiftPackage:
 
     @classmethod
     def capture(cls, root: Path, binary: Path) -> "SwiftPackage":
-        if (
-            os.name != "posix"
-            or not root.is_absolute()
-            or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
-        ):
+        if os.name != "posix" or not root.is_absolute() or not is_trusted(root):
             raise PermissionError
         if root.resolve(strict=True) != root:
             raise PermissionError

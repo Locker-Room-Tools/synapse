@@ -1,7 +1,6 @@
 """Fixed dispatch and declaration evidence from one explicitly supplied javac build."""
 
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -13,6 +12,7 @@ from typing import cast
 from synapse.core.semantics.evidence import Evidence, Location, Role, Snapshot, utf16_location
 from synapse.core.semantics.gradle import GradleExport
 from synapse.core.semantics.process import run_helper
+from synapse.core.trust import is_trusted
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 _PROTOCOL = "synapse-javac/1"
@@ -72,7 +72,7 @@ def _decode(
 
 def _trusted(root: Path, java: Path) -> None:
     if (
-        os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+        not is_trusted(root)
         or root.resolve(strict=True) != root
         or java.resolve(strict=True) != java
         or java.is_relative_to(root)

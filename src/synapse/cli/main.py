@@ -36,6 +36,7 @@ from synapse.cli.backend import (
     install_typescript,
     kotlin_home,
     list_backends,
+    preview_backend_install,
     start_backend,
 )
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
@@ -70,6 +71,12 @@ from synapse.core.lifecycle import (
     workspace_status_payload,
 )
 from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage, SwiftPackage
+from synapse.core.trust import (
+    is_trusted,
+    persistent_trust,
+    set_workspace_trust,
+    workspace_argument,
+)
 from synapse.core.watch import (
     SemanticWorkspace,
     javac_workspace,
@@ -512,7 +519,7 @@ def _java_directory_sources(root: Path, name: str) -> tuple[str, ...]:
 
 
 def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
-    trusted = os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(root)
+    trusted = is_trusted(root)
     sourcekit = (binary or find_sourcekit_lsp(root)) if trusted else None
     if sourcekit is None:
         hint = (
@@ -552,6 +559,31 @@ def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
     return 0
 
 
+def _handle_trust(args: Namespace) -> int:
+    action = args.action
+    path = args.path
+    if not action and path in ("status", "revoke"):
+        action, path = path, args.directory or "."
+    elif args.directory:
+        raise ValueError("Choose one workspace directory.")
+    if path == "" or (path is None and not action):
+        raise ValueError("Explicitly choose a directory, e.g. synapse trust .")
+    try:
+        root = workspace_argument(path or ".")
+        if action != "status":
+            set_workspace_trust(root, revoke=action == "revoke")
+        saved = persistent_trust(root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Cannot access workspace trust: {exc}") from exc
+    print(f"Persistent trust: {'trusted' if saved else 'untrusted'} ({root})")
+    if "SYNAPSE_TRUSTED_WORKSPACE" in os.environ:
+        session = "trusted" if is_trusted(root) else "untrusted"
+        print(f"Session override (SYNAPSE_TRUSTED_WORKSPACE): {session}")
+    if action != "status":
+        print("Restart Synapse servers. Active project tools may keep running until then.")
+    return 0
+
+
 def _handle_serve(args: Namespace) -> int:
     approved = tuple(sorted(args.approve_manifest)) if args.approve_manifest else None
     if approved and not valid_manifest_selection(approved):
@@ -585,6 +617,12 @@ def _handle_serve(args: Namespace) -> int:
         )
         if binary or files
     ]
+    if (
+        args.workspace
+        and (selected or java or kotlin or args.phpantom or hasattr(args, "swift_sourcekit_lsp"))
+        and workspace_argument(args.workspace) != require_workspace_path(args.workspace)
+    ):
+        raise ValueError("Use an unlinked workspace for explicit project tools.")
     if selected:
         provider, tool, source, binary, files = selected[0]
         if (
@@ -676,7 +714,7 @@ def _handle_serve(args: Namespace) -> int:
         approved = ()
         root = require_workspace_path(args.workspace)
         try:
-            if os.name != "posix" or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+            if os.name != "posix" or not is_trusted(root):
                 raise ValueError("Expected a trusted workspace on POSIX.")
             executable = find_java_executable(root)
             home = kotlin_home()
@@ -726,7 +764,7 @@ def _handle_serve(args: Namespace) -> int:
         # An empty approval disables automatic selection even when Java is unavailable.
         approved = ()
         root = require_workspace_path(args.workspace)
-        if os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root):
+        if not is_trusted(root):
             print(
                 "Structural navigation only. Check SYNAPSE_TRUSTED_WORKSPACE and root.",
                 file=sys.stderr,
@@ -1087,8 +1125,26 @@ def build_parser() -> ArgumentParser:
         "--trust", action="store_true", help="Allow project tools and launch the client now"
     )
     start.set_defaults(func=start_backend)
-    install_backend = backend_commands.add_parser("install", help="Install a local helper")
-    providers = install_backend.add_subparsers(required=True)
+    install_backend = backend_commands.add_parser(
+        "install",
+        allow_abbrev=False,
+        help="Install a local helper or preview workspace requirements",
+        usage="%(prog)s --detect [--workspace DIR]\n       %(prog)s PROVIDER [OPTIONS]",
+    )
+    install_backend.add_argument(
+        "--detect", action="store_true", help="Preview required backends without installing"
+    )
+    install_backend.add_argument(
+        "--workspace",
+        dest="detect_workspace",
+        type=Path,
+        metavar="DIR",
+        help="Directory to scan with --detect (default: current directory)",
+    )
+    install_backend.set_defaults(
+        backend_install_parser=install_backend, func=preview_backend_install
+    )
+    providers = install_backend.add_subparsers(dest="backend_provider")
     csharp = providers.add_parser("csharp", help="Install a trusted local Roslyn build")
     csharp.add_argument(
         "--package",
@@ -1174,6 +1230,21 @@ def build_parser() -> ArgumentParser:
         )
         codec_parser.set_defaults(func=_handle_hook, codec=codec)
 
+    trust = subparsers.add_parser(
+        "trust",
+        allow_abbrev=False,
+        help="Allow project tools for one exact workspace, check status or revoke",
+        description="synapse trust DIR allows project code to run. Use only for trusted projects. "
+        "Check with synapse trust status DIR or remove with synapse trust revoke DIR. "
+        "Restart servers after changes. Session approvals remain separate.",
+    )
+    actions = trust.add_mutually_exclusive_group()
+    actions.add_argument("--status", dest="action", action="store_const", const="status")
+    actions.add_argument("--revoke", dest="action", action="store_const", const="revoke")
+    trust.add_argument("path", nargs="?", metavar="DIR|status|revoke")
+    trust.add_argument("directory", nargs="?", metavar="DIR")
+    trust.set_defaults(func=_handle_trust)
+
     serve_parser = subparsers.add_parser("serve", help="Internal MCP stdio entry point")
     serve_parser.add_argument("--workspace")
     serve_parser.add_argument(
@@ -1188,7 +1259,7 @@ def build_parser() -> ArgumentParser:
         metavar="NAME",
         help="Repeat with --workspace for each trusted project manifest, once per family. "
         "Alternatively select one or two sibling Go modules with DIR/go.mod. "
-        "Requires the exact SYNAPSE_TRUSTED_WORKSPACE.",
+        "Requires an exact workspace grant.",
     )
     serve_parser.add_argument(
         "--swift-sourcekit-lsp",
@@ -1198,7 +1269,7 @@ def build_parser() -> ArgumentParser:
         default=SUPPRESS,
         help="Enable saved Swift definitions. Omit PATH to search absolute PATH entries "
         "outside the package. Requires --workspace "
-        "and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+        "and an exact workspace grant.",
     )
     serve_parser.add_argument(
         "--dart",
@@ -1245,7 +1316,7 @@ def build_parser() -> ArgumentParser:
     )
     java = serve_parser.add_argument_group(
         "Explicit Java project",
-        "Requires --workspace and the exact SYNAPSE_TRUSTED_WORKSPACE grant.",
+        "Requires --workspace and an exact workspace grant.",
     )
     java.add_argument(
         "--java-executable",
@@ -1384,6 +1455,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     parser = build_parser()
     namespace = parser.parse_args(arguments)
+    if (install_parser := getattr(namespace, "backend_install_parser", None)) is not None:
+        if namespace.backend_provider is None:
+            if not namespace.detect:
+                install_parser.error("choose a backend provider or use --detect")
+        elif namespace.detect or namespace.detect_workspace is not None:
+            install_parser.error("use --detect [--workspace DIR] without a backend provider")
     func = getattr(namespace, "func", None)
     if func is None:
         parser.print_help()
