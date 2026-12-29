@@ -21,7 +21,28 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Check directory identity and unsafe controls without granting trust
-        run: uv run --no-project --python 3.12 --with pywin32==311 python -I backends/check_windows_trust.py
+        shell: pwsh
+        run: |
+          $work = New-Item -ItemType Directory -Path "C:\synapse-probe"
+          $env:UV_PYTHON_INSTALL_DIR = "$work\python"
+          uv python install 3.12 --no-bin
+          uv venv --managed-python --python 3.12 "$work\env"
+          $python = "$work\env\Scripts\python.exe"
+          uv pip install --python $python --link-mode copy pywin32==311
+          Copy-Item backends/check_windows_trust.py $work
+          $password = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString("N")) -AsPlainText -Force
+          $user = New-LocalUser -Name SynapseProbe -Password $password
+          try {
+            Add-LocalGroupMember -SID S-1-5-32-545 -Member $user
+            $credential = [pscredential]::new(".\SynapseProbe", $password)
+            $proc = Start-Process $python -Credential $credential -LoadUserProfile -WorkingDirectory $work.FullName `
+              -ArgumentList "-I", "check_windows_trust.py" -Wait -PassThru `
+              -RedirectStandardOutput "$work\stdout" -RedirectStandardError "$work\stderr"
+            Get-Content "$work\stdout", "$work\stderr"
+            if ($proc.ExitCode -ne 0) { throw "NTFS probe failed" }
+          } finally {
+            Remove-LocalUser -SID $user.SID
+          }
 
   helpers:
     runs-on: windows-2022
@@ -60,6 +81,7 @@ jobs:
           for output in assets repeat; do
             bash backends/build_helpers.sh "$temp/$output" "$tag" "$GITHUB_SHA"
           done
+          diff -u "$temp"/assets/*.json "$temp"/repeat/*.json
           diff -qr "$temp/assets" "$temp/repeat"
           digest=$(sha256sum "$temp"/assets/*.json | cut -d' ' -f1)
           python -I backends/helper_assets.py verify "$temp/assets" "$tag" "$GITHUB_SHA" \

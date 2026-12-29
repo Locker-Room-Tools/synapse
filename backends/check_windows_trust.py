@@ -9,10 +9,12 @@ import ntsecuritycon as access
 import win32api
 import win32con as flags
 import win32file
+import win32profile
 import win32security as security
 
 token = security.OpenProcessToken(win32api.GetCurrentProcess(), flags.TOKEN_QUERY)
 try:
+    PROFILE = Path(win32profile.GetUserProfileDirectory(token))
     USER = security.GetTokenInformation(token, security.TokenUser)[0]
 finally:
     token.Close()
@@ -83,7 +85,10 @@ def identity(path: Path) -> tuple[int, int, int]:
                 if kind != security.ACCESS_ALLOWED_ACE_TYPE:
                     raise ValueError("unsupported ACE")
                 if sid not in OWNERS and mask & forbidden:
-                    raise ValueError(f"untrusted write on {directory}")
+                    principal = security.ConvertSidToStringSid(sid)
+                    raise ValueError(
+                        f"untrusted write on {directory} by {principal}, mask {mask:#x}"
+                    )
         if not (high or low):
             raise ValueError("missing file ID")
         return volume, high, low
@@ -125,5 +130,6 @@ def probe(parent: Path) -> None:
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(dir=Path.home()) as temporary:
+    assert not security.CheckTokenMembership(None, OWNERS[2]), "Expected a standard account"
+    with TemporaryDirectory(dir=PROFILE) as temporary:
         probe(Path(temporary))
