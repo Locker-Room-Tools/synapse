@@ -259,9 +259,10 @@ class NavigationTools:
         Results bounded server-side, not proof of completeness.
         Treat source as read.
 
-        Pass line (1-based) with one containing symbol. Check omissions or
-        window_rejected. mode=snippet adds Python call and optional header on POSIX.
-        Choose column from columns (1-based UTF-8 bytes) if ambiguous.
+        One containing symbol + line (1-based) may return window.calls.
+        Check omissions or window_rejected.
+        mode=snippet adds a Python call and optional header on POSIX.
+        If ambiguous, choose column from columns (1-based UTF-8 bytes).
         On snippet_rejected retry line alone.
         """
         request = InspectRequest(
@@ -310,6 +311,7 @@ class DefinitionInspection:
         """For call_sites in source order, pass one returned id alone in symbols.
         mode=definition resolves a saved identifier in the approved workspace.
         Pass one containing symbol, line and column (1-based UTF-8 bytes), no focus.
+        Reuse the matching column from window.calls when available.
         Check definition or definition_rejected. No editor buffers.
         """
         if mode != "definition":

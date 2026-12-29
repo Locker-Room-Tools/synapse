@@ -132,3 +132,16 @@ def enforce_budget(
         }
     }
     return serialize(ultimate)
+
+
+def fit_enrichment(page: dict[str, object]) -> str | None:
+    """Keep optional evidence only if the existing response still fits intact."""
+    budget = page["budget"]
+    assert isinstance(budget, dict)
+    result = serialize(page)
+    while budget["estimated_tokens"] != estimate_tokens(result):
+        budget["estimated_tokens"] = estimate_tokens(result)
+        result = serialize(page)
+    if estimate_tokens(result) > budget["budget_tokens"]:
+        return None
+    return result

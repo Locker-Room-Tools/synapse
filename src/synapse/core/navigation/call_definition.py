@@ -16,7 +16,7 @@ from synapse.core.index import (
     symbol_handle,
 )
 from synapse.core.models import Symbol, SymbolKind
-from synapse.core.navigation.budget import estimate_tokens, serialize
+from synapse.core.navigation.budget import fit_enrichment, serialize
 from synapse.core.navigation.render import render_definition
 from synapse.core.semantics import CallBatch, Evidence, Snapshot, TypeScriptCalls, bind
 from synapse.core.trust import is_trusted
@@ -442,9 +442,9 @@ def published_call(reads: ReadProjections, raw: str, batch: CallBatch) -> str | 
         page["published_calls"] = [
             dict(use=[line, column], provider=batch.snapshot.provider, role=fact.role, **hit)
         ]
-        return _fit_calls(page)
+        return fit_enrichment(page)
     page["call_sites"] = choices
-    return _fit_calls(page)
+    return fit_enrichment(page)
 
 
 def inline_java_calls(reads: ReadProjections, raw: str, batch: CallBatch) -> str | None:
@@ -528,16 +528,4 @@ def inline_java_calls(reads: ReadProjections, raw: str, batch: CallBatch) -> str
             return None
         calls.append(dict(use=[line, column], **hit))
     page["javac_calls"] = calls
-    return _fit_calls(page)
-
-
-def _fit_calls(page: dict[str, object]) -> str | None:
-    budget = page["budget"]
-    assert isinstance(budget, dict)
-    result = serialize(page)
-    while budget["estimated_tokens"] != estimate_tokens(result):
-        budget["estimated_tokens"] = estimate_tokens(result)
-        result = serialize(page)
-    if estimate_tokens(result) > budget["budget_tokens"]:
-        return None
-    return result
+    return fit_enrichment(page)

@@ -8,7 +8,7 @@ import pytest
 
 from synapse.core.index import SymbolIndex, symbol_handle
 from synapse.core.indexing import index_workspace
-from synapse.core.navigation import inspect_call_use
+from synapse.core.navigation import InspectRequest, inspect_call_use, inspect_symbols
 from synapse.core.semantics import Evidence, Location, Snapshot
 from synapse.core.watch import SemanticWorkspace
 from synapse.core.workspace import db_path
@@ -87,7 +87,11 @@ def test_published_call(
     )
     host = Mock(spec=SemanticWorkspace, root=root, provider=provider, path_languages=languages)
     host.current.return_value = snap
-    column = raw.splitlines()[1].index(b"leaf") + 1
+    request = InspectRequest((symbols["run"].id,), line=2)
+    window = json.loads(inspect_symbols(index, request, workspace_root=root))["window"]
+    (site,) = window["calls"]
+    assert site == {"name": "leaf", "column": raw.splitlines()[1].index(b"leaf") + 1}
+    column = site["column"]
     host.at.return_value = (fact,)
     hit = json.loads(inspect_call_use(index, host, symbols["run"].id, 2, column))
     assert hit["definition"]["h"] == symbol_handle(symbols["leaf"].id)

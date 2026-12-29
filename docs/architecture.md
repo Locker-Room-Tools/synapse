@@ -983,6 +983,10 @@ package's internal decomposition, not separate import targets.
   excerpts before sacrificing the path. Python snippets parse a bounded
   hash-verified file using a locally installed grammar. Optional one-based
   UTF-8 byte columns distinguish callee identifiers on the same line.
+  Known-line inspection verifies the source window first. It uses spare
+  response space for call names and byte columns from the same index
+  snapshot, filtered by owner, line and the language's call usage kinds.
+  This lookup runs without an analyzer and leaves destinations unresolved.
   Inspection renders each relation group as an endpoint row under `group_fields`.
   Nested sites and standalone hypotheses use `site_fields`. Each header appears
   only while a corresponding row survives budget trimming. Missing fields occupy

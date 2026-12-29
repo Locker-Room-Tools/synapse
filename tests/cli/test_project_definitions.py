@@ -343,6 +343,17 @@ def test_project_definition(
                     assert verified["provider"] == "Roslyn" and verified["line"] == line
                     assert verified["use"] == [5, body.splitlines()[4].encode().index(b"pick") + 1]
                     assert page["symbols"][0]["callees"][0][4][0][2] == "ambiguous"
+                    window = await call("synapse_inspect", symbols=[handles["quote"]], line=5)
+                    (site,) = window["window"]["calls"]
+                    assert site == {"name": "pick", "column": verified["use"][1]}
+                    destination = await call(
+                        "synapse_inspect",
+                        symbols=[handles["quote"]],
+                        mode="definition",
+                        line=5,
+                        column=site["column"],
+                    )
+                    assert destination["definition"]["line"] == line
 
                 await overload(3)
                 async with asyncio.timeout(45):

@@ -1,5 +1,6 @@
 """Hash-verified source around one requested line of an indexed symbol."""
 
+import json
 from pathlib import Path
 
 from synapse.core.index import (
@@ -8,10 +9,11 @@ from synapse.core.index import (
     read_verified_source_window,
     symbol_handle,
 )
-from synapse.core.navigation.budget import DropStep, enforce_budget
+from synapse.core.navigation.budget import DropStep, enforce_budget, fit_enrichment
 from synapse.core.navigation.render import handle_hint
 
 LINE_RADIUS = 4
+_MAX_CALLS = 8
 
 
 def _window_payload(meta: dict[str, object], *, returned: bool) -> dict[str, object]:
@@ -96,6 +98,21 @@ def inspect_line_window(
         meta["complete"] = False
         return _rejected_window(meta, "source-over-budget")
 
-    return enforce_budget(
+    raw = enforce_budget(
         assemble, (DropStep("source", drop_context),), minimal, token_budget=token_budget
     )
+    page = json.loads(raw)
+    if "window" not in page:
+        return raw
+    calls = reads.calls_on_line(symbol, line, limit=_MAX_CALLS + 1)
+    if not calls:
+        return raw
+    window = page["window"]
+    window["calls"] = [{"name": name, "column": col} for name, col in calls[:_MAX_CALLS]]
+    if len(calls) > _MAX_CALLS:
+        window["calls_truncated"] = True
+    if enriched := fit_enrichment(page):
+        return enriched
+    del window["calls"]
+    window["calls_truncated"] = True
+    return fit_enrichment(page) or raw

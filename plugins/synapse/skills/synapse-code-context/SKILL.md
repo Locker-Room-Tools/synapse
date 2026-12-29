@@ -51,8 +51,10 @@ Follow handles for a specific open facet. Do not inspect the same handle twice
 for the same evidence. For source-ordered `call_sites`, pass one `id` alone
 in `symbols`. Reinspect the caller for stale IDs.
 For unseen uses try `synapse_inspect(symbols=[containing_handle], line=use_line)`.
-Add `mode="snippet"` for Python calls. Choose `column` from `columns`
-(1-based UTF-8 bytes) or use the line window. Refresh sites after edits.
+If `mode="definition"` is available, reuse the line and matching `column`
+from `window.calls` when present.
+For Python `mode="snippet"`, choose from `columns` (1-based UTF-8 bytes).
+Refresh sites after edits.
 
 ## 5. Close gaps
 
