@@ -49,11 +49,15 @@ runs:
         python -I "$GITHUB_WORKSPACE/backends/helper_assets.py" verify assets \
           "$HELPER_TAG" "$GITHUB_SHA" staged --target "$TARGET" --sha256 "$digest"
         if [[ "$RUNNER_OS" == Linux ]]; then
+          temp_root=/tmp
           offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --)
         else
+          # .NET 11 named mutexes need a physical temporary directory on macOS.
+          temp_root=$(mktemp -d /private/tmp/synapse.XXXXXXXX)
+          trap 'rm -rf "$temp_root"' EXIT
           offline=(sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))')
         fi
-        "${offline[@]}" env -i HOME="$PWD/profile" PATH="$PATH" TMPDIR=/tmp \
+        "${offline[@]}" env -i HOME="$PWD/profile" PATH="$PATH" TMPDIR="$temp_root/" \
           DOTNET_ROOT="$DOTNET_ROOT" DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
           DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
           GOPROXY=off GOTOOLCHAIN=local \
