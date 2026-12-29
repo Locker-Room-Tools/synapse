@@ -1,2 +1,3 @@
 plugins/synapse/launch text eol=lf
 plugins/synapse/launch.cmd text eol=crlf
+backends/build_helpers.sh text eol=lf

@@ -15,7 +15,7 @@ TAG = "v1.2.3"
 COMMIT = "a" * 40
 
 
-@pytest.fixture(params=["darwin-arm64", "linux-amd64"])
+@pytest.fixture(params=["darwin-arm64", "linux-amd64", "windows-amd64"])
 def target(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
@@ -27,7 +27,8 @@ def assets(tmp_path: Path, target: str) -> Path:
         file = release / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"assembly")
-    (tmp_path / "synapse-go").write_bytes(b"program")
+    executable = "synapse-go.exe" if target == "windows-amd64" else "synapse-go"
+    (tmp_path / executable).write_bytes(b"program")
     (tmp_path / "notices").mkdir()
     (tmp_path / "roslyn-project").mkdir()
     (tmp_path / "roslyn-project/packages.lock.json").write_text('{"dependencies":{"net11.0":{}}}')
@@ -44,20 +45,22 @@ def assets(tmp_path: Path, target: str) -> Path:
 
 def test_round_trip_and_tampering(assets: Path, tmp_path: Path, target: str) -> None:
     manifest = next(assets.glob("*.json"))
-    linux = target == "linux-amd64"
-    suffix = "-linux-amd64" if linux else ""
-    rid = "linux-x64" if linux else "osx-arm64"
+    suffix = "" if target == "darwin-arm64" else f"-{target}"
+    rid = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64", "windows-amd64": "win-x64"}[
+        target
+    ]
+    extension = ".exe" if target == "windows-amd64" else ""
     assert manifest.name == f"synapse-helpers-1.2.3{suffix}.json"
     data = json.loads(manifest.read_bytes())
     assert data["notices"]["filename"] == f"synapse-notices-1.2.3{suffix}.zip"
-    assert data["go"]["filename"] == f"synapse-go-1.2.3-{target}-go1.26.2"
+    assert data["go"]["filename"] == f"synapse-go-1.2.3-{target}-go1.26.2{extension}"
     assert data["csharp"]["filename"] == f"synapse-roslyn-1.2.3-{rid}-net11.0.zip"
     assert data["csharp"]["rid"] == rid
     digest = api["fingerprint"](manifest)["sha256"]
     stage = tmp_path / "installed"
     with patch("subprocess.check_output", side_effect=AssertionError):
         api["process"](assets, TAG, COMMIT, stage, target=target, digest=digest)
-        assert (stage / "synapse-go").read_bytes() == b"program"
+        assert (stage / f"synapse-go{extension}").read_bytes() == b"program"
         assert (stage / "roslyn" / api["HOST"]).read_bytes() == b"assembly"
         assert (stage / "roslyn/runtime.dll").read_bytes() == b"assembly"
         for path in assets.iterdir():
@@ -66,7 +69,7 @@ def test_round_trip_and_tampering(assets: Path, tmp_path: Path, target: str) -> 
             with pytest.raises(ValueError):
                 api["process"](assets, TAG, COMMIT, tmp_path / "bad", target=target, digest=digest)
             path.write_bytes(original)
-        assert not (tmp_path / "bad").exists()
+        assert not list((tmp_path / "bad").glob("synapse-go*"))
 
 
 @pytest.mark.parametrize(
@@ -102,7 +105,7 @@ def test_reject_incompatible_metadata(
             target=target,
             digest=api["fingerprint"](manifest)["sha256"],
         )
-    assert not (tmp_path / "bad/synapse-go").exists()
+    assert not list((tmp_path / "bad").glob("synapse-go*"))
 
 
 @pytest.mark.parametrize(

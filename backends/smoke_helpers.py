@@ -115,16 +115,20 @@ async def check(root: Path, language: str, *, restart: bool, revoked: bool = Fal
         assert wait_for_watch_to_stop(root)
 
 
-def smoke(work: Path, stage: Path, manifest: Path) -> None:
+def smoke(work: Path, stage: Path, manifest: Path, *, session_only: bool) -> None:
     assert "SYNAPSE_TRUSTED_WORKSPACE" not in os.environ
     os.environ["SYNAPSE_DATA_DIR"] = str(work / "data")
     data = json.loads(manifest.read_bytes())
     assert version("locker-room-tools-synapse-mcp") == data["wheel_version"]
-    for family in ("go", "csharp"):
-        asset = data[family]
-        assert release_asset(family) == (asset["filename"], asset["size"], asset["sha256"]), family
+    if not session_only:
+        for family in ("go", "csharp"):
+            asset = data[family]
+            assert release_asset(family) == (asset["filename"], asset["size"], asset["sha256"]), (
+                family
+            )
+    executable = "synapse-go.exe" if os.name == "nt" else "synapse-go"
     for args in (
-        ["go", "--helper", str(stage / "synapse-go"), "--sha256", data["go"]["sha256"]],
+        ["go", "--helper", str(stage / executable), "--sha256", data["go"]["sha256"]],
         ["csharp", "--package", str(stage / "roslyn")],
     ):
         command = [sys.executable, "-I", "-m", "synapse", "backend", "install", *args]
@@ -140,17 +144,18 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
         failure = subprocess.run(invalid, cwd=work, capture_output=True)
         assert failure.returncode == 2 and active.read_bytes() == initial, failure
         assert selected == subprocess.check_output(command, cwd=work)
-    # Exercise SDK preflight and activation from an empty profile before publication.
-    os.environ["SYNAPSE_DATA_DIR"] = str(work / "by-name")
-    for family in ("go", "csharp"):
-        name = data[family]["filename"]
-        url = f"https://github.com/Locker-Room-Tools/synapse/releases/download/v{data['wheel_version']}/{name}"
-        with patch("urllib.request.urlopen") as download:
-            response = download.return_value.__enter__.return_value
-            response.geturl.return_value = url
-            response.read.return_value = (manifest.parent / name).read_bytes()
-            assert main(["backend", "install", family]) == 0
-            download.assert_called_once_with(url, timeout=60)
+    if not session_only:
+        # Exercise SDK preflight and activation from an empty profile before publication.
+        os.environ["SYNAPSE_DATA_DIR"] = str(work / "by-name")
+        for family in ("go", "csharp"):
+            name = data[family]["filename"]
+            url = f"https://github.com/Locker-Room-Tools/synapse/releases/download/v{data['wheel_version']}/{name}"
+            with patch("urllib.request.urlopen") as download:
+                response = download.return_value.__enter__.return_value
+                response.geturl.return_value = url
+                response.read.return_value = (manifest.parent / name).read_bytes()
+                assert main(["backend", "install", family]) == 0
+                download.assert_called_once_with(url, timeout=60)
     go = work / "go"
     for module in ("api", "rates"):
         (go / module).mkdir(parents=True)
@@ -182,13 +187,24 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
         check=True,
     )
     for root in (go, cs):
-        assert main(["trust", str(root)]) == 0
+        if session_only:
+            os.environ["SYNAPSE_TRUSTED_WORKSPACE"] = str(root)
+        else:
+            assert main(["trust", str(root)]) == 0
         for restart in (False, True):
             asyncio.run(check(root, root.name, restart=restart))
-        assert main(["trust", "revoke", str(root)]) == 0
+        if session_only:
+            del os.environ["SYNAPSE_TRUSTED_WORKSPACE"]
+        else:
+            assert main(["trust", "revoke", str(root)]) == 0
         asyncio.run(check(root, root.name, restart=True, revoked=True))
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as directory:
-        smoke(Path(directory).resolve(), Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
+    with TemporaryDirectory(prefix="helper smoke ") as directory:
+        smoke(
+            Path(directory).resolve(),
+            Path(sys.argv[1]).resolve(),
+            Path(sys.argv[2]),
+            session_only=sys.argv[3:] == ["--session-only"],
+        )
