@@ -6,12 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-29
+
 ### Added
 
-- On Windows x64, install the matching Go or Roslyn helper with
+- On Windows x64, install the Go 1.26.2 or .NET 11 release helper with
   `synapse backend install go` or `synapse backend install csharp`.
-- On Windows, use `synapse trust`, `synapse trust status` and
-  `synapse trust revoke` for an exact local NTFS workspace. Explicit session
+  Synapse verifies the selected helper against the installed package before use.
+- On Windows, use `synapse trust .`, `synapse trust status .` and
+  `synapse trust revoke .` to manage a saved approval for the exact local
+  NTFS workspace. Restart the MCP server to apply changes. Explicit session
   approval still takes precedence.
 
 ## [0.43.0] - 2026-12-29
