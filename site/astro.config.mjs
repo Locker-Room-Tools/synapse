@@ -4,6 +4,8 @@ import { satteri } from '@astrojs/markdown-satteri';
 
 const base = (process.env.SITE_BASE || '/').replace(/\/$/, '') + '/';
 const repo = 'https://github.com/Locker-Room-Tools/synapse';
+const repoRoot = new URL('../', import.meta.url).pathname;
+const docsRoot = repoRoot + 'docs/';
 
 // Keep repository-relative links usable both on GitHub and on Pages.
 const guideLinks = {
@@ -15,17 +17,15 @@ const guideLinks = {
     return { type: 'html', value: '<span id="' + id + '"></span>' };
   },
   link(node, ctx) {
-    if (node.url.startsWith('../../') || /^\.\.\/(backends|research|src)\//.test(node.url)) {
-      ctx.setField(node, 'url', repo + '/blob/main/' + node.url.replace(/^(\.\.\/){1,2}/, ''));
-      return;
-    }
-    const match = node.url.match(/^((?:\.\.\/)?[\w-]+)\.md(#.*)?$/);
-    if (match) {
-      // The collection index is already at /docs/. Each guide adds a directory.
-      const slug = match[1];
-      const root = ['index', 'installation', 'tools', 'architecture', 'provider-troubleshooting'].includes(slug)
-        ? base + 'docs/' : '../';
-      ctx.setField(node, 'url', root + (slug === 'index' ? '' : slug + '/') + (match[2] || ''));
+    if (!ctx.fileURL?.pathname.startsWith(docsRoot) || /^(?:[a-z][a-z\d+.-]*:|[/?#]|$)/i.test(node.url)) return;
+
+    const target = new URL(node.url, ctx.fileURL);
+    const suffix = target.search + target.hash;
+    if (target.pathname.startsWith(docsRoot) && target.pathname.endsWith('.md')) {
+      const slug = target.pathname.slice(docsRoot.length, -3);
+      ctx.setField(node, 'url', base + 'docs/' + (slug === 'index' ? '' : slug + '/') + suffix);
+    } else if (target.pathname.startsWith(repoRoot)) {
+      ctx.setField(node, 'url', repo + '/blob/main/' + target.pathname.slice(repoRoot.length) + suffix);
     }
   },
 };
@@ -58,7 +58,9 @@ export default defineConfig({
       },
       sidebar: [
         { label: 'Getting started', items: ['docs', 'docs/installation'] },
-        { label: 'Reference', items: ['docs/tools', 'docs/language-support', 'docs/architecture', 'docs/provider-lifecycle', 'docs/provider-troubleshooting', 'docs/provider-onboarding', 'docs/extensions', 'docs/adrs/README'] },
+        { label: 'Concepts and architecture', items: ['docs/architecture', 'docs/provider-lifecycle', 'docs/adrs/README'] },
+        { label: 'Reference', items: ['docs/tools', 'docs/language-support', 'docs/provider-troubleshooting'] },
+        { label: 'Contributing', items: ['docs/project-structure', 'docs/extensions', 'docs/provider-onboarding'] },
         { label: 'Research', collapsed: true, items: [
           'docs/research/inspection', 'docs/research/lazy-lookup', 'docs/research/large-lookup',
           'docs/research/python-imports', 'docs/research/registrations',

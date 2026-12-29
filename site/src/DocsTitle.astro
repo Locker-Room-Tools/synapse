@@ -23,3 +23,14 @@ const group = Astro.locals.starlightRoute.sidebar.find(item =>
   .section a:hover { text-decoration: underline; }
   .section { display: flex; gap: .5rem; justify-content: space-between; flex-wrap: wrap; font-size: .84rem; font-weight: 600; color: var(--accent); }
 </style>
+
+<script>
+  // Give keyboard users a scroll target only when content overflows.
+  const observer = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      if (target.scrollWidth > target.clientWidth) target.setAttribute('tabindex', '0');
+      else target.removeAttribute('tabindex');
+    }
+  });
+  document.querySelectorAll('.sl-markdown-content :is(table, pre)').forEach(element => observer.observe(element));
+</script>

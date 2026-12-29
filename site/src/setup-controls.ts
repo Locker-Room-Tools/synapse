@@ -1,6 +1,10 @@
 import { bindSetup } from '@locker-room-tools/web-kit/setup';
 for (const template of document.querySelectorAll<HTMLTemplateElement>('template[data-guide]')) {
-  document.getElementById(template.dataset.guide!)?.replaceChildren(template.content);
+  const guide = document.getElementById(template.dataset.guide!);
+  if (!guide) continue;
+  // Expressive Code puts the page-wide stylesheet inside the first fallback sample.
+  document.head.append(...guide.querySelectorAll('.expressive-code link[rel="stylesheet"]'));
+  guide.replaceChildren(template.content);
 }
 for (const setup of document.querySelectorAll<HTMLElement>('[data-setup]')) {
   bindSetup(setup, {

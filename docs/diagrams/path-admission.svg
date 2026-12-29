@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="410" viewBox="0 0 420 410" role="img" aria-labelledby="title desc">
+  <title id="title">Selecting the path graph</title>
+  <desc id="desc">If no monitor covers a requested language, search the structural index. Otherwise require one owner for both endpoints and any waypoint. Missing ownership or a pending generation means unavailable. A changed generation means stale. Only a current generation permits verified call search.</desc>
+  <style>
+    svg { color: #074aca; background: #f5f6fa }
+    text { fill: #191b27; font: 16px system-ui, sans-serif; text-anchor: middle }
+    .label { fill: currentColor; font-weight: 650 }
+    rect { fill: white; stroke: #c9cfdd }
+    .primary { fill: #e4edff; stroke: currentColor }
+    path { fill: none; stroke: currentColor; stroke-width: 1.6; marker-end: url(#arrow) }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #80caff; background: #1e2027 }
+      text { fill: #fafafc }
+      rect { fill: #131418; stroke: #535867 }
+      .primary { fill: #192f46 }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <polygon points="0,0 6,3 0,6" fill="currentColor"/>
+    </marker>
+  </defs>
+  <rect x="12" y="16" width="210" height="84" rx="10"/>
+  <text x="117" y="43">Does a monitor cover</text>
+  <text x="117" y="65">any requested</text>
+  <text x="117" y="87">language?</text>
+  <path d="M222 58H269"/>
+  <text class="label" x="246" y="48">No</text>
+  <rect class="primary" x="270" y="24" width="138" height="68" rx="10"/>
+  <text class="label" x="339" y="52">Search the</text>
+  <text class="label" x="339" y="74">index</text>
+  <path d="M117 100V140"/>
+  <text class="label" x="146" y="125">Yes</text>
+  <rect x="12" y="141" width="210" height="84" rx="10"/>
+  <text x="117" y="168">One owner for both</text>
+  <text x="117" y="190">endpoints and any</text>
+  <text x="117" y="212">waypoint?</text>
+  <path d="M222 183H269"/>
+  <text class="label" x="246" y="173">No</text>
+  <rect x="270" y="159" width="138" height="48" rx="10"/>
+  <text x="339" y="189">Unavailable</text>
+  <path d="M117 225V265"/>
+  <text class="label" x="146" y="250">Yes</text>
+  <rect x="12" y="266" width="210" height="42" rx="10"/>
+  <text x="117" y="293">Check generation</text>
+  <path d="M222 287H339V208"/>
+  <text class="label" x="279" y="276">Pending</text>
+  <path d="M117 308V354"/>
+  <text class="label" x="160" y="336">Current</text>
+  <rect class="primary" x="12" y="355" width="210" height="42" rx="10"/>
+  <text class="label" x="117" y="382">Search verified calls</text>
+  <path d="M246 287V376H269"/>
+  <text class="label" x="301" y="336">Changed</text>
+  <rect x="270" y="355" width="138" height="42" rx="10"/>
+  <text x="339" y="382">Stale</text>
+</svg>

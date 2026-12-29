@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="380" viewBox="0 0 420 380" role="img" aria-labelledby="title desc">
+  <title id="title">Independent evidence sources</title>
+  <desc id="desc">A scan or watcher sweep applies ignores, hashes files and parses changes into SQLite for structural evidence. In trusted projects a local analyzer publishes a generation. Core checks inputs and binds targets for verified evidence.</desc>
+  <style>
+    svg { color: #074aca; background: #f5f6fa }
+    text { fill: #191b27; font: 16px system-ui, sans-serif; text-anchor: middle }
+    .label { fill: currentColor; font-weight: 650 }
+    rect { fill: white; stroke: #c9cfdd }
+    .primary { fill: #e4edff; stroke: currentColor }
+    path { fill: none; stroke: currentColor; stroke-width: 1.6; marker-end: url(#arrow) }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #80caff; background: #1e2027 }
+      text { fill: #fafafc }
+      rect { fill: #131418; stroke: #535867 }
+      .primary { fill: #192f46 }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <polygon points="0,0 6,3 0,6" fill="currentColor"/>
+    </marker>
+  </defs>
+  <rect class="primary" x="115" y="16" width="190" height="42" rx="10"/>
+  <text class="label" x="210" y="43">Workspace files</text>
+  <path d="M210 58V74H107V97"/>
+  <path d="M210 74H313V97"/>
+  <rect x="12" y="98" width="190" height="95" rx="10"/>
+  <text class="label" x="107" y="124">Scan or sweep</text>
+  <text x="107" y="151">Apply ignores, hash</text>
+  <text x="107" y="174">and parse changes</text>
+  <rect x="218" y="98" width="190" height="95" rx="10"/>
+  <text class="label" x="313" y="124">Trusted project</text>
+  <text x="313" y="151">Local analyzer</text>
+  <text x="313" y="174">publishes generation</text>
+  <path d="M107 193V223"/>
+  <path d="M313 193V223"/>
+  <rect x="12" y="224" width="190" height="60" rx="10"/>
+  <text x="107" y="260">SQLite index</text>
+  <rect x="218" y="224" width="190" height="60" rx="10"/>
+  <text x="313" y="249">Check inputs</text>
+  <text x="313" y="270">and bind targets</text>
+  <path d="M107 284V314"/>
+  <path d="M313 284V314"/>
+  <rect class="primary" x="12" y="315" width="190" height="46" rx="10"/>
+  <text class="label" x="107" y="344">Structural evidence</text>
+  <rect class="primary" x="218" y="315" width="190" height="46" rx="10"/>
+  <text class="label" x="313" y="344">Verified evidence</text>
+</svg>

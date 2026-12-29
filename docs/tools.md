@@ -4,141 +4,187 @@ description: Explore the Synapse MCP tool reference, including repository orient
 ---
 # MCP Tools
 
-Synapse exposes deterministic structural data from a local AST index. Agents should use these
-tools before broad text search or reading whole files.
+## Find what a function calls
 
-- [`synapse_orient`](#synapse_orient) finds matching symbols.
-- [`synapse_inspect`](#synapse_inspect) reads source and traces calls.
+Suppose you want to find where `sync_records` creates a repository and saves
+a record in a Python app. Start with [`synapse_orient`](#synapse_orient) in that
+workspace. Send repository names and path fragments as `terms`.
+
+```json
+{"terms":["Repository","open_repository","sync_records","save"]}
+```
+
+The example reply below shows two of the matches. Decode each row using
+`match_fields`. Here `h` is the handle, `f` indexes the zero-based `files`
+array, and `l` is the one-based declaration line.
+
+```json
+{
+  "match_fields": ["h", "n", "k", "f", "l", "m", "t", "in", "ep"],
+  "files": ["app/factory.py", "app/store.py", "app/reporting.py"],
+  "matches": [
+    ["s_UootIVmirWKRFtaxpcQi9Q", "open_repository", "function", 0, 4, "exact", "open_repository", 1, true],
+    ["s_l6mHgpD8ITB3Hmd6jz6qYA", "sync_records", "function", 0, 8, "exact", "sync_records"]
+  ]
+}
+```
+
+Call [`synapse_inspect`](#synapse_inspect) with the handles for
+`sync_records` and `open_repository`. In your workspace, copy the handles
+from your own orientation reply.
+
+```json
+{"symbols":["s_l6mHgpD8ITB3Hmd6jz6qYA","s_UootIVmirWKRFtaxpcQi9Q"]}
+```
+
+In this reply excerpt, `src` shows the body of `sync_records`.
+`callees` locates both calls at `app/factory.py:9` and points to their
+declarations. Use [the row headers](#reading-site-rows) to read the stored
+resolution, confidence, and usage kind.
+
+```json
+{
+  "files": ["app/factory.py", "app/store.py", "app/service.py"],
+  "group_fields": ["h", "n", "f", "l", "sites", "more"],
+  "site_fields": ["f", "l", "res", "conf", "use"],
+  "symbols": [{
+    "h": "s_l6mHgpD8ITB3Hmd6jz6qYA",
+    "n": "sync_records",
+    "src": {
+      "lines": [8, 9],
+      "truncated": false,
+      "text": "def sync_records():\n    return open_repository().save('r')"
+    },
+    "callees": [
+      ["s_neRsoGc_TTJ4E3QUOA5tUA", "save", 1, 6, [[0, 9, "exact", "high", "invocation"]]],
+      ["s_UootIVmirWKRFtaxpcQi9Q", "open_repository", 0, 4, [[0, 9, "scoped", "medium", "invocation"]]]
+    ]
+  }]
+}
+```
+
+### Recover missing evidence
+
+| What you see | What to do |
+| --- | --- |
+| Orientation reports `unmatched_terms`, `crowded_terms`, or omitted candidates | Retry with a more specific name or a narrower `path_scope`. |
+| Inspection reports partial extraction or omitted evidence | Check `coverage` and the relation counts before drawing conclusions. Follow a returned handle or use a relevant [focus](#choosing-an-inspection-focus). Pass [`src.next`](#source-continuation) if the missing lines matter. |
+| A trusted definition lookup returns `definition_rejected="no-evidence"` | Check the containing symbol and the first UTF-8 byte column of the identifier in the saved file. If the position is correct, the destination remains unresolved. Use [ordinary line inspection](#opening-a-known-line) for structural source. |
+
+The example inspection returns `payload_complete: true`, yet
+`coverage.exhaustive` is false and Python extraction is `partial`. You can
+cite the two recorded calls. To investigate another possible caller, check
+the language's `call_kinds` and [coverage](#coverage) before making a claim
+about callers.
+
+If a batch uses the shortened handle `s_UootIVmirWKRFtaxpcQi`,
+`missing` lists that value and `handle_hint` asks for the full
+24-character handle. Keep the results for valid selectors. Copy the full
+`h` from orientation and retry just the missing symbol.
+
+```json
+{"symbols":["s_UootIVmirWKRFtaxpcQi9Q"]}
+```
+
+For evidence still missing after a focused follow-up, use an exact-text
+search or file read for the specific gap and report whatever remains
+unresolved.
 
 ## Tool profiles
 
-The advertised tool surface is selected at server start: `synapse serve --profile default`
-(the default) exposes exactly the two navigation tools — `synapse_orient` and
-`synapse_inspect` — which keeps the static `tools/list` schema cost minimal (measured at
-roughly 790 estimated tokens for the whole surface, gated at 800). `--profile full`
-additionally exposes `synapse_ensure_workspace` and the administrative, configuration,
-and primitive projection tools documented below (19 tools total). `synapse doctor`
-validates the default surface exactly.
+`synapse serve --profile default` exposes `synapse_orient` and
+`synapse_inspect`. The two schemas stay within an 800-estimated-token
+`tools/list` budget. `--profile full` exposes all 19 tools, including the
+administrative, configuration, and query tools below. `synapse doctor`
+validates the default surface.
 
 ## The navigation contract
 
-Both navigation tools reject unknown arguments before opening the workspace.
-Use `terms` for searches with `synapse_orient`. An empty call requests the repository map.
+Both tools return one compact JSON string and reject unknown arguments
+before opening the workspace. They normally check [workspace readiness](#workspace-readiness)
+and repair the workspace on demand. See [Workspace paths](#workspace-paths)
+when selecting a project explicitly.
 
-Synapse supplies compact structural evidence; the agent supplies semantic interpretation,
-query expansion, investigation planning, and synthesis. Neither tool accepts a
-natural-language question: the agent first translates the task into likely repository
-vocabulary (identifiers, file names, path fragments), and core evaluates those terms
-literally. By default both tools check readiness first and repair the workspace automatically when
-needed — see [Workspace readiness](#workspace-readiness) for exactly what "ready" means.
+Use literal repository terms for orientation. Omit `terms` or send an empty
+array for a repository map. Inspect 2–3 relevant handles first and follow
+relation handles as needed. Handles use `s_` followed by 22 base64url
+characters derived from a 128-bit digest of the stable ID. A unique index
+rejects collisions. Full-profile tools expose stable IDs, which
+`synapse_inspect` also accepts.
 
-Every response distinguishes `payload_complete` (whether the serialized projection fit
-its caps and budget) from evidence coverage: `coverage.scope` names the bounded scope
-(`ranked-orientation`, `cold-preview` or `selected-symbol-one-hop`), and discovered/returned/omitted
-counts, fixed caps, missing handles, source state, and per-language extraction
-completeness stay visible. Synapse never emits task completeness — a complete payload is
-not a claim that the evidence or the final answer is complete.
-
-Symbols are addressed by deterministic compact handles: `s_` plus 22 base64url characters
-derived from a 128-bit digest of the internal stable ID. Handles are stored under a
-unique index (a collision fails indexing explicitly and can never alias another symbol);
-stable IDs remain canonical internally and remain visible through full-profile
-primitives, which accept them interchangeably.
+`payload_complete` describes the bounded projection. `coverage.scope`
+describes what the tool examined. Read both alongside omissions and
+language limitations. The evidence supports the agent's interpretation and
+may leave parts of the task unresolved.
 
 ### `synapse_orient`
 
-The first call for any code question: ranked, production-first orientation.
+**Arguments** — `terms` defaults to null (4–8 suggested, at most 12).
+`path_scope` defaults to null and accepts a workspace-relative file or
+directory. `workspace_path` defaults to `"."` and `preview` defaults to
+`false`. The response budget is 800 estimated tokens.
+Core callers can set `OrientRequest.token_budget`.
 
-- Parameters: `terms=None` (4–8 discriminative repository terms normally, 12 maximum;
-  empty explicitly requests repository-map orientation), `path_scope=None` (restrict
-  to a workspace-relative path prefix), `workspace_path="."`, `preview=False`. The response is bounded
-  at the server default of 800 estimated tokens; the MCP surface exposes no budget
-  override (`OrientRequest.token_budget` remains configurable for core callers).
-- Set `preview=True` to see source early on a large, uninitialized POSIX workspace.
-  With nonempty terms and no index or metadata, the first call can return
-  `coverage.scope="cold-preview"`, `partial=true` and `relations="pending"`.
-  Each match includes a small `src` window (up to six lines and 600 characters).
-  The full build starts in the background. Call `synapse_inspect` on a returned
-  handle or omit `preview` to wait for readiness and surface build errors.
-  If a declaration moves in the meantime, repeat indexed orientation. Maps,
-  existing indexes and other platforms follow normal readiness.
-- Preview checks literal names and paths, prioritizes likely declaration files
-  and verifies matches with the parser. It considers up to 32,768 candidate
-  files, scans up to 8,192 of them (64 MiB total, 256 KiB per file) and parses
-  up to 24. Check `coverage.stop`, skipped files and unavailable grammars. A hit
-  can be a different declaration with the same name. Narrow `path_scope` to a
-  known directory or file, for example
-  `synapse_orient(terms=["put"], path_scope="Lib/queue.py", preview=True)`.
-  Indexed ranking signals apply only after the build.
-- Ranking signals: exact-name, name-prefix/substring (at word starts, snake and
-  camel), literal path (exact, `/`-suffix, and — for path-shaped terms — substring),
-  trusted centrality (exact/scoped incoming references, bucketed), entrypoint and
-  repository-map anchors. A simple crowd penalty keeps generic terms from
-  dominating: a term whose workspace-wide declaration-match count exceeds
-  `max(25, symbols/100)` is reported in `crowded_terms` with its count, and only
-  its exact-name and whole-subtoken candidates are accepted — a crowded term that
-  equals a whole camelCase/snake_case word of a declaration name (`session` in
-  `GetUserSessionAsync`) still reaches that declaration, while bare mid-word
-  substring hits are excluded. Crowded terms retrieve from a larger bounded page
-  (`caps.crowded_names`, 200 rows); anything beyond it is counted in
-  `name_omitted`. There is no intent, ontology, cluster, facet, or paraphrase
-  inference.
-- In packed orientation, a case-sensitive suffix of whole dotted name
-  segments such as `Duration.FromTicks` in `NodaTime.Duration.FromTicks`
-  can rank alongside exact matches. The match label still describes the
-  original lookup. Previously visible exact matches may move to `weak`.
-  If they cannot all fit within the row and character limits, Synapse
-  keeps the original ordering.
-- Name and path are **separate retrieval channels**. The name channel matches
-  declaration names and qualified names only; it never matches file paths, so a
-  large file whose path contains the term cannot fill the bounded page and hide
-  real name matches. Literal path matching is its own channel.
-- Every narrowing binds **in the query, before the page bound** — the scope, and the
-  exclusion of import statements, which are not declarations. Out-of-scope rows and
-  imports therefore cannot consume a page and hide a real in-scope declaration. A path
-  is in scope when it is the scope itself or lies under it, so `app` does not match
-  `application/`. (The full-profile `synapse_search_symbols` is a different contract and
-  still returns imports, including for an explicit `kind="import"`.)
-- The crowd metric measures both sides against the same population: name matches among
-  **searchable declarations inside the scope**, over the count of those declarations,
-  keeping the `max(25, population / 100)` rule. A term that is generic workspace-wide but
-  rare inside the scope is not demoted, and one that saturates a small scope inside a
-  large workspace is correctly reported as crowded.
-- A path term's shape decides how it matches, and retrieval, counting, and acceptance all
-  use that one rule: a **path-shaped** term (containing `/` or `.`) matches an exact path,
-  a `/`-suffix, or a substring; a **bare** word matches only an exact path or a whole
-  trailing path component. So `handler` does not match `pkg/handler_noise_00.py`, and
-  `files_omitted` can never contradict `unmatched_terms`.
-- Response: a deduplicated `files` table (entries reference it by index — every
-  row is referenced by some entry), ranked `matches` (compact handle `h`, name
-  `n`, kind `k`, file index `f`, line `l`, match provenance `m`:
-  `exact|prefix|substring|path|map`, matched term `t`, bucketed trusted in-degree
-  `in`, entrypoint/anchor flag `ep`), `weak` candidates/hypotheses,
-  `file_matches` (bounded literal path hits: file index `f`, matching term `t`,
-  indexed declaration count `d` — `d: 0` is an explicit "matched file, nothing
-  declared in it"), `crowded_terms`, `unmatched_terms` (never silently dropped),
-  a `map` section for empty-terms orientation (bounded areas, entrypoints, and
-  `bridges`), `coverage`, `payload_complete`, and the `budget` block.
-- **Breaking:** When `match_fields` is present, `matches` and `weak` are arrays
-  of rows. Read each row in the listed field order. Ignore null cells and
-  missing trailing values. Optional `q` gives a qualified name for duplicate
-  names in the same file when space permits. Use `h` to select the declaration.
-  Without `match_fields`, read the original objects. File matches and map
-  entries keep their object format. Preview responses keep their own format.
-  Core callers opt into the MCP projection with `OrientRequest(packed=True)`.
-- `map.bridges` are the trusted cross-area links from the repository map, using
-  compact area indexes into `map.areas`: `a`/`b` (area indexes), `r` (exact/scoped
-  cross-area reference count), `i` (import count), and at most one `path:line`
-  example `x`. Under budget pressure the examples drop first, then whole bridges;
-  areas and anchors are kept longer because they are what an agent addresses.
-- `coverage.caps` names the fixed bounds that shaped the answer (`names`, `paths`,
-  `matches`, `weak`, `files`), with `name_omitted` and `files_omitted` when the
-  caps actually removed something. `files_omitted` counts every distinct matching
-  file, not just the ones the path limit retrieved, and `path_capped: true` marks the
-  case where matches were never retrieved at all — distinct from budget truncation,
-  which `budget.dropped` accounts for.
-- Production ranks before tests and generated code — for both symbol matches and
-  file matches — unless tests are explicitly scoped with `path_scope`.
+**Ranking.** Names and paths are retrieved separately. Name signals include
+exact names, prefixes and substrings at word starts, including camelCase and
+snake_case boundaries. Ranking also uses literal paths, bucketed exact/scoped
+incoming references, entrypoints, and repository-map anchors. Production
+symbols and files rank ahead of tests and generated code unless tests are
+explicitly scoped.
+
+Scope and import exclusion apply before paging. A scope of `app` includes
+`app/` and its descendants. Full-profile `synapse_search_symbols` can return
+imports. A term containing `/` or `.` can match an exact path, a slash-delimited
+suffix, or a substring. A bare word matches an exact path or a whole trailing
+component. In packed replies, a case-sensitive qualified-name suffix such
+as `Duration.FromTicks` can rank alongside exact names while preserving its
+original match label. Exact matches may move to `weak`. If that promotion
+cannot preserve them within the row and character limits, ranking keeps the
+original order.
+
+A term whose name matches exceed `max(25, searchable declarations / 100)` in
+scope appears in `crowded_terms`. It keeps exact names and whole-word matches
+such as `session` in `GetUserSessionAsync`. The larger retrieval page is capped
+at 200 rows (`coverage.caps.crowded_names`).
+
+**Reply.** `matches` and `weak` are positional rows when `match_fields` is
+present. Skip null cells and missing trailing values. Fields include
+`h` (handle), `n` (name), `k` (kind), `f` (file index), `l` (line), `m`
+(`exact|prefix|substring|path|map`), `t` (term), `in` (trusted in-degree
+bucket), `ep` (entrypoint or anchor), and optional `q` (qualified name
+for same-file duplicates). Without `match_fields`, read the object keys.
+Core callers can opt in with `OrientRequest(packed=True)`.
+
+- `files` is a deduplicated path table. `file_matches` gives literal file
+  hits as objects with `f`, `t`, and indexed declaration count `d`.
+  A hit with `d: 0` is an indexed file with zero declarations.
+- `unmatched_terms` lists terms without a match. `coverage.caps` lists the
+  fixed names, paths, matches, weak, and files bounds. `name_omitted` counts
+  excess names, and `files_omitted` counts distinct matching files omitted
+  from the reply. `path_capped: true` marks path retrieval that hit its cap.
+  Read `budget.dropped` for budget trimming.
+- With empty terms, `map` gives bounded areas, entrypoints, and bridges as
+  objects. `map.bridges` uses area indexes `a` and `b`, exact/scoped
+  reference count `r`, import count `i`, and optional `path:line` example
+  `x`. Budget trimming drops examples first, then bridges.
+
+**Cold preview.** On POSIX, with nonempty terms and no index or metadata,
+`preview: true` can return `coverage.scope="cold-preview"`, `partial: true`,
+and `relations: "pending"`. It uses its own reply format and includes
+parser-verified source windows of up to six lines and 600 characters.
+The background build starts while preview considers up to 32,768 files,
+scans up to 8,192 (64 MiB total, 256 KiB per file), and parses up to 24.
+Check `coverage.stop`, skipped files, and unavailable grammars. Narrow
+the scope when a name has multiple declarations.
+
+```json
+{"terms":["put"],"path_scope":"Lib/queue.py","preview":true}
+```
+
+Inspect the returned handle or omit `preview` on a new orientation to
+wait for readiness and surface build errors. Repeat indexed orientation
+if a declaration moved. Maps, existing indexes, and other platforms use
+normal readiness.
 
 ### `synapse_inspect`
 
@@ -172,7 +218,8 @@ marker is absent.
   lists in the same order are shared, after budget trimming. Core callers
   keep inline lists unless they set `InspectRequest.share_siblings=True`.
 - In ordinary inspection, each selected symbol includes the definition
-  (qualified name, kind, `file` index, `lines`, signature), a bounded source
+  (`n` for name, `k` for kind, `f` for file index, `lines`, `sig` when
+  available), a bounded source
   slice (`src`, normally 40 lines, up to 80, with `truncated` and `shortened` flags),
   `parent`, `children` (capped at 12 with `children_total`), `siblings`
   (up to 10 same-file peers as `{h, n, l}`, with
@@ -318,8 +365,8 @@ On POSIX, orient on a VS Code service such as `ICommandService`. Select the
 top-level token constant or its matching same-name interface in the same file.
 Pass one handle or stable ID, omitting `line`, `column`, `focus` and continuations.
 
-```python
-reply = synapse_inspect(symbols=[service_handle], mode="di")
+```json
+{"symbols":["<service handle>"],"mode":"di"}
 ```
 
 With `status="found"`, each row in `candidates` gives the registration
@@ -418,8 +465,18 @@ the statically selected declaration. An override may execute at runtime,
 so the declaration contributes no verified path edge. Union receivers,
 interface signatures and inherited methods are outside this lookup.
 
-Retry briefly for `definition_rejected="pending"`. Other rejections leave
-the target unresolved. Ordinary inspection still works.
+Retry briefly for `definition_rejected="pending"`. For `no-evidence`,
+check the position in the saved file. If the correct position still has
+no evidence, leave the destination unresolved. Pass the caller and line to
+[ordinary inspection](#opening-a-known-line) to read the source.
+
+```json
+{"symbols":["<caller>"],"line":4}
+```
+
+If `definition` is absent from the advertised modes or lookup is
+`unavailable` or `stale`, check the [trusted project setup](installation.md#verified-paths-in-trusted-projects)
+and [provider status](provider-troubleshooting.md#verification-is-selected).
 
 #### Opening a saved Kotlin definition
 
@@ -452,9 +509,11 @@ use the handle for `quote`.
 
 A fixed call returns `definition.h`, `file`, `line`, `source`, `truncated`,
 `provider="javac"` and `role="call"` under `definition`. The coverage scope
-is `saved-java-definition`. Retry briefly for `definition_rejected="pending"`.
-Other rejections leave the target unresolved. Use ordinary inspection for
-source if the mode is absent. Use `mode="path"` to check a proposed target.
+is `saved-java-definition`. In this example, column 36 points inside
+`pick` and returns `definition_rejected="no-evidence"`. Use column 35 for
+the first byte of `pick`. Retry briefly for `pending`. Use ordinary
+inspection for source if the mode is absent, or `mode="path"` to check a
+proposed target.
 
 #### Opening a clangd header definition
 
@@ -707,49 +766,34 @@ even the target line and its metadata could not fit.
 
 #### Source continuation
 
-When a returned `src` is incomplete (`truncated: true`), it carries `next`: a
-deterministic continuation token
-(`c_<handle digest>@<start_line>:<16-hex fingerprint>`) naming the first
-unreturned line, and `remaining_lines`: the exact count of stored symbol lines
-not yet returned. The invariant is strict — `next` present ⇔ `remaining_lines`
-present and positive — and both are derived from the same actually-returned end
-(after any budget shrinking), so they cannot disagree; a terminal window carries
-neither. `remaining_lines` is a **cost hint**, not evidence that continuing is
-required: it exists so the choice to follow a token is informed by how much
-source is left, instead of discovering it one window at a time. Passing that
-token as a `symbols` entry in a follow-up call
-returns the next bounded window under `continuations` — never repeating
-already-returned lines — as
-`{h, f, lines, more, text, next?, remaining_lines?}`; `more` says whether stored
-body remains and `next` is the only valid follow-up position.
-Windows are clipped to the symbol's stored span and capped at 256 lines — a
-continuation is the call's explicit ask and carries no relations, children,
-hypotheses, or head source, so a **continuation-only** request can spend most of
-the response budget on source and typically returns the whole remaining body in
-one call. Under payload pressure a window degrades by deterministic halving down
-to the same 10-line floor as head source, and `next` always names the first line
-after what was *actually* returned, so shortened windows chain without overlap
-or gaps. Mixing a token with fresh handles shares the budget and may shorten or
-omit the continuation (counted in `coverage.continuation_omitted`); the token is
-stateless and stays valid — resend it alone for the largest window. Ordinary
-head slices start at 40 lines (80 for one symbol with `focus="source"`).
-With default or source focus, Synapse uses spare space to finish bodies of
-up to 80 lines, smallest additions first. This preserves the selected relations
-and hierarchy. A default inspection with an inline Java batch reserves that
-space for verified calls. Follow `src.next` only if the answer still needs it.
+When `src.truncated` is true, use `src.next` to get the next non-overlapping
+source window if you need more of the body. `remaining_lines` counts the
+stored lines that have yet to be returned. It is present and positive
+whenever `next` is present. The terminal window omits both.
 
-Tokens are validated, never trusted. The 64-bit fingerprint binds each token to
-the symbol's stored span, the **exact window start line**, and the file's stored
-content hash — editing any component, including only the line, invalidates it,
-so the only acceptable positions are the ones the server issued. Before a window
-is served, the on-disk bytes are re-hashed against the stored content hash under
-a single read, so a file edited after indexing is rejected as `stale` rather
-than splicing a newer file version onto an older head slice. It is an integrity
-check against drift, not authentication: no secrets, no persisted token state.
-Rejections are explicit in `continuation_rejected` with reasons
-`invalid | unknown-symbol | stale | out-of-range | source-unavailable`; a
-rejected token never appears in `missing`. `coverage.continuation_requested`
-counts the tokens in the request. A continuation-only response carries no site rows.
+```json
+{"symbols":["<src.next token>"]}
+```
+
+Read `continuations` entries as `{h, f, lines, more, text, next?, remaining_lines?}`.
+`more` indicates whether the stored body continues. Each window is clipped
+to the stored span and capped at 256 lines. Budget pressure can halve the
+window down to a 10-line floor. `next` always starts immediately after the
+last returned line. A token sent alone uses the budget for source while
+omitting relations and hierarchy. A mixed batch can shrink or omit the
+window (`coverage.continuation_omitted`). Resend the same token alone for
+the largest window.
+
+The token has the form `c_<handle digest>@<start_line>:<16-hex fingerprint>`.
+Its fingerprint binds the position, stored symbol span, and indexed file
+hash. Copy it verbatim. The server verifies the saved file against the
+index before returning a window. An edit can make the token `stale`; find
+the symbol again and use a token from a current inspection.
+
+Check `continuation_rejected` for `invalid`, `unknown-symbol`, `stale`,
+`out-of-range`, or `source-unavailable`. These rejections have their own
+field outside `missing`. `coverage.continuation_requested` counts requested
+tokens. A continuation-only reply has no site rows.
 
 #### Call semantics
 
@@ -882,61 +926,42 @@ nothing about that language.
 
 #### Coverage
 
-`coverage` reports what the returned evidence is made of:
+Ordinary inspection reports `coverage.scope="selected-symbol-one-hop"`,
+`resolution_model: "syntactic-structural"`, and `exhaustive: false`. Use
+the counts for `selected` and `requested`, `relations_returned` and
+`relations_omitted`, and `hypotheses_total` and `hypotheses_omitted`.
 
-- `resolution_model: "syntactic-structural"` and `exhaustive: false`
-- `extraction` — call and extraction calibration per language, each with `completeness`
-  (`partial` by default, so an empty `limitations` list can never read as complete),
-  `call_kinds`, and `limitations`. Bounded, with `extraction_omitted`.
+`extraction` describes the limits and `call_kinds` for the languages of
+the selected symbols and returned sites. Its `completeness` is `partial`
+by default, even with no listed limitations. If a selected symbol has
+zero incoming references, this list also covers other indexed languages
+with `evidence: false`. Check `extraction_omitted` for omitted languages.
 
-  It normally covers the languages that actually produced the returned evidence — the
-  selected symbols' languages **and** the languages of the returned relation sites. When
-  a selected symbol has **zero incoming references** it also covers the remaining
-  workspace languages, marked `"evidence": false`, because a caller could have been
-  written in any of them and an empty caller set is only readable against their call
-  coverage. Evidence-producing languages omit the key, so a normal payload is unchanged.
-- `hypotheses_total` / `hypotheses_omitted` — exact, not a truncated list
-- source state, one cause per field and never conflated:
-  - `source_truncated` — the definition outgrew the initial slice and remains incomplete
-  - `source_shortened` — the wire budget removed lines the fixed slice would have held
-  - `source_omitted` — the budget removed the slice entirely
-  - `source_stale` — the file changed on disk after indexing; the head slice is
-    verified against the stored content hash and drifted bytes are never served
-    (the entry carries `src_stale` instead of `src`)
-  - `source_unavailable` — the indexed location cannot be read
+| Source counter | Meaning |
+| --- | --- |
+| `source_truncated` | The definition exceeded the initial slice and remains incomplete. |
+| `source_shortened` | The wire budget cut lines from the slice. |
+| `source_omitted` | The wire budget removed the slice. |
+| `source_stale` | The file changed since indexing. Its entry has `src_stale` instead of source. |
+| `source_unavailable` | The indexed source could not be read. |
 
-  A body that outgrew the cap *and* was then shortened by the budget appears in both of
-  the first two: two real causes, not a conflation. Entry-level `src.truncated` means
-  something deliberately different — *the text shown here is incomplete*, whatever the
-  cause — because that is what an agent reading the slice needs; `src.shortened` and the
-  coverage fields say which cause applied.
-- `relations_returned` / `relations_omitted`, `selected` / `requested`
+A slice can be both truncated and shortened. At the symbol level,
+`src.truncated` means the displayed text is incomplete, and `src.shortened`
+records budget trimming. See [Source continuation](#source-continuation).
 
-Both tools guarantee output size the same way: the applied `token_budget` is an
-**estimate** at a fixed 4 characters per token; the hard, tested guarantee is that the
-returned string never exceeds the accepted budget times 4 **characters** and is always
-valid JSON. The MCP tools always apply the core defaults — an agent cannot raise the
-budget, so a gap is closed with a narrower targeted call rather than a bigger payload.
-Normal budget pressure drops low-priority content deterministically (hypotheses and
-weak evidence first, then caller/callee groups shrink to a compact navigation set —
-keeping at least one relation group per direction when evidence exists — before any
-selected symbol's source is removed; the first-requested symbol degrades last); under
-extreme pressure the result shrinks to a minimal envelope and, as a last resort, a
-fixed truncation-only envelope that always carries `complete: false`. Empty or truncated results are never
-proof of absence — read `coverage`.
-
-The intended workflow: translate the request into repository vocabulary →
-`synapse_orient` → `synapse_inspect` with 2-3 facet-diverse anchors → follow 1-2
-returned relation handles for facets still open → synthesize with the model. Two calls
-remain the common fast path, not a cap: a weakly matched orientation may need one more
-`synapse_orient`, and a follow-up `synapse_inspect` may reuse relation handles from a
-previous inspection. Use exact-text search or file reads only for gaps the coverage
-block reports.
+Both MCP budgets use an estimate of four characters per token. The hard
+limits are 3,200 characters for orientation and 9,600 for inspection.
+Replies are valid JSON. Budget trimming drops weak evidence and hypotheses
+early, reduces relation groups before dropping selected source, and gives
+the first requested symbol priority. Under extreme pressure, check the
+truncation envelope's `complete: false`. Narrow the request to recover
+omitted evidence.
 
 ## Workspace readiness
 
-Ready means **queryable and semantically current**, not merely "a daemon is running".
-Before returning indexed evidence, a navigation call repairs the workspace when any of these holds:
+Before returning indexed evidence, a navigation call checks that the index
+is queryable and follows the current writer and extractor contracts.
+These readiness failures trigger repair.
 
 | reason | meaning |
 |---|---|
@@ -951,18 +976,11 @@ If a live daemon has a newer writer contract, automatic repair leaves it running
 Restart the MCP server with the updated Synapse installation or use the matching
 CLI. Older daemons and those with unknown provenance can still be replaced.
 
-The `stale-references` check is why daemon health alone is insufficient: the reference fingerprint covers
-the schema version, the extractor version, and every packaged `.scm` query, so a
-workspace can migrate its SQLite schema — which happens on any index construction — while
-keeping relations built by an older extractor. Without this check it would serve that
-stale evidence indefinitely.
-
-The probe is read-only and never allocates the cache directory, because it runs while a
-watch daemon or a concurrent rebuild may own the database. A healthy, current workspace
-performs no ensure and no re-index. A repair goes through `ensure_workspace`, which owns
-grammar installation, the daemon stop, the watch lock, and the atomic rebuild; readiness
-is re-verified afterwards before the call proceeds. If another process wins the repair
-race, the call waits for that rebuild rather than surfacing a lock error.
+The reference fingerprint covers the schema version, extractor version,
+and packaged `.scm` queries. The readiness probe is read-only.
+When repair is needed, `ensure_workspace` handles grammar installation,
+daemon shutdown, locking, and the atomic rebuild. A call waits for any
+concurrent repair and then verifies readiness again.
 
 ### `synapse_ensure_workspace` (full profile)
 

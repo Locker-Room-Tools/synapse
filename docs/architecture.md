@@ -4,10 +4,10 @@ description: Follow a request from the local SQLite index through orient and ins
 ---
 # Synapse Architecture
 
-Synapse answers code questions from a local SQLite index. The two
-default MCP tools work without a compiler. A trusted language analyzer
-can also verify a call path for a particular build. Its results live
-separately from the index and expire when the build changes.
+Synapse answers two different questions. **Where does the code show a call?**
+The local SQLite index can answer from syntax alone. **Which target does
+this build select?** A trusted language analyzer can verify a static target
+for a specific build. Neither answer proves what ran at runtime.
 
 <span id="problem-and-solution-summary"></span>
 
@@ -38,8 +38,25 @@ build calls it. To test the route from `profile` to `authenticate`, pass their
 handles to [path inspection](tools.md#following-a-call-path). Check
 `coverage.scope`, omissions and search limits before interpreting a miss.
 
-For implementation details, jump to the [component map](#component-responsibilities),
-[watcher lifecycle](#runtime-lifecycle) or [backend contract](#initial-backend-contract).
+## How the pieces fit together
+
+The agent chooses search terms and interprets the answer. The MCP server
+passes requests to Synapse core, which reads the local index and checks
+source excerpts against workspace files. The agent carries the handle
+from the first request into the second.
+
+![The agent sends terms through MCP to core and receives ranked handles. It sends a handle back for inspection. Core reads one snapshot and returns bounded source and relations through MCP.](diagrams/navigation.svg)
+
+The index and the optional analyzer read the same workspace on separate
+schedules. The watcher reconciles edits and removals with SQLite. A monitor
+publishes evidence for one set of build inputs. Core checks that evidence
+before attaching it to an answer. It never writes it into the index.
+
+![A scan or watcher sweep applies ignores, hashes files and parses changes into SQLite for structural evidence. In trusted projects a local analyzer publishes a generation. Core checks inputs and binds targets for verified evidence.](diagrams/evidence.svg)
+
+See [project structure](project-structure.md) to locate the code,
+[watcher lifecycle](#runtime-lifecycle) for startup and recovery, or the
+[backend contract](#initial-backend-contract) for evidence formats.
 
 ### During an index refresh
 
@@ -54,6 +71,19 @@ The marker covers stored relations across the workspace. Synapse checks
 source excerpts separately. Edits can precede detection, so an unmarked
 reply cannot guarantee that the index matches disk. Restart older watcher
 processes after upgrading to enable the marker.
+
+### When inspection can show a verified overload
+
+In a trusted C# project, inspect one method with the default options.
+If Roslyn has already resolved an ambiguous invocation, Synapse can add
+the destination in `published_calls`. For two or three visible calls to
+the same ambiguous name, it can instead offer `call_sites` in source order.
+The structural `callees` row stays ambiguous.
+
+Pass one [site ID](tools.md#reading-a-verified-c-overload) alone in
+`symbols` to open that destination. Inspect the caller again after edits
+or a restart. If the evidence is stale, unavailable or too large, the
+ordinary reply can omit these fields. Inspection does not start analysis.
 
 ## Analysis options
 
@@ -115,11 +145,18 @@ conflicts before returning a unique handle. A verified hop also requires
 an active call with a unique static target and a matching indexed use and
 owner. Provider facts never become rows in the structural graph.
 
-| Path request | Evidence available to the agent |
-| --- | --- |
-| No monitor covers any requested language | `indexed-exact-scoped-calls` searches structural relations. A hit can include code outside the build. |
-| One monitor owns every endpoint and waypoint | `verified-backend-calls` uses that generation alone. A found path identifies its provider and hops. |
-| Mixed ownership, pending analysis or changed inputs | Expect a gap such as `unavailable` or `stale`. Read source separately. Synapse never fills a missing verified hop with a structural guess. |
+For `mode="path"`, monitor coverage determines which graph Synapse can
+search. If no monitor covers a requested language, Synapse uses the index.
+Otherwise, one monitor must own the whole path and have a current result.
+Check `coverage.scope` alongside the status.
+
+![If no monitor covers a requested language, search the structural index. Otherwise require one owner for both endpoints and any waypoint. Missing ownership or a pending generation means unavailable. A changed generation means stale. Only a current generation permits verified call search.](diagrams/path-admission.svg)
+
+A hit under `indexed-exact-scoped-calls` can include code outside the
+build. A hit under `verified-backend-calls` identifies the provider and
+the hops it verified. If verification fails, read the source separately
+or retry after refresh. Synapse never substitutes an indexed hop for a
+missing verified one.
 
 A bounded `not-found` leaves reachability open. Check [path statuses](provider-lifecycle.md#what-a-path-request-sees)
 before retrying. A trusted Python host can opt into inline javac evidence.
@@ -162,9 +199,10 @@ before adding a call to a path.
    late replies. When the provider is unavailable, keep structural
    navigation usable and report the gap. A known conflict or inactive
    site cannot regain trust through fallback.
-5. Return the path with its scope, generation and limits. Keep ordinary
-   orientation and inspection structural. Navigation must never trigger
-   downloads or implicitly execute a project's build.
+5. Return the path with its scope, generation and limits. Keep orientation and
+   relation groups structural. Report verified destinations separately.
+   Navigation must never trigger downloads or implicitly execute a
+   project's build.
 
 Existing language-specific resolvers are in maintenance mode. Retire
 their responsibilities incrementally as adapters take over. When an
@@ -206,7 +244,9 @@ then checks the snapshot again before returning. The caller must keep
 the binding and source reply together. An empty, ambiguous, unsupported,
 invalid, conflicting or stale result provides no destination. No backend
 fact enters the structural relations table. This initial path is internal.
-Ordinary MCP inspection continues to use the structural index.
+Ordinary MCP inspection reads structural relations from the index and
+can [show published overloads](#when-inspection-can-show-a-verified-overload)
+separately.
 
 ### Explicit Go package evidence
 
@@ -515,7 +555,7 @@ single TypeScript generation. For matching requests, pending
 or stale evidence and provider misses cannot trigger structural fallback.
 For `mode="definition"`, the caller selects the provider in the granted
 root. Missing or stale evidence yields `definition_rejected`. Orientation
-and ordinary inspection keep their structural behavior.
+and the relation groups in ordinary inspection remain structural.
 
 The [stdio control](../research/navigation/NATIVE-0.9-25.md) places
 the watch context around a test server's stdio loop. On ordinary client
@@ -1778,8 +1818,9 @@ to symbols before updating the index.
 
 ## Query flow
 
-An MCP tool receives typed input, calls the matching `core` function, and returns compact
-structural data. Tools return data structures instead of prose.
+An MCP tool receives typed input and delegates to `core`. Navigation
+returns bounded evidence and coverage. [Path scope](#admission-and-fallback)
+identifies the evidence used for a call path.
 
 ## Incremental indexing strategy
 
