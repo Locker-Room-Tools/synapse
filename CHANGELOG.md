@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-29
+
 ### Added
 
 - On Linux x86_64, install the Go 1.26.2 or .NET 11 release helper with
