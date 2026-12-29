@@ -45,30 +45,14 @@ passes requests to Synapse core, which reads the local index and checks
 source excerpts against workspace files. The agent carries the handle
 from the first request into the second.
 
-```text
-Agent                  MCP server             Synapse core
-  |-- orient(terms) ----->|-- find matches ------->|
-  |<-- ranked handles ----|<-----------------------|
-  |-- inspect(handle) --->|-- read snapshot ------>|
-  |<-- bounded reply -----|<-- source + relations -|
-```
+![The agent sends terms through MCP to core and receives ranked handles. It sends a handle back for inspection. Core reads one snapshot and returns bounded source and relations through MCP.](diagrams/navigation.svg)
 
 The index and the optional analyzer read the same workspace on separate
 schedules. The watcher reconciles edits and removals with SQLite. A monitor
 publishes evidence for one set of build inputs. Core checks that evidence
 before attaching it to an answer. It never writes it into the index.
 
-```text
-Workspace files
-  |
-  +-- first scan or watcher sweep
-  |     -> apply ignores -> hash -> parse changes
-  |     -> SQLite -> structural evidence
-  |
-  +-- trusted project only
-        -> local analyzer -> published generation
-        -> check inputs and bind targets -> verified evidence
-```
+![A scan or watcher sweep applies ignores, hashes files and parses changes into SQLite for structural evidence. In trusted projects a local analyzer publishes a generation. Core checks inputs and binds targets for verified evidence.](diagrams/evidence.svg)
 
 See [project structure](project-structure.md) to locate the code,
 [watcher lifecycle](#runtime-lifecycle) for startup and recovery, or the
@@ -166,19 +150,7 @@ search. If no monitor covers a requested language, Synapse uses the index.
 Otherwise, one monitor must own the whole path and have a current result.
 Check `coverage.scope` alongside the status.
 
-```text
-Does a monitor cover any requested language?
-  |
-  +-- No  -> search the structural index
-  |
-  +-- Yes -> one owner for both endpoints and any waypoint?
-               |
-               +-- No  -> unavailable
-               +-- Yes -> check the generation
-                            +-- pending -> unavailable
-                            +-- changed -> stale
-                            +-- current -> search verified calls
-```
+![If no monitor covers a requested language, search the structural index. Otherwise require one owner for both endpoints and any waypoint. Missing ownership or a pending generation means unavailable. A changed generation means stale. Only a current generation permits verified call search.](diagrams/path-admission.svg)
 
 A hit under `indexed-exact-scoped-calls` can include code outside the
 build. A hit under `verified-backend-calls` identifies the provider and

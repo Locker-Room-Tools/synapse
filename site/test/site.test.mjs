@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const origin = process.env.SITE_ORIGIN || 'https://synapse.lockertools.org';
@@ -102,23 +104,40 @@ test('the overview, changelog and guides share the Character cover with page-spe
   }
 });
 
-test('local pages, fragments and assets resolve inside the deployment base', () => {
-  for (const file of readdirSync('dist', { recursive: true }).filter(f => f.endsWith('.html'))) {
-    const page = new URL(base + file, origin);
-    for (const [, ref] of html(file).matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+function assertLocalLinks(directory, siteBase = base) {
+  const readPage = file => readFileSync(join(directory, file), 'utf8');
+  for (const file of readdirSync(directory, { recursive: true }).filter(f => f.endsWith('.html'))) {
+    const page = new URL(siteBase + file, origin);
+    for (const [, ref] of readPage(file).matchAll(/\b(?:href|src)="([^"]+)"/g)) {
       const url = new URL(ref, page);
       if (url.origin !== page.origin) continue;
-      assert.ok(url.pathname.startsWith(base), file + ' escapes the base with ' + ref);
+      assert.ok(url.pathname.startsWith(siteBase), file + ' escapes the base with ' + ref);
       // Starlight canonicalizes the Pages error document to /404/.
-      if (file === '404.html' && ref === new URL(base + '404/', origin).href) continue;
-      const target = url.pathname.slice(base.length).replace(/\/$/, '/index.html') || 'index.html';
-      assert.ok(existsSync('dist/' + target), file + ' links to missing ' + ref);
+      if (file === '404.html' && ref === new URL(siteBase + '404/', origin).href) continue;
+      const target = url.pathname.slice(siteBase.length).replace(/\/$/, '/index.html') || 'index.html';
+      assert.ok(existsSync(join(directory, target)), file + ' links to missing ' + ref);
       if (url.hash) {
         const id = decodeURIComponent(url.hash.slice(1));
-        assert.ok(html(target).includes('id="' + id + '"'), file + ' links to missing ' + ref);
+        assert.ok(readPage(target).includes('id="' + id + '"'), file + ' links to missing ' + ref);
       }
     }
   }
+}
+
+test('local pages, fragments and assets resolve inside the deployment base', () => {
+  assertLocalLinks('dist');
+});
+
+test('the local link check catches missing pages and fragments', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'synapse-links-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const index = join(directory, 'index.html');
+  writeFileSync(index, '<a href="/project/#guide">Guide</a>');
+  assert.throws(() => assertLocalLinks(directory, '/project/'), /links to missing \/project\/#guide/);
+  writeFileSync(index, '<a href="/project/#guide">Guide</a><h1 id="guide">Guide</h1>');
+  assertLocalLinks(directory, '/project/');
+  writeFileSync(index, '<a href="/project/missing/">Missing page</a>');
+  assert.throws(() => assertLocalLinks(directory, '/project/'), /links to missing \/project\/missing\//);
 });
 
 test('all guides retain a single title and their old entry points', () => {

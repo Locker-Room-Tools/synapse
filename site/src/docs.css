@@ -1,10 +1,10 @@
 :root {
   --sl-nav-height: 3.875rem;
   --sl-sidebar-width: clamp(15rem, 21vw, 18rem);
-  --sl-content-width: 43rem;
+  --sl-content-width: 46rem;
   --sl-color-bg-sidebar: color-mix(in srgb, var(--surface) 60%, var(--base));
   --sl-text-h1: clamp(2rem, 3.3vw, 2.45rem);
-  --sl-text-h2: 1.45rem;
+  --sl-text-h2: clamp(1.3rem, 2vw, 1.6rem);
   --sl-text-h3: 1.15rem;
   --sl-line-height: 1.68;
 }
@@ -14,6 +14,7 @@
 .sidebar-content .group-label { display: flex; align-items: center; gap: .55rem; }
 .sidebar-content .group-label::before {
   content: '';
+  flex: none;
   width: 1.05rem;
   height: 1.05rem;
   background: var(--sub);
@@ -39,7 +40,20 @@ starlight-toc nav { margin-top: 1.5rem; }
 starlight-toc #starlight__on-this-page { font-size: .9rem; letter-spacing: -.015em; }
 starlight-toc nav > ul { border-left: 1px solid var(--rule); margin-top: .6rem; }
 starlight-toc a { padding-block: .4rem; font-size: .825rem; color: var(--sub); }
-starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accent); }
+starlight-toc nav > ul > li > a { font-weight: 580; }
+starlight-toc a:is(:hover, [aria-current]) { color: var(--accent); }
+starlight-toc a[aria-current] {
+  border-radius: 0 .4rem .4rem 0;
+  background: var(--sl-color-accent-low);
+  box-shadow: -2px 0 var(--accent);
+}
+:is(starlight-toc, mobile-starlight-toc) a { overflow-wrap: anywhere; }
+.sl-container :is(h1,h2,h3) { text-wrap: balance; overflow-wrap: anywhere; }
+.sl-markdown-content > .level-h2:not(:first-child) {
+  margin-top: clamp(2rem, 4vw, 3rem);
+  border-top: 1px solid var(--rule);
+  padding-top: 1.5rem;
+}
 .content-panel:has(h1) { padding-top: clamp(1.75rem, 3.3vw, 3rem); padding-bottom: .85rem; }
 .content-panel + .content-panel { border: 0; padding-top: 0; }
 .sl-container h1 { margin-top: .35rem; letter-spacing: -.05em; font-weight: 680; }
@@ -51,9 +65,8 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
   margin-top: 0;
 }
 .sl-markdown-content :is(h2,h3) { font-weight: 650; }
-.sl-markdown-content :is(h2,h3) code { overflow-wrap: anywhere; }
 .sl-markdown-content a { text-underline-offset: .2em; }
-.sl-markdown-content :not(pre) > code { border-radius: .3em; }
+.sl-markdown-content :not(pre) > code { border-radius: .3em; overflow-wrap: anywhere; }
 .sl-markdown-content .expressive-code {
   --ec-brdRad: .65rem;
   --ec-brdCol: var(--rule);
@@ -80,7 +93,19 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
   background: color-mix(in srgb, var(--accent) 6%, var(--base));
   padding: 1rem 1.25rem;
 }
-.sl-markdown-content table { font-size: .9rem; }
+.sl-markdown-content table {
+  width: fit-content;
+  max-width: 100%;
+  font-size: .9rem;
+  line-height: 1.55;
+  border: 1px solid var(--rule);
+  border-radius: .65rem;
+  scrollbar-color: var(--sub) var(--surface);
+}
+.sl-markdown-content tbody tr:last-child td { border-bottom: 0; }
+.sl-markdown-content tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, var(--base)); }
+.sl-markdown-content :is(td, th) { min-width: 7rem; vertical-align: top; }
+.sl-markdown-content :is(table, pre):focus-visible { outline-offset: -2px; }
 .sl-markdown-content th { background: var(--surface); }
 .sl-markdown-content :is(th,td) { padding: .65rem .85rem; border-color: var(--rule); }
 
@@ -93,7 +118,20 @@ starlight-toc a[aria-current] { border-radius: 0; box-shadow: -2px 0 var(--accen
 #architecture-flow li + li { margin-top: 1rem; }
 #architecture-flow li::marker { color: var(--accent); font-weight: 700; }
 #architecture-flow strong { display: block; margin-bottom: .15rem; }
-.sl-markdown-content:has(> #synapse-architecture) :not(pre) > code { overflow-wrap: anywhere; }
+.sl-markdown-content:has(> #synapse-architecture) img {
+  width: min(100%, 29rem);
+  height: auto;
+  margin: 1.75rem auto;
+  border: 1px solid var(--rule);
+  border-radius: .85rem;
+}
+@media (max-width: 50rem) {
+  .sidebar-content :is(summary, ul ul a) { min-height: 2.75rem; align-content: center; }
+  .sidebar-content .top-level > li + li { margin-top: .75rem; }
+  .sl-markdown-content :is(th,td) { padding: .55rem .65rem; }
+  .sl-markdown-content blockquote { padding: .8rem 1rem; }
+  #architecture-flow ol { padding-inline-start: 1.1rem; }
+}
 
 .sl-markdown-content:has(> #quick-start) { counter-reset: step; }
 .sl-markdown-content:has(> #quick-start) h2:not(#next-steps)::before {

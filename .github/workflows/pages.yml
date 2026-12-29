@@ -39,6 +39,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Install documentation test dependencies
+        working-directory: .
+        run: uv sync --locked --extra dev
+      - name: Check CLI and MCP documentation examples
+        working-directory: .
+        run: uv run --offline --no-sync pytest -q tests/test_docs_examples.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
