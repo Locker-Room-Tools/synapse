@@ -177,12 +177,14 @@ def add_navigation_parsers(subparsers: _SubParsersAction[ArgumentParser]) -> Non
         description="Rank literal names and paths. Omit terms for the repository map.",
         formatter_class=RawDescriptionHelpFormatter,
         allow_abbrev=False,
-        epilog="""  synapse orient checkout --json |
-    jq -r '.matches[] | select(.name == "checkout") | .handle' |
+        epilog="""  synapse orient checkout save --json |
+    jq -r '.matches[] | select(.file | startswith("app/")) | .handle' |
     synapse inspect - --json
 
-Select by .file or .line to disambiguate names. Check weak, unmatched_terms
-and coverage. If too many match, narrow with --path-scope.""",
+Filter .matches by .name, .file or .line. Pass the same --workspace to both
+commands. Check weak, unmatched_terms and coverage. Narrow with --path-scope
+or split into batches of 1-8 handles before piping to inspect.
+Empty or partial results exit 0. Invalid requests exit 2 with errors on stderr.""",
     )
     orient.add_argument(
         "terms", nargs="*", metavar="TERM", help=f"Up to {MAX_TERMS} names or paths"
@@ -191,17 +193,28 @@ and coverage. If too many match, narrow with --path-scope.""",
 
     inspect = subparsers.add_parser(
         "inspect",
-        help="Read source and relations for selected symbols",
+        help="Read source, relations or a trusted call definition",
         description="Inspect handles from orient or pass a src.next continuation alone.",
         formatter_class=RawDescriptionHelpFormatter,
         allow_abbrev=False,
         epilog="""  synapse inspect HANDLE --json | jq '.symbols[].callees'
-  synapse inspect HANDLE --line 42 --json
+  synapse inspect - --json < handles.json
 
-Use .symbols[].src.next alone to read more source. Match relations by handle,
-preserving sites and their confidence. Check missing, continuation_rejected,
-window_rejected and coverage. Partial results exit 0. Invalid requests exit 2
-with diagnostics on stderr.""",
+For a trusted App.cs with one pick call on line 4 of quote, use jq.
+  h=$(synapse orient quote --json |
+    jq -er '.matches[] | select(.file == "App.cs" and .name == "quote") | .handle') &&
+  col=$(synapse inspect "$h" --line 4 --json |
+    jq -er '(.window // error(.window_rejected)).calls[]?
+      | select(.name == "pick") | .column') &&
+  synapse inspect "$h" --definition "4:$col" --json
+
+Copy the 1-based UTF-8 byte column from window.calls. Check definition.handle,
+file, line and provider or definition_rejected. On stale, let the watcher
+refresh and repeat --line. For untrusted or unavailable, check
+synapse trust status . and synapse backend list --workspace .
+Pass .symbols[].src.next alone for more source. Check coverage, missing,
+continuation_rejected and window_rejected. Gaps exit 0. Invalid requests
+exit 2 with diagnostics on stderr. Split stdin into batches of 1-8 handles.""",
     )
     inspect.add_argument(
         "symbols",

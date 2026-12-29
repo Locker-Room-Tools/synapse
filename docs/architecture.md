@@ -607,6 +607,17 @@ Only the monitor schedules analysis. A failed selection leaves structural
 navigation available until restart. The server closes its monitor on stdio
 exit. Unrelated requests never select a provider or receive its evidence.
 
+For [shell navigation](tools.md#follow-a-call-from-the-shell), only an
+explicit `--definition` request selects a provider. The CLI or its
+compatible local watch session captures the saved inputs and runs one
+lookup outside the index transaction. The watcher can reuse its last
+publication for up to a minute between requests with the same workspace
+identity, provider, version, build and input hashes. Each lookup checks
+approval, selects the installed helper again and binds against the
+current index. The watch control loop
+stays available during analysis. A concurrent lookup in the same session
+can return `pending`. No compiler facts are stored on disk by the watcher.
+
 The [installed selector](../research/navigation/NATIVE-0.9-64.md)
 reads the active file for the selected family once at selection time.
 An absent file keeps the fixed layout. A malformed file, linked path,

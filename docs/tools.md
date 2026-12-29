@@ -131,11 +131,76 @@ code 0 even if a symbol is missing.
 - Join callers and callees by non-null `handle`. Each group carries the
   declaration's `file` and `line` when known. Its `sites` describe each use,
   including `resolution`, `confidence` and `usage_kind`. Keep `refs_in` and
-  `refs_out` separate from calls. Two functions can have the same name.
+  `refs_out` separate from calls. Names can collide or change form between
+  commands. For example, `orient` can show `quote` where `inspect` shows
+  `App.quote` for the same handle.
 - Check `coverage`, `payload_complete`, `missing`, `continuation_rejected`
   and `window_rejected`. A stale source can leave an indexed relation with a
   null use line. `core_budget` describes the compact evidence selected before
   CLI expansion. The expanded JSON can be larger.
+
+To compare two functions in `app/factory.py`, filter the batch before
+inspection. Keep the coverage alongside the selected evidence.
+
+```sh
+batch=$(synapse orient sync_records open_repository --json)
+printf '%s\n' "$batch" |
+  jq '[.matches[] | select(.file == "app/factory.py") | .handle]' |
+  synapse inspect - --json
+```
+
+### Follow a call from the shell
+
+Suppose a restored C# project contains this `App.cs`. The two overloads
+make the structural destination of `pick` ambiguous.
+
+```csharp
+class App {
+    static int pick(int n) => n;
+    static int pick(string n) => 0;
+    static int quote() => /* café */ pick(7);
+}
+```
+
+Run the following from the project root. With an installed Roslyn helper
+and explicit approval, the last command should return the integer overload
+on line 2. The comment contains a multibyte character. Copy the one-based
+UTF-8 byte column from `window.calls` instead of counting characters.
+
+```sh
+h=$(synapse orient quote --json |
+  jq -er '.matches[] | select(.file == "App.cs" and .name == "quote") | .handle') &&
+col=$(synapse inspect "$h" --line 4 --json |
+  jq -er '(.window // error(.window_rejected)).calls[]?
+    | select(.name == "pick") | .column') &&
+synapse inspect "$h" --definition "4:$col" --json
+```
+
+The `definition` object includes `handle`, `file`, `line`, `source`,
+`truncated` and `provider`. Pass its handle to ordinary inspection for more
+context. If the same name occurs twice on a line, choose the column for the
+intended occurrence. The line and column refer to the current saved file.
+
+A `definition_rejected` result exits with code 0 and leaves the target
+unresolved. Ordinary inspection remains available.
+
+- For `untrusted`, check `synapse trust status .`. Project tools can run
+  project code. Grant trust with `synapse trust .` only if you accept that
+  for this project. Revoke it with `synapse trust revoke .`.
+- For `unavailable` or `analysis-failed`, check the selected root, manifest
+  and helper with `synapse backend list --workspace .`. For this example
+  [install the C# helper](installation.md#detect-projects-and-install-a-helper)
+  and restore the project first.
+- For `pending`, retry after analysis finishes. After a save or a stale
+  result, let the watcher refresh the index, then look up the caller and
+  repeat `--line` before using a column.
+
+Only `--definition` requests analysis. With a saved grant on macOS and Linux,
+compatible CLI processes can reuse the automatic watcher's last in-memory
+result after checking the project inputs. Windows, session grants and
+incompatible watcher environments use a local one-shot lookup. Clients
+that already compose MCP calls can keep using `synapse_inspect` with
+`mode="definition"` where available.
 
 ## Tool profiles
 
