@@ -6,12 +6,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from synapse.core.trust import is_trusted
+
 
 def check_approval(root: Path, binary: Path) -> None:
     if (
         os.name != "posix"
         or not root.is_absolute()
-        or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+        or not is_trusted(root)
         or root.resolve(strict=True) != root
         or not binary.is_absolute()
         or binary.is_relative_to(root)

@@ -8,9 +8,11 @@ from argparse import Namespace
 from hashlib import file_digest, sha256
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
+from shlex import quote
 from tempfile import TemporaryDirectory
 
 from synapse.cli.adapters import render_mcp_config
+from synapse.cli.backend_detection import discover_backend_manifests
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
@@ -546,6 +548,62 @@ PROJECT_BACKENDS = (
         ("node",),
     ),
 )
+
+
+def preview_backend_install(args: Namespace) -> int:
+    """Report manifest candidates and prerequisites before any installation."""
+    directory = args.detect_workspace if args.detect_workspace is not None else Path(".")
+    try:
+        root = require_workspace_path(directory)
+        candidates, partial = discover_backend_manifests(root)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Cannot read workspace directory: {directory}") from exc
+
+    print(f"Workspace: {str(root)!r}")
+    print("Preview only. Tool readiness and trust require separate verification.")
+    if partial:
+        print("Partial discovery: a scan limit was reached or a path could not be read.")
+    if not candidates:
+        print("No supported backend manifests found. Check the directory and ignore rules.")
+        return 0
+
+    for family, label, _, tools in PROJECT_BACKENDS:
+        if family not in candidates:
+            continue
+        names = candidates[family]
+        choices = [
+            name
+            for name in names
+            if name.isprintable() and not name.startswith("-") and valid_manifest_selection((name,))
+        ]
+        print(f"\n{label} | Requires on PATH: {', '.join(tools)}")
+        flags = "--helper FILE --sha256 DIGEST" if family == "go" else "--package DIR"
+        print(f"  Manual helper setup: synapse backend install {family} {flags}")
+        if family == "csharp":
+            print("  Requires restored obj/project.assets.json beside the selected project.")
+        elif family == "rust":
+            print("  Requires Cargo.lock alongside Cargo.toml.")
+        if len(choices) > 1:
+            print("  Choose a project explicitly.")
+        for name in names:
+            if name in choices:
+                print(f"  {name!r}: --approve-manifest {quote(name)}")
+            elif family == "go" and name.isprintable():
+                module_root = root / Path(name).parent
+                print(f"  {name!r}: repeat detection with --workspace {str(module_root)!r}")
+            else:
+                print(f"  {name!r}: use a manifest path supported by --approve-manifest.")
+        if "go.work" in choices:
+            print("  Choose go.work for a shared Go build after reviewing its module paths.")
+        if family == "go" and any(name.endswith("/go.mod") for name in choices):
+            print("  A Go-only session can select one or two sibling modules.")
+            if len(candidates) > 1:
+                print("  Use a separate session for independently selected sibling Go modules.")
+
+    print("\nFor a trusted workspace, use these selections with synapse serve --workspace DIR.")
+    if len(candidates) > 1:
+        print("For compatible selections, repeat --approve-manifest once per family.")
+    return 0
 
 
 def _workspace_selection(

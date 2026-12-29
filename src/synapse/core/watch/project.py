@@ -21,6 +21,7 @@ from synapse.core.semantics import (
     Snapshot,
     TypeScriptCalls,
 )
+from synapse.core.trust import is_trusted
 from synapse.core.watch.semantic import Batch, PathOwners, SemanticWorkspace
 from synapse.core.watch.typescript import (
     TS_CONFIGS,
@@ -371,8 +372,7 @@ def _go_workspace(
 
     def inputs() -> tuple[str, dict[str, bytes]]:
         if module_identity is not None and (
-            os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
-            or not os.path.samestat(module_identity, (root / prefix).stat())
+            not is_trusted(root) or not os.path.samestat(module_identity, (root / prefix).stat())
         ):
             raise PermissionError("Go module grant no longer matches")
         return build, _inputs(root, manifest, paired=paired)
@@ -635,13 +635,14 @@ def _active_bundle(store: Path) -> Path | None:
 
 def project_workspace(root: Path) -> SemanticWorkspace | None:
     """The host supplies a canonical root. Project files can only narrow that grant."""
-    if Path(os.environ.get("SYNAPSE_TRUSTED_WORKSPACE", "")) != root or not root.is_absolute():
+    if not is_trusted(root):
         return None
     try:
         manifest = _manifest(root)
         if manifest is None or manifest == "go.work":
             return None
-        return _provider(root, manifest)
+        workspace = _provider(root, manifest)
+        return workspace if is_trusted(root) else None
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -654,7 +655,7 @@ def approved_workspace(
 ) -> PathOwners | None:
     """Reserve explicitly approved scopes before probing tools on one trusted root."""
     if (
-        os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(root)
+        not is_trusted(root)
         or not root.is_absolute()
         or not isinstance(manifests, tuple)
         or not (manifests or monitors)
@@ -667,9 +668,7 @@ def approved_workspace(
         identity = root.stat()
 
         def still_trusted() -> bool:
-            return os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(root) and os.path.samestat(
-                identity, root.stat()
-            )
+            return is_trusted(root) and os.path.samestat(identity, root.stat())
 
         if manifests and _go_entry(manifests[0]):
             if monitors:

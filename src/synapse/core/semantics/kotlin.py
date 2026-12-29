@@ -14,6 +14,7 @@ from zipfile import BadZipFile, ZipFile
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
 from synapse.core.semantics.process import run_helper
 from synapse.core.semantics.roslyn import UnsupportedInputs
+from synapse.core.trust import is_trusted
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
 
@@ -195,10 +196,7 @@ class KotlinCalls:
         return ((self.source, self.source_sha256), *self.extra_sources)
 
     def _trusted(self) -> None:
-        if (
-            os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(self.root)
-            or self.root.resolve(strict=True) != self.root
-        ):
+        if not is_trusted(self.root) or self.root.resolve(strict=True) != self.root:
             raise ValueError("Expected an exact Kotlin workspace grant")
         if self.root.is_relative_to(self.home):
             raise ValueError("Kotlin distribution overlaps the workspace")

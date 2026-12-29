@@ -16,6 +16,7 @@ from packaging.version import Version
 from synapse.core.cache import cache_policy, collect_cache
 from synapse.core.navigation import definition_languages
 from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPackage
+from synapse.core.trust import is_trusted, workspace_argument
 from synapse.core.watch import PathOwners, SemanticWorkspace
 from synapse.core.watch.daemon import ensure_watch_daemon
 from synapse.core.watch.state import read_watch_status
@@ -91,8 +92,7 @@ def register_tools(
             if func is synapse_inspect and (bound is not None or saved is not None):
                 navigation = NavigationTools(bound, inline_java=enabled)
                 func = navigation.synapse_inspect
-                grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-                if saved is not None and grant == str(saved[0]):
+                if saved is not None and is_trusted(saved[0]):
                     func = DefinitionInspection(navigation, *saved).synapse_inspect
                     scope = (
                         "PHP static method calls"
@@ -106,14 +106,14 @@ def register_tools(
                     if isinstance(saved[1], ClangPackage):
                         scope = f"Direct {saved[1].language} calls into approved headers"
                     description = f"{description}\n\n{getdoc(func)} {scope} only."
-                elif isinstance(bound, PluginWorkspace) and bound.granted_root is not None:
-                    func = DefinitionInspection(navigation, bound.granted_root).synapse_inspect
+                elif isinstance(bound, PluginWorkspace) and bound.granted_roots:
+                    func = DefinitionInspection(navigation, bound.granted_roots).synapse_inspect
                     description = (
                         f"{description}\n\n{getdoc(func)} Requires a supported path provider."
                     )
                 elif (
                     isinstance(bound, (SemanticWorkspace, PathOwners))
-                    and grant == str(bound.root)
+                    and is_trusted(bound.root)
                     and (languages := definition_languages(bound))
                 ):
                     func = DefinitionInspection(navigation, bound.root).synapse_inspect
@@ -181,9 +181,7 @@ def run(
                 approved_monitors=approved_monitors,
             )
             instructions += (
-                VERIFIED_PATH_INSTRUCTIONS
-                if plugin.granted_root is not None
-                else SERVER_INSTRUCTIONS
+                VERIFIED_PATH_INSTRUCTIONS if plugin.granted_roots else SERVER_INSTRUCTIONS
             )
             server = FastMCP("synapse", instructions=instructions)
             register_tools(server, profile, workspace=plugin)
@@ -194,7 +192,10 @@ def run(
         status = read_watch_status(workspace_root)
         if status.running or not status.needs_reconcile:
             ensure_watch_daemon(workspace_root)
-    workspace = select_workspace(workspace_root, approved_manifests, approved_monitors)
+    exact = workspace_argument(workspace_path or ".") == workspace_root
+    workspace = (
+        select_workspace(workspace_root, approved_manifests, approved_monitors) if exact else None
+    )
     if approved_manifests:
         if workspace is None:
             print(
@@ -218,7 +219,8 @@ def run(
     if (
         sourcekit_lsp is not None
         and workspace_path is not None
-        and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root)
+        and exact
+        and is_trusted(workspace_root)
     ):
         swift = (workspace_root, sourcekit_lsp)
     instructions = VERIFIED_PATH_INSTRUCTIONS if workspace is not None else SERVER_INSTRUCTIONS

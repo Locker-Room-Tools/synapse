@@ -66,11 +66,15 @@ _RULES_COVERAGE = (
 )
 
 
-def _workspace_root(path: str | Path = ".") -> Path:
+def _workspace_input(path: str | Path) -> Path:
     candidate = Path(path)
     if candidate.is_absolute():
-        return require_workspace_path(candidate)
-    return require_workspace_path(current_workspace() / candidate)
+        return candidate
+    return current_workspace() / candidate
+
+
+def _workspace_root(path: str | Path = ".") -> Path:
+    return require_workspace_path(_workspace_input(path))
 
 
 def _workspace_index(path: str | Path = ".") -> SymbolIndex:
@@ -214,7 +218,7 @@ class NavigationTools:
             if result is not None:
                 return result
         root = _navigation_workspace(workspace_path)
-        if isinstance(self.workspace, PluginWorkspace):
+        if isinstance(self.workspace, PluginWorkspace) and _workspace_input(workspace_path) == root:
             self.workspace.select(root)
         return orient_workspace(
             SymbolIndex(db_path(root), read_only=True), request, workspace_root=root
@@ -268,14 +272,16 @@ class NavigationTools:
         )
         root = _navigation_workspace(workspace_path)
         index = SymbolIndex(db_path(root), read_only=True)
-        if self.workspace is not None and mode == "path":
+        if self.workspace is None or (
+            workspace_path != "." and _workspace_input(workspace_path) != root
+        ):
+            return inspect_symbols(index, request, workspace_root=root)
+        if mode == "path":
             return inspect_symbols(
                 index, request, workspace_root=root, workspace=self.path_workspace(root)
             )
         if self.inline_java and isinstance(self.workspace, SemanticWorkspace):
             return inspect_symbols(index, request, workspace_root=root, inline_java=self.workspace)
-        if self.workspace is None:
-            return inspect_symbols(index, request, workspace_root=root)
         workspace = (
             self.workspace.selected(root)
             if isinstance(self.workspace, PluginWorkspace)
@@ -287,7 +293,7 @@ class NavigationTools:
 @dataclass(frozen=True, slots=True)
 class DefinitionInspection:
     navigation: NavigationTools
-    root: Path
+    root: Path | frozenset[Path]
     backend: Path | ClangPackage | DartPackage | LuaPackage | PhpPackage | None = None
 
     async def synapse_inspect(
@@ -319,12 +325,14 @@ class DefinitionInspection:
             raise ValueError(
                 "Definition lookup requires one symbol, positive line and column, no focus"
             )
-        if str(_workspace_root(workspace_path)) != str(self.root):
+        root = _workspace_root(workspace_path)
+        approved = root in self.root if isinstance(self.root, frozenset) else root == self.root
+        if not approved or _workspace_input(workspace_path) != root:
             raise ValueError("Definition lookup requires the host-approved workspace")
-        ensure_navigation_ready(self.root)
+        ensure_navigation_ready(root)
         if self.backend is None:
-            index = SymbolIndex(db_path(self.root), read_only=True)
-            workspace = self.navigation.path_workspace(self.root) or PathOwners(self.root, {})
+            index = SymbolIndex(db_path(root), read_only=True)
+            workspace = self.navigation.path_workspace(root) or PathOwners(root, {})
             return inspect_call_use(index, workspace, symbols[0], line, column)
         if isinstance(self.backend, ClangPackage):
             return await inspect_clang_use(self.backend, symbols[0], line, column)
@@ -334,7 +342,7 @@ class DefinitionInspection:
             return await inspect_lua_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, PhpPackage):
             return await inspect_php_use(self.backend, symbols[0], line, column)
-        return await inspect_swift_use(self.root, self.backend, symbols[0], line, column)
+        return await inspect_swift_use(root, self.backend, symbols[0], line, column)
 
 
 synapse_orient = tool(ToolProfile.DEFAULT, structured_output=False)(

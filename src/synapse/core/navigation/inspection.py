@@ -1,7 +1,6 @@
 """One-snapshot batch inspection of selected symbols with one-hop evidence."""
 
 import json
-import os
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -51,6 +50,7 @@ from synapse.core.navigation.render import FileTable, handle_hint, symbol_ref
 from synapse.core.navigation.snippet import inspect_snippet
 from synapse.core.navigation.traversal import one_hop
 from synapse.core.semantics import Binding, Evidence, Snapshot, bind
+from synapse.core.trust import is_trusted
 
 if TYPE_CHECKING:
     from synapse.core.watch import PathOwners, SemanticWorkspace
@@ -807,7 +807,7 @@ def inspect_symbols(
             or request.mode != "default"
             or request.focus != "default"
             or len(request.symbols) != 1
-            or os.getenv("SYNAPSE_TRUSTED_WORKSPACE") != str(workspace_root)
+            or not is_trusted(workspace_root)
         ):
             return _inspect_in_session(reads, request, workspace_root, token_budget)
 
@@ -852,7 +852,7 @@ def inspect_symbols(
     current = (
         host.current() == batch.snapshot if inline_java is not None else host.confirm_calls(batch)
     )
-    if current and os.getenv("SYNAPSE_TRUSTED_WORKSPACE") == str(workspace_root):
+    if current and is_trusted(workspace_root):
         return staged
     return raw
 

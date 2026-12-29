@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview Go and C# project choices and prerequisites with
+  `synapse backend install --detect`. The preview never installs helpers.
+- On POSIX, use `synapse trust .` to allow project tools in one workspace,
+  `synapse trust status .` to check the grant and `synapse trust revoke .`
+  to remove it. Restart Synapse servers after changing a grant.
+
 ## [0.41.0] - 2026-12-29
 
 ### Added
