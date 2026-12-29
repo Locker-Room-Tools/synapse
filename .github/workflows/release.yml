@@ -106,6 +106,8 @@ jobs:
         include:
           - target: darwin-arm64
             runner: macos-15
+          - target: windows-amd64
+            runner: windows-2022
           - target: linux-amd64
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
@@ -116,6 +118,7 @@ jobs:
     outputs:
       darwin-arm64: ${{ steps.validate.outputs.darwin-arm64 }}
       linux-amd64: ${{ steps.validate.outputs.linux-amd64 }}
+      windows-amd64: ${{ steps.validate.outputs.windows-amd64 }}
     env:
       TARGET: ${{ matrix.target }}
       DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
@@ -135,6 +138,7 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/assets/*
       - name: Verify native asset provenance before PyPI publication
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -182,6 +186,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_DIGEST: ${{ needs.helpers.outputs.darwin-arm64 }}
+          WINDOWS_DIGEST: ${{ needs.helpers.outputs.windows-amd64 }}
           LINUX_DIGEST: ${{ needs.helpers.outputs.linux-amd64 }}
         run: |
           verify() {
@@ -194,6 +199,7 @@ jobs:
           }
           verify darwin-arm64 "$MAC_DIGEST"
           verify linux-amd64 "$LINUX_DIGEST"
+          verify windows-amd64 "$WINDOWS_DIGEST"
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -212,6 +218,6 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz \
-            helpers/helpers-darwin-arm64/* helpers/helpers-linux-amd64/* "${flags[@]}" \
+            helpers/helpers-darwin-arm64/* helpers/helpers-linux-amd64/* helpers/helpers-windows-amd64/* "${flags[@]}" \
             --title "Synapse $GITHUB_REF_NAME" \
             --notes-file release-notes.md

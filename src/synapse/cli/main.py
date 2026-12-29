@@ -1147,7 +1147,7 @@ def build_parser() -> ArgumentParser:
     )
     providers = install_backend.add_subparsers(dest="backend_provider")
     release_help = (
-        "Download the matching macOS arm64 or Linux x86_64 release over HTTPS and verify "
+        "Download the macOS arm64, Linux x86_64 or Windows x64 release over HTTPS and verify "
         "its pinned size and SHA-256 before running --info. Supply local files for offline setup."
     )
     csharp = providers.add_parser(

@@ -1,6 +1,9 @@
 name: Verify native helpers
-description: Build the selected target and exercise the installed wheel offline
+description: Build the selected target and exercise the installed wheel with local assets
 outputs:
+  windows-amd64:
+    description: Windows manifest digest
+    value: ${{ steps.windows.outputs.windows-amd64 }}
   linux-amd64:
     description: Linux manifest digest
     value: ${{ steps.validate.outputs.linux-amd64 }}
@@ -22,7 +25,41 @@ runs:
         dotnet-version: "11.0.100"
       env:
         DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+    - name: Verify Windows builds and saved approval with the installed wheel
+      if: runner.os == 'Windows'
+      id: windows
+      shell: bash
+      run: |
+        set -euo pipefail
+        temp=$(cygpath -m "$RUNNER_TEMP")
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          uv build --wheel
+        fi
+        uv venv --python 3.12 "$temp/wheel"
+        scripts=$(cygpath -u "$temp/wheel/Scripts")
+        export PATH="$scripts:$PATH"
+        uv pip install --python "$temp/wheel/Scripts/python.exe" dist/*.whl
+        tag="v$(python -c 'from importlib.metadata import version; print(version("locker-room-tools-synapse-mcp"))' | tr -d '\r')"
+        if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+          test "$tag" = "$GITHUB_REF_NAME"
+        fi
+        for output in assets repeat; do
+          bash backends/build_helpers.sh "$temp/$output" "$tag" "$GITHUB_SHA"
+        done
+        diff -u "$temp"/assets/*.json "$temp"/repeat/*.json
+        diff -qr "$temp/assets" "$temp/repeat"
+        digest=$(sha256sum "$temp"/assets/*.json | cut -d' ' -f1)
+        python -I backends/helper_assets.py verify "$temp/assets" "$tag" "$GITHUB_SHA" \
+          "$temp/stage" --target windows-amd64 --sha256 "$digest"
+        export USERPROFILE="$temp/profile" LOCALAPPDATA="$temp/profile/AppData/Local"
+        mkdir -p "$LOCALAPPDATA"
+        synapse grammars install
+        GOPROXY=off GOTOOLCHAIN=local python -I backends/smoke_helpers.py \
+          "$temp/stage" "$temp"/assets/*.json
+        echo "windows-amd64=$digest" >> "$GITHUB_OUTPUT"
     - name: Build from the release commit and install its wheel
+      if: runner.os != 'Windows'
       shell: bash
       run: |
         if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -40,6 +77,7 @@ runs:
         mkdir "$RUNNER_TEMP/profile"
         HOME="$RUNNER_TEMP/profile" synapse grammars install
     - name: Verify the final files and exercise offline managed installs
+      if: runner.os != 'Windows'
       id: validate
       shell: bash
       run: |

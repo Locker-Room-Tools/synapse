@@ -1,7 +1,7 @@
 # Native release helpers
 
 The tag workflow builds and tests a Go and Roslyn pair on each of Linux
-x86_64 and macOS arm64. Only the GitHub release carries the two helper
+x86_64, macOS arm64 and Windows x64. Only the GitHub release carries the helper
 sets. The Python wheel and sdist stay in the existing distribution job.
 No helper is fetched during indexing. A successful install grants no project
 trust. See [offline installation](../docs/installation.md#offline-go-helper) for
@@ -11,12 +11,11 @@ project prerequisites and local builds.
 
 The Windows pull request workflow checks NTFS directory identity and access in
 a temporary tree under a disposable standard user profile. It creates and
-revokes approvals inside that tree using the installed CLI. A separate job compares two native builds, verifies the manifest and exercises
-the installed wheel with local helpers and a session grant. The Go executable
-uses the `.exe` extension. Roslyn uses `win-x64`.
-
-Passing these checks does not verify installation by name or
-release provenance. The tag workflow still publishes only the targets below.
+revokes approvals inside that tree using the installed CLI. A separate job
+compares two native builds, verifies the manifest and exercises both local
+and by-name installation with the built files. It checks navigation after a
+restart and structural fallback after revocation. Public downloads and
+attestations require a release.
 
 ## Schema 1
 
@@ -26,13 +25,14 @@ manifest and notices keep their original names.
 
 | Host | `TARGET` | `RID` | `SUFFIX` |
 | --- | --- | --- | --- |
+| Windows x64 | `windows-amd64` | `win-x64` | `-windows-amd64` |
 | Linux x86_64 | `linux-amd64` | `linux-x64` | `-linux-amd64` |
 | macOS arm64 | `darwin-arm64` | `osx-arm64` | empty |
 
 | File | Contents |
 | --- | --- |
 | `synapse-helpers-${VERSION}${SUFFIX}.json` | UTF-8 manifest with `schema`, `repository`, `workflow`, `tag`, full `commit`, `wheel_version`, `go`, `csharp` and `notices` |
-| `synapse-go-${VERSION}-${TARGET}-go1.26.2` | Raw executable. `GOOS` and `GOARCH` match the two parts of `TARGET`. `Compiler=go1.26.2`, `Protocol=synapse-go/1`, `Workspace=true`. The installer records its own SDK location. |
+| `synapse-go-${VERSION}-${TARGET}-go1.26.2` | Raw executable. Append `.exe` on Windows. `GOOS` and `GOARCH` match the two parts of `TARGET`. `Compiler=go1.26.2`, `Protocol=synapse-go/1`, `Workspace=true`. The installer records its own SDK location. |
 | `synapse-roslyn-${VERSION}-${RID}-net11.0.zip` | All Release files relative to the output root, including BuildHost. Matching `rid`, `tfm=net11.0`, `tested_sdk=11.0.100`, `protocol=synapse-roslyn/2`, observed assembly `provider`, `entry=RoslynProject.dll`, and `files` keyed by relative POSIX path. |
 | `synapse-notices-${VERSION}${SUFFIX}.zip` | Synapse MIT terms, Go and linked module licenses, locked NuGet package metadata with copyright and license expressions, and packaged notices. Review redistribution requirements before the first release and on dependency changes. |
 
@@ -66,7 +66,7 @@ set -eu
 repo=Locker-Room-Tools/synapse
 case "$TARGET" in
   darwin-arm64) SUFFIX="" ;;
-  linux-amd64) SUFFIX="-linux-amd64" ;;
+  linux-amd64|windows-amd64) SUFFIX="-$TARGET" ;;
   *) exit 1 ;;
 esac
 manifest="$ASSETS/synapse-helpers-${TAG#v}${SUFFIX}.json"
@@ -87,7 +87,9 @@ python3 -I backends/helper_assets.py verify "$ASSETS" "$TAG" "$COMMIT" "$stage" 
   --target "$TARGET" --sha256 "$MANIFEST_SHA256"
 go_sha=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["go"]["sha256"])' \
   "$manifest")
-synapse backend install go --helper "$stage/synapse-go" --sha256 "$go_sha"
+exe=""
+if [ "$TARGET" = windows-amd64 ]; then exe=".exe"; fi
+synapse backend install go --helper "$stage/synapse-go$exe" --sha256 "$go_sha"
 synapse backend install csharp --package "$stage/roslyn"
 ```
 

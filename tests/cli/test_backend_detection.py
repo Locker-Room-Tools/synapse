@@ -46,7 +46,8 @@ def test_preview_is_read_only_in_current_directory(
     assert "--approve-manifest 'src/My App/My App.csproj'" in result.out
     for family in ("go", "csharp"):
         assert (
-            f"macOS arm64 or Linux x86_64 release: synapse backend install {family}" in result.out
+            f"macOS arm64, Linux x86_64 or Windows x64 release: "
+            f"synapse backend install {family}" in result.out
         )
     assert "synapse backend install go --helper FILE --sha256 DIGEST" in result.out
     assert "synapse backend install csharp --package DIR" in result.out
