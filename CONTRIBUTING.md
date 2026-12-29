@@ -5,8 +5,9 @@ the quality gate, and the two changes contributors make most often (adding a lan
 adding an MCP tool).
 
 [AGENTS.md](AGENTS.md) is the architecture contract for this repository and
-[docs/architecture.md](docs/architecture.md) explains the module layout. Read both before
-changing project structure.
+[docs/architecture.md](docs/architecture.md) explains how Synapse works. Read both before
+changing project structure. Use the [project structure guide](docs/project-structure.md)
+to find the code and tests for a change.
 
 The recurring maintenance tasks each have a step-by-step checklist under
 [.agents/skills/](.agents/skills/) (adding a language, adding an agent adapter, adding an

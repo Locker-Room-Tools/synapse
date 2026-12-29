@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Install Synapse with a Codex or Claude Code plugin or the CLI, then open a definition and look for a use.
+description: Install Synapse, open your first definition, and find guides for using or contributing to Synapse.
 ---
 # Quick start
 
@@ -128,6 +128,47 @@ with `synapse install <agent> --dry-run`.
 
 ## Next steps
 
-- [Installation](installation.md) covers agent setup, ignore rules, and troubleshooting.
-- [MCP tools](tools.md#following-a-call-path) walks through a call path.
-- [Architecture](architecture.md) explains how parsing, indexing, and queries fit together.
+### Set up and maintain your installation
+
+- [Installation](installation.md) covers agent setup, ignore rules, upgrades,
+  and troubleshooting.
+
+### Understand how Synapse works
+
+- [Architecture](architecture.md) follows a request through parsing, indexing,
+  and navigation.
+- [Semantic provider lifecycle](provider-lifecycle.md) explains when verification
+  starts, how providers select projects, and when evidence becomes stale.
+- [Architecture decisions](adrs/README.md) records the rationale and tradeoffs
+  behind the design.
+
+### Look up tools and language support
+
+- [MCP tools](tools.md) documents tool inputs, responses, and coverage.
+  [Follow a call path](tools.md#following-a-call-path) for a worked example.
+- [Language support](language-support.md) shows which languages support structural
+  navigation, saved definitions, or verified paths.
+- [Troubleshooting verified paths](provider-troubleshooting.md) helps diagnose
+  missing or stale verification in your agent.
+
+### Contribute to Synapse
+
+- [Contributing guide](../CONTRIBUTING.md) covers development setup and local
+  checks.
+- [Project structure](project-structure.md) helps you find the source and tests
+  for a change.
+- [Extending Synapse](extensions.md) shows where to add language support, a
+  semantic provider, or an agent adapter.
+- [Adding a semantic provider](provider-onboarding.md) walks through collecting
+  and validating definition and call evidence.
+
+### Explore the research
+
+- [Caller visibility and response cost](research/inspection.md) measures the
+  evidence returned by inspection and what it costs.
+- [First declaration lookup](research/lazy-lookup.md) and
+  [large-repository lookup](research/large-lookup.md) evaluate early results
+  while indexing is in progress.
+- [Python import evidence](research/python-imports.md) and
+  [module-level registration evidence](research/registrations.md) measure
+  coverage for specific navigation tasks.
