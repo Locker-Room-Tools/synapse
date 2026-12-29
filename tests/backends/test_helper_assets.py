@@ -15,8 +15,13 @@ TAG = "v1.2.3"
 COMMIT = "a" * 40
 
 
+@pytest.fixture(params=["darwin-arm64", "linux-amd64"])
+def target(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
 @pytest.fixture
-def assets(tmp_path: Path) -> Path:
+def assets(tmp_path: Path, target: str) -> Path:
     release = tmp_path / "out/bin/RoslynProject/release"
     for name in (api["ENTRY"], api["HOST"], "runtime.dll"):
         file = release / name
@@ -27,20 +32,31 @@ def assets(tmp_path: Path) -> Path:
     (tmp_path / "roslyn-project").mkdir()
     (tmp_path / "roslyn-project/packages.lock.json").write_text('{"dependencies":{"net11.0":{}}}')
     root = tmp_path / "assets"
+    goos, arch = target.split("-")
+    go = {**api["GO"], "GOOS": goos, "GOARCH": arch}
     with patch(
         "subprocess.check_output",
-        side_effect=[json.dumps(api["GO"]), '{"protocol":"synapse-roslyn/2","provider":"test"}'],
+        side_effect=[json.dumps(go), '{"protocol":"synapse-roslyn/2","provider":"test"}'],
     ):
-        api["process"](root, TAG, COMMIT, tmp_path, digest=None)
+        api["process"](root, TAG, COMMIT, tmp_path, target=target, digest=None)
     return root
 
 
-def test_round_trip_and_tampering(assets: Path, tmp_path: Path) -> None:
+def test_round_trip_and_tampering(assets: Path, tmp_path: Path, target: str) -> None:
     manifest = next(assets.glob("*.json"))
+    linux = target == "linux-amd64"
+    suffix = "-linux-amd64" if linux else ""
+    rid = "linux-x64" if linux else "osx-arm64"
+    assert manifest.name == f"synapse-helpers-1.2.3{suffix}.json"
+    data = json.loads(manifest.read_bytes())
+    assert data["notices"]["filename"] == f"synapse-notices-1.2.3{suffix}.zip"
+    assert data["go"]["filename"] == f"synapse-go-1.2.3-{target}-go1.26.2"
+    assert data["csharp"]["filename"] == f"synapse-roslyn-1.2.3-{rid}-net11.0.zip"
+    assert data["csharp"]["rid"] == rid
     digest = api["fingerprint"](manifest)["sha256"]
     stage = tmp_path / "installed"
     with patch("subprocess.check_output", side_effect=AssertionError):
-        api["process"](assets, TAG, COMMIT, stage, digest=digest)
+        api["process"](assets, TAG, COMMIT, stage, target=target, digest=digest)
         assert (stage / "synapse-go").read_bytes() == b"program"
         assert (stage / "roslyn" / api["HOST"]).read_bytes() == b"assembly"
         assert (stage / "roslyn/runtime.dll").read_bytes() == b"assembly"
@@ -48,7 +64,7 @@ def test_round_trip_and_tampering(assets: Path, tmp_path: Path) -> None:
             original = path.read_bytes()
             path.write_bytes(original + b"!")
             with pytest.raises(ValueError):
-                api["process"](assets, TAG, COMMIT, tmp_path / "bad", digest=digest)
+                api["process"](assets, TAG, COMMIT, tmp_path / "bad", target=target, digest=digest)
             path.write_bytes(original)
         assert not (tmp_path / "bad").exists()
 
@@ -56,6 +72,7 @@ def test_round_trip_and_tampering(assets: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("family", "field"),
     [
+        ("go", "GOOS"),
         ("go", "GOARCH"),
         ("go", "Compiler"),
         ("go", "Protocol"),
@@ -67,7 +84,7 @@ def test_round_trip_and_tampering(assets: Path, tmp_path: Path) -> None:
     ],
 )
 def test_reject_incompatible_metadata(
-    assets: Path, tmp_path: Path, family: str, field: str
+    assets: Path, tmp_path: Path, target: str, family: str, field: str
 ) -> None:
     manifest = next(assets.glob("*.json"))
     data = json.loads(manifest.read_bytes())
@@ -78,7 +95,12 @@ def test_reject_incompatible_metadata(
     manifest.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     with pytest.raises(ValueError):
         api["process"](
-            assets, TAG, COMMIT, tmp_path / "bad", digest=api["fingerprint"](manifest)["sha256"]
+            assets,
+            TAG,
+            COMMIT,
+            tmp_path / "bad",
+            target=target,
+            digest=api["fingerprint"](manifest)["sha256"],
         )
     assert not (tmp_path / "bad/synapse-go").exists()
 

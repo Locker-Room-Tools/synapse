@@ -20,8 +20,19 @@ _GO = b"darwin\narm64\ngo1.26.2\n"
 _DOTNET = b" RID: osx-arm64\n  11.0.100 [/dotnet/sdk]\n  Microsoft.NETCore.App 11.0.0 [/dotnet]\n"
 
 
+@pytest.fixture(params=["darwin-arm64", "linux-amd64"])
+def target(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    linux = request.param == "linux-amd64"
+    monkeypatch.setattr("platform.system", lambda: "Linux" if linux else "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64" if linux else "arm64")
+    return str(request.param)
+
+
 @pytest.fixture
-def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> Path:
+    linux = target == "linux-amd64"
+    goos, arch = target.split("-")
+    identity = {**_API["GO"], "GOOS": goos, "GOARCH": arch}
     build = tmp_path / "out/bin/RoslynProject/release"
     for name in (_API["ENTRY"], _API["HOST"]):
         dll = build / name
@@ -43,25 +54,26 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     assets = tmp_path / "assets"
     with patch(
         "subprocess.check_output",
-        side_effect=[json.dumps(_API["GO"]), '{"protocol":"synapse-roslyn/2","provider":"test"}'],
+        side_effect=[json.dumps(identity), '{"protocol":"synapse-roslyn/2","provider":"test"}'],
     ):
-        _API["process"](assets, _TAG, _COMMIT, tmp_path, digest=None)
+        _API["process"](assets, _TAG, _COMMIT, tmp_path, target=target, digest=None)
 
     def simulate(argv: list[str], **kwargs: object) -> bytes | str:
         tool, *args = argv
         if Path(tool).name == "go":
             assert args == ["env", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"]
-            return _GO
+            return b"linux\namd64\ngo1.26.2\n" if linux else _GO
         if Path(tool).name == "dotnet":
             assert args == ["--info"]
-            return _DOTNET
+            return _DOTNET.replace(b"osx-arm64", b"linux-x64") if linux else _DOTNET
         raise AssertionError(argv)
 
     manifest = json.loads(next(assets.glob("*.json")).read_bytes())
     for family in ("go", "csharp"):
         record = manifest[family]
+        assert backend_release.release_asset(family)[0] == record["filename"]
         monkeypatch.setitem(
-            backend_release._PINS, family, (record["filename"], record["size"], record["sha256"])
+            backend_release._PINS, (target, family), (record["size"], record["sha256"])
         )
     monkeypatch.setattr(backend_release, "_ROSLYN_PROVIDER", "test")
 
@@ -76,8 +88,6 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return response
 
     monkeypatch.setattr("urllib.request.urlopen", download)
-    monkeypatch.setattr("platform.system", lambda: "Darwin")
-    monkeypatch.setattr("platform.machine", lambda: "arm64")
     monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
     monkeypatch.setattr("subprocess.check_output", simulate)
     return assets
@@ -147,26 +157,41 @@ def test_reject_before_execution(release: Path, family: str, fault: str) -> None
     ("family", "sdk"),
     [
         ("go", _GO.replace(b"1.26.2", b"1.26.1")),
+        ("go", _GO.replace(b"arm64", b"386")),
         ("csharp", _DOTNET.replace(b"arm64", b"x64")),
         ("csharp", _DOTNET.replace(b"11.0.100", b"10.0.100")),
         ("csharp", _DOTNET.replace(b"11.0.0", b"10.0.0")),
     ],
 )
-def test_incompatible_sdk_stops_before_download(release: Path, family: str, sdk: bytes) -> None:
+def test_incompatible_sdk_stops_before_download(target: str, family: str, sdk: bytes) -> None:
+    if target == "linux-amd64":
+        sdk = sdk.replace(b"darwin\narm64", b"linux\namd64").replace(b"osx-arm64", b"linux-x64")
     with (
-        patch("subprocess.check_output", side_effect=[sdk]),
+        patch("shutil.which", return_value=str(Path.cwd() / "tool")),
+        patch("subprocess.check_output", side_effect=[sdk]) as probe,
         patch("urllib.request.urlopen", side_effect=AssertionError),
     ):
         assert main(["backend", "install", family]) == 2
+        probe.assert_called_once()
     assert not data_root().exists()
 
 
-def test_platform_and_incomplete_manual_install_never_download() -> None:
+@pytest.mark.parametrize(
+    ("system", "machine"), [("Linux", "aarch64"), ("Darwin", "x86_64"), ("Windows", "AMD64")]
+)
+def test_unsupported_platform_never_downloads(system: str, machine: str) -> None:
     with (
-        patch("platform.machine", return_value="x86_64"),
+        patch("platform.system", return_value=system),
+        patch("platform.machine", return_value=machine),
+        patch("urllib.request.urlopen", side_effect=AssertionError),
         patch("subprocess.Popen", side_effect=AssertionError),
     ):
-        assert main(["backend", "install", "go"]) == 2
+        for family in ("go", "csharp"):
+            assert main(["backend", "install", family]) == 2
+
+
+def test_incomplete_manual_install_never_downloads(target: str) -> None:
+    with patch("urllib.request.urlopen", side_effect=AssertionError):
         for flag in ("--helper", "--sha256"):
             with pytest.raises(SystemExit) as exc:
                 main(["backend", "install", "go", flag, "value"])

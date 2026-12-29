@@ -592,7 +592,7 @@ def preview_backend_install(args: Namespace) -> int:
         print(f"\n{label} | Requires on PATH: {', '.join(tools)}")
         flags = "--helper FILE --sha256 DIGEST" if family == "go" else "--package DIR"
         if family in {"go", "csharp"}:
-            print(f"  macOS arm64 release: synapse backend install {family}")
+            print(f"  macOS arm64 or Linux x86_64 release: synapse backend install {family}")
         print(f"  Manual helper setup: synapse backend install {family} {flags}")
         if family == "csharp":
             print("  Requires restored obj/project.assets.json beside the selected project.")

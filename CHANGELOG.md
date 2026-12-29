@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Linux x86_64, install the Go 1.26.2 or .NET 11 release helper with
+  `synapse backend install go` or `synapse backend install csharp`.
+  Each command verifies the selected asset against the installed package
+  before use. Project trust remains separate.
+
 ## [0.42.0] - 2026-12-29
 
 ### Added
