@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
+source_root=$work
 exe=
 python=python3
 case "$(uname -sm)" in
@@ -15,6 +16,8 @@ case "$(uname -sm)" in
     rid=win-x64
     exe=.exe
     python=python
+    source_root=$(cygpath -w "$work")
+    export MSYS2_ARG_CONV_EXCL="-p:PathMap="
     work=$(cygpath -m "$work")
     ;;
   *) echo "Unsupported helper build host" >&2; exit 1 ;;
@@ -45,5 +48,5 @@ cp roslyn-release.lock.json "$work/roslyn-project/packages.lock.json"
 )
 export NUGET_PACKAGES="${NUGET_PACKAGES:-$work/packages}"
 dotnet build "$work/roslyn-project" -c Release -p:RestoreLockedMode=true \
-  --artifacts-path "$work/out" -p:UseSharedCompilation=false "-p:PathMap=$work=/_" -warnaserror
+  --artifacts-path "$work/out" -p:UseSharedCompilation=false "-p:PathMap=$source_root=/_" -warnaserror
 "$python" -I helper_assets.py build "$@" "$work" --target "$target"

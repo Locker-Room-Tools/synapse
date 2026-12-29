@@ -10,7 +10,7 @@ project prerequisites and local builds.
 ## Windows x64 preflight
 
 The Windows pull request workflow checks NTFS directory identity and access in
-a temporary tree under the runner profile. It never writes an approval. A
+a temporary tree under a disposable standard user profile. It never writes an approval. A
 separate job compares two native builds, verifies the manifest and exercises
 the installed wheel with local helpers and a session grant. The Go executable
 uses the `.exe` extension. Roslyn uses `win-x64`.
