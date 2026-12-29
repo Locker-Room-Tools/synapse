@@ -465,6 +465,10 @@ the statically selected declaration. An override may execute at runtime,
 so the declaration contributes no verified path edge. Union receivers,
 interface signatures and inherited methods are outside this lookup.
 
+For C# calls, a request by position can wait up to five seconds for an
+existing Roslyn analysis. Ordinary inspection and lookups by call site ID
+skip this wait. If the file changes, check the saved position again.
+
 Retry briefly for `definition_rejected="pending"`. For `no-evidence`,
 check the position in the saved file. If the correct position still has
 no evidence, leave the destination unresolved. Pass the caller and line to

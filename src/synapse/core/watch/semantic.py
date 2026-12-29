@@ -111,6 +111,18 @@ class SemanticWorkspace:
             observed = replace(observed, generation=uuid4().hex)
         return observed, sources
 
+    def pending_analysis(self) -> tuple[Snapshot, Future[None]] | None:
+        """Capture an existing unpublished job and its generation together."""
+        with self._lock:
+            if (
+                self._requested is None
+                or self._published is not None
+                or self._pending is None
+                or self._pending.done()
+            ):
+                return None
+            return self._requested, self._pending
+
     def current(self) -> Snapshot | None:
         """Validate a published generation without invoking the producer."""
         with self._lock:

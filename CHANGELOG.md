@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- When Roslyn is already analyzing a trusted C# project, a definition
+  request by line and column can wait up to five seconds for that result.
+  Ordinary inspection stays available during the wait.
+
 ## [0.44.0] - 2026-12-29
 
 ### Added

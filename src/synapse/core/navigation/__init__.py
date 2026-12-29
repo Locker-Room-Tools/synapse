@@ -12,6 +12,7 @@ from synapse.core.navigation.budget import (
     estimate_tokens,
 )
 from synapse.core.navigation.call_definition import (
+    await_call_use,
     definition_languages,
     inspect_call_use,
     inspect_java_call_target,
@@ -50,6 +51,7 @@ __all__ = [
     "inspect_symbols",
     "inspect_backend_path",
     "inspect_backend_target",
+    "await_call_use",
     "definition_languages",
     "inspect_call_use",
     "inspect_java_call_target",

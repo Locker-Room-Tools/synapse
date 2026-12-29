@@ -28,7 +28,7 @@ from synapse.core.navigation import (
     InspectMode,
     InspectRequest,
     OrientRequest,
-    inspect_call_use,
+    await_call_use,
     inspect_clang_use,
     inspect_dart_use,
     inspect_lua_use,
@@ -335,7 +335,7 @@ class DefinitionInspection:
         if self.backend is None:
             index = SymbolIndex(db_path(root), read_only=True)
             workspace = self.navigation.path_workspace(root) or PathOwners(root, {})
-            return inspect_call_use(index, workspace, symbols[0], line, column)
+            return await await_call_use(index, workspace, symbols[0], line, column)
         if isinstance(self.backend, ClangPackage):
             return await inspect_clang_use(self.backend, symbols[0], line, column)
         if isinstance(self.backend, DartPackage):

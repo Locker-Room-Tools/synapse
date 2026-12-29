@@ -1,5 +1,6 @@
 """Resolve saved calls from published compiler evidence."""
 
+import asyncio
 import json
 import re
 from collections import Counter
@@ -63,6 +64,40 @@ def definition_languages(workspace: "SemanticWorkspace | PathOwners") -> tuple[s
     return languages if workspace.path_languages == languages else ()
 
 
+_ROSLYN_WAIT_SECONDS = 5.0
+
+
+async def await_call_use(
+    index: SymbolIndex,
+    workspace: "SemanticWorkspace | PathOwners",
+    caller: str,
+    line: int,
+    column: int,
+) -> str:
+    """Wait only for an existing Roslyn job, outside the index read and monitor lock."""
+    from synapse.core.watch import PathOwners
+
+    host = workspace.owners.get("csharp") if isinstance(workspace, PathOwners) else workspace
+    if not host or definition_languages(host) != ("csharp",):
+        return inspect_call_use(index, workspace, caller, line, column)
+    pending = host.pending_analysis()
+    if not pending or not is_trusted(host.root):
+        return inspect_call_use(index, workspace, caller, line, column)
+    with index.read_session() as reads:
+        owner = _owner(reads, caller)
+    if not owner or owner.language != "csharp":
+        return inspect_call_use(index, workspace, caller, line, column)
+
+    generation, job = pending
+    # Cancellation of one client must never cancel shared analysis.
+    done, _ = await asyncio.wait([asyncio.wrap_future(job)], timeout=_ROSLYN_WAIT_SECONDS)
+    if not done:
+        gap = "pending" if is_trusted(host.root) else "untrusted"
+        return render_definition({"gap": gap}, "saved-csharp-definition")
+    with index.read_session() as reads:
+        return _inspect_use(reads, host, caller, line, column, host.provider, expected=generation)
+
+
 def inspect_call_use(
     index: SymbolIndex,
     workspace: "SemanticWorkspace | PathOwners",
@@ -117,12 +152,15 @@ def _inspect_use(
     provider: str,
     *,
     site_id: str | None = None,
+    expected: Snapshot | None = None,
 ) -> str:
     kotlin = provider == "kotlinc"
     if not is_trusted(host.root):
         item: dict[str, object] = {"gap": "untrusted"}
     elif (snapshot := host.current()) is None:
         item = {"gap": host.failure_reason}
+    elif expected is not None and snapshot is not expected:
+        item = {"gap": "pending"}
     elif site_id is not None and site_id != _site_id(snapshot, caller, line, column):
         item = {"gap": "stale"}
     else:
