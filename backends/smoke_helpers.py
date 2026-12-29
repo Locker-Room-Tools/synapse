@@ -157,6 +157,10 @@ def smoke(work: Path, stage: Path, manifest: Path) -> None:
             response.read.return_value = (manifest.parent / name).read_bytes()
             assert main(["backend", "install", family]) == 0
             download.assert_called_once_with(url, timeout=60)
+    check_projects(work)
+
+
+def check_projects(work: Path) -> None:
     go = work / "go"
     for module in ("api", "rates"):
         (go / module).mkdir(parents=True)
