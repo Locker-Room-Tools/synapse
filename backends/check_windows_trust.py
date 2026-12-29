@@ -18,6 +18,7 @@ try:
     USER = security.GetTokenInformation(token, security.TokenUser)[0]
 finally:
     token.Close()
+OWNER_RIGHTS = security.ConvertStringSidToSid("S-1-3-4")
 OWNERS = (
     USER,
     security.ConvertStringSidToSid("S-1-5-18"),
@@ -84,6 +85,9 @@ def identity(path: Path) -> tuple[int, int, int]:
                     continue
                 if kind != security.ACCESS_ALLOWED_ACE_TYPE:
                     raise ValueError("unsupported ACE")
+                # OWNER RIGHTS applies to the owner already verified on this handle.
+                if sid == OWNER_RIGHTS:
+                    sid = owner
                 if sid not in OWNERS and mask & forbidden:
                     principal = security.ConvertSidToStringSid(sid)
                     raise ValueError(
@@ -124,7 +128,7 @@ def probe(parent: Path) -> None:
     finally:
         alias.rmdir()
     subprocess.run(["icacls", root, "/grant", "*S-1-1-0:(M)"], check=True)
-    reject(root, "untrusted write")
+    reject(root, f"untrusted write on {root} by S-1-1-0,")
     assert original == identity(sibling)
     print("NTFS directory controls passed")
 
