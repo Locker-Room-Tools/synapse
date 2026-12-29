@@ -5,13 +5,18 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
-test "$(uname -sm)" = "Darwin arm64"
-unset GOROOT
+case "$(uname -sm)" in
+  "Darwin arm64") target=darwin-arm64; rid=osx-arm64 ;;
+  "Linux x86_64") target=linux-amd64; rid=linux-x64 ;;
+  *) echo "Unsupported helper build host" >&2; exit 1 ;;
+esac
+unset GOROOT GOOS GOARCH GOAMD64 GOARM64 GOFLAGS
 export GOENV=off GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1
+test "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" = "$target"
 test "$(go env GOVERSION)" = go1.26.2
 test "$(dotnet --version)" = 11.0.100
-DOTNET_CLI_UI_LANGUAGE=en-US dotnet --info | grep -E '^[[:space:]]*RID:[[:space:]]+osx-arm64$'
+DOTNET_CLI_UI_LANGUAGE=en-US dotnet --info | grep -E "^[[:space:]]*RID:[[:space:]]+$rid$"
 mkdir -p "$work"/{go,roslyn,roslyn-project,notices}
 cp go/{go.mod,go.sum,*.go} "$work/go/"
 cp roslyn/PointFact.cs "$work/roslyn/"
@@ -32,4 +37,4 @@ cp roslyn-release.lock.json "$work/roslyn-project/packages.lock.json"
 export NUGET_PACKAGES="${NUGET_PACKAGES:-$work/packages}"
 dotnet build "$work/roslyn-project" -c Release -p:RestoreLockedMode=true \
   --artifacts-path "$work/out" -p:UseSharedCompilation=false "-p:PathMap=$work=/_" -warnaserror
-python3 -I helper_assets.py build "$@" "$work"
+python3 -I helper_assets.py build "$@" "$work" --target "$target"

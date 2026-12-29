@@ -24,9 +24,21 @@ def _tool(name: str) -> str:
     return path
 
 
+def _target() -> str:
+    match platform.system(), platform.machine():
+        case "Darwin", "arm64":
+            return "darwin-arm64"
+        case "Linux", "x86_64":
+            return "linux-amd64"
+        case _:
+            raise ValueError("Release helpers require macOS arm64 or Linux x86_64.")
+
+
+_RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64"}
+
+
 def _check_sdk(family: str, root: Path) -> None:
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise ValueError("Release helpers require macOS arm64.")
+    target = _target()
     if family == "go":
         identity = subprocess.check_output(
             [_tool("go"), "env", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"],
@@ -41,8 +53,8 @@ def _check_sdk(family: str, root: Path) -> None:
             ),
             timeout=10,
         )
-        if identity.splitlines() != [b"darwin", b"arm64", b"go1.26.2"]:
-            raise ValueError("Expected the macOS arm64 Go 1.26.2 SDK.")
+        if identity.splitlines() != [*target.encode().split(b"-"), b"go1.26.2"]:
+            raise ValueError(f"Expected the {target} Go 1.26.2 SDK.")
     else:
         info = subprocess.check_output(
             [_tool("dotnet"), "--info"],
@@ -57,23 +69,29 @@ def _check_sdk(family: str, root: Path) -> None:
             timeout=15,
         )
         if not (
-            re.search(rb"(?m)^\s*RID:\s+osx-arm64\s*$", info)
+            re.search(rb"(?m)^\s*RID:\s+" + _RIDS[target].encode() + rb"\s*$", info)
             and re.search(rb"(?m)^\s*11\.0\.\d+ \[.+/sdk\]$", info)
             and re.search(rb"(?m)^\s*Microsoft\.NETCore\.App 11\.0\.\d+ \[", info)
         ):
-            raise ValueError("Expected a macOS arm64 .NET 11 SDK and runtime.")
+            raise ValueError(f"Expected the {_RIDS[target]} .NET 11 SDK and runtime.")
 
 
 _PINS = {
-    "go": (
-        "synapse-go-{version}-darwin-arm64-go1.26.2",
+    ("darwin-arm64", "go"): (
         4911298,
         "c58b2271b715c487eefb06436d93310d87d3608235ea8a6616d0e9f9c9dd1ffc",
     ),
-    "csharp": (
-        "synapse-roslyn-{version}-osx-arm64-net11.0.zip",
+    ("darwin-arm64", "csharp"): (
         9258961,
         "c7f6aa6f52c113f3f002d4fd789a44c8193b58ecbe59190642cf2d83d04ad63e",
+    ),
+    ("linux-amd64", "go"): (
+        5193890,
+        "5946eb0d274f0455ec03e6e8444c81fa718c7e6f558e33b063d9710fc1bfc54b",
+    ),
+    ("linux-amd64", "csharp"): (
+        9259810,
+        "5bd78772ad35809eefc4309037de7958d93cf5d66adfd0fdf9929840a5b0e6c7",
     ),
 }
 _ROSLYN_PROVIDER = (
@@ -83,8 +101,14 @@ _ROSLYN_PROVIDER = (
 
 
 def release_asset(family: str) -> tuple[str, int, str]:
-    pattern, size, digest = _PINS[family]
-    return pattern.format(version=__version__), size, digest
+    target = _target()
+    size, digest = _PINS[target, family]
+    name = (
+        f"synapse-go-{__version__}-{target}-go1.26.2"
+        if family == "go"
+        else f"synapse-roslyn-{__version__}-{_RIDS[target]}-net11.0.zip"
+    )
+    return name, size, digest
 
 
 def stage_release(family: str, stage: Path) -> str:

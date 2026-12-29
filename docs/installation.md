@@ -955,8 +955,10 @@ Go modules, Go workspaces and C# projects. The preview reads names only.
 It cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
-On macOS arm64, choose the command for your language. Go requires Go 1.26.2.
-Roslyn requires the .NET 11 SDK and runtime, plus a restored project.
+On Linux x86_64 or macOS arm64, choose the command for your language.
+Go requires the native Go 1.26.2 SDK. Roslyn requires a .NET 11 SDK and
+runtime with RID `linux-x64` or `osx-arm64` matching the host. Restore the
+C# project separately before using it.
 
 ```sh
 synapse backend install go
@@ -966,9 +968,10 @@ synapse backend install csharp
 Each command downloads only that helper from the matching public GitHub
 release over HTTPS. Synapse checks the size and SHA-256 recorded in the
 installed package before extraction or execution. No GitHub login or GitHub
-CLI is needed. If the asset is unavailable or you work offline, use the
+CLI is needed. If you work offline or the matching release has no helper
+for your host, use the
 [local Go executable](#offline-go-helper) or [Roslyn directory](#offline-roslyn-helper).
-Installation grants no workspace access.
+Installation runs no project tools and grants no workspace access.
 
 #### Remember a trusted workspace
 

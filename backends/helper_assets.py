@@ -1,4 +1,4 @@
-"""Build or verify the macOS arm64 helper set. Verification never executes an asset."""
+"""Build or verify a native helper set. Verification never executes an asset."""
 
 import argparse
 import hashlib
@@ -12,9 +12,8 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+RIDS = {"darwin-arm64": "osx-arm64", "linux-amd64": "linux-x64"}
 GO = {
-    "GOOS": "darwin",
-    "GOARCH": "arm64",
     "Compiler": "go1.26.2",
     "Protocol": "synapse-go/1",
     "Workspace": True,
@@ -89,20 +88,27 @@ def notices(work: Path) -> None:
                 shutil.copyfile(path, dest)
 
 
-def process(assets: Path, tag: str, commit: str, work: Path, *, digest: str | None) -> None:
+def process(
+    assets: Path, tag: str, commit: str, work: Path, *, target: str, digest: str | None
+) -> None:
     if not re.fullmatch(r"v[0-9][0-9a-z.]*", tag) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Invalid source identity")
     version = tag[1:]
-    manifest = assets / f"synapse-helpers-{version}.json"
-    go = assets / f"synapse-go-{version}-darwin-arm64-go1.26.2"
-    roslyn = assets / f"synapse-roslyn-{version}-osx-arm64-net11.0.zip"
-    licenses = assets / f"synapse-notices-{version}.zip"
+    rid = RIDS[target]
+    goos, goarch = target.split("-")
+    identity = {**GO, "GOOS": goos, "GOARCH": goarch}
+    # Preserve the original macOS release filenames.
+    suffix = "" if target == "darwin-arm64" else f"-{target}"
+    manifest = assets / f"synapse-helpers-{version}{suffix}.json"
+    go = assets / f"synapse-go-{version}-{target}-go1.26.2"
+    roslyn = assets / f"synapse-roslyn-{version}-{rid}-net11.0.zip"
+    licenses = assets / f"synapse-notices-{version}{suffix}.zip"
     if digest is None:
         assets.mkdir(mode=0o700)
         shutil.copyfile(work / "synapse-go", go)
         go.chmod(0o755)
         release = work / "out/bin/RoslynProject/release"
-        if json.loads(subprocess.check_output([go, "--info"])) != GO:
+        if json.loads(subprocess.check_output([go, "--info"])) != identity:
             raise ValueError("Unexpected Go helper")
         info = json.loads(subprocess.check_output(["dotnet", release / ENTRY, "--info"]))
         if info["protocol"] != "synapse-roslyn/2":
@@ -127,11 +133,11 @@ def process(assets: Path, tag: str, commit: str, work: Path, *, digest: str | No
         "wheel_version": version,
         "repository": "Locker-Room-Tools/synapse",
         "workflow": ".github/workflows/release.yml",
-        "go": {"filename": go.name, **fingerprint(go), **GO},
+        "go": {"filename": go.name, **fingerprint(go), **identity},
         "csharp": {
             "filename": roslyn.name,
             **fingerprint(roslyn),
-            "rid": "osx-arm64",
+            "rid": rid,
             "tfm": "net11.0",
             "tested_sdk": "11.0.100",
             "protocol": "synapse-roslyn/2",
@@ -168,8 +174,9 @@ if __name__ == "__main__":
     parser.add_argument("tag")
     parser.add_argument("commit")
     parser.add_argument("work", type=Path)
+    parser.add_argument("--target", choices=RIDS, default="darwin-arm64")
     parser.add_argument("--sha256")
     args = parser.parse_args()
     if (args.operation == "verify") != (args.sha256 is not None):
         parser.error("Supply --sha256 only and always for verify")
-    process(args.assets, args.tag, args.commit, args.work, digest=args.sha256)
+    process(args.assets, args.tag, args.commit, args.work, target=args.target, digest=args.sha256)
