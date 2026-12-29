@@ -98,10 +98,77 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
 
+  helpers:
+    name: Build and verify macOS arm64 helpers
+    needs: build
+    runs-on: macos-15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.validate.outputs.digest }}
+    env:
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26.2"
+          cache: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "11.0.100"
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Build from the release commit and install its wheel
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel"
+          uv pip install --python "$RUNNER_TEMP/wheel/bin/python" dist/*.whl
+          export PATH="$RUNNER_TEMP/wheel/bin:$PATH"
+          bash backends/build_helpers.sh "$RUNNER_TEMP/assets" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/profile"
+          HOME="$RUNNER_TEMP/profile" synapse grammars install
+      - name: Verify the final files and exercise offline managed installs
+        id: validate
+        run: |
+          export PATH="$RUNNER_TEMP/wheel/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          digest=$(shasum -a 256 assets/*.json | cut -d' ' -f1)
+          python -I "$GITHUB_WORKSPACE/backends/helper_assets.py" verify assets \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" staged --sha256 "$digest"
+          env -i HOME="$PWD/profile" PATH="$PATH" TMPDIR="$PWD/profile/" \
+            DOTNET_ROOT="$DOTNET_ROOT" DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
+            DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
+            GOPROXY=off GOTOOLCHAIN=local \
+            sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))' \
+            python -I "$GITHUB_WORKSPACE/backends/smoke_helpers.py" staged assets/*.json
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/assets/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helpers
+          path: ${{ runner.temp }}/assets/
+          if-no-files-found: error
+
   publish:
     name: Publish to PyPI
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, helpers]
     environment: pypi
     permissions:
       id-token: write
@@ -116,10 +183,29 @@ jobs:
   github-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: publish
+    needs: [publish, helpers]
     permissions:
       contents: write
+      attestations: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: backends
+      - uses: actions/download-artifact@v8
+        with:
+          name: helpers
+          path: helpers/
+      - name: Recheck tested bytes and release provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.helpers.outputs.digest }}
+        run: |
+          gh attestation verify helpers/*.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          python3 -I backends/helper_assets.py verify helpers "$GITHUB_REF_NAME" "$GITHUB_SHA" \
+            "$RUNNER_TEMP/staged" --sha256 "$DIGEST"
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -128,7 +214,7 @@ jobs:
         with:
           name: release-notes
           path: .
-      - name: Create release and upload source distribution
+      - name: Create release and upload source distribution and helpers
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -137,6 +223,6 @@ jobs:
           if [[ "$GITHUB_REF_NAME" =~ (a|b|rc|[.]dev)[0-9]+$ ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz "${flags[@]}" \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz helpers/* "${flags[@]}" \
             --title "Synapse $GITHUB_REF_NAME" \
             --notes-file release-notes.md
