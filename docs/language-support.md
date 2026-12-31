@@ -89,7 +89,7 @@ remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
-For standalone Java or Kotlin code, try [source-only JVM setup](installation.md#source-only-jvm-projects)
+For self-contained Java or Kotlin code, try [automatic JVM setup](installation.md#source-only-jvm-projects)
 first. The options below are for explicit sessions.
 
 For [Kotlin definitions](../backends/kotlin/README.md#kotlin-definitions),
@@ -105,7 +105,7 @@ A Python host can pass a monitor to
 [`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
 It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`
 and approve local tools and build inputs independently. The CLI does
-not discover Java or Kotlin projects.
+not automatically import a build classpath.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.

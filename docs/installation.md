@@ -952,10 +952,12 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 Run `synapse backend install --detect` from the repository root to preview
 Go, C#, TypeScript, checked JavaScript, Python and Rust project manifests.
-The preview checks names and file metadata only. For Rust it reports a missing
+For these languages the preview checks names and file metadata only.
+For Rust it reports a missing
 or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
-tool and helper files. With no recognized manifest, the preview can identify a
-[source-only JVM project](#source-only-jvm-projects) on POSIX.
+tool and helper files. If none of these manifests match on POSIX,
+the preview checks for a [self-contained JVM project](#source-only-jvm-projects).
+It may read a POM or Gradle scripts up to 64 KiB each. It runs no build tools.
 
 The preview cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
@@ -1138,7 +1140,7 @@ pass the caller and destination handles from `synapse_orient`. For
 | `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, [independent modules](#independent-go-modules) or [a shared workspace](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
-| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then trust a [source-only project](#source-only-jvm-projects) or add `--java-source-dir src` to serve | `path`, `definition` |
+| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then trust a [self-contained project](#source-only-jvm-projects) or add `--java-source-dir src` to serve | `path`, `definition` |
 | `c`, `cpp` | [clangd on POSIX](language-support.md#clangd-header-definitions), `--clangd PATH` and repeated `--clang-source FILE` for one source and its sibling headers | `definition` |
 | `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and either `--php-source-dir DIR` or repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
@@ -1709,7 +1711,9 @@ grant for the test fixture separate from any project grant.
 
 <span id="offline-rust-tools-for-the-development-build"></span>
 
-#### Source-only JVM projects
+<span id="source-only-jvm-projects"></span>
+
+#### Automatic JVM projects
 
 For one self-contained Kotlin project on POSIX, set `JAVA_HOME` to a trusted
 full JDK and `KOTLIN_HOME` to the Kotlin distribution. Make them available
@@ -1734,6 +1738,24 @@ Linked inputs, mixed languages, recognized build files, test source sets
 and external dependencies are outside this mode. This does not evaluate
 Gradle or Maven. Use `synapse backend list kotlin --workspace .` or
 `synapse backend list java --workspace .` to diagnose the layout.
+
+For a self-contained Java JAR, the same install and trust commands can
+select just `src/main/java`. A class under `src/test/java` cannot supply a
+production definition. Run `synapse backend install --detect` to preview
+the selection. The supported descriptors are deliberately small.
+
+- Gradle accepts `plugins { java }` in `build.gradle.kts` or
+  `plugins { id 'java' }` in `build.gradle`. A matching settings file
+  may set only `rootProject.name`.
+- Maven accepts a standalone 4.0.0 POM with project coordinates and
+  `maven.compiler.release` as its only property. The release must match
+  the JDK in `JAVA_HOME`. Parent POMs, profiles and custom builds are
+  outside this mode.
+
+Synapse runs the installed javac helper. It never runs project scripts,
+wrappers or build tools. Dependencies, subprojects and Kotlin builds
+still require other evidence. If a descriptor introduces such inputs,
+automatic verification stops. Structural navigation remains available.
 
 For an explicitly scoped server see [Java](language-support.md#java-cli-setup)
 or [Kotlin](../backends/kotlin/README.md#kotlin-definitions). These modes

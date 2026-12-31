@@ -516,7 +516,8 @@ def _java_tools() -> None:
     jdk = _jdk_tools() is not None
     helper = _java_helper()
     installed = find_java_helper() is not None
-    print("Java (javac) | verified call paths and fixed call definitions | source-only or explicit")
+    print("Java (javac) | verified call paths and fixed call definitions | automatic or explicit")
+    print("  Automatic: standalone sources or a minimal dependency-free Gradle or Maven JAR.")
     print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
     print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
     if not jdk:
@@ -590,6 +591,13 @@ PROJECT_BACKENDS = (
 )
 
 
+def _jvm_candidate(root: Path) -> tuple[str, tuple[str, ...]]:
+    layout, release, files = jvm_sources(root)
+    if release is not None:
+        layout += f" (JDK {release})"
+    return layout, files
+
+
 def preview_backend_install(args: Namespace) -> int:
     """Report manifest candidates and prerequisites before any installation."""
     directory = args.detect_workspace if args.detect_workspace is not None else Path(".")
@@ -605,12 +613,13 @@ def preview_backend_install(args: Namespace) -> int:
         print("Partial discovery: a scan limit was reached or a path could not be read.")
     if not candidates and not partial and os.name == "posix":
         try:
-            files = jvm_sources(root)
+            layout, files = _jvm_candidate(root)
         except (OSError, RuntimeError, ValueError):
             pass
         else:
             family = "java" if files[0].endswith(".java") else "kotlin"
-            print(f"Source-only candidate: {family} ({len(files)} files).")
+            unit = "file" if len(files) == 1 else "files"
+            print(f"{layout} candidate: {family} ({len(files)} {unit}).")
             print(f"  synapse backend install {family}")
             print("  Only if trusted: synapse trust . (from the workspace root)")
             return 0
@@ -870,11 +879,11 @@ def _workspace_status(
     if provider in ("java", "kotlin"):
         try:
             if manifests or os.name != "posix":
-                raise ValueError("Automatic JVM setup requires a source-only POSIX workspace")
-            files = jvm_sources(root)
+                raise ValueError("Automatic JVM setup requires a single POSIX workspace")
+            layout, files = _jvm_candidate(root)
             if not files[0].endswith(".java" if provider == "java" else ".kt"):
                 raise ValueError("Different JVM language")
-            print(f"Source-only candidate: {len(files)} files. Classpath unverified.")
+            print(f"{layout} candidate. Files: {len(files)}. Classpath unverified.")
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"Automatic JVM lookup unavailable: {exc}. Use explicit inputs if applicable.")
     elif provider in ("swift", "php", "c", "cpp", "dart", "lua"):
@@ -1027,7 +1036,7 @@ def list_backends(args: Namespace) -> int:
     print("Use synapse serve --workspace DIR. No server is started or queried here.")
     if provider in (None, "java", "kotlin"):
         print(
-            "On POSIX, install the helper and run synapse trust DIR for source-only projects. "
+            "On POSIX, install the helper and run synapse trust DIR for self-contained projects. "
             "For other layouts use explicit source flags on synapse serve."
         )
     if projects or provider in ("java", "kotlin"):

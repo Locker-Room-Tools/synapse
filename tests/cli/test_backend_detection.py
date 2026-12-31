@@ -250,3 +250,20 @@ def test_preview_standalone_kotlin_is_passive(
         _touch(tmp_path, "settings.gradle.kts")
         assert main(args) == 0
         assert "backend install kotlin" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX JVM discovery")
+def test_gradle_preview_never_runs_build(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [*_DETECT, "--workspace", str(tmp_path)]
+    _touch(tmp_path, "src/main/java/App.java", "src/test/java/App.java", "gradlew")
+    (tmp_path / "build.gradle.kts").write_text("plugins { java }")
+    settings = tmp_path / "settings.gradle.kts"
+    settings.write_text('rootProject.name = "demo"')
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+        assert "Gradle candidate: java (1 file)" in capsys.readouterr().out
+        settings.write_text('include(":lib")')
+        assert main(args) == 0
+        assert "backend install java" not in capsys.readouterr().out

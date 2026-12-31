@@ -89,6 +89,11 @@ class JavacCalls:
     dependency: Path | None = None
     classpath: tuple[Path, ...] = ()
     gradle: GradleExport | None = None
+    maven_release: int | None = None
+
+    @property
+    def _release(self) -> int | None:
+        return self.gradle.release if self.gradle else self.maven_release
 
     @classmethod
     def from_gradle(
@@ -101,6 +106,7 @@ class JavacCalls:
     def __post_init__(self) -> None:
         if self.gradle and (
             self.root != self.gradle.root
+            or self.maven_release is not None
             or self.sources != self.gradle.sources
             or self.classpath != self.gradle.jars
             or self.dependency is not None
@@ -113,7 +119,7 @@ class JavacCalls:
 
     @property
     def _protocol(self) -> str:
-        return "synapse-javac/2" if self.gradle and self.gradle.release is not None else _PROTOCOL
+        return "synapse-javac/2" if self._release is not None else _PROTOCOL
 
     def _capture(
         self, folder: Path | None = None, *, before: str | None = None
@@ -134,6 +140,8 @@ class JavacCalls:
         build = json.dumps(
             [self._protocol, sha256(self.helper).hexdigest(), self.sources, identity]
         )
+        if self.maven_release is not None:
+            build = json.dumps([build, self.maven_release])
         if self.gradle:
             revision = self.gradle.revision()
             if before is not None and before != revision:
@@ -168,8 +176,8 @@ class JavacCalls:
     def _run(self, folder: Path, cancel: Event, *args: str) -> bytes | None:
         _trusted(self.root, self.java)
         (folder / "SynapseJavac.class").write_bytes(self.helper)
-        if self.gradle and self.gradle.release is not None:
-            args = ("--release", str(self.gradle.release), *args)
+        if self._release is not None:
+            args = ("--release", str(self._release), *args)
         return run_helper(
             "javac",
             [self.java],

@@ -1,10 +1,13 @@
-"""Automatic local compilation for a single source-only JVM workspace."""
+"""Automatic local compilation for one self-contained JVM source set."""
 
 import os
+import re
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from typing import NamedTuple
 
 from synapse.core.backend_paths import find_java_executable, find_java_helper
 from synapse.core.semantics import JavacCalls, KotlinCalls, Snapshot
@@ -25,12 +28,96 @@ _BUILD_FILES = {
 }
 
 
-def jvm_sources(root: Path) -> tuple[str, ...]:
+class JvmSources(NamedTuple):
+    layout: str
+    release: int | None
+    files: tuple[str, ...]
+
+
+def _descriptor(path: Path) -> str:
+    if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError("Expected a small regular JVM descriptor")
+    return path.read_text("utf-8").strip()
+
+
+def _maven_release(path: Path) -> int:
+    text = _descriptor(path)
+    error = "Expected a standalone Maven JAR with maven.compiler.release and no dependencies"
+    if "<!" in text or "\x00" in text:
+        raise ValueError(error)
+    try:
+        project = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(error) from exc
+    ns = "{http://maven.apache.org/POM/4.0.0}" if project.tag.startswith("{") else ""
+    allowed = {
+        "modelVersion",
+        "groupId",
+        "artifactId",
+        "version",
+        "name",
+        "packaging",
+        "properties",
+    }
+    if project.tag != ns + "project" or len({child.tag for child in project}) != len(project):
+        raise ValueError(error)
+    for child in project:
+        if child.tag not in {ns + name for name in allowed} or (
+            len(child) and child.tag != ns + "properties"
+        ):
+            raise ValueError(error)
+    props = project.find(ns + "properties")
+    if (
+        project.findtext(ns + "modelVersion") != "4.0.0"
+        or project.findtext(ns + "packaging", "jar") != "jar"
+        or not all(project.findtext(ns + key) for key in ("groupId", "artifactId", "version"))
+        or props is None
+        or len(props) != 1
+        or props[0].tag != ns + "maven.compiler.release"
+        or len(props[0])
+        or not re.fullmatch(r"[1-9][0-9]?", props[0].text or "")
+    ):
+        raise ValueError(error)
+    return int(props[0].text or "")
+
+
+def _layout(root: Path) -> tuple[str, int | None]:
+    markers = {
+        name for name in _BUILD_FILES if (root / name).exists() or (root / name).is_symlink()
+    }
+    if not markers:
+        return "Source-only", None
+    if markers - {"mvnw"} == {"pom.xml"} and not (root / ".mvn").exists():
+        return "Maven", _maven_release(root / "pom.xml")
+    # shortcut: accept only the literal Java plugin, require a compiler export for custom builds.
+    for suffix in ("", ".kts"):
+        build = "build.gradle" + suffix
+        settings = "settings.gradle" + suffix
+        if markers - {"gradlew", settings} != {build}:
+            continue
+        if any(
+            (root / name).exists()
+            for name in ("buildSrc", "gradle.properties", "gradle/libs.versions.toml")
+        ):
+            break
+        if settings in markers and not re.fullmatch(
+            r"""rootProject[.]name\s*=\s*(["'])[a-zA-Z0-9_.-]+\1""", _descriptor(root / settings)
+        ):
+            break
+        plugin = r'java|id\("java"\)' if suffix else r"""id\s+(["'])java\1"""
+        if re.fullmatch(r"plugins\s*\{\s*(?:" + plugin + r")\s*\}", _descriptor(root / build)):
+            return "Gradle", None
+    raise ValueError("Unsupported JVM build configuration")
+
+
+def jvm_sources(root: Path) -> JvmSources:
     """Never infer a classpath or merge distinct builds into one compilation."""
+    layout, release = _layout(root)
+    standalone = layout == "Source-only"
     names: list[str] = []
     remaining = 8 * 1024 * 1024
     entries = 20_000
-    pending = [root]
+    pending = [root if standalone else root / "src/main/java"]
     while pending:
         directory = pending.pop()
         if directory.resolve(strict=True) != directory:
@@ -64,11 +151,15 @@ def jvm_sources(root: Path) -> tuple[str, ...]:
             if remaining < 0:
                 raise ValueError("JVM sources exceed 8 MiB")
             names.append(relative.as_posix())
-    if not names or len({Path(n).suffix for n in names}) != 1:
+    if (
+        not names
+        or (not standalone and any(n.endswith(".kt") for n in names))
+        or len({Path(n).suffix for n in names}) != 1
+    ):
         raise ValueError("Expected one JVM language")
     if any(n.startswith("src/") for n in names) and not all(n.startswith("src/") for n in names):
         raise ValueError("Mixed root and src layouts")
-    return tuple(sorted(names))
+    return JvmSources(layout, release, tuple(sorted(names)))
 
 
 def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> SemanticWorkspace | None:
@@ -81,7 +172,7 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
     plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
     if helper is None and not plugin.is_file():
         return None
-    names = jvm_sources(root)
+    layout, release, names = jvm_sources(root)
     kotlin = names[0].endswith(".kt")
     tool = plugin if kotlin else helper
     if (
@@ -108,7 +199,7 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
     def query(files: tuple[str, ...]) -> JavacCalls | KotlinCalls:
         if kotlin:
             return KotlinCalls(root, java, home, plugin, digest, files[0], extra_callers=files[1:])
-        return JavacCalls(root, java, content, files)
+        return JavacCalls(root, java, content, files, maven_release=release)
 
     def inputs() -> tuple[str, dict[str, bytes]]:
         if (
@@ -122,7 +213,10 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
             or tool.read_bytes() != content
         ):
             raise ValueError("JVM approval or helper changed")
-        current = query(jvm_sources(root))
+        current_layout, current_release, files = jvm_sources(root)
+        if (current_layout, current_release) != (layout, release):
+            raise ValueError("JVM build changed")
+        current = query(files)
         return current.inputs(verify=True) if isinstance(current, KotlinCalls) else current.inputs()
 
     def produce(

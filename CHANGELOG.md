@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On POSIX, install the Java or Kotlin helper and trust a source-only project
   to use CLI and plugin definitions. Synapse rechecks the source set and
-  leaves Gradle and Maven builds alone. Kotlin-only analysis now allows
+  recognizes minimal dependency-free Java Gradle and Maven projects without
+  running either build tool. Kotlin-only analysis now allows
   up to 8 MiB of sources instead of eight files.
 
 ### Changed
