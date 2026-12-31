@@ -26,7 +26,7 @@ def test_preview_is_read_only_in_current_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = tmp_path / "repo"
-    _touch(root, "go.mod", "src/My App/My App.csproj")
+    _touch(root, "go.mod", "src/My App/My App.csproj", "tsconfig.json", "pyrightconfig.json")
     (root / ".git").mkdir()
     monkeypatch.chdir(root)
     monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
@@ -34,9 +34,12 @@ def test_preview_is_read_only_in_current_directory(
     with (
         patch("subprocess.Popen", side_effect=AssertionError),
         patch("socket.socket.connect", side_effect=AssertionError),
+        patch("urllib.request.urlopen", side_effect=AssertionError),
+        patch("urllib.request.build_opener", side_effect=AssertionError),
         patch("synapse.core.languages.grammar_install.prefetch", side_effect=AssertionError),
         patch("synapse.cli.main.install_go", side_effect=AssertionError),
         patch("synapse.cli.main.install_package", side_effect=AssertionError),
+        patch("synapse.cli.main.install_typescript", side_effect=AssertionError),
     ):
         assert main(_DETECT) == 0
     result = capsys.readouterr()
@@ -51,6 +54,9 @@ def test_preview_is_read_only_in_current_directory(
         )
     assert "synapse backend install go --helper FILE --sha256 DIGEST" in result.out
     assert "synapse backend install csharp --package DIR" in result.out
+    for family in ("typescript", "python"):
+        assert f"Pinned npm archive: synapse backend install {family}\n" in result.out
+        assert f"synapse backend install {family} --package DIR" in result.out
     assert "obj/project.assets.json" in result.out
     assert "once per family" in result.out
     assert (set(tmp_path.rglob("*")), dict(os.environ)) == before

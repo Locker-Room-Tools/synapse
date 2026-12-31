@@ -1164,12 +1164,19 @@ def build_parser() -> ArgumentParser:
         help="Absolute trusted Release directory. Runs RoslynProject.dll --info.",
     )
     csharp.set_defaults(func=install_package, family="csharp")
-    python = providers.add_parser("python", help="Install a trusted local Pyright package")
+    node_release_help = (
+        "Requires Node.js on PATH. Download only the pinned npm archive over HTTPS "
+        "and verify its size and SHA-256. Use --package for offline setup."
+    )
+    python = providers.add_parser(
+        "python",
+        help="Install pinned or local Pyright",
+        description=node_release_help,
+    )
     python.add_argument(
         "--package",
-        required=True,
         type=Path,
-        help="Absolute Pyright package directory. Runs node index.js --version.",
+        help="Absolute trusted Pyright package directory. Runs node index.js --version.",
     )
     python.set_defaults(func=install_package, family="python")
     rust = providers.add_parser(
@@ -1198,9 +1205,13 @@ def build_parser() -> ArgumentParser:
     providers.add_parser(
         "kotlin", help="Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"
     ).set_defaults(func=install_kotlin)
-    typescript = providers.add_parser("typescript", help="Install from a trusted local package")
+    typescript = providers.add_parser(
+        "typescript",
+        help="Install pinned or local TypeScript",
+        description=node_release_help,
+    )
     typescript.add_argument(
-        "--package", required=True, type=Path, help="Absolute package directory. Runs its compiler."
+        "--package", type=Path, help="Absolute trusted package directory. Runs its compiler."
     )
     typescript.add_argument(
         "--workspace",

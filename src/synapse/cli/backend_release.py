@@ -1,16 +1,19 @@
-"""Fetch the native helper set only for an explicit by-name install."""
+"""Fetch pinned helper archives only for an explicit by-name install."""
 
+import gzip
 import http.client
 import os
 import platform
 import re
 import shutil
 import subprocess
+import tarfile
 import urllib.request
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 from synapse import __version__
 
@@ -108,6 +111,94 @@ _ROSLYN_PROVIDER = (
     "Microsoft.CodeAnalysis.CSharp, "
     "Version=5.9.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35"
 )
+
+# These npm archives were checked against the registry's signed integrity records.
+_NODE_PINS = {
+    "typescript": (
+        "typescript",
+        "6.0.3",
+        4515854,
+        "33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a",
+    ),
+    "python": (
+        "pyright",
+        "1.1.414",
+        4226827,
+        "bf5f473f6167c0d14175492c3263d783b4489a6956e1c06c18e15228e3a3fa42",
+    ),
+}
+_MAX_TAR_BYTES = 32 * 1024 * 1024
+_MAX_TAR_FILES = 8192
+_PORTABLE_COMPONENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+_WINDOWS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])", re.IGNORECASE)
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    max_redirections = 0
+
+
+def _extract_node_package(payload: bytes, stage: Path) -> None:
+    # Bound the entire expanded tar, including metadata consumed before a member is returned.
+    with gzip.GzipFile(fileobj=BytesIO(payload)) as stream:
+        expanded = stream.read(_MAX_TAR_BYTES + 1)
+    if len(expanded) > _MAX_TAR_BYTES:
+        raise ValueError("Expanded package exceeds the size limit.")
+    stage.mkdir(mode=0o700)
+    seen: set[str] = set()
+    with tarfile.open(fileobj=BytesIO(expanded), mode="r:") as archive:
+        for member in archive:
+            if len(seen) >= _MAX_TAR_FILES:
+                raise ValueError("Package exceeds the file limit.")
+            prefix, *parts = member.name.split("/")
+            key = member.name.lower()
+            if (
+                prefix != "package"
+                or not parts
+                or len(member.name) > 512
+                or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                or member.sparse is not None
+                or member.size < 0
+                or key in seen
+                or any(
+                    not _PORTABLE_COMPONENT.fullmatch(part)
+                    or part.endswith(".")
+                    or _WINDOWS_DEVICE.fullmatch(part.split(".", 1)[0])
+                    for part in parts
+                )
+            ):
+                raise ValueError("Package contains an unsafe archive member.")
+            seen.add(key)
+            path = stage.joinpath(*parts)
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError("Package member has no file data.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with source, path.open("xb") as target:
+                shutil.copyfileobj(source, target)
+
+
+def stage_node_package(family: str, stage: Path) -> None:
+    """Verify the official npm archive and stage only its regular files."""
+    name, version, size, digest = _NODE_PINS[family]
+    url = f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"
+    try:
+        opener = urllib.request.build_opener(_NoRedirects())
+        with opener.open(url, timeout=60) as response:
+            if response.geturl() != url:
+                raise ValueError("Expected the pinned HTTPS registry URL.")
+            payload = response.read(size + 1)
+        if len(payload) != size or sha256(payload).hexdigest() != digest:
+            raise ValueError("Archive does not match the pinned size and SHA-256.")
+        _extract_node_package(payload, stage)
+    except (
+        OSError,
+        EOFError,
+        http.client.HTTPException,
+        tarfile.TarError,
+        ValueError,
+        ZlibError,
+    ) as exc:
+        raise ValueError(f"Cannot download or unpack {name} {version} from {url}. {exc}") from exc
 
 
 def release_asset(family: str) -> tuple[str, int, str]:
