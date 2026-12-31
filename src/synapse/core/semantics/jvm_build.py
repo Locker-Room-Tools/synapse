@@ -63,7 +63,11 @@ class JvmBuild:
 
     @property
     def language(self) -> str:
-        return "kotlin" if self.units[0].option == "-jvm-target" else "java"
+        return "kotlin" if any(u.option == "-jvm-target" for u in self.units) else "java"
+
+    @property
+    def mixed(self) -> bool:
+        return self.language == "kotlin" and any(p.endswith(".java") for p in self.sources)
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -139,8 +143,6 @@ def read_build(root: Path, raw: bytes) -> JvmBuild:
                 tuple(inputs[:split]),
                 members,
             )
-        if any(u.option == "-jvm-target" for u in modules.values()) and len(modules) != 1:
-            raise ValueError("Kotlin import requires a single JVM compilation")
         order = TopologicalSorter(
             {i: {outputs[p] for p in u.classpath if p in outputs} for i, u in modules.items()}
         )
@@ -157,7 +159,8 @@ def read_build(root: Path, raw: bytes) -> JvmBuild:
                 if (
                     name in seen
                     or path.resolve(strict=True) != path
-                    or path.suffix != (".kt" if unit.option == "-jvm-target" else ".java")
+                    or path.suffix
+                    not in ((".kt", ".java") if unit.option == "-jvm-target" else (".java",))
                     or path.name == "module-info.java"
                     or not path.is_file()
                 ):

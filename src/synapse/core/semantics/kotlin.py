@@ -5,6 +5,7 @@ import os
 from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from zipfile import BadZipFile, ZipFile
 
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
 from synapse.core.semantics.jvm_build import JvmBuild
+from synapse.core.semantics.jvm_calls import functions, static_calls
 from synapse.core.semantics.process import run_helper
 from synapse.core.semantics.roslyn import UnsupportedInputs
 from synapse.core.trust import is_trusted
@@ -97,15 +99,21 @@ def _decode(
             raise ValueError("Incorrect compiler position")
         return loc
 
+    @cache
+    def names(file: str) -> dict[int, Location]:
+        return {
+            child.start_byte: loc
+            for node, loc in functions(file, sources[file])
+            for child in node.children
+            if child.type == "fun"
+        }
+
     def function(file: str, begin: int, name: str) -> Location:
-        keyword = token(file, begin, "fun")
-        data = sources[file]
-        offset = keyword.end
-        while offset < len(data) and data[offset] in b" \t":
-            offset += 1
-        if offset == keyword.end:
-            raise UnsupportedInputs("Expected a plain Kotlin function")
-        return token(file, begin + offset - keyword.start, name)
+        start = utf16_location(dict(file=file, start=begin, end=begin + 1), texts, False).start
+        loc = names(file).get(start)
+        if not loc or sources[file][loc.start : loc.end] != name.encode():
+            raise ValueError("Expected a Kotlin function declaration")
+        return loc
 
     targets = {}
     owners: set[str] = set()
@@ -304,7 +312,7 @@ class KotlinCalls:
         sources = {}
         remaining = 8 * 1024 * 1024
         for name, suffix in [
-            *((p, ".kt") for p in self.callers),
+            *((p, ".java" if self.model and p.endswith(".java") else ".kt") for p in self.callers),
             *((p, ".java") for p, _ in self.approvals),
         ]:
             path = Path(name)
@@ -404,7 +412,7 @@ class KotlinCalls:
             if data != sources or snap != Snapshot.capture(
                 self.root,
                 data,
-                provider="kotlinc",
+                provider="jvm-bytecode" if self.model and self.model.mixed else "kotlinc",
                 version=snap.version,
                 build=build,
                 generation=snap.generation,
@@ -433,6 +441,67 @@ class KotlinCalls:
                     *args,
                     env={"HOME": str(folder), "PATH": str(self.java.parent)},
                 )
+
+            lib = self.home / "lib"
+            compiler = (
+                "-cp",
+                str(lib / "*"),
+                "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+                "-kotlin-home",
+                str(self.home),
+                "-no-stdlib",
+                "-no-reflect",
+                "-classpath",
+            )
+            if self.model and (len(self.model.units) > 1 or self.model.mixed):
+                staged_paths = {v: k for k, v in callers.items()}
+                outputs = []
+                for i, unit in enumerate(self.model.units):
+                    destination = str(folder / f"m{i}")
+                    outputs.append(destination)
+                    cp = [
+                        str(copies[int(ref[1:])]) if ref.startswith("j") else str(folder / ref)
+                        for ref in unit.classpath
+                    ]
+                    java = [staged_paths[n] for n in unit.sources if n.endswith(".java")]
+                    if unit.option == "-jvm-target" and (
+                        run(
+                            *compiler,
+                            os.pathsep.join(cp) or destination,
+                            "-jvm-target",
+                            unit.level,
+                            "-d",
+                            destination,
+                            *(staged_paths[n] for n in unit.sources),
+                        )
+                        is None
+                    ):
+                        return {}
+                    if java:
+                        option = "-source" if unit.option == "-jvm-target" else unit.option
+                        if (
+                            run(
+                                "-m",
+                                "jdk.compiler/com.sun.tools.javac.Main",
+                                "-proc:none",
+                                "-g",
+                                "-encoding",
+                                "UTF-8",
+                                option,
+                                unit.level,
+                                "-classpath",
+                                os.pathsep.join([destination, *cp]),
+                                "-d",
+                                destination,
+                                *java,
+                            )
+                            is None
+                        ):
+                            return {}
+                raw = run(
+                    "-cp", os.pathsep.join([str(jar), str(lib / "*")]), "SynapseBytecode", *outputs
+                )
+                return {} if raw is None else static_calls(snap, data, self.model, copies, raw)
 
             staged_jars = dict(zip(self.classpath, copies, strict=True))
             owners = {name: self.origin for name, _ in self.approvals if self.origin is not None}
@@ -485,17 +554,9 @@ class KotlinCalls:
                         if member not in archive.namelist() or archive.read(member) != binary:
                             raise UnsupportedInputs("Java class differs from the controlled build")
                         classes[source] = (rows, f"{selected}!/{member}", _digest(binary))
-            lib = self.home / "lib"
             raw = run(
                 *(["-Dsynapse.kotlin.sources=true"] if self.origin is None else []),
-                "-cp",
-                str(lib / "*"),
-                "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-                "-kotlin-home",
-                str(self.home),
-                "-no-stdlib",
-                "-no-reflect",
-                "-classpath",
+                *compiler,
                 os.pathsep.join(
                     map(str, copies if self.model else (*copies, lib / "kotlin-stdlib.jar"))
                 ),

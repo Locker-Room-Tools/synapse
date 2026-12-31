@@ -39,7 +39,7 @@ def _capture(root: Path, tool: str, java: Path, temp: Path, language: str) -> li
             *(["-Pkotlin.compiler.execution.strategy=in-process"] if language == "kotlin" else []),
             "--init-script",
             str(assets / "import.gradle"),
-            "compileJava" if language == "java" else "compileKotlin",
+            "compileJava" if language == "java" else "classes",
         ]
     else:
         lib = Path(binary).resolve().parents[1] / "lib"
@@ -82,15 +82,21 @@ def _capture(root: Path, tool: str, java: Path, temp: Path, language: str) -> li
     return [p.read_text("utf-8").splitlines() for p in sorted(records.glob("unit*.txt"))]
 
 
-def _verify_module_jar(path: Path, classes: Path) -> None:
+def _verify_module_jar(path: Path, *outputs: Path) -> None:
     """Only substitute a local compilation for an unmodified Gradle class archive."""
     if (
         path.resolve(strict=True) != path
         or not path.is_file()
-        or classes.resolve(strict=True) != classes
+        or any(classes.resolve(strict=True) != classes for classes in outputs)
     ):
         raise ValueError("Invalid Gradle output")
-    expected = {p.relative_to(classes).as_posix(): p for p in classes.rglob("*.class")}
+    expected: dict[str, Path] = {}
+    for classes in outputs:
+        for member in classes.rglob("*.class"):
+            key = member.relative_to(classes).as_posix()
+            if key in expected:
+                raise ValueError("Duplicate JVM class")
+            expected[key] = member
     with ZipFile(path) as jar:
         for info in jar.infolist():
             if not info.filename.endswith(".class"):
@@ -110,13 +116,41 @@ def _verify_module_jar(path: Path, classes: Path) -> None:
 
 def _encode(root: Path, tool: str, stamp: str, records: list[list[str]]) -> bytes:
     hashes = {}
-    outputs = {name: row[0] for row in records for name in row[:2]}
+    kotlin = {row[1]: row for row in records if len(row) >= 5 and row[3] == "kotlin"}
+    extra: dict[str, list[Path]] = {}
+    paired = set()
+    merged = []
     for row in records:
         if len(row) < 5 or "" not in row[4:]:
             raise ValueError(f"Unsupported {tool} compiler configuration")
+        if row[3] != "kotlin" and row[1] in kotlin:
+            kt = kotlin[row[1]]
+            java = set(row[row.index("", 4) + 1 :])
+            if not java:
+                continue
+            if (
+                java != {p for p in kt[kt.index("", 4) + 1 :] if p.endswith(".java")}
+                or row[2] != kt[2]
+                or row[3] != "source"
+                or [p for p in row[4 : row.index("", 4)] if p != kt[0]] != kt[4 : kt.index("", 4)]
+            ):
+                raise ValueError("Incompatible Java and Kotlin compilation inputs")
+            if row[1] in paired:
+                raise ValueError("Duplicate Java compilation")
+            paired.add(row[1])
+            if row[0] != kt[0]:
+                extra.setdefault(row[1], []).append(Path(row[0]))
+            continue
+        merged.append(row)
+    for alias, kt in kotlin.items():
+        if alias not in paired and any(p.endswith(".java") for p in kt[kt.index("", 4) + 1 :]):
+            raise ValueError("Missing Java compilation for Kotlin sources")
+    records = merged
+    outputs = {name: row[0] for row in records for name in row[:2]}
+    for row in records:
         for entry in row[4 : row.index("", 4)]:
             if entry in outputs and entry != outputs[entry]:
-                _verify_module_jar(Path(entry), Path(outputs[entry]))
+                _verify_module_jar(Path(entry), Path(outputs[entry]), *extra.get(entry, []))
             if entry in outputs or entry in hashes:
                 continue
             path = Path(entry)
@@ -182,7 +216,10 @@ def install_jvm(args: Namespace) -> int:
             (stage / "model").replace(path)
             try:
                 host = project_workspace(root)
-                if host is None or host.provider != ("javac" if language == "java" else "kotlinc"):
+                expected = (
+                    "jvm-bytecode" if model.mixed else "javac" if language == "java" else "kotlinc"
+                )
+                if host is None or host.provider != expected:
                     raise ValueError(
                         "Cannot load JVM build. Check JAVA_HOME and reinstall the helper."
                     )

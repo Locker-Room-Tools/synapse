@@ -182,7 +182,7 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
         layout, release, names = model.tool, None, model.sources
     else:
         layout, release, names = jvm_sources(root)
-    kotlin = names[0].endswith(".kt")
+    kotlin = model.language == "kotlin" if model else names[0].endswith(".kt")
     tool = plugin if kotlin else helper
     if (
         tool is None
@@ -266,11 +266,12 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
         if isinstance(initial, JavacCalls)
         else (initial.home / "build.txt").read_text().strip()
     )
+    mixed = model is not None and model.mixed
     return SemanticWorkspace(
         root,
-        provider="kotlinc" if kotlin else "javac",
+        provider="jvm-bytecode" if mixed else "kotlinc" if kotlin else "javac",
         version=version,
         inputs=inputs,
         produce=produce,
-        path_languages=("kotlin" if kotlin else "java",),
+        path_languages=("kotlin", "java") if mixed else ("kotlin" if kotlin else "java",),
     )

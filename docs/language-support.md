@@ -89,6 +89,11 @@ remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
+For mixed Java/Kotlin and multi-module Kotlin builds, use
+[`synapse backend install kotlin --project .`](installation.md#install-for-a-gradle-or-maven-project)
+at the trusted build root. Both CLI and MCP definition lookup can cross
+module boundaries for static Java methods and top-level Kotlin functions.
+
 For self-contained Java or Kotlin code, try [automatic JVM setup](installation.md#source-only-jvm-projects)
 first. The options below are for explicit sessions.
 

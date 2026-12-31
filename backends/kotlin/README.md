@@ -1,9 +1,11 @@
 # Kotlin navigation
 
-For one Kotlin/JVM main compilation with dependencies, use
+For Kotlin/JVM modules, including mixed Java/Kotlin sources, use
 [Gradle or Maven setup](../../docs/installation.md#install-for-a-gradle-or-maven-project).
 Run `synapse backend install kotlin --project .` after reviewing and trusting
-the project. This runs the build offline. The explicit options below cover
+the project. This runs the build offline. For mixed projects the same
+command enables direct definitions in both directions between top-level
+Kotlin functions and static Java methods. The explicit options below cover
 other host-supplied inputs.
 
 Choose one Kotlin source set for definition lookup or one Kotlin caller

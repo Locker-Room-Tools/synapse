@@ -10,7 +10,8 @@ public final class MavenImport extends AbstractEventSpy {
         if (!(event instanceof ExecutionEvent e) || e.getType() != ExecutionEvent.Type.MojoSucceeded)
             return;
         var mojo = e.getMojoExecution();
-        boolean kotlin = "kotlin".equals(System.getenv("SYNAPSE_LANGUAGE"));
+        boolean kotlin = "kotlin".equals(System.getenv("SYNAPSE_LANGUAGE"))
+                && mojo.getArtifactId().equals("kotlin-maven-plugin");
         if (!mojo.getGroupId().equals(kotlin ? "org.jetbrains.kotlin" : "org.apache.maven.plugins")
                 || !mojo.getArtifactId().equals(kotlin ? "kotlin-maven-plugin" : "maven-compiler-plugin")
                 || !mojo.getGoal().equals("compile"))
@@ -72,7 +73,7 @@ public final class MavenImport extends AbstractEventSpy {
             Path root = Path.of(name);
             if (Files.isDirectory(root)) {
                 try (var files = Files.walk(root)) {
-                    files.filter(p -> p.toString().endsWith(kotlin ? ".kt" : ".java")).forEach(p -> rows.add(p.toString()));
+                    files.filter(p -> p.toString().endsWith(".java") || (kotlin && p.toString().endsWith(".kt"))).forEach(p -> rows.add(p.toString()));
                 }
             }
         }

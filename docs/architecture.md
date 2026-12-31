@@ -103,8 +103,14 @@ one recognized root manifest, eligible inputs and compatible local tools.
 
 Trusted [JVM project setup](installation.md#install-for-a-gradle-or-maven-project) captures
 Gradle compilation inputs or Maven compiler settings and compile roots.
-For Kotlin, the compiler plugin uses the ordered dependency JARs and JVM
-target of one main compilation to resolve calls between top-level functions.
+For one Kotlin-only compilation the compiler plugin reads Kotlin IR.
+For mixed or multi-module Kotlin builds, Synapse replays each compilation
+in dependency order with its own output directory. Kotlin sees the module's
+Java sources and javac sees the Kotlin output. The helper reads static
+calls from the resulting class files without loading project classes.
+It matches the binary owner and JVM descriptor within the caller's
+classpath, then checks the line and declaration against the syntax tree.
+Ambiguous origins and source positions yield no verified target.
 Synapse saves the model in the host profile. On analysis, javac recompiles
 each source set in dependency order in a temporary directory, with annotation
 processing disabled. A cross-module call must match the selected class output

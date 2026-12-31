@@ -702,3 +702,77 @@ def test_kotlin_only_budget_counts_bytes_instead_of_files(query: KotlinCalls) ->
         stream.truncate(8 * 1024 * 1024)
     with pytest.raises(ValueError, match="8 MiB"):
         local.inputs()
+
+
+def test_jvm_static_calls_follow_compiler_classpath(tmp_path: Path) -> None:
+    from synapse.core.semantics.jvm_build import JvmBuild, JvmUnit
+    from synapse.core.semantics.jvm_calls import static_calls
+
+    data = {
+        "other/Fees.kt": b"fun rate(x: Int) = x",
+        "lib/Fees.kt": b"fun rate(x: Int) = x+1",
+        "lib/Price.java": b"class Price { static int calc(int x) { return x; } }",
+        "App.kt": b"fun quote() = rate(Price.calc(1))\nfun twice() = rate(1)+rate(2)",
+        "Caller.java": b"class Caller { static int run() { return FeesKt.rate(1); } }",
+    }
+    snap = Snapshot.capture(
+        tmp_path, data, provider="jvm-bytecode", version="test", build="test", generation="one"
+    )
+    units = (
+        JvmUnit("-jvm-target", "17", (), ("other/Fees.kt",)),
+        JvmUnit("-jvm-target", "17", (), ("lib/Fees.kt", "lib/Price.java")),
+        JvmUnit("-jvm-target", "17", ("m1",), ("App.kt", "Caller.java")),
+    )
+    model = JvmBuild("Gradle", "test", "test", units, (), ())
+    raw = b"""0 FeesKt
+0 FeesKt Fees.kt rate (I)I 1
+1 FeesKt
+1 FeesKt Fees.kt rate (I)I 1
+1 Price
+1 Price Price.java calc (I)I 1
+2 AppKt
+2 AppKt App.kt quote ()I 1
+2 AppKt App.kt quote ()I 1 FeesKt rate (I)I
+2 AppKt App.kt quote ()I 1 Price calc (I)I
+2 AppKt App.kt twice ()I 2
+2 AppKt App.kt twice ()I 2 FeesKt rate (I)I
+2 Caller
+2 Caller Caller.java run ()I 1
+2 Caller Caller.java run ()I 1 FeesKt rate (I)I
+done
+""".replace(b" ", b"\t")
+    batch = static_calls(snap, data, model, [], raw)
+    assert len(batch) == 3
+    for file, name, target in [
+        ("App.kt", b"rate", "lib/Fees.kt"),
+        ("App.kt", b"calc", "lib/Price.java"),
+        ("Caller.java", b"rate", "lib/Fees.kt"),
+    ]:
+        assert batch[file, data[file].index(name)][0].targets[0].file == target
+    for cp in [(), ("m0", "m1")]:
+        changed = replace(model, units=(*units[:2], replace(units[2], classpath=cp)))
+        assert all(
+            facts[0].targets[0].file != "lib/Fees.kt"
+            for facts in static_calls(snap, data, changed, [], raw).values()
+        )
+
+
+def test_generic_ir_offsets_start_at_fun_after_modifiers(tmp_path: Path) -> None:
+    text = "private fun <T> merge(x: T) = x\nfun <T> sort(x: T) = merge(x)"
+    sources = {"Sort.kt": text.encode()}
+    snap = Snapshot.capture(
+        tmp_path, sources, provider="kotlinc", version="test", build="test", generation="one"
+    )
+    end = len(text)
+    row = (
+        f"sort\t{text.rindex('fun')}\t{end}\t{text.rindex('merge')}\t{end}"
+        f"\tmerge\tSort.kt\t{text.index('fun')}"
+    )
+    batch = _decode(
+        snap,
+        sources,
+        {"Sort.kt": "Sort.kt"},
+        {},
+        f"synapse-kotlin/sources/1\n{row}\ndone\n".encode(),
+    )
+    assert batch["Sort.kt", text.rindex("merge")][0].targets[0].start == text.index("merge")

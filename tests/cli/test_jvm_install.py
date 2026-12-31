@@ -183,3 +183,19 @@ def test_kotlin_setup_checks_model_and_dependencies(
     assert project_workspace(project)
     (project / "pom.xml").write_text("<project><!-- removed dependency --></project>")
     assert project_workspace(project) is None
+
+
+def test_mixed_module_compiler_inputs(project: Path) -> None:
+    java = _unit(project, "lib")
+    java[3] = "source"
+    kotlin = project / "lib/Fees.kt"
+    kotlin.write_text("fun rate() = 1")
+    kt = [*java[:3], "kotlin", "", str(kotlin), java[-1]]
+    stamp = inventory(project)
+    with pytest.raises(ValueError, match="Missing Java"):
+        _encode(project, "Maven", stamp, [kt])
+    with pytest.raises(ValueError, match="Incompatible"):
+        _encode(project, "Maven", stamp, [kt, [*java[:2], "11", *java[3:]]])
+    model = read_build(project, _encode(project, "Maven", stamp, [kt, java]))
+    assert model.mixed and len(model.units) == 1
+    assert model.sources == ("lib/Fees.kt", "lib/src/main/java/Fees.java")

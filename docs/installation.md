@@ -1765,14 +1765,15 @@ still require a complete set of inputs for the selected compilation.
 
 #### Install for a Gradle or Maven project
 
-Use this setup for Java modules or one Kotlin/JVM main compilation with
-external dependencies. Set `JAVA_HOME` to a full JDK. For Kotlin, also set
+Use this setup for Java, Kotlin/JVM or mixed main modules with external
+dependencies. Set `JAVA_HOME` to a full JDK. For Kotlin, also set
 `KOTLIN_HOME` to a matching compiler distribution. Put the installed
 Gradle or Maven distribution's `bin` on PATH. The build must work offline
 with dependencies and plugins already cached.
 
 After reviewing the project, run these commands from its root on POSIX.
-Replace `java` with `kotlin` for Kotlin/JVM.
+For Kotlin/JVM or mixed Java/Kotlin projects, use `kotlin` once at the build root.
+This covers both languages.
 
 ```sh
 synapse trust .
@@ -1785,7 +1786,7 @@ a compilation. If both builds exist, choose `--project pom.xml` or
 Without `--project`, installation only builds the helper.
 
 **The project option executes project code.** Synapse runs Gradle
-`compileJava` or `compileKotlin` with `--offline --rerun-tasks`, or Maven
+`compileJava` for Java or `classes` for Kotlin with `--offline --rerun-tasks`, or Maven
 `-o compile`. Build scripts and plugins can write files and access the
 network even in offline mode. Synapse never invokes project wrappers.
 Preview, indexing and navigation never start these builds.
@@ -1805,9 +1806,17 @@ available. To remove the model without running the build, use
 
 Tested with JDK 25, Kotlin 2.3.20, Gradle 9.2.1 and Maven 3.9.16.
 Use UTF-8 main sources and classpath dependencies. Java supports calls
-between modules. Kotlin supports definitions between top-level functions
-in one Kotlin-only compilation. Test tasks, mixed or multi-module Kotlin
-builds, Android, JPMS, annotation processors, generated sources,
+between modules. With `kotlin`, you can follow direct calls between
+top-level Kotlin functions and static Java methods in either direction
+across modules. For a mixed module, both compilers must see the same
+Java files, ordered dependencies and language level (Java source mode).
+A Java call to a Kotlin function uses its compiled facade, such as
+`FeesKt.rate(x)`.
+
+Mixed and multi-module Kotlin lookups require a unique source file in the
+module and a unique call of that name on the compiler-reported line.
+Repeated calls on one line, inlined code and instance dispatch can leave
+a gap. Test tasks, Android, JPMS, annotation processors, generated sources,
 transformed module JARs and custom compiler plugins are outside this
 contract. The source budget is 8 MiB across compilations.
 
