@@ -1799,6 +1799,12 @@ dependencies, the JDK or environment. Synapse checks source membership,
 common build descriptors and dependency JAR hashes. External inputs to
 a build script, parent POM or profile may change undetected.
 
+In a multi-module Kotlin/JVM or mixed build, the running MCP server or
+shared CLI watcher keeps one set of compiler outputs in memory. An edit
+recompiles the changed module and modules that depend on it. Restarting
+the process, changing build inputs or exceeding the cache limit requires
+a full replay. No extra command or local build directory is needed.
+
 One saved JVM model is active per workspace. Starting a capture withdraws
 the previous model even if the build fails. Structural navigation remains
 available. To remove the model without running the build, use

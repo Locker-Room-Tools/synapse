@@ -200,3 +200,43 @@ def read_build(root: Path, raw: bytes) -> JvmBuild:
         )
     except (TypeError, KeyError, AttributeError, RecursionError) as exc:
         raise ValueError("Invalid JVM build import") from exc
+
+
+def module_keys(model: JvmBuild, build: str, hashes: dict[str, str]) -> list[str]:
+    """Propagate changes through the imported classpath in compilation order."""
+    base = sha256(build.encode()).digest()
+    keys: list[str] = []
+    for i, unit in enumerate(model.units):
+        parents = [keys[int(ref[1:])] for ref in unit.classpath if ref.startswith("m")]
+        inputs = json.dumps([i, [hashes[name] for name in unit.sources], parents])
+        keys.append(sha256(base + inputs.encode()).hexdigest())
+    return keys
+
+
+def save_outputs(
+    folder: Path, keys: list[str], artifacts: dict[str, tuple[tuple[str, bytes], ...]]
+) -> None:
+    """Keep a single bounded generation, including Kotlin module metadata."""
+    remaining = 16 * 1024 * 1024
+    entries = 8192
+    for old in artifacts.keys() - set(keys):
+        del artifacts[old]
+    for i, key in enumerate(keys):
+        if key in artifacts:
+            remaining -= sum(len(data) for _, data in artifacts[key])
+            entries -= len(artifacts[key])
+        else:
+            root = folder / f"m{i}"
+            files = []
+            for path in root.rglob("*"):
+                if not path.is_file():
+                    continue
+                remaining -= path.stat().st_size
+                entries -= 1
+                if remaining < 0 or entries < 0:
+                    break
+                files.append((path.relative_to(root).as_posix(), path.read_bytes()))
+            artifacts[key] = tuple(files)
+        if remaining < 0 or entries < 0:
+            artifacts.clear()
+            return

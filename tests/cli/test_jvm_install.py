@@ -2,6 +2,7 @@ import os
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -139,9 +140,7 @@ def test_project_setup_never_guesses_between_builds(
         assert "--project pom.xml" in capsys.readouterr().err
 
 
-def test_kotlin_setup_checks_model_and_dependencies(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _kotlin_tools(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = project.parent
     java = base / "jdk/bin/java"
     java.parent.mkdir(parents=True)
@@ -155,6 +154,13 @@ def test_kotlin_setup_checks_model_and_dependencies(
     plugin.parent.mkdir(parents=True)
     plugin.write_bytes(b"helper")
     plugin.with_suffix(".sha256").write_text(sha256(plugin.read_bytes()).hexdigest())
+
+
+def test_kotlin_setup_checks_model_and_dependencies(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _kotlin_tools(project, monkeypatch)
+    base = project.parent
     source = project / "App.kt"
     source.write_text("fun quote() = 42")
     jar = base / "external.jar"
@@ -199,3 +205,103 @@ def test_mixed_module_compiler_inputs(project: Path) -> None:
     model = read_build(project, _encode(project, "Maven", stamp, [kt, java]))
     assert model.mixed and len(model.units) == 1
     assert model.sources == ("lib/Fees.kt", "lib/src/main/java/Fees.java")
+
+
+def test_incremental_kotlin_replay(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _kotlin_tools(project, monkeypatch)
+    modules = project.parent / "jdk/lib/modules"
+    modules.parent.mkdir()
+    modules.touch()
+    rows = []
+    for name, dependency in [("lib", ""), ("other", ""), ("app", "lib"), ("top", "app")]:
+        source = project / f"{name}.kt"
+        source.write_text(f"fun {name}() = 1")
+        output = str(project / "target" / name)
+        cp = [str(project / "target" / dependency)] if dependency else []
+        rows.append([output, output, "17", "kotlin", *cp, "", str(source)])
+    path = model_path(project)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(_encode(project, "Maven", inventory(project), rows))
+    compiled: list[str] = []
+
+    def run(
+        name: str,
+        command: list[Path],
+        request: bytes,
+        cancel: Event,
+        *args: str,
+        env: dict[str, str],
+    ) -> bytes:
+        if "SynapseBytecode" in args:
+            for output_dir in args[-4:]:
+                assert (Path(output_dir) / "META-INF/main.kotlin_module").is_file()
+            return b"done\n"
+        source = Path(args[-1])
+        compiled.append(source.stem)
+        dest = Path(args[args.index("-d") + 1])
+        (dest / "META-INF").mkdir(parents=True)
+        (dest / "META-INF/main.kotlin_module").write_bytes(source.read_bytes())
+        if b"fail" in source.read_bytes():
+            raise RuntimeError("Compile failed")
+        if b"cancel" in source.read_bytes():
+            cancel.set()
+        if b"race" in source.read_bytes():
+            (project / "top.kt").write_text("fun top() = 4")
+        return b""
+
+    monkeypatch.setattr("synapse.core.semantics.kotlin.run_helper", run)
+    host = project_workspace(project)
+    assert host
+    host.analyze_once()
+    assert host.current() and set(compiled) == {"lib", "app", "other", "top"}
+    for change, expected in [
+        ("", []),
+        ("other", ["other"]),
+        ("top", ["top"]),
+        ("lib", ["lib", "app", "top"]),
+        ("app", ["app", "top"]),
+    ]:
+        if change:
+            (project / f"{change}.kt").write_text(f"fun {change}() = 2")
+        compiled.clear()
+        fresh = project_workspace(project)
+        assert fresh
+        fresh.analyze_once(host)
+        assert fresh.current() and compiled == expected
+        host = fresh
+    for problem in ("fail", "cancel", "race"):
+        (project / "top.kt").write_text(problem)
+        broken = project_workspace(project)
+        assert broken
+        broken.analyze_once(host)
+        assert broken.current() is None and broken.calls() is None
+        assert broken._artifacts == host._artifacts
+    (project / "top.kt").write_text("fun top() = 3")
+    modules.write_bytes(b"new JDK")
+    compiled.clear()
+    fresh = project_workspace(project)
+    assert fresh
+    fresh.analyze_once(host)
+    assert fresh.current() and len(compiled) == 4
+    top = project / "top.kt"
+    top.unlink()
+    assert fresh.current() is None and not fresh._artifacts
+    top.write_text("fun top() = 3")
+    trusted = project_workspace(project)
+    assert trusted
+    trusted.analyze_once()
+    assert trusted.current() and trusted._artifacts
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE")
+    assert trusted.current() is None and not trusted._artifacts
+
+
+def test_over_budget_compilation_discards_cache(tmp_path: Path) -> None:
+    from synapse.core.semantics.jvm_build import save_outputs
+
+    root = tmp_path / "m1"
+    root.mkdir()
+    with (root / "Large.class").open("wb") as stream:
+        stream.truncate(16 * 1024 * 1024)
+    cache: dict[str, tuple[tuple[str, bytes], ...]] = {"existing": (("A.class", b"data"),)}
+    save_outputs(tmp_path, ["existing", "new"], cache)
+    assert not cache

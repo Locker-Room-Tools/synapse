@@ -13,7 +13,7 @@ from threading import Event
 from zipfile import BadZipFile, ZipFile
 
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
-from synapse.core.semantics.jvm_build import JvmBuild
+from synapse.core.semantics.jvm_build import JvmBuild, module_keys, save_outputs
 from synapse.core.semantics.jvm_calls import functions, static_calls
 from synapse.core.semantics.process import run_helper
 from synapse.core.semantics.roslyn import UnsupportedInputs
@@ -379,6 +379,21 @@ class KotlinCalls:
         mode: object = ["one-way", identity] if self.secondary_depends_on_primary else identity
         if self.model:
             mode = self.model.digest
+            if len(self.model.units) > 1:
+                tools = [
+                    self.java,
+                    self.java.parent.parent / "lib/modules",
+                    self.home / "build.txt",
+                    *sorted((self.home / "lib").glob("*.jar")),
+                ]
+                mode = [
+                    mode,
+                    [
+                        (p.name, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                        for p in tools
+                        for st in [p.stat()]
+                    ],
+                ]
         if self.java_builds:
             mode = [
                 mode,
@@ -403,7 +418,13 @@ class KotlinCalls:
         build, sources, _ = self._capture(verify=verify)
         return build, sources
 
-    def export(self, snap: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> Batch:
+    def export(
+        self,
+        snap: Snapshot,
+        sources: Mapping[str, bytes],
+        cancel: Event,
+        artifacts: dict[str, tuple[tuple[str, bytes], ...]] | None = None,
+    ) -> Batch:
         if cancel.is_set():
             return {}
         with TemporaryDirectory() as tmp:
@@ -456,9 +477,21 @@ class KotlinCalls:
             if self.model and (len(self.model.units) > 1 or self.model.mixed):
                 staged_paths = {v: k for k, v in callers.items()}
                 outputs = []
+                keys = module_keys(self.model, snap.build, dict(snap.hashes))
                 for i, unit in enumerate(self.model.units):
                     destination = str(folder / f"m{i}")
                     outputs.append(destination)
+                    if cancel.is_set():
+                        return {}
+                    if artifacts is not None and keys[i] in artifacts:
+                        for name, content in artifacts[keys[i]]:
+                            if Path(name).is_absolute() or ".." in Path(name).parts:
+                                raise ValueError("Invalid JVM output path")
+                            target = Path(destination) / name
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            with target.open("xb") as stream:
+                                stream.write(content)
+                        continue
                     cp = [
                         str(copies[int(ref[1:])]) if ref.startswith("j") else str(folder / ref)
                         for ref in unit.classpath
@@ -501,7 +534,12 @@ class KotlinCalls:
                 raw = run(
                     "-cp", os.pathsep.join([str(jar), str(lib / "*")]), "SynapseBytecode", *outputs
                 )
-                return {} if raw is None else static_calls(snap, data, self.model, copies, raw)
+                if raw is None:
+                    return {}
+                batch = static_calls(snap, data, self.model, copies, raw)
+                if artifacts is not None and not cancel.is_set():
+                    save_outputs(folder, keys, artifacts)
+                return batch
 
             staged_jars = dict(zip(self.classpath, copies, strict=True))
             owners = {name: self.origin for name, _ in self.approvals if self.origin is not None}

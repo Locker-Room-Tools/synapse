@@ -13,7 +13,7 @@ from synapse.core.backend_paths import find_java_executable, find_java_helper
 from synapse.core.semantics import JavacCalls, KotlinCalls, Snapshot
 from synapse.core.semantics.jvm_build import model_path, read_build
 from synapse.core.trust import is_trusted
-from synapse.core.watch.semantic import Batch, SemanticWorkspace
+from synapse.core.watch.semantic import Batch, IncrementalCompiler, SemanticWorkspace
 from synapse.core.workspace import data_root
 
 _BUILD_FILES = {
@@ -272,6 +272,8 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
         provider="jvm-bytecode" if mixed else "kotlinc" if kotlin else "javac",
         version=version,
         inputs=inputs,
-        produce=produce,
+        produce=IncrementalCompiler(initial.export)
+        if isinstance(initial, KotlinCalls) and model and len(model.units) > 1
+        else produce,
         path_languages=("kotlin", "java") if mixed else ("kotlin" if kotlin else "java",),
     )
