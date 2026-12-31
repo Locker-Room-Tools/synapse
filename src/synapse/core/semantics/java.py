@@ -11,6 +11,7 @@ from typing import cast
 
 from synapse.core.semantics.evidence import Evidence, Location, Role, Snapshot, utf16_location
 from synapse.core.semantics.gradle import GradleExport
+from synapse.core.semantics.java_build import JavaBuild
 from synapse.core.semantics.process import run_helper
 from synapse.core.trust import is_trusted
 
@@ -90,6 +91,7 @@ class JavacCalls:
     classpath: tuple[Path, ...] = ()
     gradle: GradleExport | None = None
     maven_release: int | None = None
+    model: JavaBuild | None = None
 
     @property
     def _release(self) -> int | None:
@@ -104,6 +106,14 @@ class JavacCalls:
         return cls(root, java, helper, record.sources, classpath=record.jars, gradle=record)
 
     def __post_init__(self) -> None:
+        if self.model and (
+            self.gradle
+            or self.maven_release
+            or self.dependency
+            or self.model.sources != self.sources
+            or self.model.jars != self.classpath
+        ):
+            raise ValueError("Java import changed")
         if self.gradle and (
             self.root != self.gradle.root
             or self.maven_release is not None
@@ -130,6 +140,8 @@ class JavacCalls:
         for i, path in enumerate(jars):
             data = _file(path)
             digest = sha256(data).hexdigest()
+            if self.model and digest != self.model.hashes[i]:
+                raise ValueError("Java dependency changed")
             if self.gradle and digest != self.gradle.hashes[str(path)]:
                 raise ValueError("Gradle dependency changed")
             identity.append((str(path), digest))
@@ -140,6 +152,8 @@ class JavacCalls:
         build = json.dumps(
             [self._protocol, sha256(self.helper).hexdigest(), self.sources, identity]
         )
+        if self.model:
+            build = json.dumps([build, self.model.digest])
         if self.maven_release is not None:
             build = json.dumps([build, self.maven_release])
         if self.gradle:
@@ -153,6 +167,8 @@ class JavacCalls:
         _trusted(self.root, self.java)
         if not self.sources or len(set(self.sources)) != len(self.sources):
             raise ValueError("Expected a nonempty unique Java source list")
+        if self.model:
+            self.model.check(self.root)
         before = None
         if self.gradle:
             before = self.gradle.revision()
@@ -170,6 +186,8 @@ class JavacCalls:
             data[name] = _file(path)
             if self.gradle and sha256(data[name]).hexdigest() != self.gradle.hashes[str(path)]:
                 raise ValueError("Gradle source changed")
+        if self.model and sum(map(len, data.values())) > 8 * 1024 * 1024:
+            raise ValueError("Java sources exceed 8 MiB")
         build, _ = self._capture(before=before)
         return build, data
 
@@ -219,7 +237,12 @@ class JavacCalls:
                 path.parent.mkdir()
                 path.write_bytes(data)
                 paths.append(str(path))
-            raw = self._run(folder, cancel, *(jars or [""]), *paths)
+            if self.model:
+                raw = self._run(
+                    folder, cancel, "--model", str(self.model.stage(folder, jars, paths))
+                )
+            else:
+                raw = self._run(folder, cancel, *(jars or [""]), *paths)
         if raw is None:
             return {}, frozenset()
         return _decode(snapshot, sources, raw, self._protocol), frozenset(sources)

@@ -61,6 +61,7 @@ from synapse.cli.installer import (
     uninstall_global_mcp_server,
     uninstall_mcp_server,
 )
+from synapse.cli.java_import import import_java
 from synapse.cli.navigation import add_navigation_parsers
 from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.indexing import IndexStats, index_workspace
@@ -1096,6 +1097,20 @@ def build_parser() -> ArgumentParser:
 
     backend = subparsers.add_parser("backend", help="Manage local semantic helpers")
     backend_commands = backend.add_subparsers(required=True)
+    build_import = backend_commands.add_parser(
+        "import",
+        help="Run a trusted Java build offline and save compiler inputs",
+        description=(
+            "Runs Gradle compileJava or Maven compile offline. "
+            "Project code and plugins can execute. Reimport after dependency or source set changes."
+        ),
+    )
+    build_import.add_argument("language", choices=["java"])
+    build_import.add_argument("--workspace", type=Path, default=Path("."))
+    build_import.add_argument(
+        "--forget", action="store_true", help="Remove this import without executing a build"
+    )
+    build_import.set_defaults(func=import_java)
     backend_list = backend_commands.add_parser(
         "list", help="Show local prerequisites, activation and queries without running tools"
     )

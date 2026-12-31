@@ -1,5 +1,8 @@
 # Explicit javac provider
 
+For a trusted multi-module project, see [Import a Java build](../../docs/installation.md#import-a-java-build).
+The explicit monitor below remains available for host-supplied inputs.
+
 ## Verify a Java call from the CLI
 
 Install the Synapse wheel and Java grammar first. Set and export
@@ -293,7 +296,7 @@ the release setting also requires a fresh export and approval.
 ## Explicit Gradle JavaCompile export
 
 An embedding host can select one completed task from a trusted local
-build. The host owns the build, the export file and its approval. Synapse
+build. The host owns the build, the export file and its approval. This API
 never launches Gradle. Supply the canonical workspace grant described
 above, a stable full JDK and the matching external helper.
 

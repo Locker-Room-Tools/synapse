@@ -1,0 +1,26 @@
+// Loaded only by an explicit offline import. Capture the effective main compilation.
+allprojects {
+    tasks.withType(JavaCompile).configureEach { task ->
+        if (task.name == 'compileJava') {
+            doLast {
+                def opts = task.options
+                def compiler = task.javaCompiler.get().metadata
+                if (compiler.installationPath.asFile.canonicalFile != new File(System.getenv('JAVA_HOME')).canonicalFile ||
+                    opts.compilerArgs.any { !it.startsWith('-Xlint') && it != '-parameters' && it != '-proc:none' } ||
+                    !opts.compilerArgumentProviders.empty || !opts.annotationProcessorPath.empty ||
+                    opts.bootstrapClasspath || opts.sourcepath || (opts.encoding && !opts.encoding.equalsIgnoreCase('UTF-8'))) {
+                    throw new GradleException("Unsupported Java compiler configuration for ${task.path}")
+                }
+                def output = task.destinationDirectory.get().asFile
+                def level = opts.release.orNull ?: task.sourceCompatibility
+                def jar = task.project.tasks.findByName('jar')
+                def rows = [output, jar ? jar.archiveFile.get().asFile : output, level, opts.release.present ? 'release' : 'source']
+                rows.addAll(task.classpath.files)
+                rows.add('')
+                rows.addAll(task.source.files)
+                File.createTempFile('unit', '.txt', new File(System.getenv('SYNAPSE_IMPORT'))).setText(
+                    rows.join('\n') + '\n', 'UTF-8')
+            }
+        }
+    }
+}

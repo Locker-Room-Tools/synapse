@@ -104,12 +104,12 @@ to `synapse serve`. The larger builds below require a Python host.
 A Python host can pass a monitor to
 [`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
 It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`
-and approve local tools and build inputs independently. The CLI does
-not automatically import a build classpath.
+and approve local tools and build inputs independently. The CLI offers a separate
+[Java build import](installation.md#import-a-java-build) for trusted Gradle and Maven projects.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.
-  Synapse does not run Gradle. A fixed method such as a static method
+  The explicit monitor never runs Gradle. A fixed method such as a static method
   can supply a path. A potentially virtual call can identify a declaration
   without proving a call edge.
 - [Kotlin](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md)

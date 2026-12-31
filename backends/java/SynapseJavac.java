@@ -2,6 +2,9 @@ import com.sun.source.tree.*;
 import com.sun.source.util.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -15,6 +18,7 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
     private final DiagnosticCollector<JavaFileObject> diagnostics;
 
     private SynapseJavac(JavacTask task, DiagnosticCollector<JavaFileObject> diagnostics) {
+        this.task = task;
         this.trees = Trees.instance(task);
         this.diagnostics = diagnostics;
     }
@@ -37,6 +41,48 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
         return index + "\t" + start + "\t" + name;
     }
 
+    // A binary method belongs to the output javac actually loaded, even for duplicate names.
+    private final JavacTask task;
+    private static final Map<String, String> declarations = new HashMap<>();
+    private Path output;
+    private StandardJavaFileManager manager;
+
+    private String signature(ExecutableElement method) {
+        var types = task.getTypes();
+        return "#" + method.getSimpleName() + types.erasure(method.asType()).toString();
+    }
+
+    @Override public Void visitMethod(MethodTree tree, Void unused) {
+        if (output != null) {
+            var method = trees.getElement(getCurrentPath());
+            if (method instanceof ExecutableElement fn && fn.getKind() == ElementKind.METHOD) {
+                var type = (TypeElement) fn.getEnclosingElement();
+                var binary = task.getElements().getBinaryName(type).toString().replace('.', '/');
+                declarations.put(output.resolve(binary + ".class") + signature(fn),
+                    declaration(getCurrentPath(), fn));
+            }
+        }
+        return super.visitMethod(tree, unused);
+    }
+
+    private String destination(Element method) {
+        if (!(method instanceof ExecutableElement fn) || method.getKind() != ElementKind.METHOD)
+            return null;
+        var path = trees.getPath(fn);
+        if (path != null && path.getLeaf() instanceof MethodTree) return declaration(path, fn);
+        if (output == null) return null;
+        var owner = (TypeElement) fn.getEnclosingElement();
+        if (!task.getElements().getModuleOf(owner).isUnnamed()) return null;
+        try {
+            var binary = manager.getJavaFileForInput(StandardLocation.CLASS_PATH,
+                task.getElements().getBinaryName(owner).toString(), JavaFileObject.Kind.CLASS);
+            if (binary == null || !"file".equals(binary.toUri().getScheme())) return null;
+            return declarations.get(Path.of(binary.toUri()).toRealPath() + signature(fn));
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
+    }
+
     @Override public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
         var site = getCurrentPath();
         var owner = site;
@@ -47,9 +93,8 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
             owner = owner.getParentPath();
         }
         var method = trees.getElement(site);
-        var target = method == null ? null : trees.getPath(method);
-        if (owner != null && target != null && target.getLeaf() instanceof MethodTree
-                && method.getKind() == ElementKind.METHOD) {
+        var target = owner == null ? null : destination(method);
+        if (target != null) {
             var flags = method.getModifiers();
             boolean fixed = !deferred && !flags.contains(Modifier.ABSTRACT)
                 && (flags.contains(Modifier.STATIC) || flags.contains(Modifier.PRIVATE)
@@ -63,7 +108,7 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
                 throw new IllegalStateException("Invalid call span");
             System.out.println((fixed ? "call" : "declaration") + "\t"
                 + declaration(owner, trees.getElement(owner)) + "\t" + start + "\t"
-                + declaration(target, method));
+                + target);
         }
         return super.visitMethodInvocation(call, unused);
     }
@@ -111,10 +156,56 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
         }
     }
 
+    private static void analyzeBuild(JavaCompiler compiler, Path model) throws Exception {
+        System.out.println("synapse-javac/1\t" + Runtime.version());
+        for (String line : Files.readAllLines(model)) {
+            var unit = line.split("\t", -1);
+            var output = Files.createDirectory(Path.of(unit[0])).toRealPath();
+            var options = List.of("-proc:none", "-implicit:none", unit[1], unit[2]);
+            var errors = new DiagnosticCollector<JavaFileObject>();
+            try (var files = compiler.getStandardFileManager(errors, null, StandardCharsets.UTF_8)) {
+                var classpath = new ArrayList<Path>();
+                int index = 3;
+                while (!unit[index].isEmpty()) {
+                    Path entry = Path.of(unit[index++]);
+                    if (entry.toString().endsWith(".jar")) {
+                        try (var jar = new JarFile(entry.toFile(), false)) {
+                            var manifest = jar.getManifest();
+                            if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null)
+                                throw new IllegalArgumentException("Indirect JAR classpath");
+                        }
+                    }
+                    classpath.add(entry);
+                }
+                files.setLocationFromPaths(StandardLocation.CLASS_PATH, classpath);
+                files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(output));
+                files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
+                var task = (JavacTask) compiler.getTask(null, files, errors, options, null,
+                    files.getJavaFileObjectsFromStrings(List.of(unit).subList(index + 1, unit.length)));
+                var units = task.parse();
+                task.analyze();
+                var visitor = new SynapseJavac(task, errors);
+                visitor.output = output;
+                visitor.manager = files;
+                for (var source : units) visitor.scan(source, null);
+                task.generate();
+                for (var diagnostic : errors.getDiagnostics()) {
+                    if (diagnostic.getKind() == Diagnostic.Kind.ERROR)
+                        throw new IllegalArgumentException(diagnostic.getCode());
+                }
+            }
+        }
+        System.out.println("done");
+    }
+
     public static void main(String[] args) throws Exception {
         var compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("A full JDK is required");
         var errors = new DiagnosticCollector<JavaFileObject>();
+        if (args.length == 2 && args[0].equals("--model")) {
+            analyzeBuild(compiler, Path.of(args[1]));
+            return;
+        }
         boolean release = args.length > 0 && args[0].equals("--release");
         if (release && (args.length < 2 || !args[1].equals(Integer.toString(Runtime.version().feature()))))
             throw new IllegalArgumentException("Expected the current JDK release");

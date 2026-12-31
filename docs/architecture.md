@@ -101,6 +101,14 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Rust | `Cargo.toml` | rust-analyzer |
 | TypeScript, TSX and checked JavaScript | `tsconfig.json` or `jsconfig.json` | TypeScript compiler |
 
+A trusted [Java build import](installation.md#import-a-java-build) captures
+Gradle JavaCompile inputs or Maven compiler settings and compile roots.
+Synapse saves the model in the host profile. On analysis, javac recompiles
+each source set in dependency order in a temporary directory, with annotation
+processing disabled. A cross-module call must match the selected class output
+and erased method signature. An external JAR can inform overload resolution
+without supplying a repository declaration.
+
 For one plain Java project the CLI can instead pass an
 [explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
 to the server. This disables automatic selection even when setup fails.

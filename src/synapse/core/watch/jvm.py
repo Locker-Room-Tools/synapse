@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from synapse.core.backend_paths import find_java_executable, find_java_helper
 from synapse.core.semantics import JavacCalls, KotlinCalls, Snapshot
+from synapse.core.semantics.java_build import model_path, read_build
 from synapse.core.trust import is_trusted
 from synapse.core.watch.semantic import Batch, SemanticWorkspace
 from synapse.core.workspace import data_root
@@ -172,7 +173,15 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
     plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
     if helper is None and not plugin.is_file():
         return None
-    layout, release, names = jvm_sources(root)
+    path = model_path(root)
+    model = None
+    if path.exists():
+        if path.resolve(strict=True) != path or path.is_relative_to(root) or not path.is_file():
+            raise ValueError("Invalid Java profile")
+        model = read_build(root, path.read_bytes())
+        layout, release, names = model.tool, None, model.sources
+    else:
+        layout, release, names = jvm_sources(root)
     kotlin = names[0].endswith(".kt")
     tool = plugin if kotlin else helper
     if (
@@ -199,7 +208,15 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
     def query(files: tuple[str, ...]) -> JavacCalls | KotlinCalls:
         if kotlin:
             return KotlinCalls(root, java, home, plugin, digest, files[0], extra_callers=files[1:])
-        return JavacCalls(root, java, content, files, maven_release=release)
+        return JavacCalls(
+            root,
+            java,
+            content,
+            files,
+            maven_release=release,
+            model=model,
+            classpath=model.jars if model else (),
+        )
 
     def inputs() -> tuple[str, dict[str, bytes]]:
         if (
@@ -213,6 +230,10 @@ def automatic_jvm(root: Path, manifests: Callable[[Path], list[Path]]) -> Semant
             or tool.read_bytes() != content
         ):
             raise ValueError("JVM approval or helper changed")
+        if model:
+            return initial.inputs()
+        if path.exists():
+            raise ValueError("Java build imported. Restart the server.")
         current_layout, current_release, files = jvm_sources(root)
         if (current_layout, current_release) != (layout, release):
             raise ValueError("JVM build changed")

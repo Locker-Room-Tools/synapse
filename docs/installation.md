@@ -1752,7 +1752,7 @@ the selection. The supported descriptors are deliberately small.
   the JDK in `JAVA_HOME`. Parent POMs, profiles and custom builds are
   outside this mode.
 
-Synapse runs the installed javac helper. It never runs project scripts,
+Automatic selection runs the installed javac helper. It never runs project scripts,
 wrappers or build tools. Dependencies, subprojects and Kotlin builds
 still require other evidence. If a descriptor introduces such inputs,
 automatic verification stops. Structural navigation remains available.
@@ -1760,6 +1760,46 @@ automatic verification stops. Structural navigation remains available.
 For an explicitly scoped server see [Java](language-support.md#java-cli-setup)
 or [Kotlin](../backends/kotlin/README.md#kotlin-definitions). These modes
 still require a complete set of inputs for the selected compilation.
+
+#### Import a Java build
+
+For Java projects with dependencies or multiple modules, use a full JDK
+and put the installed Gradle or Maven distribution's `bin` on PATH. The
+build must work offline with dependencies and plugins already cached.
+From a reviewed project root on POSIX, run
+
+```sh
+synapse backend install java
+synapse trust .
+synapse backend import java
+```
+
+**Import executes project code.** It runs Gradle `compileJava` with
+`--offline --rerun-tasks` or Maven `-o compile`. Build scripts and plugins
+can write files and access the network even in offline mode. Synapse
+does not invoke project wrappers. Preview, indexing and navigation never
+start these builds.
+
+The import reports the number of main Java compilations, sources and
+external JARs. Restart connected servers and use ordinary CLI or MCP
+navigation. Each compilation keeps its own ordered classpath. Source edits
+are picked up after the index refreshes. If a definition is stale, let the
+watcher refresh before retrying.
+
+Repeat `synapse backend import java` after adding or removing files,
+changing build settings, dependencies, JDK or environment. Synapse checks
+source membership, common build descriptors and dependency JAR hashes.
+It cannot observe every external input to a build script, parent POM or
+profile. Starting a new capture withdraws the previous import even if the
+build fails. To discard a saved import without running the build, use
+`synapse backend import java --forget` and restart the server.
+
+Tested with JDK 25, Gradle 9.2.1 and Maven 3.9.16. Use conventional Java
+main compilations with UTF-8 sources and classpath dependencies. The import
+excludes test tasks. Kotlin or Android builds, JPMS, annotation processors,
+generated sources, transformed module JARs and custom compiler arguments
+are outside this contract. The source budget is 8 MiB across compilations.
+A failed import leaves structural navigation available.
 
 #### Offline Rust tools
 

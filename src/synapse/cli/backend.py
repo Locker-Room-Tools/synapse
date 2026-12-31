@@ -24,6 +24,7 @@ from synapse.core.semantics import (
     has_kotlin_declarations,
     javac_version,
 )
+from synapse.core.semantics.java_build import model_path
 from synapse.core.trust import is_trusted
 from synapse.core.watch import (
     is_csharp_entry,
@@ -518,6 +519,7 @@ def _java_tools() -> None:
     installed = find_java_helper() is not None
     print("Java (javac) | verified call paths and fixed call definitions | automatic or explicit")
     print("  Automatic: standalone sources or a minimal dependency-free Gradle or Maven JAR.")
+    print("  For trusted builds: synapse backend import java (executes Gradle or Maven offline).")
     print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
     print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
     if not jdk:
@@ -615,7 +617,19 @@ def preview_backend_install(args: Namespace) -> int:
         try:
             layout, files = _jvm_candidate(root)
         except (OSError, RuntimeError, ValueError):
-            pass
+            if any(
+                (root / name).is_file()
+                for name in (
+                    "pom.xml",
+                    "settings.gradle",
+                    "settings.gradle.kts",
+                    "build.gradle",
+                    "build.gradle.kts",
+                )
+            ):
+                print("Review the Java build before running synapse backend import java.")
+                print("Executes project code offline. See synapse backend list java --workspace .")
+                return 0
         else:
             family = "java" if files[0].endswith(".java") else "kotlin"
             unit = "file" if len(files) == 1 else "files"
@@ -880,6 +894,9 @@ def _workspace_status(
         try:
             if manifests or os.name != "posix":
                 raise ValueError("Automatic JVM setup requires a single POSIX workspace")
+            if provider == "java" and model_path(root).is_file():
+                print("Saved Java build import. Reimport if sources or dependencies changed.")
+                return {}, {}
             layout, files = _jvm_candidate(root)
             if not files[0].endswith(".java" if provider == "java" else ".kt"):
                 raise ValueError("Different JVM language")
