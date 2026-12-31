@@ -5,27 +5,40 @@ description: Cut a Synapse release matching the tag-driven GitHub workflow — c
 
 # Cut a release
 
-Releases are tag-driven: pushing `vX.Y.Z` runs `.github/workflows/release.yml`
-(test → build → PyPI trusted publishing → GitHub release). Every gate below runs *after* the tag
-exists, so check them all locally first — a failed tag build means deleting and re-tagging.
+Pushing a version tag runs `.github/workflows/release.yml` and publishes to
+PyPI and GitHub. Merging a PR does not publish a package. Only push a tag
+when the maintainer has authorized that specific publication.
 
-## 1. Preconditions
+## 1. Prepare the branch
 
-- On up-to-date `main`, working tree clean, CI green.
-- `CHANGELOG.md` has a non-empty `## [Unreleased]` section covering everything user-visible
-  since the last release. If it is empty, reconstruct it from `git log <last-tag>..HEAD` before
-  proceeding — the workflow hard-fails without release notes.
+1. Fetch the latest branches and tags. Start with a clean worktree and green CI.
+2. Cut `release/X.Y.Z` from the chosen `origin/dev` commit. Keep feature work
+   on `dev`. For an urgent stable fix, cut `hotfix/X.Y.Z` from `origin/main`.
+3. Prepare the package version in `pyproject.toml`, run `uv lock`, and commit
+   both files together. For a candidate use `X.Y.ZrcN` on the same
+   `release/X.Y.Z` branch. Never put the RC suffix on the branch name.
+4. Add a non-empty dated `## [X.Y.ZrcN] - YYYY-MM-DD` or `## [X.Y.Z] - YYYY-MM-DD`
+   section in `CHANGELOG.md`. Cover the changes since the previous candidate
+   for an RC. For stable releases summarize the entire release, keep previous
+   candidate entries and clear only the shipped items from `[Unreleased]`.
+5. Commit as `chore(release): prepare X.Y.Z`, push the branch, and run the
+   checks below. Keep the promotion PR in draft while testing candidates.
 
-## 2. Steps
+## 2. Publish and synchronize
 
-1. Move `## [Unreleased]` content into a new `## [X.Y.Z] - YYYY-MM-DD` section (Keep a
-   Changelog format), leaving an empty `[Unreleased]` behind.
-2. Bump `version` in `pyproject.toml` and regenerate the lock: `uv lock`. Both files must land
-   in the release commit — a stale `uv.lock` has required a hotfix release before.
-3. Commit as `feat: release Synapse X.Y.Z` with a bulleted body summarizing the release.
-4. If releasing via PR, merge with `gh pr merge --rebase` (project preference; do not create
-   merge commits).
-5. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+- **Candidate** — after checks, tag the exact current remote tip of
+  `release/X.Y.Z` as `vX.Y.ZrcN`. Wait for Release before advancing the
+  branch. The site uses the published notes until the branch reaches main.
+- **Stable or hotfix** — finalize the stable version, wait for the promotion
+  PR checks and merge into `main` with a merge commit. Tag the resulting
+  current `origin/main` commit as `vX.Y.Z`. Never tag the pre-merge head.
+- Fetch before tagging. Confirm the remote tip matches the tested commit,
+  then push only that tag. Monitor Release, PyPI, GitHub Releases and Pages.
+  If publication fails, check what already shipped before retrying. Never
+  move a published tag.
+- Merge `main` back into `dev` by PR. Carry urgent fixes into active release
+  branches as well. Keep the target's planned version and new changelog
+  entries when resolving conflicts. Retire short-lived branches after sync.
 
 ## 3. Workflow gates to pre-check before tagging
 

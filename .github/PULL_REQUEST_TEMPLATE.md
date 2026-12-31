@@ -2,10 +2,11 @@
 
 <!-- What changes, and why. -->
 
-Closes #
+<!-- Target dev for normal work. Use Refs #123 here and Closes #123 on the promotion PR into main. -->
 
 ## Checklist
 
+- [ ] Base branch follows [GitFlow](https://github.com/Locker-Room-Tools/synapse/blob/main/CONTRIBUTING.md#gitflow)
 - [ ] `uv run ruff check` passes
 - [ ] `uv run ruff format --check` passes
 - [ ] `uv run mypy` passes (strict, no new errors)

@@ -136,6 +136,36 @@ MCP tools are the agent-facing contract, so they are deterministic and token-fru
 - Manage dependencies with `uv add` / `uv remove` rather than editing `pyproject.toml` by
   hand, and commit the resulting `uv.lock`.
 
+## GitFlow
+
+Keep `main` as the default branch and the source of the public website.
+Start feature, fix, research, documentation and maintenance branches from the
+current `dev`. Open the PR against `dev`, including for site changes.
+Use `gh pr create --base dev` to override the GitHub default. Reference related
+issues with `Refs #123` and put closing keywords on the PR into `main`.
+
+| Work | Start from | Pull request target |
+| --- | --- | --- |
+| Topic branch, including `codex/*` | `dev` | `dev` |
+| `release/X.Y.Z` | Tested `dev` commit | `main` |
+| Stabilization fix | Active release branch | Same release branch |
+| `hotfix/X.Y.Z` | `main` | `main` |
+| Sync after a release or hotfix | Updated `main` | `dev` and any active release branch |
+
+Use a merge commit for promotion and synchronization PRs to keep shared
+ancestry. Squash or rebase individual topic PRs as appropriate. Resolve sync
+conflicts on a temporary branch from the destination. Preserve newer
+unreleased work and the intended version on any active release branch.
+
+Only upstream release and hotfix branches with a matching final package
+version can pass the GitFlow check into `main`. Wait for all applicable checks
+before merging. Regular Dependabot version updates target `dev`. If GitHub
+opens a security update against `main`, review the patch and carry it through
+a hotfix or retarget it to `dev` as appropriate.
+
+Merging never publishes a package. See the [release checklist](.agents/skills/release/SKILL.md)
+for release candidates, stable tags and the PyPI workflow.
+
 ## Commits and pull requests
 
 - Small, focused commits with conventional prefixes: `feat:`, `fix:`, `docs:`,

@@ -216,6 +216,12 @@ generated files, or an explicit index-coverage gap. Do not repeat a successful S
 investigation as a full shell investigation merely for reassurance.
 
 ## Commits / PRs
+- Follow [GitFlow](CONTRIBUTING.md#gitflow). Branch from current `dev` and target
+  `dev` for routine PRs, including research and site changes.
+- Only `release/X.Y.Z` and `hotfix/X.Y.Z` from this repository target `main`.
+  Sync `main` back into `dev` after promotion. Keep release and sync merge ancestry.
+- Follow the [release checklist](.agents/skills/release/SKILL.md). Never push a
+  release tag without explicit authorization to publish that version.
 - Do not commit `.venv/`, `__pycache__/`, `.idea/`, or `.ai/` output.
 - Small, focused commits; conventional style (`feat:`, `fix:`, `docs:`, `refactor:`).
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for anything user-visible; mark
