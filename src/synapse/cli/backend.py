@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_detection import discover_backend_manifests
 from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
-from synapse.cli.backend_release import stage_release
+from synapse.cli.backend_release import stage_node_package, stage_release
 from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import (
@@ -129,14 +129,14 @@ def install_release(args: Namespace) -> int:
 
 
 def install_package(args: Namespace, *, provider: str | None = None) -> int:
-    source: Path = args.package
+    source: Path | None = args.package
     family: str = args.family
     name, tool, requirement = {
         "csharp": ("Roslyn", "dotnet", "the .NET SDK"),
         "python": ("Pyright", "node", "Node.js"),
         "rust": ("Rust", "node", "Node.js, rustc and Cargo"),
     }[family]
-    if not source.is_absolute() or not source.is_dir():
+    if source is not None and (not source.is_absolute() or not source.is_dir()):
         raise ValueError(f"Provide the absolute path to a trusted {name} directory.")
     runtime = shutil.which(tool)
     if not runtime or not Path(runtime).is_absolute():
@@ -145,13 +145,17 @@ def install_package(args: Namespace, *, provider: str | None = None) -> int:
     store = data / "managed" / family
     try:
         current, active = project_helper_paths(data, family)
-        source = source.resolve(strict=True)
-        if store.is_relative_to(source):
-            raise ValueError("The package must not contain the tool directory.")
+        if source is not None:
+            source = source.resolve(strict=True)
+            if store.is_relative_to(source):
+                raise ValueError("The package must not contain the tool directory.")
         store.mkdir(parents=True, exist_ok=True, mode=0o700)
         with TemporaryDirectory(dir=store) as tmp:
             stage = Path(tmp) / "bundle"
-            shutil.copytree(source, stage, symlinks=True)
+            if source is None:
+                stage_node_package(family, stage)
+            else:
+                shutil.copytree(source, stage, symlinks=True)
             if any(p.is_symlink() or p.is_junction() for p in stage.rglob("*")):
                 raise ValueError(f"Use a {name} package without links.")
             entry = Path(current.name)
@@ -362,8 +366,8 @@ def install_typescript(args: Namespace) -> int:
     root = config = None
     if args.workspace is not None:
         root, config = _workspace_config(args.workspace, "typescript", args.mcp_config)
-    source: Path = args.package
-    if not source.is_absolute():
+    source: Path | None = args.package
+    if source is not None and not source.is_absolute():
         raise ValueError("Provide the absolute path of a trusted TypeScript package.")
     node = shutil.which("node")
     if not node or not Path(node).is_absolute():
@@ -372,26 +376,34 @@ def install_typescript(args: Namespace) -> int:
     store = data / "managed/typescript"
     try:
         _, active = project_helper_paths(data, "typescript", workspace=root)
-        source = source.resolve(strict=True)
-        if store.is_relative_to(source):
-            raise ValueError("The package must not contain the tool directory.")
-        if not all(
-            _file(source / f) for f in ("package.json", "lib/typescript.js", "lib/lib.d.ts")
-        ):
-            raise ValueError("Expected a complete TypeScript package with its standard library.")
-        info = json.loads((source / "package.json").read_bytes())
-        if (
-            not isinstance(info, dict)
-            or info.get("name") != "typescript"
-            or info.get("version") != TypeScriptCalls.VERSION
-        ):
-            raise ValueError(f"Expected TypeScript {TypeScriptCalls.VERSION}.")
+        if source is not None:
+            source = source.resolve(strict=True)
+            if store.is_relative_to(source):
+                raise ValueError("The package must not contain the tool directory.")
         store.mkdir(parents=True, exist_ok=True, mode=0o700)
-        helper = distribution(DISTRIBUTION_NAME).locate_file("synapse/cli/calls.cjs")
         with TemporaryDirectory(dir=store) as tmp:
             stage = Path(tmp) / "bundle"
             package = stage / "typescript"
-            shutil.copytree(source, package, symlinks=True)
+            if source is None:
+                stage.mkdir(mode=0o700)
+                stage_node_package("typescript", package)
+                source = package
+            if not all(
+                _file(source / f) for f in ("package.json", "lib/typescript.js", "lib/lib.d.ts")
+            ):
+                raise ValueError(
+                    "Expected a complete TypeScript package with its standard library."
+                )
+            info = json.loads((source / "package.json").read_bytes())
+            if (
+                not isinstance(info, dict)
+                or info.get("name") != "typescript"
+                or info.get("version") != TypeScriptCalls.VERSION
+            ):
+                raise ValueError(f"Expected TypeScript {TypeScriptCalls.VERSION}.")
+            helper = distribution(DISTRIBUTION_NAME).locate_file("synapse/cli/calls.cjs")
+            if source != package:
+                shutil.copytree(source, package, symlinks=True)
             if any(p.is_symlink() or p.is_junction() for p in package.rglob("*")):
                 raise ValueError("Use a TypeScript package without links.")
             (package / "calls.cjs").write_bytes(Path(str(helper)).read_bytes())
@@ -476,17 +488,14 @@ def _project_files(data: Path, family: str, *, workspace: Path | None = None) ->
     if missing and family == "go":
         fix = f"Run synapse backend install go --helper FILE --sha256 DIGEST for {helper.name}."
     elif missing and family == "python":
-        fix = (
-            "Run synapse backend install python --package DIR "
-            f"with Pyright {PyrightCalls.VERSION}. Missing: {', '.join(missing)}."
-        )
+        fix = f"Run synapse backend install python. Missing: {', '.join(missing)}."
     elif missing and family == "rust":
         fix = f"Run synapse backend install rust --package DIR. Missing: {', '.join(missing)}."
     elif missing and family == "csharp":
         fix = f"Run synapse backend install csharp --package DIR. Missing: {missing[0]}."
     elif missing:
         fix = (
-            "Run synapse backend install typescript --package DIR with a trusted package."
+            "Run synapse backend install typescript."
             if family == "typescript"
             else f"Stage the {family} helper in the data directory. Missing: {', '.join(missing)}."
         )
@@ -596,6 +605,8 @@ def preview_backend_install(args: Namespace) -> int:
                 f"  macOS arm64, Linux x86_64 or Windows x64 release: "
                 f"synapse backend install {family}"
             )
+        elif family in {"typescript", "python"}:
+            print(f"  Pinned npm archive: synapse backend install {family}")
         print(f"  Manual helper setup: synapse backend install {family} {flags}")
         if family == "csharp":
             print("  Requires restored obj/project.assets.json beside the selected project.")
@@ -973,7 +984,7 @@ def list_backends(args: Namespace) -> int:
             print("  " + ", ".join(_status(t + " on PATH", found) for t, found in paths.items()))
             files, fix = _project_files(data, family)
             print("  " + files)
-            if args.workspace is None and family in ("go", "csharp", "python", "rust") and fix:
+            if args.workspace is None and fix:
                 print("  Next: " + fix)
             if args.workspace is not None:
                 missing_tools = [t for t, found in paths.items() if not found]
@@ -1002,10 +1013,6 @@ def list_backends(args: Namespace) -> int:
             )
         if provider in (None, "typescript"):
             print("  For .js files, enable checkJs. In tsconfig.json also enable allowJs.")
-            print(
-                "  Run synapse backend install typescript --package DIR"
-                f" with trusted TypeScript {TypeScriptCalls.VERSION}."
-            )
         if provider not in ("typescript", "go", "csharp", "python", "rust"):
             print("Install missing PATH tools and stage helpers under the data directory.")
     if provider is None:

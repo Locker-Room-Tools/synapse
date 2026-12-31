@@ -1,7 +1,11 @@
-"""By-name installs use a local release fixture and never contact GitHub."""
+"""By-name install tests use local release fixtures."""
 
 import json
 import runpy
+import subprocess
+import tarfile
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +14,7 @@ import pytest
 from synapse import __version__
 from synapse.cli import backend_release
 from synapse.cli.main import main
+from synapse.core.trust import is_trusted
 from synapse.core.workspace import data_root
 
 _API = runpy.run_path(str(Path(__file__).parents[2] / "backends/helper_assets.py"))
@@ -207,3 +212,162 @@ def test_incomplete_manual_install_never_downloads(target: str) -> None:
             with pytest.raises(SystemExit) as exc:
                 main(["backend", "install", "go", flag, "value"])
             assert exc.value.code == 2
+
+
+def _node_archive(files: list[tuple[str, bytes, bytes]]) -> bytes:
+    payload = BytesIO()
+    with tarfile.open(fileobj=payload, mode="w:gz") as archive:
+        for name, kind, contents in files:
+            member = tarfile.TarInfo(name)
+            member.type = kind
+            member.size = len(contents)
+            member.linkname = "../outside" if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE) else ""
+            archive.addfile(member, BytesIO(contents))
+    return payload.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("family", "package", "version", "paths", "command", "reply", "entry"),
+    [
+        (
+            "typescript",
+            "typescript",
+            "6.0.3",
+            ("lib/typescript.js", "lib/lib.d.ts"),
+            ["calls.cjs", "./lib/typescript.js"],
+            b'{"version":"6.0.3","calls":[{}]}',
+            "typescript/calls.cjs",
+        ),
+        (
+            "python",
+            "pyright",
+            "1.1.414",
+            (
+                "index.js",
+                "langserver.index.js",
+                "dist/pyright.js",
+                "dist/pyright-langserver.js",
+                "dist/vendor.js",
+                "dist/pyright-internal.js",
+                "dist/typeshed-fallback/stdlib/builtins.pyi",
+            ),
+            ["index.js", "--version"],
+            b"pyright 1.1.414",
+            "langserver.index.js",
+        ),
+    ],
+)
+def test_node_install_checks_before_switching(
+    family: str,
+    package: str,
+    version: str,
+    paths: tuple[str, ...],
+    command: list[str],
+    reply: bytes,
+    entry: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = ["backend", "install", family]
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    files = [
+        (
+            "package/package.json",
+            tarfile.REGTYPE,
+            json.dumps(
+                {"name": package, "version": version, "scripts": {"install": "exit 1"}}
+            ).encode(),
+        ),
+        *((f"package/{path}", tarfile.REGTYPE, b"fixture") for path in paths),
+    ]
+    payload = _node_archive(files)
+    monkeypatch.setitem(
+        backend_release._NODE_PINS,
+        family,
+        (package, version, len(payload), sha256(payload).hexdigest()),
+    )
+    store = data_root() / "managed" / family
+    url = f"https://registry.npmjs.org/{package}/-/{package}-{version}.tgz"
+    node = str(tmp_path / "node")
+    with patch("shutil.which", return_value=None), patch("urllib.request.build_opener") as opener:
+        assert main(args) == 2
+        assert "Node.js" in capsys.readouterr().err
+        opener.assert_not_called()
+    assert not store.exists()
+    monkeypatch.setattr("shutil.which", lambda name: node if name == "node" else None)
+    with patch("urllib.request.build_opener") as opener, patch("subprocess.run") as probe:
+        download = opener.return_value.open
+        response = download.return_value.__enter__.return_value
+        response.geturl.return_value = url
+        response.read.return_value = payload
+        probe.return_value.stdout = reply
+        assert main(args) == 0
+        assert opener.call_args.args[0].max_redirections == 0
+        download.assert_called_once_with(url, timeout=60)
+        response.read.assert_called_once_with(len(payload) + 1)
+        assert probe.call_args.args == ([node, *command],)
+        assert probe.call_args.kwargs["cwd"].is_relative_to(store)
+        assert Path(capsys.readouterr().out.strip()) == store / "v1" / entry
+        assert main(args) == 0
+        probe.reset_mock()
+        for data in (payload[:-1], payload + b"!", b"x" + payload[1:]):
+            response.read.return_value = data
+            assert main(args) == 2
+            assert "pinned size and SHA-256" in capsys.readouterr().err
+        response.geturl.return_value = "http://example.test/other.tgz"
+        assert main(args) == 2
+        assert "pinned HTTPS registry URL" in capsys.readouterr().err
+        response.geturl.return_value = url
+        response.read.side_effect = TimeoutError
+        assert main(args) == 2
+        assert "Cannot download or unpack" in capsys.readouterr().err
+        probe.assert_not_called()
+        response.read.side_effect = None
+        response.read.return_value = payload
+        probe.side_effect = subprocess.TimeoutExpired(node, timeout=30)
+        assert main(args) == 2
+        probe.assert_called_once()
+    assert {path.name for path in store.iterdir()} == {"v1", "active"}
+    assert (store / "active").read_text() == "v1"
+    assert (store / "v1" / entry).is_file()
+    assert not is_trusted(root)
+    assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("../outside", tarfile.REGTYPE),
+        ("/package/outside", tarfile.REGTYPE),
+        ("package/../outside", tarfile.REGTYPE),
+        ("package/a\\b", tarfile.REGTYPE),
+        ("package/C:out", tarfile.REGTYPE),
+        ("package/NUL.js", tarfile.REGTYPE),
+        ("package/FILE", tarfile.REGTYPE),
+        ("package/link", tarfile.SYMTYPE),
+        ("package/link", tarfile.LNKTYPE),
+        ("package/device", tarfile.CHRTYPE),
+    ],
+)
+def test_node_archive_rejects_unsafe_members(tmp_path: Path, name: str, kind: bytes) -> None:
+    payload = _node_archive([("package/file", tarfile.REGTYPE, b"valid"), (name, kind, b"")])
+    with pytest.raises(ValueError, match="unsafe archive member"):
+        backend_release._extract_node_package(payload, tmp_path / "out")
+    assert set((tmp_path / "out").iterdir()) == {tmp_path / "out/file"}
+    assert not (tmp_path / "outside").exists()
+
+
+@pytest.mark.parametrize(
+    ("limit", "reason"), [("_MAX_TAR_BYTES", "size limit"), ("_MAX_TAR_FILES", "file limit")]
+)
+def test_node_archive_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, reason: str
+) -> None:
+    payload = _node_archive([("package/file", tarfile.REGTYPE, b"fixture")])
+    monkeypatch.setattr(backend_release, limit, 0)
+    with pytest.raises(ValueError, match=reason):
+        backend_release._extract_node_package(payload, tmp_path / "out")

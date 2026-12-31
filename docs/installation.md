@@ -951,7 +951,8 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 #### Detect projects and install a helper
 
 Run `synapse backend install --detect` from the repository root to preview
-Go modules, Go workspaces and C# projects. The preview reads names only.
+Go, C#, TypeScript, checked JavaScript, Python and Rust project manifests.
+The preview reads names only.
 It cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
@@ -973,6 +974,30 @@ CLI is needed. If you work offline or the matching release has no helper
 for your host, use the
 [local Go executable](#offline-go-helper) or [Roslyn directory](#offline-roslyn-helper).
 Installation runs no project tools and grants no workspace access.
+
+With Node.js on PATH, install the compiler or language server for the
+selected family. Each command fetches one official npm archive over HTTPS
+and verifies its pinned size and SHA-256 before unpacking it. Synapse runs
+the helper check on isolated inputs without npm or workspace approval.
+
+```sh
+synapse backend install typescript
+synapse backend install python
+```
+
+The pins are [TypeScript 6.0.3](https://github.com/microsoft/TypeScript/releases/tag/v6.0.3)
+and [Pyright 1.1.414](https://github.com/microsoft/pyright/releases/tag/1.1.414).
+Use [`--package DIR`](#offline-typescript-and-python-tools) for a trusted
+local copy. Restart Synapse after installing a helper and grant project
+access separately before verifying a saved call.
+
+For Python, check the root `pyrightconfig.json` before restarting. For
+example, a Synapse server running Python 3.12 accepts
+`{"pythonVersion": "3.12"}`. Match the server interpreter, which may
+differ from your shell Python. Extra keys such as `include` leave this
+integration in structural mode even when Pyright is installed. Review
+the [supported settings](#check-backend-prerequisites) before changing an
+existing project configuration.
 
 #### Remember a trusted workspace
 
@@ -1036,8 +1061,8 @@ open a different root project. Explicit server manifest flags take precedence.
 The launcher checks for `obj/project.assets.json` beside the selected project.
 
 If C# restore output is missing, review the project before running
-`dotnet restore`. For a missing TypeScript compiler, install a trusted local
-package with `synapse backend install typescript --package DIR`.
+`dotnet restore`. For a missing TypeScript compiler, run
+`synapse backend install typescript`.
 The launcher never runs these setup steps for you.
 
 If you trust this project and its build
@@ -1260,9 +1285,9 @@ the configuration, references, ambient types or selected sources.
 Structural source and relation queries remain available. Synapse
 never installs packages or runs their scripts.
 
-The Python trial uses the server's own external interpreter. The host
-provides Node on PATH and the contents of the Pyright 1.1.414 npm
-package under `pyright/` in the Synapse data directory. A single root
+The Python trial uses the server's own external interpreter. Provide
+Node.js on PATH and run `synapse backend install python` to stage Pyright
+in the Synapse data directory. A single root
 `pyrightconfig.json` must specify `pythonVersion` matching the server's
 major and minor version. The supported optional settings are
 `typeCheckingMode` set to `basic`, `extraPaths` and `stubPath`. Use
@@ -1734,8 +1759,8 @@ synapse backend list typescript
 The wheel supplies `calls.cjs`. After the compiler check, Synapse reuses
 the active [managed slot](#optional-tool-directories) if the package and
 helper files are identical. A different build needs a free slot.
-Installation does not download tools, run npm scripts or grant workspace
-trust. Restart the server to use a changed selection. If a new build
+The `--package` form works offline. Neither install form runs npm scripts
+or grants workspace trust. Restart the server to use a changed selection. If a new build
 needs space, stop servers using the inactive slot and move that slot
 outside the tool directory before retrying. Keep the active slot intact.
 
@@ -1747,6 +1772,8 @@ command above. Run it from a project with one regular, unlinked root
 ```sh
 synapse backend install typescript --package /absolute/path/to/package --workspace . --mcp-config codex
 ```
+
+Omit `--package` to use the pinned download with the same configuration preview.
 
 For [checked JavaScript](#checked-javascript), use the same installer.
 Keep the managed TypeScript directory under the Synapse data directory

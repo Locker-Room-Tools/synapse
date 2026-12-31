@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-31
+
+### Added
+
+- Install TypeScript 6.0.3 or Pyright 1.1.414 with
+  `synapse backend install typescript` or `synapse backend install python`.
+  Synapse verifies the pinned npm archive before running the existing helper
+  checks. Use `--package DIR` for offline setup and grant workspace trust separately.
+
 ## [0.46.0] - 2026-12-30
 
 ### Added
