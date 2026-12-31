@@ -545,8 +545,6 @@ def test_project_next_step(
     if language == "rust":
         assert "Cargo.lock" in next_step()
         (root / "Cargo.lock").touch()
-    assert "SYNAPSE_TRUSTED_WORKSPACE" in next_step()
-    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     assert f"PATH: {tool}" in next_step()
     monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
     assert helper in next_step()
@@ -564,8 +562,19 @@ def test_files_alone_do_not_verify_calls(
     helper.parent.mkdir(parents=True)
     helper.touch(mode=0o700)
     monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
-    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
     args = ["backend", "list", "go", "--workspace", str(root)]
+    assert main(args) == 0
+    assert "Next: Run synapse trust DIR" in capsys.readouterr().out
+    assert main(["trust", str(root)]) == 0
+    assert main(args) == 0
+    saved = capsys.readouterr().out
+    assert "Trust: saved" in saved and "Next: Run synapse trust" not in saved
+    for grant in ("", str(root.parent)):
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", grant)
+        assert main(args) == 0
+        assert "Next: Review SYNAPSE_TRUSTED_WORKSPACE" in capsys.readouterr().out
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     with patch("subprocess.Popen", side_effect=AssertionError):
         assert main(args) == 0
     output = capsys.readouterr().out

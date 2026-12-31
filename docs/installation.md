@@ -1103,15 +1103,16 @@ current evidence. For a verified path, check for `status="found"` and
 
 To diagnose a specific project, run `synapse backend list go --workspace .`
 from its root. Replace `go` with another language ID or omit it for the
-full inventory. Check the canonical directory, the match against
-`SYNAPSE_TRUSTED_WORKSPACE` and the root manifest. Multiple candidates
+full inventory. Check the canonical directory, effective trust and the root
+manifest. An explicit `SYNAPSE_TRUSTED_WORKSPACE` overrides saved trust,
+even when empty. Multiple candidates
 disable automatic selection. For a nested C# project, choose the entry
 explicitly when starting the server. An exact trust match does not prove
 that a backend loaded.
 
 Read the `Next` line under each of the five manifest-based backends.
 It prioritizes root manifest issues (including a missing Rust lockfile),
-trust, missing PATH tools and helper files, then explicit project selection.
+missing PATH tools and helper files, trust, then explicit project selection.
 For example, if Go is on PATH but the helper is missing, stage the
 [Go helper](#offline-go-helper) in the displayed data directory.
 Rerun the command after addressing each issue. A language filter narrows

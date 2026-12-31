@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `backend list --workspace DIR` recognizes saved trust and reports missing
+  tools and helpers before recommending workspace approval.
 - Setup preview reports missing or linked Rust lockfiles and points to Java
   and Kotlin source selection. Kotlin setup stops suggesting a rebuild when
   the plugin file is present.

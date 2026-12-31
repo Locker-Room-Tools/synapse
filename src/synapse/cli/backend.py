@@ -24,6 +24,7 @@ from synapse.core.semantics import (
     has_kotlin_declarations,
     javac_version,
 )
+from synapse.core.trust import is_trusted
 from synapse.core.watch import (
     is_csharp_entry,
     project_helper_paths,
@@ -828,11 +829,14 @@ def _workspace_status(
         manifests = selected = [go_work]
 
     grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-    trust = "unset" if not grant else "exact match" if grant == str(root) else "mismatch"
+    trusted = is_trusted(root)
+    if grant is None:
+        trust = "saved" if trusted else "unset or unavailable"
+    else:
+        trust = "exact match" if trusted else "mismatch"
+        trust += " (SYNAPSE_TRUSTED_WORKSPACE)"
     print(f"Workspace: {root}")
-    print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
-    if trust != "exact match":
-        print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
+    print(f"Trust: {trust}. Backend not verified.")
     projects, partial = _csharp_choices(root) if provider == "csharp" else ([], False)
     if projects or partial:
         print("C# entries (excluding .git, bin, obj and node_modules):")
@@ -893,8 +897,12 @@ def _workspace_status(
             steps[family] = (
                 "Missing or linked obj/project.assets.json. Run dotnet restore only if trusted."
             )
-        elif trust != "exact match":
-            steps[family] = "Set SYNAPSE_TRUSTED_WORKSPACE to the exact root only if trusted."
+        elif not trusted:
+            launches[family] = (
+                "Review SYNAPSE_TRUSTED_WORKSPACE. It overrides saved trust."
+                if grant is not None
+                else "Run synapse trust DIR only if you trust this workspace."
+            )
         elif len(manifests) > 1 or candidates[0].name == "go.work":
             entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
             launches[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
