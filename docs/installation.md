@@ -956,8 +956,11 @@ The preview checks names and file metadata only. For Rust it reports a missing
 or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
 tool and helper files. Java and Kotlin require explicit source selection.
 Run `synapse backend list java` or `synapse backend list kotlin` for the
-runtime, helper and source flags.
-It cannot verify SDK readiness or membership in a shared build. If several
+runtime, helper and source flags. Pass the flags to `synapse serve` and
+connect your client to that server. The default plugin and standalone
+`synapse inspect` do not select JVM sources.
+
+The preview cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
 On Linux x86_64, macOS arm64 or Windows x64, choose the command for your

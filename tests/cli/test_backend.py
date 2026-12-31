@@ -203,6 +203,9 @@ def test_language_setup(
     assert f"Grammar detected: {language}\n" in text
     assert "grammars install" not in text
     assert all(value in text for value in expected)
+    if language in {"java", "kotlin"}:
+        assert "explicit source flags on synapse serve" in text
+        assert "default plugin and synapse inspect" in text
     assert excluded not in text
 
 

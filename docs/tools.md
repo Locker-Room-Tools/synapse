@@ -151,6 +151,13 @@ printf '%s\n' "$batch" |
 
 ### Follow a call from the shell
 
+For [Java](#opening-a-saved-java-definition) and
+[Kotlin](#opening-a-saved-kotlin-definition), start an MCP server with explicit
+source flags. Neither the default plugin nor `synapse inspect --definition`
+selects JVM sources. A source window can show the call without a
+`window.calls` entry. Use the one-based UTF-8 byte column of the invoked
+name in the configured MCP session.
+
 Suppose a restored C# project contains this `App.cs`. The two overloads
 make the structural destination of `pick` ambiguous.
 

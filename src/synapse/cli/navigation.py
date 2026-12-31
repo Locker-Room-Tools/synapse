@@ -208,6 +208,9 @@ For a trusted App.cs with one pick call on line 4 of quote, use jq.
       | select(.name == "pick") | .column') &&
   synapse inspect "$h" --definition "4:$col" --json
 
+For Java or Kotlin definitions, use MCP with explicit sources on synapse serve.
+See synapse backend list java or synapse backend list kotlin.
+
 Copy the 1-based UTF-8 byte column from window.calls. Check definition.handle,
 file, line and provider or definition_rejected. On stale, let the watcher
 refresh and repeat --line. For untrusted or unavailable, check

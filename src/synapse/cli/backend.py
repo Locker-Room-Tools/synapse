@@ -993,6 +993,11 @@ def list_backends(args: Namespace) -> int:
             f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root."
         )
     print("Use synapse serve --workspace DIR. No server is started or queried here.")
+    if provider in (None, "java", "kotlin"):
+        print(
+            "Java and Kotlin definitions require explicit source flags on synapse serve. "
+            "The default plugin and synapse inspect do not select JVM sources."
+        )
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
     if projects:
