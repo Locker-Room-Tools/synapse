@@ -954,10 +954,8 @@ Run `synapse backend install --detect` from the repository root to preview
 Go, C#, TypeScript, checked JavaScript, Python and Rust project manifests.
 The preview checks names and file metadata only. For Rust it reports a missing
 or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
-tool and helper files. Java and Kotlin require explicit source selection.
-Run `synapse backend list java` or `synapse backend list kotlin` for the
-runtime and helper prerequisites. [Save JVM sources](#save-jvm-sources)
-for the plugin and CLI or pass explicit source flags to `synapse serve`.
+tool and helper files. With no recognized manifest, the preview can identify a
+[source-only JVM project](#source-only-jvm-projects) on POSIX.
 
 The preview cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
@@ -1140,11 +1138,11 @@ pass the caller and destination handles from `synapse_orient`. For
 | `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, [independent modules](#independent-go-modules) or [a shared workspace](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
-| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
+| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then trust a [source-only project](#source-only-jvm-projects) or add `--java-source-dir src` to serve | `path`, `definition` |
 | `c`, `cpp` | [clangd on POSIX](language-support.md#clangd-header-definitions), `--clangd PATH` and repeated `--clang-source FILE` for one source and its sibling headers | `definition` |
 | `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and either `--php-source-dir DIR` or repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
-| `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and explicit file approvals | `definition` between top-level Kotlin functions or `path` to static Java methods |
+| `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and a [source-only project](#source-only-jvm-projects) or explicit file approvals | `definition` between top-level Kotlin functions or `path` to static Java methods |
 
 Structural navigation works
 without any extra tools or trust grants. To enable verification,
@@ -1711,43 +1709,35 @@ grant for the test fixture separate from any project grant.
 
 <span id="offline-rust-tools-for-the-development-build"></span>
 
-#### Save JVM sources
+#### Source-only JVM projects
 
-On POSIX, choose one self-contained source set per trusted workspace.
-Set `JAVA_HOME` to a trusted full JDK. Kotlin also needs `KOTLIN_HOME`.
-From the project root, grant trust only after reviewing the project and
-tools. Selection can run the Java helper.
+For one self-contained Kotlin project on POSIX, set `JAVA_HOME` to a trusted
+full JDK and `KOTLIN_HOME` to the Kotlin distribution. Make them available
+to the CLI and your agent. From the project root, after reviewing the code:
 
 ```sh
+synapse backend install kotlin
 synapse trust .
-synapse backend install java
-synapse backend select java src
-synapse backend select status
 ```
 
-For Kotlin use `synapse backend install kotlin` and
-`synapse backend select kotlin src` instead. To restrict the selection, pass
-individual files such as `synapse backend select kotlin Parcel.kt Fees.kt`.
-Kotlin accepts up to eight files. Paths are relative to the workspace.
-A directory selects all matching files
-recursively, including ignored files. Linked inputs are rejected.
+For Java, use `synapse backend install java` with the full JDK and the same
+trust command. Install once per profile. Run the installer again if upgrading
+from a version that did not record the helper digest. Restart connected
+servers after installation or a trust change. Use `synapse trust revoke .`
+to withdraw approval.
 
-Restart the plugin after changing the selection. Use
-[`synapse inspect --definition`](tools.md#follow-a-call-from-the-shell) or
-MCP definition mode. If the source window has no call columns, count from
-the first byte of the line to the first byte of the invoked name, starting at 1.
+Synapse checks for one language directly in the root or recursively under
+`src/`. All matching files there participate, including ignored files.
+The set is checked again during analysis. A new file needs no separate
+approval. Discovery stops at 20,000 directory entries or 8 MiB of sources.
+Linked inputs, mixed languages, recognized build files, test source sets
+and external dependencies are outside this mode. This does not evaluate
+Gradle or Maven. Use `synapse backend list kotlin --workspace .` or
+`synapse backend list java --workspace .` to diagnose the layout.
 
-The private profile stores the source names, tool paths and helper digest.
-Selection replaces the previous set and takes priority over automatic manifest
-selection. Editing selected files is supported. Reselect after adding files,
-moving tools or replacing the helper. Missing inputs or a changed helper
-withhold verification. Use `synapse backend select clear` to restore automatic
-selection or `synapse trust revoke .` to remove both grants. Restart servers
-after either change.
-
-No Gradle or Maven build is inferred. Use explicit `serve` flags for a
-session-only choice, larger selections (the saved record is limited to 8 KiB),
-Java on Windows or Kotlin-to-Java paths.
+For an explicitly scoped server see [Java](language-support.md#java-cli-setup)
+or [Kotlin](../backends/kotlin/README.md#kotlin-definitions). These modes
+still require a complete set of inputs for the selected compilation.
 
 #### Offline Rust tools
 

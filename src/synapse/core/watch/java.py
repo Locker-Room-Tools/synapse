@@ -1,6 +1,5 @@
 """Explicit Java monitor for embedding hosts. No project discovery."""
 
-from hashlib import sha256
 from pathlib import Path
 
 from synapse.core.semantics import JavacCalls
@@ -14,15 +13,11 @@ def javac_workspace(
     java: Path,
     helper: Path,
     sources: tuple[str, ...],
-    helper_digest: str | None = None,
     dependency: Path | None = None,
     classpath: tuple[Path, ...] = (),
 ) -> SemanticWorkspace:
     """Bind the host's canonical JDK, compiled helper, relative sources and ordered JARs."""
-    content = _helper(root, helper)
-    if helper_digest is not None and sha256(content).hexdigest() != helper_digest:
-        raise ValueError("Java helper changed. Select the sources again.")
-    query = JavacCalls(root, java, content, sources, dependency, classpath)
+    query = JavacCalls(root, java, _helper(root, helper), sources, dependency, classpath)
     return _monitor(query)
 
 

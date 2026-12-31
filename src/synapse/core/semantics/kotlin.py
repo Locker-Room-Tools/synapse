@@ -234,7 +234,7 @@ class KotlinCalls:
         if (
             not isinstance(self.extra_callers, tuple)
             or not isinstance(self.extra_sources, tuple)
-            or len(self.extra_callers) >= 8
+            or (self.origin is not None and len(self.extra_callers) >= 8)
             or len(self.extra_sources) >= 8
             or any(not isinstance(item, tuple) or len(item) != 2 for item in self.extra_sources)
         ):
@@ -288,7 +288,10 @@ class KotlinCalls:
                     or any(p != self.origin and p not in approved for p in task.classpath)
                 ):
                     raise ValueError("Invalid Java task settings or unapproved classpath")
+        if len(set(self.callers)) != len(self.callers):
+            raise ValueError("Duplicate Kotlin caller")
         sources = {}
+        remaining = 8 * 1024 * 1024
         for name, suffix in [
             *((p, ".kt") for p in self.callers),
             *((p, ".java") for p, _ in self.approvals),
@@ -303,6 +306,10 @@ class KotlinCalls:
                 or path.suffix != suffix
             ):
                 raise ValueError("Invalid Kotlin build source")
+            if self.origin is None:
+                remaining -= (self.root / path).lstat().st_size
+                if remaining < 0:
+                    raise ValueError("Kotlin sources exceed 8 MiB")
             sources[name] = _file(self.root / path)
         plugin = _file(self.plugin)
         plugin_hash = _digest(plugin)

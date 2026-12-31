@@ -235,3 +235,18 @@ def test_preview_rust_lock_and_explicit_sources(
         _touch(tmp_path, "Cargo.lock")
         assert main(args) == 0
         assert "Cargo.lock found. Freshness untested" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX JVM discovery")
+def test_preview_standalone_kotlin_is_passive(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [*_DETECT, "--workspace", str(tmp_path)]
+    _touch(tmp_path, *(f"src/File{i}.kt" for i in range(100)))
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+        out = capsys.readouterr().out
+        assert "100 files" in out and "backend install kotlin" in out
+        _touch(tmp_path, "settings.gradle.kts")
+        assert main(args) == 0
+        assert "backend install kotlin" not in capsys.readouterr().out

@@ -1,7 +1,6 @@
 """Host approval of one exact workspace directory, independent of repository config."""
 
 import hashlib
-import json
 import os
 import stat
 import sys
@@ -191,9 +190,6 @@ def set_workspace_trust(root: Path, *, revoke: bool) -> None:
             if revoke:
                 _read(fd, name)
                 os.unlink(name, dir_fd=fd)
-                # A damaged selection must never block revocation of the grant.
-                with suppress(OSError):
-                    os.unlink("jvm-" + name, dir_fd=fd)
             else:
                 try:
                     output = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd)
@@ -206,54 +202,3 @@ def set_workspace_trust(root: Path, *, revoke: bool) -> None:
     except FileNotFoundError:
         if not revoke:
             raise
-
-
-def _grant_stamp(fd: int, key: str) -> bytes:
-    info = os.stat(key, dir_fd=fd, follow_symlinks=False)
-    return f"jvm-v1 {info.st_ino} {info.st_ctime_ns}\n".encode()
-
-
-def saved_jvm(root: Path) -> tuple[str, ...] | None:
-    """Read host-only approvals bound to the same persistent grant."""
-    if os.name != "posix":
-        return None
-    with suppress(FileNotFoundError), _store() as fd:
-        key = _key(root)
-        raw = _read(fd, "jvm-" + key)
-        if _read(fd, key) != _record(root):
-            return None
-        if not raw.startswith(_grant_stamp(fd, key)):
-            return None
-        values = json.loads(raw.split(b"\n", 1)[1])
-        if (
-            not isinstance(values, list)
-            or len(values) < 5
-            or not all(isinstance(v, str) for v in values)
-        ):
-            raise ValueError("Invalid JVM approval.")
-        return tuple(values)
-    return None
-
-
-def set_jvm(root: Path, selection: tuple[str, ...] | None) -> None:
-    """Replace the complete selection only after validating the exact saved root."""
-    if os.name != "posix" or not persistent_trust(root) or not is_trusted(root):
-        raise ValueError("Use synapse trust DIR first. Saved JVM sources require POSIX.")
-    with _store() as fd:
-        name = "jvm-" + _key(root)
-        if selection is None:
-            with suppress(FileNotFoundError):
-                os.unlink(name, dir_fd=fd)
-            return
-        raw = _grant_stamp(fd, _key(root)) + json.dumps(selection).encode()
-        if len(raw) > _LIMIT:
-            raise ValueError("Source list too large. Use explicit synapse serve flags.")
-        tmp = name + "." + os.urandom(8).hex()
-        out = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd)
-        try:
-            with os.fdopen(out, "wb") as stream:
-                stream.write(raw)
-            os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-        finally:
-            with suppress(FileNotFoundError):
-                os.unlink(tmp, dir_fd=fd)

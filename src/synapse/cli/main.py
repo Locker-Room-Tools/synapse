@@ -7,7 +7,6 @@ import stat
 import sys
 from argparse import SUPPRESS, ArgumentParser, Namespace
 from collections.abc import Sequence
-from hashlib import sha256
 from pathlib import Path
 
 from synapse import __version__
@@ -37,12 +36,10 @@ from synapse.cli.backend import (
     install_release,
     install_typescript,
     kotlin_home,
-    kotlin_plugin,
     list_backends,
     preview_backend_install,
     start_backend,
 )
-from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
 from synapse.cli.doctor import format_report, has_failures, report_to_json, run_doctor
@@ -65,6 +62,7 @@ from synapse.cli.installer import (
     uninstall_mcp_server,
 )
 from synapse.cli.navigation import add_navigation_parsers
+from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.indexing import IndexStats, index_workspace
 from synapse.core.languages import LANGUAGES
 from synapse.core.languages.grammars import GrammarNotInstalledError
@@ -78,15 +76,12 @@ from synapse.core.semantics import ClangPackage, DartPackage, LuaPackage, PhpPac
 from synapse.core.trust import (
     is_trusted,
     persistent_trust,
-    saved_jvm,
-    set_jvm,
     set_workspace_trust,
     workspace_argument,
 )
 from synapse.core.watch import (
     SemanticWorkspace,
     javac_workspace,
-    jvm_workspace,
     kotlin_workspace,
     valid_manifest_selection,
 )
@@ -494,8 +489,8 @@ def _handle_setup(args: Namespace) -> int:
     return 0
 
 
-def _jvm_directory_sources(root: Path, name: str, suffix: str = ".java") -> tuple[str, ...]:
-    """Freeze the approved subtree at selection time."""
+def _java_directory_sources(root: Path, name: str) -> tuple[str, ...]:
+    """Freeze one explicitly trusted subtree into the existing javac source list."""
     relative = Path(name)
     if (
         relative.anchor
@@ -503,25 +498,25 @@ def _jvm_directory_sources(root: Path, name: str, suffix: str = ".java") -> tupl
         or not relative.parts
         or relative.as_posix() != name
     ):
-        raise ValueError("Expected a workspace-relative JVM source directory")
+        raise ValueError("Expected a workspace-relative Java source directory")
     sources = []
     pending = [root / relative]
     while pending:
         folder = pending.pop()
         if folder.resolve(strict=True) != folder or folder.is_junction():
-            raise ValueError("Linked JVM directory")
+            raise ValueError("Linked Java directory")
         for path in folder.iterdir():
             mode = path.lstat().st_mode
             if stat.S_ISLNK(mode) or path.is_junction():
-                raise ValueError("Linked JVM input")
+                raise ValueError("Linked Java input")
             if stat.S_ISDIR(mode):
                 pending.append(path)
-            elif path.suffix == suffix:
+            elif path.suffix == ".java":
                 if not stat.S_ISREG(mode):
-                    raise ValueError("Expected a regular JVM file")
+                    raise ValueError("Expected a regular Java file")
                 sources.append(path.relative_to(root).as_posix())
     if not sources:
-        raise ValueError("Empty JVM source directory")
+        raise ValueError("Empty Java source directory")
     return tuple(sorted(sources))
 
 
@@ -563,53 +558,6 @@ def _serve_swift(root: Path, binary: Path | None, profile: ToolProfile) -> int:
             del os.environ[key]
         else:
             os.environ[key] = previous
-    return 0
-
-
-def _select_jvm(args: Namespace) -> int:
-    root = workspace_argument(args.workspace)
-    family = args.family
-    sources = tuple(args.sources)
-    try:
-        if os.name != "posix" or not persistent_trust(root) or not is_trusted(root):
-            raise ValueError("Use synapse trust DIR first. Saved JVM sources require POSIX.")
-        if family in ("clear", "status"):
-            if sources:
-                raise ValueError("Do not supply sources for status or clear.")
-            if family == "status":
-                selection = saved_jvm(root)
-                if selection is None:
-                    print("No saved JVM selection.")
-                else:
-                    family, java_path, sdk, pin, *files = selection
-                    print(f"{family} | java {java_path} | helper SHA256 {pin}")
-                    if sdk:
-                        print(f"Kotlin home: {sdk}")
-                    print(*files, sep="\n")
-                return 0
-            set_jvm(root, None)
-            print("Cleared JVM selection. Restart connected servers.")
-            return 0
-        if not sources:
-            raise ValueError("Supply workspace-relative source files or one JVM source directory.")
-        if len(sources) == 1 and (root / sources[0]).is_dir():
-            sources = _jvm_directory_sources(
-                root, sources[0], ".java" if family == "java" else ".kt"
-            )
-        java = find_java_executable(root)
-        home = kotlin_home() if family == "kotlin" else None
-        if java is None or (family == "kotlin" and home is None):
-            raise ValueError(f"Check runtime paths with synapse backend list {family}.")
-        helper = find_java_helper(root) if family == "java" else kotlin_plugin()
-        if helper is None or not helper.is_file() or helper.resolve() != helper:
-            raise ValueError(f"Run synapse backend install {family} first.")
-        digest = sha256(helper.read_bytes()).hexdigest()
-        selection = (family, str(java), str(home or ""), digest, *sources)
-        jvm_workspace(root, selection)
-        set_jvm(root, selection)
-    except (OSError, RuntimeError) as exc:
-        raise ValueError(f"Cannot select JVM sources: {exc}") from exc
-    print(f"Selected {len(sources)} {family} sources for {root}. Restart connected servers.")
     return 0
 
 
@@ -840,7 +788,7 @@ def _handle_serve(args: Namespace) -> int:
                         java=executable,
                         helper=helper,
                         sources=(
-                            _jvm_directory_sources(root, directories[0])
+                            _java_directory_sources(root, directories[0])
                             if directories
                             else tuple(args.java_source)
                         ),
@@ -1169,17 +1117,6 @@ def build_parser() -> ArgumentParser:
     )
     _lua_options(backend_list)
     backend_list.set_defaults(func=list_backends)
-    select = backend_commands.add_parser(
-        "select",
-        help="Save explicit Java or Kotlin sources for CLI and plugin definitions",
-        description="Select one JVM source set on a trusted POSIX workspace. "
-        "Replace the previous selection with relative files or one directory. "
-        "Kotlin supports up to eight files. Restart servers after changing the selection.",
-    )
-    select.add_argument("family", choices=("java", "kotlin", "status", "clear"))
-    select.add_argument("sources", nargs="*", metavar="SOURCE")
-    select.add_argument("--workspace", type=Path, default=Path("."))
-    select.set_defaults(func=_select_jvm)
     start = backend_commands.add_parser(
         "start",
         allow_abbrev=False,
@@ -1437,7 +1374,7 @@ def build_parser() -> ArgumentParser:
         "--kotlin-source",
         action="append",
         metavar="FILE",
-        help="Repeat for up to eight workspace-relative .kt files for Kotlin definition lookup",
+        help="Repeat for workspace-relative .kt files (8 MiB total) for Kotlin definition lookup",
     )
     kotlin.add_argument("--kotlin-caller", metavar="FILE", help="Workspace-relative .kt file")
     kotlin.add_argument(

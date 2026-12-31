@@ -208,9 +208,8 @@ For a trusted App.cs with one pick call on line 4 of quote, use jq.
       | select(.name == "pick") | .column') &&
   synapse inspect "$h" --definition "4:$col" --json
 
-For trusted JVM projects on POSIX, use synapse backend select java src or
-synapse backend select kotlin src. If window.calls is absent, count UTF-8 bytes
-to the start of the invoked name (first column is 1).
+For JVM setup, run synapse backend list java --workspace . or replace java with kotlin.
+If window.calls is absent, count UTF-8 bytes from column 1 to the invoked name.
 
 Copy the 1-based UTF-8 byte column from window.calls. Check definition.handle,
 file, line and provider or definition_rejected. On stale, let the watcher

@@ -175,7 +175,7 @@ def test_java_directory_freezes_a_sorted_list_only_after_grant(
         patch("synapse.cli.main.updates.startup_notice", return_value=None),
     ):
         monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root.parent))
-        with patch("synapse.cli.main._jvm_directory_sources") as discover:
+        with patch("synapse.cli.main._java_directory_sources") as discover:
             assert main(args) == 0
             discover.assert_not_called()
             java.assert_not_called()

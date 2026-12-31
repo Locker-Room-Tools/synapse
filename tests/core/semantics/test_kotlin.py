@@ -682,3 +682,23 @@ def test_kotlin_source_set_binds_only_approved_files(query: KotlinCalls) -> None
     ):
         with pytest.raises(ValueError):
             invalid_set.inputs()
+
+
+def test_kotlin_only_budget_counts_bytes_instead_of_files(query: KotlinCalls) -> None:
+    extras = tuple(f"Extra{n}.kt" for n in range(99))
+    local = KotlinCalls(
+        query.root,
+        query.java,
+        query.home,
+        query.plugin,
+        query.plugin_sha256,
+        query.caller,
+        extra_callers=extras,
+    )
+    for name in extras:
+        (query.root / name).write_text("package demo")
+    assert len(local.inputs()[1]) == 100
+    with (query.root / extras[0]).open("wb") as stream:
+        stream.truncate(8 * 1024 * 1024)
+    with pytest.raises(ValueError, match="8 MiB"):
+        local.inputs()
