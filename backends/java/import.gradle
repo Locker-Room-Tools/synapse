@@ -1,0 +1,53 @@
+// Loaded only by an explicit offline import. Capture the effective main compilation.
+def kotlin = System.getenv('SYNAPSE_LANGUAGE') == 'kotlin'
+allprojects {
+    if (kotlin) {
+        tasks.configureEach { task ->
+            if (task.name == 'compileKotlin') {
+                doLast {
+                    def opts = task.compilerOptions
+                    // The JVM plugin adds Kotlin's scripting runtime even for ordinary .kt files.
+                    def custom = task.pluginClasspath.files.any {
+                        !(it.name ==~ /(?:kotlin-(?:scripting-[a-z-]+|stdlib|script-runtime)|annotations)-[0-9.]+[.]jar/)
+                    }
+                    if (custom ||
+                        opts.apiVersion.present || opts.languageVersion.present || !opts.freeCompilerArgs.get().empty) {
+                        throw new GradleException("Unsupported Kotlin compiler configuration for ${task.path}")
+                    }
+                    def output = task.destinationDirectory.get().asFile
+                    def jar = task.project.tasks.named('jar').get().archiveFile.get().asFile
+                    def rows = [output, jar, opts.jvmTarget.get().target, 'kotlin']
+                    rows.addAll(task.libraries.files)
+                    rows.add('')
+                    rows.addAll(task.sources.files)
+                    rows.addAll(task.javaSources.files)
+                    File.createTempFile('unit', '.txt', new File(System.getenv('SYNAPSE_IMPORT'))).setText(
+                        rows.join('\n') + '\n', 'UTF-8')
+                }
+            }
+        }
+    }
+    tasks.withType(JavaCompile).configureEach { task ->
+        if (task.name == 'compileJava') {
+            doLast {
+                def opts = task.options
+                def compiler = task.javaCompiler.get().metadata
+                if (compiler.installationPath.asFile.canonicalFile != new File(System.getenv('JAVA_HOME')).canonicalFile ||
+                    opts.compilerArgs.any { !it.startsWith('-Xlint') && it != '-parameters' && it != '-proc:none' } ||
+                    !opts.compilerArgumentProviders.empty || !opts.annotationProcessorPath.empty ||
+                    opts.bootstrapClasspath || opts.sourcepath || (opts.encoding && !opts.encoding.equalsIgnoreCase('UTF-8'))) {
+                    throw new GradleException("Unsupported Java compiler configuration for ${task.path}")
+                }
+                def output = task.destinationDirectory.get().asFile
+                def level = opts.release.orNull ?: task.sourceCompatibility
+                def jar = task.project.tasks.findByName('jar')
+                def rows = [output, jar ? jar.archiveFile.get().asFile : output, level, opts.release.present ? 'release' : 'source']
+                rows.addAll(task.classpath.files)
+                rows.add('')
+                rows.addAll(task.source.files)
+                File.createTempFile('unit', '.txt', new File(System.getenv('SYNAPSE_IMPORT'))).setText(
+                    rows.join('\n') + '\n', 'UTF-8')
+            }
+        }
+    }
+}

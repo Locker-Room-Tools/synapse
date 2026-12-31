@@ -101,6 +101,32 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Rust | `Cargo.toml` | rust-analyzer |
 | TypeScript, TSX and checked JavaScript | `tsconfig.json` or `jsconfig.json` | TypeScript compiler |
 
+Trusted [JVM project setup](installation.md#install-for-a-gradle-or-maven-project) captures
+Gradle compilation inputs or Maven compiler settings and compile roots.
+For one Kotlin-only compilation the compiler plugin reads Kotlin IR.
+For mixed or multi-module Kotlin builds, Synapse replays each compilation
+in dependency order with its own output directory. Kotlin sees the module's
+Java sources and javac sees the Kotlin output. The helper reads static
+calls from the resulting class files without loading project classes.
+It matches the binary owner and JVM descriptor within the caller's
+classpath, then checks the line and declaration against the syntax tree.
+Ambiguous origins and source positions yield no verified target.
+
+For multi-module Kotlin/JVM and mixed builds, each module key covers the
+build, toolchain identity, source hashes and keys of its classpath modules.
+An edit therefore invalidates its dependents transitively. Synapse restores
+unchanged class files and Kotlin metadata into a fresh temporary directory
+and reads the bytecode again for the new snapshot. Only successful, current
+analyses publish outputs. Trust loss or invalid build inputs discard them.
+One generation per monitor fits up to 16 MiB of file contents and 8,192
+entries. Larger compilations still answer without retaining the outputs.
+
+Synapse saves the model in the host profile. On analysis, javac recompiles
+each source set in dependency order in a temporary directory, with annotation
+processing disabled. A cross-module call must match the selected class output
+and erased method signature. An external JAR can inform overload resolution
+without supplying a repository declaration.
+
 For one plain Java project the CLI can instead pass an
 [explicit javac monitor](../backends/java/README.md#verify-a-java-call-from-the-cli)
 to the server. This disables automatic selection even when setup fails.

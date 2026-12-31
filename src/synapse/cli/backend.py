@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 
 from synapse.cli.adapters import render_mcp_config
 from synapse.cli.backend_detection import discover_backend_manifests
-from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.backend_release import stage_node_package, stage_release
+from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.languages import LANGUAGES, GrammarNotInstalledError, missing_grammars
 from synapse.core.provenance import DISTRIBUTION_NAME
 from synapse.core.semantics import (
@@ -24,8 +24,11 @@ from synapse.core.semantics import (
     has_kotlin_declarations,
     javac_version,
 )
+from synapse.core.semantics.jvm_build import model_path
+from synapse.core.trust import is_trusted
 from synapse.core.watch import (
     is_csharp_entry,
+    jvm_sources,
     project_helper_paths,
     project_manifest_family,
     project_manifests,
@@ -255,6 +258,13 @@ def install_go(args: Namespace) -> int:
     return 0
 
 
+def _publish_jvm(built: Path, dest: Path, digest: str) -> None:
+    pin = built.with_suffix(".sha256")
+    pin.write_text(digest, encoding="ascii")
+    built.replace(dest)
+    pin.replace(dest.with_suffix(".sha256"))
+
+
 def install_java(_args: Namespace) -> int:
     tools = _jdk_tools()
     if not tools:
@@ -288,7 +298,8 @@ def install_java(_args: Namespace) -> int:
                 timeout=30,
             )
             javac_version(result.stdout)
-            (stage / dest.name).replace(dest)
+            built = stage / dest.name
+            _publish_jvm(built, dest, sha256(built.read_bytes()).hexdigest())
     except (OSError, PackageNotFoundError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError(f"Java helper installation failed: {exc}") from exc
     print(dest)
@@ -352,7 +363,7 @@ def install_kotlin(_args: Namespace) -> int:
             if not has_kotlin_declarations(jar):
                 raise ValueError("Unsupported Kotlin declaration protocol")
             digest = sha256(jar.read_bytes()).hexdigest()
-            jar.replace(dest)
+            _publish_jvm(jar, dest, digest)
     except (OSError, PackageNotFoundError, subprocess.SubprocessError, ValueError) as exc:
         raise ValueError(f"Kotlin helper installation failed: {exc}") from exc
     print(dest)
@@ -506,13 +517,17 @@ def _java_tools() -> None:
     jdk = _jdk_tools() is not None
     helper = _java_helper()
     installed = find_java_helper() is not None
-    print("Java (javac) | verified call paths and fixed call definitions | explicit sources")
+    print("Java (javac) | verified call paths and fixed call definitions | automatic or explicit")
+    print("  Automatic: standalone sources or a minimal dependency-free Gradle or Maven JAR.")
+    print("  Trusted builds: synapse backend install java --project . (runs build code).")
     print("  " + _status("JAVA_HOME java + javac", jdk) + ", " + _status(str(helper), installed))
     print("  " + _status("JAVA_HOME java", find_java_executable() is not None))
     if not jdk:
         print("  Set JAVA_HOME to a trusted full JDK with java and javac.")
     if not installed:
         print("  Build with synapse backend install java.")
+    elif not _file(helper.with_suffix(".sha256")):
+        print("  For automatic setup, rerun synapse backend install java.")
     print(
         "  serve: --java-source-dir DIR or repeated --java-source FILE"
         " (overrides: --java-executable PATH --java-helper PATH)"
@@ -535,14 +550,17 @@ def _swift_tools() -> None:
 
 def _kotlin_tools() -> None:
     tools, home = _jdk_tools(), kotlin_home()
+    plugin = _kotlin_plugin()
+    installed = _file(plugin)
     print("Kotlin (kotlinc) | Kotlin definitions or static Java paths | POSIX")
+    print("  Trusted builds: synapse backend install kotlin --project . (runs build code).")
     print(
         "  "
         + ", ".join(
             (
                 _status("JAVA_HOME java + javac", tools is not None),
                 _status("KOTLIN_HOME", home is not None),
-                _status(str(_kotlin_plugin()), _file(_kotlin_plugin())),
+                _status(str(plugin), installed),
             )
         )
     )
@@ -550,7 +568,11 @@ def _kotlin_tools() -> None:
         _kotlin_build_tools(tools, home)
     except ValueError as exc:
         print(f"  {exc}")
-    print("  Build with synapse backend install kotlin.")
+    if installed:
+        if not _file(plugin.with_suffix(".sha256")):
+            print("  For automatic setup, rerun synapse backend install kotlin.")
+    else:
+        print("  Build with synapse backend install kotlin.")
     print('  mode="definition": repeat --kotlin-source FILE with --kotlin-plugin PATH SHA256')
     print(
         "  serve: --kotlin-caller FILE --kotlin-target FILE SHA256 "
@@ -572,6 +594,13 @@ PROJECT_BACKENDS = (
 )
 
 
+def _jvm_candidate(root: Path) -> tuple[str, tuple[str, ...]]:
+    layout, release, files = jvm_sources(root)
+    if release is not None:
+        layout += f" (JDK {release})"
+    return layout, files
+
+
 def preview_backend_install(args: Namespace) -> int:
     """Report manifest candidates and prerequisites before any installation."""
     directory = args.detect_workspace if args.detect_workspace is not None else Path(".")
@@ -585,7 +614,33 @@ def preview_backend_install(args: Namespace) -> int:
     print("Preview only. Tool readiness and trust require separate verification.")
     if partial:
         print("Partial discovery: a scan limit was reached or a path could not be read.")
+    if not candidates and not partial and os.name == "posix":
+        try:
+            layout, files = _jvm_candidate(root)
+        except (OSError, RuntimeError, ValueError):
+            if any(
+                (root / name).is_file()
+                for name in (
+                    "pom.xml",
+                    "settings.gradle",
+                    "settings.gradle.kts",
+                    "build.gradle",
+                    "build.gradle.kts",
+                )
+            ):
+                print("Gradle or Maven detected. Review the build before running it.")
+                print("For trusted Java or Kotlin builds, use --project with backend install.")
+                print("Check synapse backend list java or synapse backend list kotlin.")
+                return 0
+        else:
+            family = "java" if files[0].endswith(".java") else "kotlin"
+            unit = "file" if len(files) == 1 else "files"
+            print(f"{layout} candidate: {family} ({len(files)} {unit}).")
+            print(f"  synapse backend install {family}")
+            print("  Only if trusted: synapse trust . (from the workspace root)")
+            return 0
     if not candidates:
+        print("JVM setup: use synapse backend list java or synapse backend list kotlin.")
         print("No supported backend manifests found. Check the directory and ignore rules.")
         return 0
 
@@ -611,7 +666,11 @@ def preview_backend_install(args: Namespace) -> int:
         if family == "csharp":
             print("  Requires restored obj/project.assets.json beside the selected project.")
         elif family == "rust":
-            print("  Requires Cargo.lock alongside Cargo.toml.")
+            if _file(root / "Cargo.lock"):
+                print("  Cargo.lock found. Freshness untested.")
+            else:
+                print("  Cargo.lock missing or linked. Restore it beside Cargo.toml.")
+            print("  Check tools and helper files: synapse backend list rust --workspace DIR")
         if len(choices) > 1:
             print("  Choose a project explicitly.")
         for name in names:
@@ -817,11 +876,14 @@ def _workspace_status(
         manifests = selected = [go_work]
 
     grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-    trust = "unset" if not grant else "exact match" if grant == str(root) else "mismatch"
+    trusted = is_trusted(root)
+    if grant is None:
+        trust = "saved" if trusted else "unset or unavailable"
+    else:
+        trust = "exact match" if trusted else "mismatch"
+        trust += " (SYNAPSE_TRUSTED_WORKSPACE)"
     print(f"Workspace: {root}")
-    print(f"Trust: {trust} (SYNAPSE_TRUSTED_WORKSPACE). Backend not verified.")
-    if trust != "exact match":
-        print("  Only set SYNAPSE_TRUSTED_WORKSPACE to this exact root if you trust the project.")
+    print(f"Trust: {trust}. Backend not verified.")
     projects, partial = _csharp_choices(root) if provider == "csharp" else ([], False)
     if projects or partial:
         print("C# entries (excluding .git, bin, obj and node_modules):")
@@ -830,7 +892,20 @@ def _workspace_status(
         if partial:
             print("  Partial list: discovery limit reached or directory unreadable.")
         return {"csharp": "Preview one entry with --project PATH --mcp-config AGENT."}, {}
-    if provider in ("java", "swift", "php", "kotlin", "c", "cpp", "dart", "lua"):
+    if provider in ("java", "kotlin"):
+        try:
+            if manifests or os.name != "posix":
+                raise ValueError("Automatic JVM setup requires a single POSIX workspace")
+            if model_path(root).is_file():
+                print("Saved JVM build. Repeat install --project after build changes.")
+                return {}, {}
+            layout, files = _jvm_candidate(root)
+            if not files[0].endswith(".java" if provider == "java" else ".kt"):
+                raise ValueError("Different JVM language")
+            print(f"{layout} candidate. Files: {len(files)}. Classpath unverified.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Automatic JVM lookup unavailable: {exc}. Use explicit inputs if applicable.")
+    elif provider in ("swift", "php", "c", "cpp", "dart", "lua"):
         print("Manifest: explicit activation required. Use the serve options below.")
     elif not manifests:
         print("Manifest: No supported root manifest. Check the workspace directory.")
@@ -882,8 +957,12 @@ def _workspace_status(
             steps[family] = (
                 "Missing or linked obj/project.assets.json. Run dotnet restore only if trusted."
             )
-        elif trust != "exact match":
-            steps[family] = "Set SYNAPSE_TRUSTED_WORKSPACE to the exact root only if trusted."
+        elif not trusted:
+            launches[family] = (
+                "Review SYNAPSE_TRUSTED_WORKSPACE. It overrides saved trust."
+                if grant is not None
+                else "Run synapse trust DIR only if you trust this workspace."
+            )
         elif len(manifests) > 1 or candidates[0].name == "go.work":
             entry = "PROJECT.csproj" if family == "csharp" else candidates[0].name
             launches[family] = f"Run synapse serve --workspace DIR --approve-manifest {entry}."
@@ -974,6 +1053,11 @@ def list_backends(args: Namespace) -> int:
             f"Activation: SYNAPSE_TRUSTED_WORKSPACE is {grant}. Only grant the exact trusted root."
         )
     print("Use synapse serve --workspace DIR. No server is started or queried here.")
+    if provider in (None, "java", "kotlin"):
+        print(
+            "On POSIX, install the helper and run synapse trust DIR for self-contained projects. "
+            "For other layouts use explicit source flags on synapse serve."
+        )
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')
     if projects:

@@ -16,8 +16,17 @@ from synapse.core.trust import is_trusted
 from synapse.core.watch.backend import watch_backend
 
 type Batch = dict[tuple[str, int], tuple[Evidence, ...]]
+type Artifacts = dict[str, tuple[tuple[str, bytes], ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class IncrementalCompiler:
+    compile: Callable[[Snapshot, Mapping[str, bytes], Event, Artifacts], Batch]
+
+
 type Producer = Callable[
-    [Snapshot, Mapping[str, bytes], Event], Batch | tuple[Batch, frozenset[str] | None]
+    [Snapshot, Mapping[str, bytes], Event],
+    Batch | tuple[Batch, frozenset[str] | None],
 ]
 
 
@@ -35,7 +44,7 @@ class SemanticWorkspace:
         provider: str,
         version: str,
         inputs: Callable[[], tuple[str, Mapping[str, bytes]]],
-        produce: Producer,
+        produce: Producer | IncrementalCompiler,
         path_languages: tuple[str, ...] = (),
     ) -> None:
         self._root = root.resolve(strict=True)
@@ -47,6 +56,7 @@ class SemanticWorkspace:
         self._produce = produce
         self._lock = Lock()
         self._requested: Snapshot | None = None
+        self._artifacts: Artifacts = {}
         self._published: Batch | None = None
         self._calls: CallBatch | None = None
         self._cancel = Event()
@@ -68,7 +78,9 @@ class SemanticWorkspace:
         """Only explicitly scoped call providers can serve ordinary path requests."""
         return self._path_languages
 
-    def _withdraw(self) -> None:
+    def _withdraw(self, *, keep_artifacts: bool = False) -> None:
+        if not keep_artifacts:
+            self._artifacts = {}
         self.failure_reason = "pending"
         self._cancel.set()
         if self._pending is not None:
@@ -108,7 +120,7 @@ class SemanticWorkspace:
             self.failure_reason = "analysis-failed"
             return None
         if active is not None and observed != active:
-            self._withdraw()
+            self._withdraw(keep_artifacts=active.build == observed.build)
             observed = replace(observed, generation=uuid4().hex)
         return observed, sources
 
@@ -182,12 +194,14 @@ class SemanticWorkspace:
             if (
                 prior is not None
                 and samestat(self._identity, previous._identity)
-                and replace(snapshot, generation=prior.generation) == prior
+                and replace(snapshot, generation=prior.generation, hashes=prior.hashes) == prior
             ):
-                self._requested = prior
-                self._published = previous._published
-                self._calls = previous._calls
-                return
+                self._artifacts = previous._artifacts
+                if snapshot.hashes == prior.hashes:
+                    self._requested = prior
+                    self._published = previous._published
+                    self._calls = previous._calls
+                    return
         cancel = stop or self._cancel
         if cancel.is_set() or not is_trusted(self.root):
             return
@@ -210,7 +224,14 @@ class SemanticWorkspace:
 
     def _analyze(self, snapshot: Snapshot, sources: Mapping[str, bytes], cancel: Event) -> None:
         try:
-            result = self._produce(snapshot, sources, cancel)
+            artifacts: Artifacts = {}
+            if not isinstance(self._produce, IncrementalCompiler):
+                result = self._produce(snapshot, sources, cancel)
+            else:
+                # Commit compiler outputs only together with the validated publication.
+                with self._lock:
+                    artifacts = self._artifacts.copy()
+                result = self._produce.compile(snapshot, sources, cancel, artifacts)
             if cancel.is_set():
                 return
             facts, selected_files = result if isinstance(result, tuple) else (result, None)
@@ -230,7 +251,8 @@ class SemanticWorkspace:
             if self._requested is not snapshot:
                 return
             self._check()
-            if self._requested is snapshot:
+            if self._requested is snapshot and not cancel.is_set():
+                self._artifacts = artifacts
                 self._published = batch
                 self._calls = calls
 

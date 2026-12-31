@@ -1,3 +1,8 @@
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.Opcodes
+import org.jetbrains.org.objectweb.asm.tree.ClassNode
+import org.jetbrains.org.objectweb.asm.tree.LineNumberNode
+import org.jetbrains.org.objectweb.asm.tree.MethodInsnNode
 import java.security.MessageDigest
 import org.jetbrains.kotlin.fir.java.VirtualFileBasedSourceElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
@@ -67,6 +72,36 @@ class SynapseKotlin : CompilerPluginRegistrar(), IrGenerationExtension {
                             parameter, file?.path, digest).joinToString("\t"))
                     }
                 })
+            }
+        }
+        println("done")
+    }
+}
+
+// Read only freshly compiled, isolated outputs. Never load project classes.
+object SynapseBytecode {
+    @JvmStatic fun main(args: Array<String>) {
+        for ((index, dir) in args.withIndex()) {
+            for (file in java.io.File(dir).walkTopDown().filter { it.extension == "class" }) {
+                val node = ClassNode()
+                ClassReader(file.readBytes()).accept(node, ClassReader.SKIP_FRAMES)
+                println("$index\t${node.name}")
+                val source = node.sourceFile ?: continue
+                if (node.sourceDebug != null || '$' in node.name) continue
+                for (method in node.methods) {
+                    if (method.access and (Opcodes.ACC_STATIC or Opcodes.ACC_BRIDGE or Opcodes.ACC_SYNTHETIC) != Opcodes.ACC_STATIC) continue
+                    val key = listOf(index, node.name, source, method.name, method.desc)
+                    var line = 0
+                    for (insn in method.instructions) {
+                        if (insn is LineNumberNode) {
+                            if (line == 0) println((key + insn.line).joinToString("\t"))
+                            line = insn.line
+                        }
+                        if (line > 0 && insn is MethodInsnNode && insn.opcode == Opcodes.INVOKESTATIC) {
+                            println((key + listOf(line, insn.owner, insn.name, insn.desc)).joinToString("\t"))
+                        }
+                    }
+                }
             }
         }
         println("done")

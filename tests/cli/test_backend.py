@@ -203,6 +203,9 @@ def test_language_setup(
     assert f"Grammar detected: {language}\n" in text
     assert "grammars install" not in text
     assert all(value in text for value in expected)
+    if language in {"java", "kotlin"}:
+        assert "explicit source flags on synapse serve" in text
+        assert "synapse trust DIR" in text
     assert excluded not in text
 
 
@@ -308,6 +311,16 @@ def test_typescript_requires_explicit_local_tools(
     assert main([*args, str(tmp_path)]) == 2
     assert "Node.js" in capsys.readouterr().err
     assert not (data_root() / "managed").exists()
+
+
+def test_kotlin_listing_skips_build_for_existing_plugin(capsys: pytest.CaptureFixture[str]) -> None:
+    plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
+    plugin.parent.mkdir(parents=True)
+    plugin.touch()
+    assert main(["backend", "list", "kotlin"]) == 0
+    out = capsys.readouterr().out
+    assert "Build with synapse backend install kotlin" not in out
+    assert "For automatic setup" in out and "--kotlin-source" in out
 
 
 def test_kotlin_install_requires_external_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -535,8 +548,6 @@ def test_project_next_step(
     if language == "rust":
         assert "Cargo.lock" in next_step()
         (root / "Cargo.lock").touch()
-    assert "SYNAPSE_TRUSTED_WORKSPACE" in next_step()
-    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     assert f"PATH: {tool}" in next_step()
     monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
     assert helper in next_step()
@@ -554,8 +565,19 @@ def test_files_alone_do_not_verify_calls(
     helper.parent.mkdir(parents=True)
     helper.touch(mode=0o700)
     monkeypatch.setattr("shutil.which", lambda name: str(tmp_path / name))
-    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
+    monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
     args = ["backend", "list", "go", "--workspace", str(root)]
+    assert main(args) == 0
+    assert "Next: Run synapse trust DIR" in capsys.readouterr().out
+    monkeypatch.setattr("synapse.core.trust.persistent_trust", lambda path: path == root)
+    assert main(args) == 0
+    saved = capsys.readouterr().out
+    assert "Trust: saved" in saved and "Next: Run synapse trust" not in saved
+    for grant in ("", str(root.parent)):
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", grant)
+        assert main(args) == 0
+        assert "Next: Review SYNAPSE_TRUSTED_WORKSPACE" in capsys.readouterr().out
+    monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
     with patch("subprocess.Popen", side_effect=AssertionError):
         assert main(args) == 0
     output = capsys.readouterr().out

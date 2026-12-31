@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
+from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.workspace import data_root
 
 

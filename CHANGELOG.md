@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2027-01-01
+
+### Added
+
+- `synapse backend install java --project .` and `synapse backend install kotlin --project .`
+  run a trusted Gradle or Maven build offline and save compiler inputs.
+  Java can follow fixed calls across modules, including Java 8 source mode.
+  The Kotlin installer covers multi-module Kotlin/JVM builds and direct
+  calls between top-level Kotlin functions and static Java methods in
+  either direction. Java callers can also open top-level Kotlin extension
+  functions through their generated static methods. Plain helper installation
+  runs no project code.
+- On POSIX, install the Java or Kotlin helper and trust a source-only project
+  to use CLI and plugin definitions. Synapse rechecks the source set and
+  recognizes minimal dependency-free Java Gradle and Maven projects without
+  running either build tool. Kotlin-only analysis now allows
+  up to 8 MiB of sources instead of eight files.
+
+### Changed
+
+- After a saved edit in a multi-module Kotlin/JVM or mixed build, the
+  running server or shared CLI watcher can reuse compilation outputs from
+  unaffected modules. Synapse still rechecks definitions against current sources.
+- `backend list --workspace DIR` recognizes saved trust and reports missing
+  tools and helpers before recommending workspace approval.
+- Setup preview reports missing or linked Rust lockfiles and points to Java
+  and Kotlin setup. Kotlin setup stops suggesting a rebuild when
+  the plugin file is present.
+
 ## [0.47.0] - 2026-12-31
 
 ### Added

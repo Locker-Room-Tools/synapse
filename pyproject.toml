@@ -1,6 +1,6 @@
 [project]
 name = "locker-room-tools-synapse-mcp"
-version = "0.47.0"
+version = "0.48.0"
 description = "Local-first AST-based code context engine exposed over MCP."
 readme = "README.md"
 license = "MIT"
@@ -77,6 +77,8 @@ include = ["src/synapse/core/default_ignored_directories.json"]
 "backends/kotlin/SynapseKotlin.kt" = "synapse/cli/kotlin/SynapseKotlin.kt"
 "backends/kotlin/KotlinDeclarations.java" = "synapse/cli/kotlin/KotlinDeclarations.java"
 "backends/typescript/calls.cjs" = "synapse/cli/calls.cjs"
+"backends/java/import.gradle" = "synapse/cli/import.gradle"
+"backends/java/MavenImport.java" = "synapse/cli/MavenImport.java"
 "backends/java/SynapseJavac.java" = "synapse/cli/SynapseJavac.java"
 
 [tool.ruff]
