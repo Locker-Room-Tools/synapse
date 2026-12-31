@@ -1,5 +1,11 @@
 # Kotlin navigation
 
+For one Kotlin/JVM main compilation with dependencies, use
+[Gradle or Maven setup](../../docs/installation.md#install-for-a-gradle-or-maven-project).
+Run `synapse backend install kotlin --project .` after reviewing and trusting
+the project. This runs the build offline. The explicit options below cover
+other host-supplied inputs.
+
 Choose one Kotlin source set for definition lookup or one Kotlin caller
 file with one Java source and one external class-only JAR for path checks. For Kotlin-to-Java paths an embedding host can supply up to eight
 Kotlin caller files and eight Java target files. Activation is explicit.

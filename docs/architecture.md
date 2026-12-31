@@ -101,8 +101,10 @@ one recognized root manifest, eligible inputs and compatible local tools.
 | Rust | `Cargo.toml` | rust-analyzer |
 | TypeScript, TSX and checked JavaScript | `tsconfig.json` or `jsconfig.json` | TypeScript compiler |
 
-A trusted [Java build import](installation.md#import-a-java-build) captures
-Gradle JavaCompile inputs or Maven compiler settings and compile roots.
+Trusted [JVM project setup](installation.md#install-for-a-gradle-or-maven-project) captures
+Gradle compilation inputs or Maven compiler settings and compile roots.
+For Kotlin, the compiler plugin uses the ordered dependency JARs and JVM
+target of one main compilation to resolve calls between top-level functions.
 Synapse saves the model in the host profile. On analysis, javac recompiles
 each source set in dependency order in a temporary directory, with annotation
 processing disabled. A cross-module call must match the selected class output

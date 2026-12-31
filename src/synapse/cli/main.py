@@ -61,7 +61,7 @@ from synapse.cli.installer import (
     uninstall_global_mcp_server,
     uninstall_mcp_server,
 )
-from synapse.cli.java_import import import_java
+from synapse.cli.jvm_install import install_jvm
 from synapse.cli.navigation import add_navigation_parsers
 from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.indexing import IndexStats, index_workspace
@@ -1097,20 +1097,6 @@ def build_parser() -> ArgumentParser:
 
     backend = subparsers.add_parser("backend", help="Manage local semantic helpers")
     backend_commands = backend.add_subparsers(required=True)
-    build_import = backend_commands.add_parser(
-        "import",
-        help="Run a trusted Java build offline and save compiler inputs",
-        description=(
-            "Runs Gradle compileJava or Maven compile offline. "
-            "Project code and plugins can execute. Reimport after dependency or source set changes."
-        ),
-    )
-    build_import.add_argument("language", choices=["java"])
-    build_import.add_argument("--workspace", type=Path, default=Path("."))
-    build_import.add_argument(
-        "--forget", action="store_true", help="Remove this import without executing a build"
-    )
-    build_import.set_defaults(func=import_java)
     backend_list = backend_commands.add_parser(
         "list", help="Show local prerequisites, activation and queries without running tools"
     )
@@ -1214,12 +1200,24 @@ def build_parser() -> ArgumentParser:
     )
     go.add_argument("--sha256", help="Expected SHA-256 from a trusted source")
     go.set_defaults(func=install_go)
-    providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
-        func=install_java
-    )
-    providers.add_parser(
-        "kotlin", help="Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"
-    ).set_defaults(func=install_kotlin)
+    for language, installer, help_text in (
+        ("java", install_java, "Build with trusted JAVA_HOME"),
+        ("kotlin", install_kotlin, "Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"),
+    ):
+        jvm = providers.add_parser(language, help=help_text, allow_abbrev=False)
+        jvm.add_argument(
+            "--project",
+            type=Path,
+            metavar="DIR_OR_FILE",
+            help="Also run the trusted Gradle or Maven build offline. "
+            "Use . or a root build file. Project code will execute.",
+        )
+        jvm.add_argument(
+            "--forget",
+            action="store_true",
+            help="Only remove the saved model for --project. No build runs.",
+        )
+        jvm.set_defaults(func=install_jvm, installer=installer)
     typescript = providers.add_parser(
         "typescript",
         help="Install pinned or local TypeScript",

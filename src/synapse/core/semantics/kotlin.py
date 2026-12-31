@@ -12,6 +12,7 @@ from threading import Event
 from zipfile import BadZipFile, ZipFile
 
 from synapse.core.semantics.evidence import Evidence, Location, Snapshot, utf16_location
+from synapse.core.semantics.jvm_build import JvmBuild
 from synapse.core.semantics.process import run_helper
 from synapse.core.semantics.roslyn import UnsupportedInputs
 from synapse.core.trust import is_trusted
@@ -184,6 +185,7 @@ class KotlinCalls:
     secondary_origin: tuple[Path, str, tuple[str, ...]] | None = None
     secondary_depends_on_primary: bool = False
     java_builds: tuple[KotlinJavaBuild, KotlinJavaBuild] | None = None
+    model: JvmBuild | None = None
 
     @property
     def callers(self) -> tuple[str, ...]:
@@ -212,12 +214,21 @@ class KotlinCalls:
         self, folder: Path | None = None, *, verify: bool = False
     ) -> tuple[str, dict[str, bytes], list[Path]]:
         self._trusted()
+        if self.model:
+            self.model.check(self.root)
+            if (
+                self.model.language != "kotlin"
+                or self.origin is not None
+                or self.callers != self.model.sources
+                or self.classpath != self.model.jars
+            ):
+                raise ValueError("Kotlin build inputs changed")
         if self.origin is None:
             if (
                 self.source
                 or self.source_sha256
                 or self.archive_sha256
-                or self.classpath
+                or (self.classpath and not self.model)
                 or self.extra_sources
                 or self.java_dependencies
                 or self.secondary_origin
@@ -331,6 +342,8 @@ class KotlinCalls:
             jars.append((str(path), checksum))
             if not verify:
                 continue
+            if self.model and checksum != self.model.hashes[i]:
+                raise UnsupportedInputs("Kotlin dependency changed")
             if path in origins and checksum != origins[path]:
                 raise UnsupportedInputs("Unapproved Java archive")
             if path in approved and checksum != approved[path]:
@@ -339,6 +352,9 @@ class KotlinCalls:
                 continue
             copy = folder / f"{i}.jar"
             copy.write_bytes(content)
+            if self.model:
+                copies.append(copy)
+                continue
             with ZipFile(copy) as archive:
                 names = [e.filename for e in archive.infolist() if not e.is_dir()]
                 if len(names) != len(set(names)) or any(not n.endswith(".class") for n in names):
@@ -353,6 +369,8 @@ class KotlinCalls:
         if origin_entries & dependency_entries:
             raise UnsupportedInputs("Java dependency overlaps the target archive")
         mode: object = ["one-way", identity] if self.secondary_depends_on_primary else identity
+        if self.model:
+            mode = self.model.digest
         if self.java_builds:
             mode = [
                 mode,
@@ -478,7 +496,10 @@ class KotlinCalls:
                 "-no-stdlib",
                 "-no-reflect",
                 "-classpath",
-                os.pathsep.join(map(str, (*copies, lib / "kotlin-stdlib.jar"))),
+                os.pathsep.join(
+                    map(str, copies if self.model else (*copies, lib / "kotlin-stdlib.jar"))
+                ),
+                *(["-jvm-target", self.model.units[0].level] if self.model else []),
                 f"-Xplugin={jar}",
                 "-d",
                 str(folder / "out"),

@@ -11,7 +11,7 @@ from typing import cast
 
 from synapse.core.semantics.evidence import Evidence, Location, Role, Snapshot, utf16_location
 from synapse.core.semantics.gradle import GradleExport
-from synapse.core.semantics.java_build import JavaBuild
+from synapse.core.semantics.jvm_build import JvmBuild
 from synapse.core.semantics.process import run_helper
 from synapse.core.trust import is_trusted
 
@@ -91,7 +91,7 @@ class JavacCalls:
     classpath: tuple[Path, ...] = ()
     gradle: GradleExport | None = None
     maven_release: int | None = None
-    model: JavaBuild | None = None
+    model: JvmBuild | None = None
 
     @property
     def _release(self) -> int | None:

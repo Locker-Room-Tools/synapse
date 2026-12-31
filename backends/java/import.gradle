@@ -1,5 +1,31 @@
 // Loaded only by an explicit offline import. Capture the effective main compilation.
+def kotlin = System.getenv('SYNAPSE_LANGUAGE') == 'kotlin'
 allprojects {
+    if (kotlin) {
+        tasks.configureEach { task ->
+            if (task.name == 'compileKotlin') {
+                doLast {
+                    def opts = task.compilerOptions
+                    // The JVM plugin adds Kotlin's scripting runtime even for ordinary .kt files.
+                    def custom = task.pluginClasspath.files.any {
+                        !(it.name ==~ /(?:kotlin-(?:scripting-[a-z-]+|stdlib|script-runtime)|annotations)-[0-9.]+[.]jar/)
+                    }
+                    if (!task.javaSources.empty || custom ||
+                        opts.apiVersion.present || opts.languageVersion.present || !opts.freeCompilerArgs.get().empty) {
+                        throw new GradleException("Unsupported Kotlin compiler configuration for ${task.path}")
+                    }
+                    def output = task.destinationDirectory.get().asFile
+                    def rows = [output, output, opts.jvmTarget.get().target, 'kotlin']
+                    rows.addAll(task.libraries.files)
+                    rows.add('')
+                    rows.addAll(task.sources.files)
+                    File.createTempFile('unit', '.txt', new File(System.getenv('SYNAPSE_IMPORT'))).setText(
+                        rows.join('\n') + '\n', 'UTF-8')
+                }
+            }
+        }
+        return
+    }
     tasks.withType(JavaCompile).configureEach { task ->
         if (task.name == 'compileJava') {
             doLast {

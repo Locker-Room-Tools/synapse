@@ -72,10 +72,15 @@ public final class SynapseJavac extends TreePathScanner<Void, Void> {
         if (path != null && path.getLeaf() instanceof MethodTree) return declaration(path, fn);
         if (output == null) return null;
         var owner = (TypeElement) fn.getEnclosingElement();
-        if (!task.getElements().getModuleOf(owner).isUnnamed()) return null;
+        var module = task.getElements().getModuleOf(owner);
+        if (module != null && !module.isUnnamed()) return null;
         try {
+            var name = task.getElements().getBinaryName(owner).toString();
+            // Java 8 source mode has no module. Platform classes still take precedence.
+            if (module == null && manager.getJavaFileForInput(StandardLocation.PLATFORM_CLASS_PATH,
+                    name, JavaFileObject.Kind.CLASS) != null) return null;
             var binary = manager.getJavaFileForInput(StandardLocation.CLASS_PATH,
-                task.getElements().getBinaryName(owner).toString(), JavaFileObject.Kind.CLASS);
+                name, JavaFileObject.Kind.CLASS);
             if (binary == null || !"file".equals(binary.toUri().getScheme())) return null;
             return declarations.get(Path.of(binary.toUri()).toRealPath() + signature(fn));
         } catch (java.io.IOException error) {

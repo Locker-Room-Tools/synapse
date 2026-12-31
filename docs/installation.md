@@ -1761,45 +1761,55 @@ For an explicitly scoped server see [Java](language-support.md#java-cli-setup)
 or [Kotlin](../backends/kotlin/README.md#kotlin-definitions). These modes
 still require a complete set of inputs for the selected compilation.
 
-#### Import a Java build
+<span id="import-a-java-build"></span>
 
-For Java projects with dependencies or multiple modules, use a full JDK
-and put the installed Gradle or Maven distribution's `bin` on PATH. The
-build must work offline with dependencies and plugins already cached.
-From a reviewed project root on POSIX, run
+#### Install for a Gradle or Maven project
+
+Use this setup for Java modules or one Kotlin/JVM main compilation with
+external dependencies. Set `JAVA_HOME` to a full JDK. For Kotlin, also set
+`KOTLIN_HOME` to a matching compiler distribution. Put the installed
+Gradle or Maven distribution's `bin` on PATH. The build must work offline
+with dependencies and plugins already cached.
+
+After reviewing the project, run these commands from its root on POSIX.
+Replace `java` with `kotlin` for Kotlin/JVM.
 
 ```sh
-synapse backend install java
 synapse trust .
-synapse backend import java
+synapse backend install java --project .
 ```
 
-**Import executes project code.** It runs Gradle `compileJava` with
-`--offline --rerun-tasks` or Maven `-o compile`. Build scripts and plugins
-can write files and access the network even in offline mode. Synapse
-does not invoke project wrappers. Preview, indexing and navigation never
-start these builds.
+The installer builds the helper, captures the project inputs and verifies
+a compilation. If both builds exist, choose `--project pom.xml` or
+`--project build.gradle` (or `build.gradle.kts`) instead of `--project .`.
+Without `--project`, installation only builds the helper.
 
-The import reports the number of main Java compilations, sources and
-external JARs. Restart connected servers and use ordinary CLI or MCP
-navigation. Each compilation keeps its own ordered classpath. Source edits
-are picked up after the index refreshes. If a definition is stale, let the
-watcher refresh before retrying.
+**The project option executes project code.** Synapse runs Gradle
+`compileJava` or `compileKotlin` with `--offline --rerun-tasks`, or Maven
+`-o compile`. Build scripts and plugins can write files and access the
+network even in offline mode. Synapse never invokes project wrappers.
+Preview, indexing and navigation never start these builds.
 
-Repeat `synapse backend import java` after adding or removing files,
-changing build settings, dependencies, JDK or environment. Synapse checks
-source membership, common build descriptors and dependency JAR hashes.
-It cannot observe every external input to a build script, parent POM or
-profile. Starting a new capture withdraws the previous import even if the
-build fails. To discard a saved import without running the build, use
-`synapse backend import java --forget` and restart the server.
+Restart connected servers after setup. Ordinary CLI and MCP navigation
+now use the saved source sets and ordered classpaths. Edits to existing
+files are picked up after the index refreshes. Repeat the installation
+with `--project` after adding or removing files, changing build settings,
+dependencies, the JDK or environment. Synapse checks source membership,
+common build descriptors and dependency JAR hashes. External inputs to
+a build script, parent POM or profile may change undetected.
 
-Tested with JDK 25, Gradle 9.2.1 and Maven 3.9.16. Use conventional Java
-main compilations with UTF-8 sources and classpath dependencies. The import
-excludes test tasks. Kotlin or Android builds, JPMS, annotation processors,
-generated sources, transformed module JARs and custom compiler arguments
-are outside this contract. The source budget is 8 MiB across compilations.
-A failed import leaves structural navigation available.
+One saved JVM model is active per workspace. Starting a capture withdraws
+the previous model even if the build fails. Structural navigation remains
+available. To remove the model without running the build, use
+`synapse backend install java --project . --forget` and restart the server.
+
+Tested with JDK 25, Kotlin 2.3.20, Gradle 9.2.1 and Maven 3.9.16.
+Use UTF-8 main sources and classpath dependencies. Java supports calls
+between modules. Kotlin supports definitions between top-level functions
+in one Kotlin-only compilation. Test tasks, mixed or multi-module Kotlin
+builds, Android, JPMS, annotation processors, generated sources,
+transformed module JARs and custom compiler plugins are outside this
+contract. The source budget is 8 MiB across compilations.
 
 #### Offline Rust tools
 

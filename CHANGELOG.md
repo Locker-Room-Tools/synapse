@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `synapse backend import java` runs a trusted Gradle or Maven build offline
-  and records main Java source sets and ordered classpaths. CLI and MCP
-  inspection can follow fixed calls between modules. Reimport after
-  dependency or source membership changes.
-
+- `synapse backend install java --project .` and `synapse backend install kotlin --project .`
+  run a trusted Gradle or Maven build offline and save compiler inputs.
+  Java can follow fixed calls across modules, including Java 8 source mode.
+  Kotlin can resolve top-level calls within one Kotlin/JVM compilation
+  with external JARs. Plain helper installation runs no project code.
 - On POSIX, install the Java or Kotlin helper and trust a source-only project
   to use CLI and plugin definitions. Synapse rechecks the source set and
   recognizes minimal dependency-free Java Gradle and Maven projects without

@@ -1,6 +1,6 @@
 # Explicit javac provider
 
-For a trusted multi-module project, see [Import a Java build](../../docs/installation.md#import-a-java-build).
+For a trusted multi-module project, see [Gradle and Maven setup](../../docs/installation.md#install-for-a-gradle-or-maven-project).
 The explicit monitor below remains available for host-supplied inputs.
 
 ## Verify a Java call from the CLI

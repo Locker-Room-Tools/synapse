@@ -105,7 +105,7 @@ A Python host can pass a monitor to
 [`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
 It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`
 and approve local tools and build inputs independently. The CLI offers a separate
-[Java build import](installation.md#import-a-java-build) for trusted Gradle and Maven projects.
+[JVM project setup](installation.md#install-for-a-gradle-or-maven-project) for trusted Gradle and Maven projects.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.

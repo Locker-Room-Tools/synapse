@@ -7,9 +7,9 @@ from zipfile import ZipFile
 
 import pytest
 
-from synapse.cli.java_import import _encode
+from synapse.cli.jvm_install import _encode
 from synapse.cli.main import main
-from synapse.core.semantics.java_build import inventory, model_path, read_build
+from synapse.core.semantics.jvm_build import inventory, model_path, read_build
 from synapse.core.watch import project_workspace
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX JVM import")
@@ -21,7 +21,7 @@ def _unit(root: Path, module: str, *cp: Path) -> list[str]:
     src.mkdir(parents=True)
     file = src / ("App.java" if module == "app" else "Fees.java")
     file.write_text(
-        "package client; class App { int quote() { return demo.Fees.pick(1); } }"
+        'package client; class App { int quote() { return demo.Fees.pick(Integer.parseInt("1"));}}'
         if module == "app"
         else "package demo; public class Fees { public static int pick(int n) { return n; } }"
     )
@@ -46,7 +46,7 @@ def test_import_requires_trust_and_explicit_command(
     args = ["--workspace", str(project)]
     with patch("subprocess.Popen", side_effect=AssertionError):
         assert main(["backend", "install", "--detect", *args]) == 0
-        assert main(["backend", "import", "java", *args]) == 2
+        assert main(["backend", "install", "java", "--project", str(project)]) == 2
         assert not model_path(project).exists()
 
 
@@ -104,8 +104,13 @@ def test_import_isolates_duplicate_classes_and_withdraws(
     lib = _unit(project, "lib")
     other = _unit(project, "other")
     app = _unit(project, "app", Path(lib[0]))
-    args = ["backend", "import", "java", "--workspace", str(project)]
-    with patch("synapse.cli.java_import._capture", return_value=[app, other, lib]):
+    # Java 8 source mode has no module for the platform method Integer.parseInt.
+    app[2:4] = ["1.8", "source"]
+    args = ["backend", "install", "java", "--project", str(project)]
+    with (
+        patch("synapse.cli.main.install_java", return_value=0),
+        patch("synapse.cli.jvm_install._capture", return_value=[app, other, lib]),
+    ):
         assert main(args) == 0
     host = project_workspace(project)
     assert host
@@ -120,3 +125,61 @@ def test_import_isolates_duplicate_classes_and_withdraws(
     assert project_workspace(project) is None
     assert main([*args, "--forget"]) == 0
     assert not model_path(project).exists()
+
+
+def test_project_setup_never_guesses_between_builds(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "build.gradle").touch()
+    with (
+        patch("synapse.cli.main.install_java", side_effect=AssertionError),
+        patch("synapse.cli.jvm_install._capture", side_effect=AssertionError),
+    ):
+        assert main(["backend", "install", "java", "--project", str(project)]) == 2
+        assert "--project pom.xml" in capsys.readouterr().err
+
+
+def test_kotlin_setup_checks_model_and_dependencies(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = project.parent
+    java = base / "jdk/bin/java"
+    java.parent.mkdir(parents=True)
+    java.touch(mode=0o700)
+    home = base / "kotlin"
+    (home / "lib").mkdir(parents=True)
+    (home / "build.txt").write_text("2.3.20")
+    monkeypatch.setenv("JAVA_HOME", str(java.parent.parent))
+    monkeypatch.setenv("KOTLIN_HOME", str(home))
+    plugin = base / "profile/backends/kotlin/synapse-kotlin.jar"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"helper")
+    plugin.with_suffix(".sha256").write_text(sha256(plugin.read_bytes()).hexdigest())
+    source = project / "App.kt"
+    source.write_text("fun quote() = 42")
+    jar = base / "external.jar"
+    jar.write_bytes(b"jar")
+    output = str(project / "target/classes")
+    row = [output, output, "17", "kotlin", str(jar), "", str(source)]
+    (project / "build.gradle").touch()
+    args = ["backend", "install", "kotlin"]
+    with (
+        patch("synapse.cli.main.install_kotlin", return_value=0) as install,
+        patch("synapse.cli.jvm_install._capture", return_value=[row]) as capture,
+        patch("synapse.core.semantics.kotlin.KotlinCalls.export", return_value={}),
+    ):
+        assert main(args) == 0
+        capture.assert_not_called()
+        assert main([*args, "--project", str(project / "pom.xml")]) == 0
+        assert install.call_count == 2
+        assert capture.call_args.args[1] == "Maven"
+        assert capture.call_args.args[-1] == "kotlin"
+    host = project_workspace(project)
+    assert host and host.provider == "kotlinc"
+    assert host._inputs()[1] == {"App.kt": source.read_bytes()}
+    jar.write_bytes(b"replacement")
+    assert project_workspace(project) is None
+    jar.write_bytes(b"jar")
+    assert project_workspace(project)
+    (project / "pom.xml").write_text("<project><!-- removed dependency --></project>")
+    assert project_workspace(project) is None
