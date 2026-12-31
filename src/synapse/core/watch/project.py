@@ -21,7 +21,9 @@ from synapse.core.semantics import (
     Snapshot,
     TypeScriptCalls,
 )
-from synapse.core.trust import is_trusted
+from synapse.core.trust import is_trusted, saved_jvm
+from synapse.core.watch.java import javac_workspace
+from synapse.core.watch.kotlin import kotlin_workspace
 from synapse.core.watch.semantic import Batch, PathOwners, SemanticWorkspace
 from synapse.core.watch.typescript import (
     TS_CONFIGS,
@@ -633,11 +635,42 @@ def _active_bundle(store: Path) -> Path | None:
     return bundle
 
 
+def jvm_workspace(root: Path, selection: tuple[str, ...]) -> SemanticWorkspace:
+    """Revalidate the approved files without discovering new sources or tools."""
+    family, executable, home, digest, *sources = selection
+    if not sources or not is_trusted(root):
+        raise ValueError("Expected trusted JVM sources.")
+    java = Path(executable)
+    helpers = data_root() / "backends"
+    if family == "java":
+        return javac_workspace(
+            root,
+            java=java,
+            helper=helpers / "java/SynapseJavac.class",
+            helper_digest=digest,
+            sources=tuple(sources),
+        )
+    if family != "kotlin" or not home:
+        raise ValueError("Invalid JVM selection.")
+    return kotlin_workspace(
+        root,
+        java=java,
+        kotlin_home=Path(home),
+        plugin=helpers / "kotlin/synapse-kotlin.jar",
+        plugin_sha256=digest,
+        caller=sources[0],
+        extra_callers=tuple(sources[1:]),
+    )
+
+
 def project_workspace(root: Path) -> SemanticWorkspace | None:
     """The host supplies a canonical root. Project files can only narrow that grant."""
     if not is_trusted(root):
         return None
     try:
+        selection = saved_jvm(root)
+        if selection is not None:
+            return jvm_workspace(root, selection)
         manifest = _manifest(root)
         if manifest is None or manifest == "go.work":
             return None

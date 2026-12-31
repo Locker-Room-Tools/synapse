@@ -13,6 +13,7 @@ from synapse.core.watch.kotlin import kotlin_workspace
 from synapse.core.watch.project import (
     approved_workspace,
     is_csharp_entry,
+    jvm_workspace,
     project_helper_paths,
     project_manifest_family,
     project_manifests,
@@ -54,6 +55,7 @@ __all__ = [
     "is_csharp_entry",
     "valid_manifest_selection",
     "javac_workspace",
+    "jvm_workspace",
     "kotlin_workspace",
     "project_helper_paths",
     "project_manifest_family",

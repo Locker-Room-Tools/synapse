@@ -89,6 +89,10 @@ remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
+On POSIX, [save one JVM source set](installation.md#save-jvm-sources)
+for the plugin and standalone CLI. Use the options below for a single
+server session.
+
 For [Kotlin definitions](../backends/kotlin/README.md#kotlin-definitions),
 select up to eight Kotlin files with repeated `--kotlin-source`. This
 uses the compiler plugin without a Java target archive.
@@ -131,7 +135,8 @@ to build the bundled helper offline. The installer checks the javac helper
 protocol before replacing the installed class. The server finds the installed helper and uses
 `JAVA_HOME` unless you override the paths. Select one compilation using
 repeated `--java-source` options or one `--java-source-dir src`. Restart
-to pick up new files. The CLI setup excludes external classpaths and
+to pick up new files with the directory flag. For a saved selection,
+rerun `synapse backend select java src` first. The CLI setup excludes external classpaths and
 build tools.
 
 With an approved javac monitor, use [`mode="definition"`](tools.md#opening-a-saved-java-definition)

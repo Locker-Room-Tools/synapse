@@ -956,9 +956,8 @@ The preview checks names and file metadata only. For Rust it reports a missing
 or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
 tool and helper files. Java and Kotlin require explicit source selection.
 Run `synapse backend list java` or `synapse backend list kotlin` for the
-runtime, helper and source flags. Pass the flags to `synapse serve` and
-connect your client to that server. The default plugin and standalone
-`synapse inspect` do not select JVM sources.
+runtime and helper prerequisites. [Save JVM sources](#save-jvm-sources)
+for the plugin and CLI or pass explicit source flags to `synapse serve`.
 
 The preview cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
@@ -1711,6 +1710,44 @@ missing. Leave the working selection intact on failure. Keep the
 grant for the test fixture separate from any project grant.
 
 <span id="offline-rust-tools-for-the-development-build"></span>
+
+#### Save JVM sources
+
+On POSIX, choose one self-contained source set per trusted workspace.
+Set `JAVA_HOME` to a trusted full JDK. Kotlin also needs `KOTLIN_HOME`.
+From the project root, grant trust only after reviewing the project and
+tools. Selection can run the Java helper.
+
+```sh
+synapse trust .
+synapse backend install java
+synapse backend select java src
+synapse backend select status
+```
+
+For Kotlin use `synapse backend install kotlin` and
+`synapse backend select kotlin src` instead. To restrict the selection, pass
+individual files such as `synapse backend select kotlin Parcel.kt Fees.kt`.
+Kotlin accepts up to eight files. Paths are relative to the workspace.
+A directory selects all matching files
+recursively, including ignored files. Linked inputs are rejected.
+
+Restart the plugin after changing the selection. Use
+[`synapse inspect --definition`](tools.md#follow-a-call-from-the-shell) or
+MCP definition mode. If the source window has no call columns, count from
+the first byte of the line to the first byte of the invoked name, starting at 1.
+
+The private profile stores the source names, tool paths and helper digest.
+Selection replaces the previous set and takes priority over automatic manifest
+selection. Editing selected files is supported. Reselect after adding files,
+moving tools or replacing the helper. Missing inputs or a changed helper
+withhold verification. Use `synapse backend select clear` to restore automatic
+selection or `synapse trust revoke .` to remove both grants. Restart servers
+after either change.
+
+No Gradle or Maven build is inferred. Use explicit `serve` flags for a
+session-only choice, larger selections (the saved record is limited to 8 KiB),
+Java on Windows or Kotlin-to-Java paths.
 
 #### Offline Rust tools
 

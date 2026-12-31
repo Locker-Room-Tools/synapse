@@ -205,7 +205,7 @@ def test_language_setup(
     assert all(value in text for value in expected)
     if language in {"java", "kotlin"}:
         assert "explicit source flags on synapse serve" in text
-        assert "default plugin and synapse inspect" in text
+        assert f"synapse backend select {language} src" in text
     assert excluded not in text
 
 
@@ -320,7 +320,7 @@ def test_kotlin_listing_skips_build_for_existing_plugin(capsys: pytest.CaptureFi
     assert main(["backend", "list", "kotlin"]) == 0
     out = capsys.readouterr().out
     assert "backend install kotlin" not in out
-    assert "pin the trusted plugin digest" in out and "--kotlin-source" in out
+    assert "backend select kotlin src" in out and "--kotlin-source" in out
 
 
 def test_kotlin_install_requires_external_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -228,3 +228,77 @@ def test_server_restart_and_structural_fallback(
         provider.assert_called_once_with(project, "Cargo.toml")
     assert launches == [False, True, False]
     assert project_workspace(project) is None
+
+
+def test_saved_java_sources_are_bounded_and_revocable(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from synapse.core.trust import saved_jvm
+
+    java = project.parent / "jdk/bin/java"
+    java.parent.mkdir(parents=True)
+    java.touch(mode=0o700)
+    monkeypatch.setenv("JAVA_HOME", str(java.parent.parent))
+    helper = data_root() / "backends/java/SynapseJavac.class"
+    helper.parent.mkdir(parents=True)
+    helper.write_bytes(b"first")
+    src = project / "src"
+    src.mkdir()
+    (src / "A.java").touch()
+    select = ["backend", "select", "java", "src"]
+    assert main(select) == 2
+    assert main(["trust", "."]) == 0
+    with patch("synapse.core.semantics.java.JavacCalls.version", return_value="25"):
+        assert main(select) == 0
+        (src / "B.java").touch()
+        assert main(["backend", "select", "status"]) == 0
+        text = capsys.readouterr().out
+        assert "src/A.java" in text and "src/B.java" not in text
+        assert project_workspace(project) is not None
+        assert main(["backend", "select", "java", "../outside.java"]) == 2
+        assert project_workspace(project) is not None
+        (src / "A.java").unlink()
+        assert project_workspace(project) is None
+        (src / "A.java").touch()
+        helper.write_bytes(b"changed")
+        assert project_workspace(project) is None
+        assert main(["backend", "select", "clear"]) == 0
+        assert saved_jvm(project) is None and is_trusted(project)
+        assert main(select) == 0
+        assert main(["trust", "revoke", "."]) == 0
+        assert main(["trust", "."]) == 0
+        assert saved_jvm(project) is None
+
+
+def test_select_kotlin_freezes_only_kt_files(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.trust import saved_jvm
+
+    assert main(["trust", "."]) == 0
+    src = project / "src"
+    src.mkdir()
+    (src / "Example.kt").touch()
+    (src / "Other.java").touch()
+    plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"plugin")
+    monkeypatch.setattr("synapse.cli.main.find_java_executable", lambda root: Path("/jdk/bin/java"))
+    monkeypatch.setattr("synapse.cli.main.kotlin_home", lambda: Path("/kotlinc"))
+    with patch("synapse.core.watch.project.kotlin_workspace") as monitor:
+        assert main(["backend", "select", "kotlin", "src"]) == 0
+        selection = saved_jvm(project)
+        assert selection and selection[4:] == ("src/Example.kt",)
+        assert project_workspace(project) is monitor.return_value
+        assert monitor.call_args.kwargs["plugin_sha256"] == selection[3]
+        (src / "alias.kt").symlink_to(src / "Example.kt")
+        assert main(["backend", "select", "kotlin", "src"]) == 2
+        assert saved_jvm(project) == selection
+
+
+def test_damaged_jvm_selection_cannot_block_revoke(project: Path) -> None:
+    assert main(["trust", "."]) == 0
+    (grant,) = (data_root() / "trust").iterdir()
+    grant.with_name("jvm-" + grant.name).mkdir()
+    assert main(["trust", "revoke", "."]) == 0
+    assert not is_trusted(project)

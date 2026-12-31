@@ -24,7 +24,7 @@ from synapse.core.semantics import (
     has_kotlin_declarations,
     javac_version,
 )
-from synapse.core.trust import is_trusted
+from synapse.core.trust import is_trusted, saved_jvm
 from synapse.core.watch import (
     is_csharp_entry,
     project_helper_paths,
@@ -311,7 +311,7 @@ def kotlin_home() -> Path | None:
     return None
 
 
-def _kotlin_plugin() -> Path:
+def kotlin_plugin() -> Path:
     return data_root() / "backends/kotlin/synapse-kotlin.jar"
 
 
@@ -332,7 +332,7 @@ def install_kotlin(_args: Namespace) -> int:
     try:
         package = distribution(DISTRIBUTION_NAME)
         script = Path(str(package.locate_file("synapse/cli/kotlin/build.sh")))
-        dest = _kotlin_plugin()
+        dest = kotlin_plugin()
         dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp) / "build"
@@ -514,7 +514,7 @@ def _java_tools() -> None:
         print("  Set JAVA_HOME to a trusted full JDK with java and javac.")
     if not installed:
         print("  Build with synapse backend install java.")
-    print("  Project: select Java sources explicitly. Build files do not select sources.")
+    print("  POSIX: synapse backend select java src")
     print(
         "  serve: --java-source-dir DIR or repeated --java-source FILE"
         " (overrides: --java-executable PATH --java-helper PATH)"
@@ -537,7 +537,7 @@ def _swift_tools() -> None:
 
 def _kotlin_tools() -> None:
     tools, home = _jdk_tools(), kotlin_home()
-    plugin = _kotlin_plugin()
+    plugin = kotlin_plugin()
     installed = _file(plugin)
     print("Kotlin (kotlinc) | Kotlin definitions or static Java paths | POSIX")
     print(
@@ -554,10 +554,9 @@ def _kotlin_tools() -> None:
         _kotlin_build_tools(tools, home)
     except ValueError as exc:
         print(f"  {exc}")
-    if installed:
-        print("  Project: select Kotlin sources explicitly and pin the trusted plugin digest.")
-    else:
+    if not installed:
         print("  Build with synapse backend install kotlin.")
+    print("  POSIX: synapse backend select kotlin src")
     print('  mode="definition": repeat --kotlin-source FILE with --kotlin-plugin PATH SHA256')
     print(
         "  serve: --kotlin-caller FILE --kotlin-target FILE SHA256 "
@@ -837,6 +836,14 @@ def _workspace_status(
         trust += " (SYNAPSE_TRUSTED_WORKSPACE)"
     print(f"Workspace: {root}")
     print(f"Trust: {trust}. Backend not verified.")
+    if trusted and provider in (None, "java", "kotlin"):
+        try:
+            selection = saved_jvm(root)
+        except (OSError, RuntimeError, ValueError):
+            print("  Cannot read JVM selection. Check synapse backend select status.")
+        else:
+            if selection:
+                print(f"  Saved JVM selection: {selection[0]}, {len(selection) - 4} files.")
     projects, partial = _csharp_choices(root) if provider == "csharp" else ([], False)
     if projects or partial:
         print("C# entries (excluding .git, bin, obj and node_modules):")
@@ -846,7 +853,7 @@ def _workspace_status(
             print("  Partial list: discovery limit reached or directory unreadable.")
         return {"csharp": "Preview one entry with --project PATH --mcp-config AGENT."}, {}
     if provider in ("java", "swift", "php", "kotlin", "c", "cpp", "dart", "lua"):
-        print("Manifest: explicit activation required. Use the serve options below.")
+        print("Manifest: explicit activation required. See the options below.")
     elif not manifests:
         print("Manifest: No supported root manifest. Check the workspace directory.")
     elif len(manifests) > 1:
@@ -995,8 +1002,8 @@ def list_backends(args: Namespace) -> int:
     print("Use synapse serve --workspace DIR. No server is started or queried here.")
     if provider in (None, "java", "kotlin"):
         print(
-            "Java and Kotlin definitions require explicit source flags on synapse serve. "
-            "The default plugin and synapse inspect do not select JVM sources."
+            "For the plugin and synapse inspect, save one source set after synapse trust DIR. "
+            "Alternatively pass explicit source flags on synapse serve."
         )
     if projects or provider in ("java", "kotlin"):
         print('synapse_inspect mode="path": require status found and scope verified-backend-calls.')

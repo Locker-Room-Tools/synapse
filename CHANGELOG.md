@@ -6,13 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On trusted POSIX workspaces, save a Java or Kotlin source set with
+  `synapse backend select` for CLI and plugin definitions. Inspect or clear
+  the selection with `status` or `clear`. Revoking trust removes it.
+
 ### Changed
 
 - `backend list --workspace DIR` recognizes saved trust and reports missing
   tools and helpers before recommending workspace approval.
 - Setup preview reports missing or linked Rust lockfiles and points to Java
-  and Kotlin source selection. CLI help explains when to use a configured MCP
-  server for JVM definitions. Kotlin setup stops suggesting a rebuild when
+  and Kotlin source selection. Kotlin setup stops suggesting a rebuild when
   the plugin file is present.
 
 ## [0.47.0] - 2026-12-31
