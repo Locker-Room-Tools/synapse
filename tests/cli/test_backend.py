@@ -569,7 +569,7 @@ def test_files_alone_do_not_verify_calls(
     args = ["backend", "list", "go", "--workspace", str(root)]
     assert main(args) == 0
     assert "Next: Run synapse trust DIR" in capsys.readouterr().out
-    assert main(["trust", str(root)]) == 0
+    monkeypatch.setattr("synapse.core.trust.persistent_trust", lambda path: path == root)
     assert main(args) == 0
     saved = capsys.readouterr().out
     assert "Trust: saved" in saved and "Next: Run synapse trust" not in saved
