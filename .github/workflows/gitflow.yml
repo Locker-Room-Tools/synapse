@@ -1,0 +1,35 @@
+name: GitFlow
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    branches: [main, dev, 'release/**', 'hotfix/**']
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: GitFlow branch policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check pull request destination
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ $GITHUB_BASE_REF == main && $GITHUB_HEAD_REF == release/* ]]; then
+            fork=$(git merge-base origin/dev "$HEAD_SHA")
+            if git merge-base --is-ancestor "$fork" "$GITHUB_SHA^1"; then
+              echo "::error::Cut the release from dev with changes pending promotion."
+              exit 1
+            fi
+          fi
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          bash .github/scripts/gitflow.sh pr "$GITHUB_BASE_REF" "$GITHUB_HEAD_REF" "$HEAD_REPO" "$GITHUB_REPOSITORY" "$version"
+      - name: Test branch and release rules
+        run: bash .github/scripts/check-gitflow.sh
