@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Java can follow fixed calls across modules, including Java 8 source mode.
   The Kotlin installer covers multi-module Kotlin/JVM builds and direct
   calls between top-level Kotlin functions and static Java methods in
-  either direction. Plain helper installation runs no project code.
+  either direction. Java callers can also open top-level Kotlin extension
+  functions through their generated static methods. Plain helper installation
+  runs no project code.
 - On POSIX, install the Java or Kotlin helper and trust a source-only project
   to use CLI and plugin definitions. Synapse rechecks the source set and
   recognizes minimal dependency-free Java Gradle and Maven projects without

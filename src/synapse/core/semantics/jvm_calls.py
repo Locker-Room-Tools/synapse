@@ -21,7 +21,11 @@ def functions(file: str, data: bytes) -> list[tuple[Node, Location]]:
             if node.type != "function_declaration":
                 continue
             names = [n for n in node.named_children if n.type == "simple_identifier"]
-            if len(names) == 1 and not node.has_error and not node.child_by_field_name("receiver"):
+            receiver = node.child_by_field_name("receiver")
+            # The grammar also accepts a receiver without its required separator.
+            if receiver and not any(child.type == "." for child in node.children):
+                continue
+            if len(names) == 1 and not node.has_error:
                 result.append((node, names[0]))
         elif node.type == "class_declaration" and (body := node.child_by_field_name("body")):
             for method in body.named_children:

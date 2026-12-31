@@ -710,10 +710,12 @@ def test_jvm_static_calls_follow_compiler_classpath(tmp_path: Path) -> None:
 
     data = {
         "other/Fees.kt": b"fun rate(x: Int) = x",
-        "lib/Fees.kt": b"fun rate(x: Int) = x+1",
+        "lib/Fees.kt": b"fun rate(x: Int) = x+1\nfun Int.tax() = this / 5",
         "lib/Price.java": b"class Price { static int calc(int x) { return x; } }",
         "App.kt": b"fun quote() = rate(Price.calc(1))\nfun twice() = rate(1)+rate(2)",
-        "Caller.java": b"class Caller { static int run() { return FeesKt.rate(1); } }",
+        "Caller.java": (
+            b"class Caller { static int run() { return FeesKt.rate(1) + FeesKt.tax(1); } }"
+        ),
     }
     snap = Snapshot.capture(
         tmp_path, data, provider="jvm-bytecode", version="test", build="test", generation="one"
@@ -728,6 +730,7 @@ def test_jvm_static_calls_follow_compiler_classpath(tmp_path: Path) -> None:
 0 FeesKt Fees.kt rate (I)I 1
 1 FeesKt
 1 FeesKt Fees.kt rate (I)I 1
+1 FeesKt Fees.kt tax (I)I 2
 1 Price
 1 Price Price.java calc (I)I 1
 2 AppKt
@@ -739,14 +742,16 @@ def test_jvm_static_calls_follow_compiler_classpath(tmp_path: Path) -> None:
 2 Caller
 2 Caller Caller.java run ()I 1
 2 Caller Caller.java run ()I 1 FeesKt rate (I)I
+2 Caller Caller.java run ()I 1 FeesKt tax (I)I
 done
 """.replace(b" ", b"\t")
     batch = static_calls(snap, data, model, [], raw)
-    assert len(batch) == 3
+    assert len(batch) == 4
     for file, name, target in [
         ("App.kt", b"rate", "lib/Fees.kt"),
         ("App.kt", b"calc", "lib/Price.java"),
         ("Caller.java", b"rate", "lib/Fees.kt"),
+        ("Caller.java", b"tax", "lib/Fees.kt"),
     ]:
         assert batch[file, data[file].index(name)][0].targets[0].file == target
     for cp in [(), ("m0", "m1")]:
