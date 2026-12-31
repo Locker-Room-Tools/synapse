@@ -991,6 +991,14 @@ Use [`--package DIR`](#offline-typescript-and-python-tools) for a trusted
 local copy. Restart Synapse after installing a helper and grant project
 access separately before verifying a saved call.
 
+For Python, check the root `pyrightconfig.json` before restarting. For
+example, a Synapse server running Python 3.12 accepts
+`{"pythonVersion": "3.12"}`. Match the server interpreter, which may
+differ from your shell Python. Extra keys such as `include` leave this
+integration in structural mode even when Pyright is installed. Review
+the [supported settings](#check-backend-prerequisites) before changing an
+existing project configuration.
+
 #### Remember a trusted workspace
 
 Review the project and its build inputs first. Granting trust
