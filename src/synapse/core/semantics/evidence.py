@@ -214,7 +214,7 @@ def bind(reads: ReadProjections, fact: Evidence, current: Snapshot | None) -> Bi
         reads,
         target,
         data[target.file],
-        callable_name=fact.role == "call" and snapshot.provider == "kotlinc",
+        callable_name=fact.role == "call" and snapshot.provider in ("kotlinc", "jvm-bytecode"),
     )
     if isinstance(symbol, Binding):
         return symbol

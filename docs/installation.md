@@ -952,8 +952,14 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 Run `synapse backend install --detect` from the repository root to preview
 Go, C#, TypeScript, checked JavaScript, Python and Rust project manifests.
-The preview reads names only.
-It cannot verify SDK readiness or membership in a shared build. If several
+For these languages the preview checks names and file metadata only.
+For Rust it reports a missing
+or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
+tool and helper files. If none of these manifests match on POSIX,
+the preview checks for a [self-contained JVM project](#source-only-jvm-projects).
+It may read a POM or Gradle scripts up to 64 KiB each. It runs no build tools.
+
+The preview cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 
 On Linux x86_64, macOS arm64 or Windows x64, choose the command for your
@@ -1099,15 +1105,16 @@ current evidence. For a verified path, check for `status="found"` and
 
 To diagnose a specific project, run `synapse backend list go --workspace .`
 from its root. Replace `go` with another language ID or omit it for the
-full inventory. Check the canonical directory, the match against
-`SYNAPSE_TRUSTED_WORKSPACE` and the root manifest. Multiple candidates
+full inventory. Check the canonical directory, effective trust and the root
+manifest. An explicit `SYNAPSE_TRUSTED_WORKSPACE` overrides saved trust,
+even when empty. Multiple candidates
 disable automatic selection. For a nested C# project, choose the entry
 explicitly when starting the server. An exact trust match does not prove
 that a backend loaded.
 
 Read the `Next` line under each of the five manifest-based backends.
 It prioritizes root manifest issues (including a missing Rust lockfile),
-trust, missing PATH tools and helper files, then explicit project selection.
+missing PATH tools and helper files, trust, then explicit project selection.
 For example, if Go is on PATH but the helper is missing, stage the
 [Go helper](#offline-go-helper) in the displayed data directory.
 Rerun the command after addressing each issue. A language filter narrows
@@ -1133,11 +1140,11 @@ pass the caller and destination handles from `synapse_orient`. For
 | `go` | Go SDK, [Go helper](#offline-go-helper) and `go.mod`, [independent modules](#independent-go-modules) or [a shared workspace](#go-workspaces) | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `rust` | Cargo, rustc, Node.js, [Rust tools](#offline-rust-tools), cached dependencies and a current `Cargo.lock` beside `Cargo.toml` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
 | `csharp` | .NET SDK, [Roslyn helper](#offline-roslyn-helper) and a restored single-target `.csproj` | `path`, [`definition`](tools.md#opening-a-verified-call-by-position) |
-| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then add `--java-source-dir src` to serve | `path`, `definition` |
+| `java` | [Full JDK](language-support.md#java-cli-setup), `JAVA_HOME`, `synapse backend install java`, then trust a [self-contained project](#source-only-jvm-projects) or add `--java-source-dir src` to serve | `path`, `definition` |
 | `c`, `cpp` | [clangd on POSIX](language-support.md#clangd-header-definitions), `--clangd PATH` and repeated `--clang-source FILE` for one source and its sibling headers | `definition` |
 | `php` | [PHPantom on POSIX](language-support.md#php-saved-file-definitions), `--phpantom PATH` and either `--php-source-dir DIR` or repeated `--php-source FILE` for one Composer PSR-4 mapping | `definition` |
 | `swift` | Install a Swift toolchain with SourceKit-LSP on POSIX. Add `--swift-sourcekit-lsp` for a [supported Swift package](language-support.md#swift-saved-file-definitions) | `definition` |
-| `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and explicit file approvals | `definition` between top-level Kotlin functions or `path` to static Java methods |
+| `kotlin` | [POSIX setup](../backends/kotlin/README.md#cli-setup) with `JAVA_HOME`, `KOTLIN_HOME`, `synapse backend install kotlin` and a [source-only project](#source-only-jvm-projects) or explicit file approvals | `definition` between top-level Kotlin functions or `path` to static Java methods |
 
 Structural navigation works
 without any extra tools or trust grants. To enable verification,
@@ -1703,6 +1710,121 @@ missing. Leave the working selection intact on failure. Keep the
 grant for the test fixture separate from any project grant.
 
 <span id="offline-rust-tools-for-the-development-build"></span>
+
+<span id="source-only-jvm-projects"></span>
+
+#### Automatic JVM projects
+
+For one self-contained Kotlin project on POSIX, set `JAVA_HOME` to a trusted
+full JDK and `KOTLIN_HOME` to the Kotlin distribution. Make them available
+to the CLI and your agent. From the project root, after reviewing the code:
+
+```sh
+synapse backend install kotlin
+synapse trust .
+```
+
+For Java, use `synapse backend install java` with the full JDK and the same
+trust command. Install once per profile. Run the installer again if upgrading
+from a version that did not record the helper digest. Restart connected
+servers after installation or a trust change. Use `synapse trust revoke .`
+to withdraw approval.
+
+Synapse checks for one language directly in the root or recursively under
+`src/`. All matching files there participate, including ignored files.
+The set is checked again during analysis. A new file needs no separate
+approval. Discovery stops at 20,000 directory entries or 8 MiB of sources.
+Linked inputs, mixed languages, recognized build files, test source sets
+and external dependencies are outside this mode. This does not evaluate
+Gradle or Maven. Use `synapse backend list kotlin --workspace .` or
+`synapse backend list java --workspace .` to diagnose the layout.
+
+For a self-contained Java JAR, the same install and trust commands can
+select just `src/main/java`. A class under `src/test/java` cannot supply a
+production definition. Run `synapse backend install --detect` to preview
+the selection. The supported descriptors are deliberately small.
+
+- Gradle accepts `plugins { java }` in `build.gradle.kts` or
+  `plugins { id 'java' }` in `build.gradle`. A matching settings file
+  may set only `rootProject.name`.
+- Maven accepts a standalone 4.0.0 POM with project coordinates and
+  `maven.compiler.release` as its only property. The release must match
+  the JDK in `JAVA_HOME`. Parent POMs, profiles and custom builds are
+  outside this mode.
+
+Automatic selection runs the installed javac helper. It never runs project scripts,
+wrappers or build tools. Dependencies, subprojects and Kotlin builds
+still require other evidence. If a descriptor introduces such inputs,
+automatic verification stops. Structural navigation remains available.
+
+For an explicitly scoped server see [Java](language-support.md#java-cli-setup)
+or [Kotlin](../backends/kotlin/README.md#kotlin-definitions). These modes
+still require a complete set of inputs for the selected compilation.
+
+<span id="import-a-java-build"></span>
+
+#### Install for a Gradle or Maven project
+
+Use this setup for Java, Kotlin/JVM or mixed main modules with external
+dependencies. Set `JAVA_HOME` to a full JDK. For Kotlin, also set
+`KOTLIN_HOME` to a matching compiler distribution. Put the installed
+Gradle or Maven distribution's `bin` on PATH. The build must work offline
+with dependencies and plugins already cached.
+
+After reviewing the project, run these commands from its root on POSIX.
+For Kotlin/JVM or mixed Java/Kotlin projects, use `kotlin` once at the build root.
+This covers both languages.
+
+```sh
+synapse trust .
+synapse backend install java --project .
+```
+
+The installer builds the helper, captures the project inputs and verifies
+a compilation. If both builds exist, choose `--project pom.xml` or
+`--project build.gradle` (or `build.gradle.kts`) instead of `--project .`.
+Without `--project`, installation only builds the helper.
+
+**The project option executes project code.** Synapse runs Gradle
+`compileJava` for Java or `classes` for Kotlin with `--offline --rerun-tasks`, or Maven
+`-o compile`. Build scripts and plugins can write files and access the
+network even in offline mode. Synapse never invokes project wrappers.
+Preview, indexing and navigation never start these builds.
+
+Restart connected servers after setup. Ordinary CLI and MCP navigation
+now use the saved source sets and ordered classpaths. Edits to existing
+files are picked up after the index refreshes. Repeat the installation
+with `--project` after adding or removing files, changing build settings,
+dependencies, the JDK or environment. Synapse checks source membership,
+common build descriptors and dependency JAR hashes. External inputs to
+a build script, parent POM or profile may change undetected.
+
+In a multi-module Kotlin/JVM or mixed build, the running MCP server or
+shared CLI watcher keeps one set of compiler outputs in memory. An edit
+recompiles the changed module and modules that depend on it. Restarting
+the process, changing build inputs or exceeding the cache limit requires
+a full replay. No extra command or local build directory is needed.
+
+One saved JVM model is active per workspace. Starting a capture withdraws
+the previous model even if the build fails. Structural navigation remains
+available. To remove the model without running the build, use
+`synapse backend install java --project . --forget` and restart the server.
+
+Tested with JDK 25, Kotlin 2.3.20, Gradle 9.2.1 and Maven 3.9.16.
+Use UTF-8 main sources and classpath dependencies. Java supports calls
+between modules. With `kotlin`, you can follow direct calls between
+top-level Kotlin functions and static Java methods in either direction
+across modules. For a mixed module, both compilers must see the same
+Java files, ordered dependencies and language level (Java source mode).
+A Java call to a Kotlin function uses its compiled facade, such as
+`FeesKt.rate(x)`.
+
+Mixed and multi-module Kotlin lookups require a unique source file in the
+module and a unique call of that name on the compiler-reported line.
+Repeated calls on one line, inlined code and instance dispatch can leave
+a gap. Test tasks, Android, JPMS, annotation processors, generated sources,
+transformed module JARs and custom compiler plugins are outside this
+contract. The source budget is 8 MiB across compilations.
 
 #### Offline Rust tools
 

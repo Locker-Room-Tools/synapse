@@ -1,7 +1,15 @@
 # Kotlin navigation
 
+For Kotlin/JVM modules, including mixed Java/Kotlin sources, use
+[Gradle or Maven setup](../../docs/installation.md#install-for-a-gradle-or-maven-project).
+Run `synapse backend install kotlin --project .` after reviewing and trusting
+the project. This runs the build offline. For mixed projects the same
+command enables direct definitions in both directions between top-level
+Kotlin functions and static Java methods. The explicit options below cover
+other host-supplied inputs.
+
 Choose one Kotlin source set for definition lookup or one Kotlin caller
-file with one Java source and one external class-only JAR for path checks. An embedding host can supply up to eight
+file with one Java source and one external class-only JAR for path checks. For Kotlin-to-Java paths an embedding host can supply up to eight
 Kotlin caller files and eight Java target files. Activation is explicit.
 Use a trusted external JDK, Kotlin distribution and private build directory.
 The compiler plugin uses Kotlin's experimental IR API. The tested versions
@@ -27,7 +35,7 @@ the plugin after upgrading from a version without Kotlin source lookup.
 ### Kotlin definitions
 
 Set `ROOT` to the canonical absolute path of a trusted project.
-Select one to eight saved Kotlin files with workspace-relative paths.
+Select saved Kotlin files with workspace-relative paths (8 MiB total).
 The compiler checks all of them together. No Java source or target JAR
 is required. Keep this selection separate from the Java options below.
 

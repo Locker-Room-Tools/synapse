@@ -36,6 +36,7 @@ def _gap(reason: str) -> str:
 _LANGUAGES = {
     "javac": ("java",),
     "kotlinc": ("kotlin",),
+    "jvm-bytecode": ("kotlin", "java"),
     "go/packages": ("go",),
     "TypeScript": TypeScriptCalls.LANGUAGES,
     "Pyright": ("python",),
@@ -203,7 +204,8 @@ def _inspect_use(
         if "gap" not in item:
             item.update(provider=provider)
             item.setdefault("role", "call")
-    return render_definition(item, f"saved-{_LANGUAGES[provider][0]}-definition")
+    scope = "jvm" if provider == "jvm-bytecode" else _LANGUAGES[provider][0]
+    return render_definition(item, f"saved-{scope}-definition")
 
 
 def inspect_java_call_target(
@@ -268,9 +270,9 @@ def _inspect_call_target(
         languages = host.path_languages if provider == "TypeScript" else _LANGUAGES[provider]
         if owner.language not in languages:
             return _gap("unsupported-site")
-        if provider == "javac" and owner.kind != SymbolKind.METHOD:
+        if owner.language == "java" and owner.kind != SymbolKind.METHOD:
             return _gap("unsupported-site")
-        if provider == "kotlinc" and (
+        if owner.language == "kotlin" and (
             owner.kind != SymbolKind.FUNCTION or owner.container_id is not None
         ):
             return _gap("unsupported-site")
@@ -356,14 +358,14 @@ def _target_source(
         return _gap("unsupported-site")
     if fact.role == "declaration" and target.kind != SymbolKind.METHOD:
         return _gap("unsupported-site")
-    if kotlin_target:
+    if kotlin_target or (request.provider == "jvm-bytecode" and target.language == "kotlin"):
         if (
             target.language != "kotlin"
             or target.kind != SymbolKind.FUNCTION
             or target.container_id is not None
         ):
             return _gap("unsupported-site")
-    elif request.provider in ("javac", "kotlinc"):
+    elif request.provider in ("javac", "kotlinc", "jvm-bytecode"):
         if target.language != "java" or target.kind != SymbolKind.METHOD:
             return _gap("unsupported-site")
     elif target.language not in _LANGUAGES[request.provider]:

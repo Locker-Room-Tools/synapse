@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from threading import Timer
 from typing import Any
@@ -46,16 +47,9 @@ def profile_env(home: Path) -> dict[str, str]:
 def build(work: Path) -> Path:
     source = work / "source"
     source.mkdir()
-    for name in (
-        "pyproject.toml",
-        "README.md",
-        "LICENSE",
-        "backends/java/SynapseJavac.java",
-        "backends/typescript/calls.cjs",
-        "backends/kotlin/build.sh",
-        "backends/kotlin/SynapseKotlin.kt",
-        "backends/kotlin/KotlinDeclarations.java",
-    ):
+    with (PLUGIN.parents[1] / "pyproject.toml").open("rb") as stream:
+        config = tomllib.load(stream)["tool"]["hatch"]["build"]["targets"]["wheel"]
+    for name in ("pyproject.toml", "README.md", "LICENSE", *config["force-include"]):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PLUGIN.parents[1] / name, source / name)
     shutil.copytree(

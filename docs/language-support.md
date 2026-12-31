@@ -89,8 +89,16 @@ remain structural. See the [MCP tool reference](tools.md) for examples.
 
 ## Explicit JVM monitors
 
+For mixed Java/Kotlin and multi-module Kotlin builds, use
+[`synapse backend install kotlin --project .`](installation.md#install-for-a-gradle-or-maven-project)
+at the trusted build root. Both CLI and MCP definition lookup can cross
+module boundaries for static Java methods and top-level Kotlin functions.
+
+For self-contained Java or Kotlin code, try [automatic JVM setup](installation.md#source-only-jvm-projects)
+first. The options below are for explicit sessions.
+
 For [Kotlin definitions](../backends/kotlin/README.md#kotlin-definitions),
-select up to eight Kotlin files with repeated `--kotlin-source`. This
+select up to 8 MiB of Kotlin files with repeated `--kotlin-source`. This
 uses the compiler plugin without a Java target archive.
 
 The [Kotlin CLI](../backends/kotlin/README.md#cli-setup) verifies calls from
@@ -101,12 +109,12 @@ to `synapse serve`. The larger builds below require a Python host.
 A Python host can pass a monitor to
 [`run(..., approved_monitors=...)`](https://github.com/Locker-Room-Tools/synapse/blob/main/src/synapse/mcp/server.py).
 It must grant the exact canonical root with `SYNAPSE_TRUSTED_WORKSPACE`
-and approve local tools and build inputs independently. The CLI does
-not discover Java or Kotlin projects.
+and approve local tools and build inputs independently. The CLI offers a separate
+[JVM project setup](installation.md#install-for-a-gradle-or-maven-project) for trusted Gradle and Maven projects.
 
 - [Java](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/java/README.md)
   accepts explicit javac inputs or one completed Gradle JavaCompile export.
-  Synapse does not run Gradle. A fixed method such as a static method
+  The explicit monitor never runs Gradle. A fixed method such as a static method
   can supply a path. A potentially virtual call can identify a declaration
   without proving a call edge.
 - [Kotlin](https://github.com/Locker-Room-Tools/synapse/blob/main/backends/kotlin/README.md)

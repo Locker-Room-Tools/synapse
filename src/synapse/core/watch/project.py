@@ -22,6 +22,7 @@ from synapse.core.semantics import (
     TypeScriptCalls,
 )
 from synapse.core.trust import is_trusted
+from synapse.core.watch.jvm import automatic_jvm
 from synapse.core.watch.semantic import Batch, PathOwners, SemanticWorkspace
 from synapse.core.watch.typescript import (
     TS_CONFIGS,
@@ -639,6 +640,8 @@ def project_workspace(root: Path) -> SemanticWorkspace | None:
         return None
     try:
         manifest = _manifest(root)
+        if manifest is None and not project_manifests(root):
+            return automatic_jvm(root, project_manifests)
         if manifest is None or manifest == "go.work":
             return None
         workspace = _provider(root, manifest)

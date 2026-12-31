@@ -40,7 +40,6 @@ from synapse.cli.backend import (
     preview_backend_install,
     start_backend,
 )
-from synapse.cli.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.cli.cache import add_cache_parser, maybe_offer_cleanup
 from synapse.cli.config import build_config_parser
 from synapse.cli.doctor import format_report, has_failures, report_to_json, run_doctor
@@ -62,7 +61,9 @@ from synapse.cli.installer import (
     uninstall_global_mcp_server,
     uninstall_mcp_server,
 )
+from synapse.cli.jvm_install import install_jvm
 from synapse.cli.navigation import add_navigation_parsers
+from synapse.core.backend_paths import find_java_executable, find_java_helper, find_sourcekit_lsp
 from synapse.core.indexing import IndexStats, index_workspace
 from synapse.core.languages import LANGUAGES
 from synapse.core.languages.grammars import GrammarNotInstalledError
@@ -1199,12 +1200,24 @@ def build_parser() -> ArgumentParser:
     )
     go.add_argument("--sha256", help="Expected SHA-256 from a trusted source")
     go.set_defaults(func=install_go)
-    providers.add_parser("java", help="Build with trusted JAVA_HOME").set_defaults(
-        func=install_java
-    )
-    providers.add_parser(
-        "kotlin", help="Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"
-    ).set_defaults(func=install_kotlin)
+    for language, installer, help_text in (
+        ("java", install_java, "Build with trusted JAVA_HOME"),
+        ("kotlin", install_kotlin, "Build with trusted JAVA_HOME and KOTLIN_HOME on POSIX"),
+    ):
+        jvm = providers.add_parser(language, help=help_text, allow_abbrev=False)
+        jvm.add_argument(
+            "--project",
+            type=Path,
+            metavar="DIR_OR_FILE",
+            help="Also run the trusted Gradle or Maven build offline. "
+            "Use . or a root build file. Project code will execute.",
+        )
+        jvm.add_argument(
+            "--forget",
+            action="store_true",
+            help="Only remove the saved model for --project. No build runs.",
+        )
+        jvm.set_defaults(func=install_jvm, installer=installer)
     typescript = providers.add_parser(
         "typescript",
         help="Install pinned or local TypeScript",
@@ -1374,7 +1387,7 @@ def build_parser() -> ArgumentParser:
         "--kotlin-source",
         action="append",
         metavar="FILE",
-        help="Repeat for up to eight workspace-relative .kt files for Kotlin definition lookup",
+        help="Repeat for workspace-relative .kt files (8 MiB total) for Kotlin definition lookup",
     )
     kotlin.add_argument("--kotlin-caller", metavar="FILE", help="Workspace-relative .kt file")
     kotlin.add_argument(

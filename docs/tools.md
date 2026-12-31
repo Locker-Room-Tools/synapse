@@ -151,6 +151,12 @@ printf '%s\n' "$batch" |
 
 ### Follow a call from the shell
 
+For [Java](#opening-a-saved-java-definition) and
+[Kotlin](#opening-a-saved-kotlin-definition), the CLI and plugin can use
+[trusted source-only projects](installation.md#source-only-jvm-projects) on POSIX. A source window can show the call without a
+`window.calls` entry. Use the one-based UTF-8 byte column of the invoked
+name.
+
 Suppose a restored C# project contains this `App.cs`. The two overloads
 make the structural destination of `pick` ambiguous.
 
