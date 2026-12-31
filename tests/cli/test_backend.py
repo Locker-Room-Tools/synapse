@@ -310,6 +310,16 @@ def test_typescript_requires_explicit_local_tools(
     assert not (data_root() / "managed").exists()
 
 
+def test_kotlin_listing_skips_build_for_existing_plugin(capsys: pytest.CaptureFixture[str]) -> None:
+    plugin = data_root() / "backends/kotlin/synapse-kotlin.jar"
+    plugin.parent.mkdir(parents=True)
+    plugin.touch()
+    assert main(["backend", "list", "kotlin"]) == 0
+    out = capsys.readouterr().out
+    assert "backend install kotlin" not in out
+    assert "pin the trusted plugin digest" in out and "--kotlin-source" in out
+
+
 def test_kotlin_install_requires_external_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KOTLIN_HOME", raising=False)
     assert main(["backend", "install", "kotlin"]) == 2

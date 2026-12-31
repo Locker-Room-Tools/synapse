@@ -513,6 +513,7 @@ def _java_tools() -> None:
         print("  Set JAVA_HOME to a trusted full JDK with java and javac.")
     if not installed:
         print("  Build with synapse backend install java.")
+    print("  Project: select Java sources explicitly. Build files do not select sources.")
     print(
         "  serve: --java-source-dir DIR or repeated --java-source FILE"
         " (overrides: --java-executable PATH --java-helper PATH)"
@@ -535,6 +536,8 @@ def _swift_tools() -> None:
 
 def _kotlin_tools() -> None:
     tools, home = _jdk_tools(), kotlin_home()
+    plugin = _kotlin_plugin()
+    installed = _file(plugin)
     print("Kotlin (kotlinc) | Kotlin definitions or static Java paths | POSIX")
     print(
         "  "
@@ -542,7 +545,7 @@ def _kotlin_tools() -> None:
             (
                 _status("JAVA_HOME java + javac", tools is not None),
                 _status("KOTLIN_HOME", home is not None),
-                _status(str(_kotlin_plugin()), _file(_kotlin_plugin())),
+                _status(str(plugin), installed),
             )
         )
     )
@@ -550,7 +553,10 @@ def _kotlin_tools() -> None:
         _kotlin_build_tools(tools, home)
     except ValueError as exc:
         print(f"  {exc}")
-    print("  Build with synapse backend install kotlin.")
+    if installed:
+        print("  Project: select Kotlin sources explicitly and pin the trusted plugin digest.")
+    else:
+        print("  Build with synapse backend install kotlin.")
     print('  mode="definition": repeat --kotlin-source FILE with --kotlin-plugin PATH SHA256')
     print(
         "  serve: --kotlin-caller FILE --kotlin-target FILE SHA256 "
@@ -585,6 +591,7 @@ def preview_backend_install(args: Namespace) -> int:
     print("Preview only. Tool readiness and trust require separate verification.")
     if partial:
         print("Partial discovery: a scan limit was reached or a path could not be read.")
+    print("Explicit sources: use synapse backend list java or synapse backend list kotlin.")
     if not candidates:
         print("No supported backend manifests found. Check the directory and ignore rules.")
         return 0
@@ -611,7 +618,11 @@ def preview_backend_install(args: Namespace) -> int:
         if family == "csharp":
             print("  Requires restored obj/project.assets.json beside the selected project.")
         elif family == "rust":
-            print("  Requires Cargo.lock alongside Cargo.toml.")
+            if _file(root / "Cargo.lock"):
+                print("  Cargo.lock found. Freshness untested.")
+            else:
+                print("  Cargo.lock missing or linked. Restore it beside Cargo.toml.")
+            print("  Check tools and helper files: synapse backend list rust --workspace DIR")
         if len(choices) > 1:
             print("  Choose a project explicitly.")
         for name in names:

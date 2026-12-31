@@ -952,7 +952,11 @@ Run the CLI reinstall yourself. Plugin updates use a separate managed environmen
 
 Run `synapse backend install --detect` from the repository root to preview
 Go, C#, TypeScript, checked JavaScript, Python and Rust project manifests.
-The preview reads names only.
+The preview checks names and file metadata only. For Rust it reports a missing
+or linked Cargo.lock. Use `synapse backend list rust --workspace .` to check
+tool and helper files. Java and Kotlin require explicit source selection.
+Run `synapse backend list java` or `synapse backend list kotlin` for the
+runtime, helper and source flags.
 It cannot verify SDK readiness or membership in a shared build. If several
 projects match, review the suggested [manifest choices](#select-projects-by-manifest).
 

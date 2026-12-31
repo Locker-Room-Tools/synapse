@@ -155,15 +155,19 @@ def test_preview_skips_symlinks_and_nested_checkouts(
     root, outside = tmp_path / "repo", tmp_path / "outside"
     _touch(outside, "Other.csproj", "go.mod")
     _touch(root, "src/App.csproj", "worktree/Extra.csproj")
+    _touch(root, "Cargo.toml")
+    _touch(outside, "Cargo.lock")
     (root / "worktree/.git").write_text(f"gitdir: {outside}\n", encoding="utf-8")
     try:
         (root / "go.mod").symlink_to(outside / "go.mod")
+        (root / "Cargo.lock").symlink_to(outside / "Cargo.lock")
         (root / "alias").symlink_to(outside, target_is_directory=True)
     except OSError as exc:
         pytest.skip(f"Symlinks unavailable: {exc}")
     assert main([*_DETECT, "--workspace", str(root)]) == 0
     out = capsys.readouterr().out
     assert "src/App.csproj" in out
+    assert "Cargo.lock missing or linked" in out
     assert all(name not in out for name in ("Other.csproj", "go.mod", "Extra.csproj"))
 
     (outside / "ignore").write_text("*.csproj\n", encoding="utf-8")
@@ -214,3 +218,20 @@ def test_invalid_install_combinations_do_not_dispatch(args: list[str]) -> None:
 def test_invalid_workspace(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([*_DETECT, "--workspace", str(tmp_path / "missing")]) == 2
     assert "Cannot read workspace directory" in capsys.readouterr().err
+
+
+def test_preview_rust_lock_and_explicit_sources(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [*_DETECT, "--workspace", str(tmp_path)]
+    with patch("subprocess.Popen", side_effect=AssertionError):
+        assert main(args) == 0
+        out = capsys.readouterr().out
+        assert "backend list java" in out and "backend list kotlin" in out
+        _touch(tmp_path, "Cargo.toml")
+        assert main(args) == 0
+        out = capsys.readouterr().out
+        assert "Cargo.lock missing or linked" in out and "backend list rust" in out
+        _touch(tmp_path, "Cargo.lock")
+        assert main(args) == 0
+        assert "Cargo.lock found. Freshness untested" in capsys.readouterr().out
