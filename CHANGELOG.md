@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2027-01-01
+
 ### Added
 
 - `synapse backend install java --project .` and `synapse backend install kotlin --project .`
@@ -27,7 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a saved edit in a multi-module Kotlin/JVM or mixed build, the
   running server or shared CLI watcher can reuse compilation outputs from
   unaffected modules. Synapse still rechecks definitions against current sources.
-
 - `backend list --workspace DIR` recognizes saved trust and reports missing
   tools and helpers before recommending workspace approval.
 - Setup preview reports missing or linked Rust lockfiles and points to Java
