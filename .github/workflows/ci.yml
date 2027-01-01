@@ -87,16 +87,24 @@ jobs:
               --ignore=tests/core/indexing/test_parser_tier3.py
               --ignore=tests/core/indexing/test_parser_tier4.py
               --ignore=tests/core/indexing/test_parser_tier5.py
-          - shard: base parsers
+              --ignore=tests/core/indexing/test_go_package.py
+              --ignore=tests/core/indexing/test_python_import_evidence.py
+              --ignore=tests/core/indexing/test_csharp_calls.py
+              --ignore=tests/core/indexing/test_rust_modules.py
+          - shard: base parsers and Go packages
             tests: >-
               tests/core/indexing/test_parser.py
               tests/core/indexing/test_parser_edge_cases.py
-          - shard: parser tiers
+              tests/core/indexing/test_go_package.py
+          - shard: parser tiers and language resolution
             tests: >-
               tests/core/indexing/test_parser_tier2.py
               tests/core/indexing/test_parser_tier3.py
               tests/core/indexing/test_parser_tier4.py
               tests/core/indexing/test_parser_tier5.py
+              tests/core/indexing/test_python_import_evidence.py
+              tests/core/indexing/test_csharp_calls.py
+              tests/core/indexing/test_rust_modules.py
           - shard: watch
             tests: tests/core/watch
     steps:
