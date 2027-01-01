@@ -21,6 +21,10 @@ on:
     types: [completed]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -57,7 +61,7 @@ jobs:
         run: node sync-releases.mjs --refresh
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm ci
+      - run: npm ci --prefer-offline
       - run: npm run check
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
         if: github.ref == 'refs/heads/main'
