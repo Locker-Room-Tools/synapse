@@ -40,6 +40,13 @@ _POLL_INTERVAL_S = 0.05
 _MAX_WRITER_RACE_RECOVERIES = 1
 
 
+SHARED_WATCH_CONFLICT = (
+    "Shared watch version or settings differ. Match CLI and MCP versions and settings, "
+    "then restart clients. To retire an old host, close its clients and run "
+    "synapse watch stop --workspace PATH for each affected workspace before retrying."
+)
+
+
 class WatchDaemonError(RuntimeError):
     """Raised when the workspace watch daemon cannot become healthy."""
 

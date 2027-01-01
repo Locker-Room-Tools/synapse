@@ -1,6 +1,7 @@
 """Workspace watch daemon core components."""
 
 from synapse.core.watch.daemon import (
+    SHARED_WATCH_CONFLICT,
     WatchDaemonError,
     ensure_watch_daemon,
     start_detached_watch,
@@ -38,6 +39,7 @@ from synapse.core.watch.supervisor import WatchAlreadyRunning, run_watch_foregro
 from synapse.core.watch.worker import WatchBatchResult, WatchWorker
 
 __all__ = [
+    "SHARED_WATCH_CONFLICT",
     "PathOwners",
     "ReconcileResult",
     "SemanticWorkspace",

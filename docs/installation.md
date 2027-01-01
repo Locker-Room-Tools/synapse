@@ -381,6 +381,11 @@ waking workspace can use a third slot for startup. This can temporarily
 increase peak memory. Each workspace sleeps independently. The process
 exits shortly after the last workspace stops. Use
 `synapse watch stop --workspace PATH` to stop one workspace.
+If `synapse doctor` reports a shared watch conflict, check the CLI and
+plugin versions and their watch settings. Restart clients with matching
+settings. If an older host remains active, close its clients and check
+`synapse watch status --workspace PATH` for each affected workspace.
+Stop those watchers individually and run `synapse doctor` again.
 Sending a signal to the process affects every workspace.
 A manual watcher started on a stopped workspace still runs separately.
 
@@ -527,7 +532,16 @@ server can also advertise verified call paths.
 The `mcp_call` check verifies the response format of `synapse_orient`.
 An MCP error or malformed reply fails the check. An empty index can still
 return a valid response, so check `indexed_files` for missing source.
-Doctor leaves paths untested. A path can remain unavailable even after a
+Doctor leaves paths untested. If the server offers only structural
+navigation, check the `path_verification` message. An explicit session
+grant overrides saved trust, even if the variable is empty. For a trusted
+root with one recognized manifest, run the suggested prerequisite check
+from that root, for example `synapse backend list typescript --workspace .`.
+Follow its next step, restart the client and verify a known call. If an
+analyzer upgrade fails, check the active installation before retrying.
+Avoid deleting the working installation.
+
+A path can remain unavailable even after a
 successful build, for example with a [linked C# source](../research/navigation/NATIVE-0.9-95.md).
 For a specific call, check the status and `coverage.scope` of the
 `synapse_inspect` result with `mode="path"`. Use the same environment as

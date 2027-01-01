@@ -26,7 +26,11 @@ from synapse.core.index import SymbolIndex
 from synapse.core.indexing import reference_extraction_fingerprint
 from synapse.core.provenance import installation_changed
 from synapse.core.trust import SESSION_GRANT, is_trusted
-from synapse.core.watch.daemon import DEFAULT_START_TIMEOUT_S, WatchDaemonError
+from synapse.core.watch.daemon import (
+    DEFAULT_START_TIMEOUT_S,
+    SHARED_WATCH_CONFLICT,
+    WatchDaemonError,
+)
 from synapse.core.watch.project import project_workspace
 from synapse.core.watch.semantic import PathOwners, SemanticWorkspace
 from synapse.core.watch.state import WatchStatus, read_watch_status
@@ -160,10 +164,7 @@ def _request(root: Path, command: dict[str, object]) -> int:
                     time.sleep(0.03)
                     continue
                 if start and reply.get("conflict") is True:
-                    raise WatchDaemonError(
-                        "Shared watch version or settings differ. Use matching clients or stop "
-                        "the active workspaces before retrying."
-                    )
+                    raise WatchDaemonError(SHARED_WATCH_CONFLICT)
                 pid, session = reply.get("pid"), reply.get("session")
                 if type(pid) is not int or pid <= 0 or not isinstance(session, str) or not session:
                     raise WatchDaemonError(f"Shared watch request rejected for {root}")

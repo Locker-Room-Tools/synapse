@@ -1527,4 +1527,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         WorkspaceNotReadyError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        if (
+            install_parser
+            and namespace.backend_provider
+            and not getattr(namespace, "forget", False)
+        ):
+            print(
+                "Check the current installation from the project root with "
+                f"synapse backend list {namespace.backend_provider} --workspace .",
+                file=sys.stderr,
+            )
         return 2
