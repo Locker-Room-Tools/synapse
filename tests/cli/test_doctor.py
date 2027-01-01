@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -485,3 +486,31 @@ def test_orientation_accepts_bounded_results_and_rejects_missing_content() -> No
     assert doctor._check_orientation(CallToolResult(content=[block])).status == "ok"
     assert doctor._check_orientation(CallToolResult(content=[block], isError=True)).status == "fail"
     assert doctor._check_orientation(CallToolResult(content=[])).status == "fail"
+
+
+@pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Shared watch host")
+def test_doctor_explains_shared_host_conflict_without_stopping_other_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from synapse.core.watch import ensure_watch_daemon, watch_is_running
+
+    monkeypatch.setenv("SYNAPSE_SHARED_WATCH", "1")
+    monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "24")
+    first, second = tmp_path / "first", tmp_path / "second"
+    for root in (first, second):
+        root.mkdir()
+        (root / "app.py").write_text("def run(): pass\n")
+    try:
+        ensure_watch_daemon(first)
+        monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "12")
+        report = run_doctor(second)
+        assert _check_status(report, "mcp") == "fail"
+        assert "Shared watch version or settings differ" in report_to_json(report)
+        assert "synapse watch stop --workspace PATH" in format_report(report)
+        assert watch_is_running(first)
+        monkeypatch.setenv("SYNAPSE_WATCH_IDLE_HOURS", "24")
+        assert not has_failures(run_doctor(second))
+    finally:
+        for root in (first, second):
+            request_watch_stop(root)
+            assert wait_for_watch_to_stop(root)

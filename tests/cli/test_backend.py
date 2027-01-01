@@ -269,7 +269,9 @@ def test_typescript_install_switches_only_after_success(
     run.assert_not_called()
     assert pointer.read_bytes() == b"v1"
     assert main(setup) == 2
-    assert not capsys.readouterr().out
+    failure = capsys.readouterr()
+    assert not failure.out
+    assert "synapse backend list typescript --workspace ." in failure.err
     run.assert_called_once()
     assert pointer.read_bytes() == b"v1"
     assert not (store / "v2").exists()

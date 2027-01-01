@@ -5,6 +5,7 @@ import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from tempfile import TemporaryFile
 
 import anyio
 from mcp.client.session import ClientSession
@@ -24,6 +25,7 @@ from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import repair_running_watch
 from synapse.core.trust import SESSION_GRANT, is_trusted
 from synapse.core.watch import (
+    SHARED_WATCH_CONFLICT,
     current_writer_provenance,
     project_manifest_family,
     project_manifests,
@@ -98,19 +100,27 @@ async def _probe_mcp(
         ],
         env=env,
     )
-    with anyio.fail_after(20):
-        async with (
-            stdio_client(params) as (read_stream, write_stream),
-            ClientSession(read_stream, write_stream) as session,
-        ):
-            initialized = await session.initialize()
-            instructions = getattr(initialized, "instructions", None)
-            tools_response = await session.list_tools()
-            tool_names = sorted(tool.name for tool in tools_response.tools)
-            result = await session.call_tool(
-                "synapse_orient",
-                {"terms": []},
-            )
+    with TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
+        try:
+            with anyio.fail_after(20):
+                async with (
+                    stdio_client(params, errlog=errors) as (read_stream, write_stream),
+                    ClientSession(read_stream, write_stream) as session,
+                ):
+                    initialized = await session.initialize()
+                    instructions = getattr(initialized, "instructions", None)
+                    tools_response = await session.list_tools()
+                    tool_names = sorted(tool.name for tool in tools_response.tools)
+                    result = await session.call_tool(
+                        "synapse_orient",
+                        {"terms": []},
+                    )
+        except Exception as exc:
+            # The child can exit before the MCP handshake. Only surface the known diagnostic.
+            errors.seek(0)
+            if f"error: {SHARED_WATCH_CONFLICT}" in errors.read(4096).splitlines():
+                raise RuntimeError(SHARED_WATCH_CONFLICT) from exc
+            raise
     return tool_names, _check_orientation(result), instructions
 
 
