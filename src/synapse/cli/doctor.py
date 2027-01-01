@@ -22,7 +22,13 @@ from synapse.cli.installer import config_has_mcp_server, resolve_config_path
 from synapse.core.index import SymbolIndex
 from synapse.core.indexing import index_workspace
 from synapse.core.lifecycle import repair_running_watch
-from synapse.core.watch import current_writer_provenance, project_manifests, watch_status_payload
+from synapse.core.trust import SESSION_GRANT, is_trusted
+from synapse.core.watch import (
+    current_writer_provenance,
+    project_manifest_family,
+    project_manifests,
+    watch_status_payload,
+)
 from synapse.core.workspace import db_path, normalize_workspace_path
 from synapse.mcp.instructions import SERVER_INSTRUCTIONS, VERIFIED_PATH_INSTRUCTIONS
 from synapse.mcp.profiles import ToolProfile, tool_names_for_profile
@@ -232,11 +238,16 @@ def _check_watch(workspace_root: Path) -> DoctorCheck:
 
 def _structural_hint(root: Path) -> str:
     """Explain the fresh probe without starting another analyzer."""
-    grant = os.getenv("SYNAPSE_TRUSTED_WORKSPACE")
-    if not grant:
-        return "SYNAPSE_TRUSTED_WORKSPACE is unset or empty. Structural navigation is the default."
-    if Path(grant) != root:
-        return "SYNAPSE_TRUSTED_WORKSPACE does not match this canonical root."
+    if not is_trusted(root):
+        if SESSION_GRANT in os.environ:
+            return (
+                "SYNAPSE_TRUSTED_WORKSPACE does not match this canonical root. "
+                "Review the session grant before restarting the client."
+            )
+        return (
+            "Structural navigation is the default. Only for a trusted project, "
+            "run synapse trust . from the workspace root and restart the client."
+        )
     try:
         candidates = project_manifests(root)
         if not candidates:
@@ -249,7 +260,11 @@ def _structural_hint(root: Path) -> str:
             return "Go workspaces require --approve-manifest go.work and an updated Go helper."
     except OSError:
         return "Could not check the root manifests."
-    return "No analyzer selected. Check local tools and supported project inputs."
+    family = project_manifest_family(candidates[0].name)
+    return (
+        f"No analyzer selected. Run synapse backend list {family} --workspace . "
+        "from the workspace root to check prerequisites."
+    )
 
 
 def _check_mcp_probe(workspace_root: Path) -> list[DoctorCheck]:

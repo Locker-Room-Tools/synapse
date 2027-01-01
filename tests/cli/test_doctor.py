@@ -386,13 +386,15 @@ def test_doctor_report_serialization_round_trip(
 @pytest.mark.parametrize(
     ("grant", "files", "hint"),
     [
-        ("none", ("go.mod",), "is unset"),
+        ("none", ("go.mod",), "synapse trust ."),
+        ("saved", ("go.mod",), "synapse backend list go --workspace ."),
+        ("empty", ("go.mod",), "Review the session grant"),
         ("other", ("go.mod",), "does not match"),
         ("root", (), "No supported project manifest"),
         ("root", ("go.mod", "tsconfig.json"), "separate server without --approve-manifest"),
         ("root", ("go.mod",), "No analyzer selected"),
         ("root", ("go.work",), "--approve-manifest go.work"),
-        ("root", ("tsconfig.json",), "No analyzer selected"),
+        ("root", ("tsconfig.json",), "synapse backend list typescript --workspace ."),
     ],
 )
 def test_structural_probe_explains_selection(
@@ -401,12 +403,17 @@ def test_structural_probe_explains_selection(
     _stub_probe(monkeypatch, instructions=SERVER_INSTRUCTIONS)
     for name in files:
         (tmp_path / name).touch()
-    if grant == "none":
+    monkeypatch.setattr(
+        "synapse.core.trust.persistent_trust", lambda path: grant in ("saved", "empty")
+    )
+    if grant in ("none", "saved"):
         monkeypatch.delenv("SYNAPSE_TRUSTED_WORKSPACE", raising=False)
+    elif grant == "empty":
+        monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", "")
     else:
         root = tmp_path if grant == "root" else tmp_path.parent
         monkeypatch.setenv("SYNAPSE_TRUSTED_WORKSPACE", str(root))
-    if grant != "root":
+    if grant not in ("root", "saved"):
         monkeypatch.setattr(doctor, "project_manifests", lambda _: pytest.fail("untrusted scan"))
     report = DoctorReport(str(tmp_path), None, doctor._check_mcp_probe(tmp_path))
     assert hint in format_report(report)
