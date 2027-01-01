@@ -47,7 +47,9 @@ jobs:
       - name: Mypy
         run: uv run mypy
       - name: Pytest with coverage floor
-        run: uv run --extra dev --extra events pytest -q --cov=synapse
+        run: >-
+          uv run --locked --extra dev --extra events --group ci pytest
+          -q -n 2 --dist loadfile --max-worker-restart 0 --cov=synapse
 
   audit:
     name: Dependency audit
@@ -58,7 +60,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: uv sync --locked --extra dev --extra events
+        run: uv sync --locked --extra dev --extra events --group ci
       - name: Audit for known vulnerabilities
         run: uvx pip-audit --skip-editable --path .venv/lib/python*/site-packages
 

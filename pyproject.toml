@@ -105,3 +105,8 @@ source = ["synapse"]
 [tool.coverage.report]
 fail_under = 85
 show_missing = true
+
+[dependency-groups]
+ci = [
+    "pytest-xdist>=3.9.0",
+]
