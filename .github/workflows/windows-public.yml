@@ -1,0 +1,61 @@
+name: Verify public Windows x64 release
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-public.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  public-windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: "1.26.2"
+          cache: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: "11.0.100"
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Install published wheel and both public helpers without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN GITHUB_TOKEN SYNAPSE_TRUSTED_WORKSPACE
+          temp=$(cygpath -m "$RUNNER_TEMP")
+          uv venv --python 3.12 "$temp/public"
+          scripts=$(cygpath -u "$temp/public/Scripts")
+          export PATH="$scripts:$PATH"
+          uv pip install --no-cache --python "$temp/public/Scripts/python.exe" --index-url https://pypi.org/simple --only-binary :all: locker-room-tools-synapse-mcp==0.44.0
+          export USERPROFILE="$temp/profile" LOCALAPPDATA="$temp/profile/AppData/Local"
+          mkdir -p "$LOCALAPPDATA"
+          synapse --version
+          synapse grammars install
+          GOPROXY=off GOTOOLCHAIN=local python -I - <<'PY'
+          import os, runpy, subprocess, sys
+          from importlib.metadata import version
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          assert version("locker-room-tools-synapse-mcp") == "0.44.0"
+          check = runpy.run_path("backends/smoke_helpers.py")["check_projects"]
+          with TemporaryDirectory(prefix="public smoke ") as tmp:
+              work = Path(tmp).resolve()
+              os.environ["SYNAPSE_DATA_DIR"] = str(work / "data")
+              for family in ("go", "csharp"):
+                  subprocess.run([sys.executable, "-I", "-m", "synapse", "backend", "install", family], check=True, cwd=work)
+              check(work)
+          PY
