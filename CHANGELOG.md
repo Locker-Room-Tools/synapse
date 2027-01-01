@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2027-01-01
+
+### Fixed
+
+- When a fresh server offers structural navigation, `synapse doctor` respects
+  saved workspace trust and session overrides. For a single recognized root
+  manifest it suggests the relevant backend prerequisite check.
+- `synapse doctor` now reports shared watcher conflicts and recovery steps
+  in text and JSON when the MCP server exits before initialization.
+- Failed backend installs suggest a provider-specific check for the current
+  installation before retrying.
+
 ## [0.48.0] - 2027-01-01
 
 ### Added
