@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2027-01-01
+
 ### Fixed
 
 - When a fresh server offers structural navigation, `synapse doctor` respects
